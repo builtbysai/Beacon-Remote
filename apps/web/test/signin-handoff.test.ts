@@ -30,6 +30,12 @@ function fixture() {
     iceServers: [],
     iceTransportPolicy: "all",
   };
+  const host = {
+    id: machine,
+    online: true,
+    accessMode: "trusted",
+    allowControl: true,
+  };
   let now = 0;
   const requests: { path: string; body: unknown }[] = [];
   const io: HandoffIO = {
@@ -43,7 +49,9 @@ function fixture() {
         ? ready
         : path.endsWith("/sessions")
           ? grant
-          : { ok: true };
+          : path === "machines"
+            ? { machines: [host] }
+            : { ok: true };
     },
   };
   return {
@@ -51,6 +59,7 @@ function fixture() {
     scope,
     ready,
     grant,
+    host,
     requests,
     io,
     advance: (value: number) => {
@@ -172,27 +181,60 @@ test("Stop while ordinary admission is delayed disposes the late grant with inde
 });
 
 test("after a refused handoff the desktop opens the ordinary way once its host is online", async () => {
+  const { machine, host, grant: expected } = fixture();
   let now = 0;
-  let asked = 0;
+  const admission: number[] = [];
   const io: HandoffIO = {
     now: () => now,
-    wait: async () => {
-      now += 500;
+    wait: async (_, milliseconds = 500) => {
+      now += milliseconds;
     },
-    request: async (path) => {
+    request: async (path, body) => {
+      if (path === "machines")
+        return { machines: [{ ...host, online: now >= 82_000 }] };
       assert.match(path, /\/sessions$/);
-      asked++;
-      if (asked < 3) throw new ApiError(409);
-      return { id: randomUUID() };
+      assert.deepEqual(body, {
+        source: "desktop",
+        capability: "desktop:control",
+        requirePolicy: true,
+      });
+      admission.push(now);
+      if (admission.length === 1) throw new ApiError(429);
+      return expected;
     },
   };
   const grant = await desktopAfterSignIn(
-    randomUUID(),
+    machine,
     new AbortController().signal,
     io,
   );
-  assert.equal(typeof grant.id, "string");
-  assert.equal(asked, 3);
+  assert.deepEqual(grant, expected);
+  assert.deepEqual(admission, [82_500, 99_000]);
+});
+
+test("the desktop fallback stops a returned grant if approval changed or the viewer cancelled", async () => {
+  for (const cancelled of [true, false]) {
+    const f = fixture();
+    const controller = new AbortController();
+    const request = f.io.request;
+    f.io.request = async (path, body, signal) => {
+      if (path.endsWith("/sessions")) {
+        if (cancelled) controller.abort();
+        return { ...f.grant, approval: cancelled ? "policy" : "local" };
+      }
+      assert.equal(signal.aborted, false);
+      return request(path, body, signal);
+    };
+    await assert.rejects(
+      desktopAfterSignIn(f.machine, controller.signal, f.io),
+    );
+    assert.deepEqual(
+      f.requests
+        .filter(({ path }) => path !== "machines")
+        .map(({ path }) => path),
+      [`sessions/${f.grant.id}/stop`],
+    );
+  }
 });
 
 test("the desktop fallback stops at once when access is refused and gives up after its window", async () => {
@@ -219,6 +261,28 @@ test("the desktop fallback stops at once when access is refused and gives up aft
     ),
   );
   assert.ok(now >= 3000);
+});
+
+test("permission lowered while Windows starts prevents desktop admission", async () => {
+  const f = fixture();
+  let polls = 0;
+  f.io.request = async (path) => {
+    assert.equal(path, "machines");
+    return {
+      machines: [
+        {
+          ...f.host,
+          online: false,
+          allowControl: ++polls === 1,
+        },
+      ],
+    };
+  };
+  await assert.rejects(
+    desktopAfterSignIn(f.machine, new AbortController().signal, f.io),
+    (error) => error instanceof ApiError && error.status === 403,
+  );
+  assert.equal(polls, 2);
 });
 
 test("signed in only when the computer says so", async () => {

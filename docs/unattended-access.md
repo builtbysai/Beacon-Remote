@@ -1,6 +1,8 @@
 # Unattended owner access
 
-Current November 15 checkpoint: matching guarded sign-in/handoff source is
+Use the [current handoff](handoff-2026-11-27.md) for the lab build and device results.
+
+November 15 checkpoint: matching guarded sign-in/handoff source was
 published in #124 and the web/backend is deployed. Windows sign-in authority/
 media remain disabled; signed native candidates await real device, boot, handoff
 and lifecycle acceptance. The [completion tracker](history/completion-checklist.md)
@@ -15,40 +17,30 @@ Follow-up readiness and re-pairing work is recorded in
 
 ## Windows setup
 
-Install and pair the host normally, then choose **Set up unattended access** in
-the local host window. This enables the host at sign-in and allows the owner's account to view,
-control and send files without another Beacon prompt. Sharing stays visible.
-The existing separate choices still offer attended access or trusted viewing.
-Changing a clearly labeled access choice no longer opens a duplicate Beacon
-confirmation dialog. Helper access is independent.
+Install and pair the host, then open **Unattended access** in the Windows host.
 
-**Start boot status before Windows sign-in** is a separate optional checkbox.
-Enabling it asks for Windows administrator setup and installs/binds the existing
-presence-only service; disabling it removes that service. The checkbox reads
-the service's actual automatic-start configuration. This service reports status
-before sign-in; it does not provide sign-in-screen capture or control. Ordinary
-trusted owner setup does not install it or ask for administrator approval.
+- **Set up desktop access only** starts Beacon when the paired Windows user signs in and lets the owner's
+  Beacon account view and control that desktop without another Beacon prompt.
+- **Set up desktop and Windows sign-in access…** is available in builds with sign-in media. It also installs and
+  binds both Windows services with one administrator approval. Once the backend offers sign-in access, the viewer
+  can reach the Windows password prompt and continue into the desktop. Windows still authenticates the user. If
+  administrator approval is declined, desktop access stays enabled and sign-in setup can be retried.
 
-The October 30 requirement now includes initial Windows sign-in-screen control
-and full boot startup. That privileged endpoint remains unimplemented and is
-required for unattended completion; see [ADR 0048](decisions/0048-boot-login-and-restart.md).
+Sharing stays visible. Use **Access** for attended access, trusted view-only access, file sending and remembered
+helpers. The setup shortcuts leave the existing file and helper choices in place.
 
-The computer reports boot presence before sign-in. The desktop requires this
-Windows user signed in and unlocked. Locked/signed-out computers show why they
-cannot be opened. The backend applies the same availability rule to owner,
-remembered-helper and one-time support-code session requests. An unavailable
-computer does not consume a support code. Boot reports expire independently and
-cannot substitute for a fresh interactive host heartbeat.
-This does not implement remote Windows login, PIN entry, UAC
-control, or capture/input from a service.
+**Report boot status** configures presence only. The existing **Sign-in access** page shows local
+service status and offers repair and disable. Boot presence and sign-in authority have separate checks. Ordinary
+desktop access still requires a fresh interactive host heartbeat. Device acceptance is tracked in the
+[current handoff](handoff-2026-11-27.md).
 
 The web restart confirmation offers **Reconnect automatically when this computer
 returns**. It waits up to ten minutes, detects a new signed host process or an
 offline/online transition, then requests a fresh policy-authorized session. It
 does not reuse the previous session or escalate a view session to control.
-Cancel, navigation, sign-out or lowered/revoked access stop reconnect. Current
-hosts still require Windows sign-in/unlock; pre-login reconnection awaits the
-new endpoint. The wait is held only in the open browser page.
+Cancel, navigation, sign-out or lowered/revoked access stop reconnect. For trusted control with sign-in access
+configured, the viewer can reconnect to Windows sign-in before the desktop host returns. The wait is held only in
+the open browser page.
 
 **Turn off unattended** lowers local permission before contacting the server,
 ends helpers using the old local policy, and removes the boot service with

@@ -27,7 +27,11 @@ let desktopId = randomUUID(),
 let machineOnline = false,
   signInAvailable = true,
   restartRequests = 0,
+  wakeRequests = 0,
+  lockPicture = false,
   signInReservations = 0;
+let bootState = "signed-out",
+  standingControl = true;
 let holdOnRestart = false,
   holdSignIn = false;
 const heldReadiness = [];
@@ -103,8 +107,8 @@ const server = await createServer({
                   createdAt: new Date().toISOString(),
                   revokedAt: null,
                   accessMode: "trusted",
-                  allowControl: true,
-                  bootState: "signed-out",
+                  allowControl: standingControl,
+                  bootState,
                   displays: [],
                 },
               ],
@@ -116,11 +120,18 @@ const server = await createServer({
           else if (path === `/api/machines/${machine}/signin-authority`)
             body = {
               enabled: true,
-              state: "sign-in",
+              state: lockPicture ? "unavailable" : "sign-in",
               endpointReady: signInAvailable,
               connectable: signInAvailable,
+              wakeable: lockPicture,
             };
-          else if (path === `/api/machines/${machine}/restart`) {
+          else if (path === `/api/machines/${machine}/signin-wake`) {
+            assert.ok(lockPicture, "Wake requested only for the lock picture");
+            wakeRequests++;
+            lockPicture = false;
+            signInAvailable = true;
+            body = { ok: true };
+          } else if (path === `/api/machines/${machine}/restart`) {
             restartRequests++;
             machineOnline = false;
             signInAvailable = false;
@@ -726,9 +737,10 @@ try {
       sdpMLineIndex,
     }),
   );
-  signInAvailable = true;
+  lockPicture = true;
   await waitFor("document.querySelector('.signin-view video')?.readyState>=2");
   assert.equal(restartRequests, 1);
+  assert.equal(wakeRequests, 1);
   assert.equal(
     desktopRequests.length,
     1,
@@ -765,14 +777,55 @@ try {
     join(artifacts, "restart-desktop.png"),
     Buffer.from(restartedScreenshot.result.data, "base64"),
   );
-  assert.equal(
-    await browser.evaluate(
-      "(()=>{const stop=document.querySelector('.live-view .viewer-stop');if(!stop)return false;stop.click();return true;})()",
-    ),
-    true,
+  // A desktop that ends at Windows lock can continue to the separately
+  // authorized sign-in viewer from the same interface.
+  machineOnline = false;
+  bootState = "locked";
+  standingControl = false;
+  signInAvailable = false;
+  handoffReady = false;
+  lockPicture = true;
+  for (const socket of sockets)
+    if (socket.fixtureOrdinary)
+      socket.send(JSON.stringify({ type: "ended", reason: "ended" }));
+  await waitFor(
+    "[...document.querySelectorAll('.device-row')].some(row=>row.textContent.includes('Locked'))",
   );
+  await waitFor(
+    "document.querySelector('.live-view')?.dataset.state==='ended'",
+  );
+  assert.equal(await browser.clickText("Open Windows sign-in"), false);
+  standingControl = true;
+  const reservationsBeforeRelock = signInReservations;
+  await waitFor(
+    "[...document.querySelectorAll('.live-view button')].some(button=>button.textContent==='Open Windows sign-in')",
+  );
+  assert.equal(signInReservations, reservationsBeforeRelock);
+  assert.ok(
+    await browser.evaluate("document.querySelector('.live-view video').poster"),
+  );
+  lease = randomUUID();
+  instance = randomUUID();
+  context = { leaseId: lease, instanceId: instance, consoleSessionId: 1 };
+  offer = await browser.evaluate(
+    `(${producer.toString()})(${JSON.stringify(context)})`,
+  );
+  await waitFor("fixtureCandidates.length>0");
+  workerCandidates = (await browser.evaluate("fixtureCandidates")).map(
+    ({ candidate, sdpMid, sdpMLineIndex }) => ({
+      candidate,
+      sdpMid,
+      sdpMLineIndex,
+    }),
+  );
+  assert.equal(await browser.clickText("Open Windows sign-in"), true);
+  await waitFor("document.querySelector('.signin-view video')?.readyState>=2");
+  assert.equal(wakeRequests, 2);
+  assert.equal(signInReservations, reservationsBeforeRelock + 1);
+  assert.equal(await browser.clickText("Stop control"), true);
   await waitFor("!document.querySelector('.live-view')");
   machineOnline = true;
+  bootState = "starting";
   holdOnRestart = true;
   await waitFor("!!document.querySelector('#inspector-tab-more')");
   await browser.evaluate(

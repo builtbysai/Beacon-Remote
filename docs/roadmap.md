@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated November 27, 2026. This is the one current plan. Dated checkpoints, handoffs and earlier plans are in
+Updated November 28, 2026. This is the one current plan. Dated checkpoints, handoffs and earlier plans are in
 [roadmap history](history/roadmap-history.md); do not copy status from there without checking it.
 
 Source and CI do not prove device, boot, privacy or network acceptance. Anything marked "needs a device" is only
@@ -83,16 +83,28 @@ Exit: main contains the stack, CI green on main, signed candidates staged, nothi
    (`SoftwareSASGeneration`, services bit only) and uninstall restores the previous value
    ([signin-authority.md](signin-authority.md)). Wake on request uses it to get from the lock-screen picture to the
    password prompt, because Windows ignores injected key presses there.
-1. Sign-in screen: type the PIN or password through the viewer (owner types it); secure attention (Ctrl+Alt+Delete);
-   wake the lock screen without a click; Stop, Disable and input release on the sign-in desktop. (owner, device)
-2. Restart recovery: restart or fast-restart from the viewer, the fresh-policy reconnect and the hand-off to the user
-   desktop; cancelling the restart. (owner, device)
+1. Sign-in screen: wake and password entry on the lab account reached live desktop control in three locked-console
+   runs on November 28. The backend confirmed the native handoff in both repeats. Device checks remain for Stop,
+   Disable, input release across more transitions, and the new software encoder fallback during a real encoder stall.
+2. Restart recovery: a real Beacon restart with the lab tunnel keeper returned to Windows sign-in in the same viewer.
+   After password submission, live desktop with control opened in 80 seconds using the fresh-policy fallback because
+   Windows started the desktop host after the signed handoff window. Cancellation has browser coverage. Full shutdown
+   followed by power-on, and switching users from an open desktop session, remain device checks.
+   The ended desktop viewer can open Windows sign-in directly when the console reports locked or signed out.
+   Waking the prompt after a long idle lock remains unreliable on Surfiena.
 3. Boot presence: cold boot, signed-out and locked states, service recovery after a crash. (device)
 4. Installer and service lifecycle on the real machine: clean install, repair, upgrade, rollback, binary drift,
    disable while offline, cancelled admin step, uninstall and re-enroll. (owner approves UAC, device)
 5. Normal signed-in control: signed fixture, local approval, moving video, typing/pointer/shortcuts, held modifier and
    button release on Stop, disconnect and expiry, no helper consoles or blinking. (device)
-6. Fewer approvals per cycle: batch worker changes; keep installs signed and in the protected Program Files path. (solo)
+6. First setup: the Windows Unattended tab offers desktop-only setup or desktop and Windows sign-in in one action.
+   The second choice uses one administrator approval for both services. File sending remains a separate choice.
+   Verify fresh setup, cancellation, retry, and the permission choices on a paired standard Windows profile. (device)
+7. Faster desktop startup: Windows may defer Beacon's existing per-user Run entry, consistent with the 80-second
+   lab restart result. Compare a least-privilege, interactive per-user logon task in the lab before changing the
+   startup mechanism. Verify that explicit disable and uninstall remove all startup registrations.
+   [Windows Run startup timing](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys) ·
+   [Task Scheduler security](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)
 
 Exit: [signin-authority.md](signin-authority.md) "Not yet accepted" list is empty and recorded in testing-remaining.
 

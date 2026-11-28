@@ -91,6 +91,7 @@ function App() {
     signInContext.current?.abort.abort();
     signInContext.current = null;
     setSignInView(null);
+    bridging.current = false;
     if (bridgeTimer.current) clearTimeout(bridgeTimer.current);
     bridgeTimer.current = null;
   }
@@ -100,10 +101,10 @@ function App() {
   const bridging = useRef(false);
   function desktopShown() {
     if (!bridging.current) return;
-    bridging.current = false;
     closeSignIn();
   }
   const viewContext = useRef({ active: false });
+  const connecting = useRef<AbortController | null>(null);
   const recoveryAttempted = useRef(false);
   const manualViewEpoch = useRef(0);
   const restartContext = useRef({
@@ -127,6 +128,7 @@ function App() {
   useEffect(() => {
     const change = () => {
       assistEpoch.current++;
+      connecting.current?.abort();
       closeSignIn();
       pairingRefresh.current?.abort();
       cancelRestart();
@@ -206,6 +208,7 @@ function App() {
   useEffect(
     () => () => {
       pairingRefresh.current?.abort();
+      connecting.current?.abort();
       restartContext.current.active = false;
       restartContext.current.abort.abort();
       signInContext.current?.abort.abort();
@@ -227,6 +230,7 @@ function App() {
     previousInstance: string | null,
   ) {
     if (!viewContext.current.active) return;
+    connecting.current?.abort();
     cancelRestart();
     const context = { active: true, abort: new AbortController() };
     // Discard in-flight requests/resume replies from before the restart intent.
@@ -269,6 +273,7 @@ function App() {
                 ]),
               )
           : undefined,
+        wakeSignIn: () => wakeSignIn(machine.id, context.abort.signal),
         observe: async () =>
           (
             await api<{ machines: Machine[] }>(
@@ -412,6 +417,7 @@ function App() {
     if (!view?.machineId || displayId === view.displayId) return;
     const machine = machines?.find((entry) => entry.id === view.machineId);
     if (!machine) return;
+    connecting.current?.abort();
     const capability = view.grant.capability ?? "desktop:view";
     // Between the two streams the viewer keeps the last picture on screen, never the computer list or black.
     const target = machine.displays?.find((entry) => entry.id === displayId);
@@ -438,10 +444,15 @@ function App() {
     label: string;
   } | null>(null);
 
-  const connecting = useRef<AbortController | null>(null);
-  function openSignIn(machine: Machine) {
-    if (machine.revokedAt || stale || busy || view || signInContext.current)
-      return;
+  function openSignIn(machine: Machine, endedDesktop?: string) {
+    if (
+      machine.revokedAt ||
+      stale ||
+      busy ||
+      (view && view.grant.id !== endedDesktop) ||
+      signInContext.current
+    )
+      return false;
     cancelRestart();
     // A delayed ordinary-view resume cannot coexist with this
     // separate privileged request context.
@@ -455,6 +466,28 @@ function App() {
     };
     signInContext.current = context;
     setSignInView(context);
+    if (endedDesktop) {
+      setView(null);
+      setMinimized(false);
+    }
+    return true;
+  }
+
+  async function openSignInFromDesktop(machine: Machine, session: string) {
+    const pageContext = viewContext.current;
+    connecting.current?.abort();
+    const attempt = new AbortController();
+    connecting.current = attempt;
+    const ready = await wakeSignIn(
+      machine.id,
+      AbortSignal.any([attempt.signal, AbortSignal.timeout(25_000)]),
+    );
+    return (
+      ready &&
+      pageContext.active &&
+      !attempt.signal.aborted &&
+      openSignIn(machine, session)
+    );
   }
 
   /**
@@ -472,10 +505,11 @@ function App() {
       const state = await api<unknown>(
         `machines/${machine.id}/signin-authority`,
         undefined,
-        AbortSignal.timeout(3000),
+        AbortSignal.any([attempt.signal, AbortSignal.timeout(3000)]),
       )
         .then((raw) => signinAuthorityState.safeParse(raw))
         .catch(() => null);
+      if (attempt.signal.aborted) return;
       const signIn =
         state?.success &&
         state.data.enabled &&
@@ -512,6 +546,7 @@ function App() {
     capability: "desktop:view" | "desktop:control" = "desktop:view",
     displayId?: string,
   ) {
+    connecting.current?.abort();
     if (signInContext.current) {
       setError("End Windows sign-in control before opening another session.");
       return;
@@ -743,6 +778,7 @@ function App() {
 
   async function logout() {
     assistEpoch.current++;
+    connecting.current?.abort();
     closeSignIn();
     cancelRestart();
     try {
@@ -806,6 +842,23 @@ function App() {
   const onlineCount = (machines ?? []).filter(
     (machine) => !machine.revokedAt && machine.online,
   ).length;
+  const viewHost =
+    view && machines?.find((machine) => machine.id === view.machineId);
+  const canOpenSignInFromDesktop =
+    !signInView &&
+    !stale &&
+    !busy &&
+    controlEnabled &&
+    view?.grant.source === "desktop" &&
+    view.grant.capability === "desktop:control" &&
+    view.grant.approval === "policy" &&
+    viewHost &&
+    !viewHost.revokedAt &&
+    !viewHost.uninstallPending &&
+    !viewHost.uninstalledAt &&
+    viewHost.accessMode === "trusted" &&
+    viewHost.allowControl &&
+    (viewHost.bootState === "locked" || viewHost.bootState === "signed-out");
 
   return (
     <main className={workspaceOpen ? "app-shell" : "public-shell"}>
@@ -1489,24 +1542,27 @@ function App() {
               name={view.name}
               machineId={view.machineId}
               onFirstFrame={desktopShown}
-              identityKey={
-                machines?.find((entry) => entry.id === view.machineId)
-                  ?.identityKey
-              }
+              identityKey={viewHost?.identityKey}
               minimized={minimized}
-              onMinimize={() => setMinimized(true)}
+              onMinimize={() => {
+                connecting.current?.abort();
+                setMinimized(true);
+              }}
               onClose={() => {
+                connecting.current?.abort();
                 // Closing the desktop during a sign-in bridge ends the bridge too, so Connect works again at once.
                 desktopShown();
                 setView(null);
                 setMinimized(false);
               }}
-              displays={
-                machines?.find((entry) => entry.id === view.machineId)
-                  ?.displays ?? []
-              }
+              displays={viewHost?.displays ?? []}
               displayId={view.displayId}
               onSwitchDisplay={(id) => void switchDisplay(id)}
+              onOpenWindowsSignIn={
+                canOpenSignInFromDesktop
+                  ? () => openSignInFromDesktop(viewHost, view.grant.id)
+                  : undefined
+              }
             />
           )}
           {signInView && (
@@ -1515,7 +1571,16 @@ function App() {
               machineId={signInView.machineId}
               name={signInView.name}
               signal={signInView.abort.signal}
-              onClose={closeSignIn}
+              onClose={() => {
+                if (bridging.current && view) {
+                  void api(`sessions/${view.grant.id}/stop`, {}).catch(
+                    () => {},
+                  );
+                  forgetView();
+                  setView(null);
+                }
+                closeSignIn();
+              }}
               onDesktop={(grant, transfer) => {
                 if (
                   signInContext.current !== signInView ||

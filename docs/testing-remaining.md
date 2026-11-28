@@ -4,6 +4,17 @@ Checkpoint: November 17, 2026. Use with the [parity roadmap](rdp-vnc-parity-road
 and [next-agent handoff](history/next-agent-handoff.md). This ledger prevents repetition
 of completed tests and prevents source-only checks being called acceptance.
 
+November 28 Windows lab checkpoint. Three locked-console runs reached live desktop control. The two repeats
+recorded `signin.handoff.connected` and took 19 and 13 seconds from password submission to live desktop. A real
+restart with the tunnel keeper reached sign-in and then the desktop in the same viewer. The startup wait took 80
+seconds after password submission and used a fresh trusted-policy grant. In a follow-up desktop session, the viewer
+clicked the intended Notepad test file, typed and saved the expected text. See the
+[current handoff](handoff-2026-11-27.md) for the installed build, sign-in fallback and remaining device runs.
+
+The same lab also passed lock during a live desktop session. **Open Windows sign-in** brought up the prompt
+from the ended viewer. The signed handoff returned live desktop control 17 seconds after password submission.
+The long-idle lock picture remains a separate wake failure.
+
 For P0-4 Windows files and recording, request each from a connected view-only
 session. Confirm the local prompt names only that scope, defaults to Decline, and
 that approval shows the sharing card entry. Verify the viewer enables files only

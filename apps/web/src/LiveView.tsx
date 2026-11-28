@@ -179,6 +179,7 @@ export function LiveView({
   machineId,
   identityKey,
   onFirstFrame,
+  onOpenWindowsSignIn,
 }: {
   grant: ViewGrant;
   name: string;
@@ -189,6 +190,7 @@ export function LiveView({
   onClose: () => void;
   // Called once, when the first frame is on screen (the sign-in view waits for it before it goes).
   onFirstFrame?: () => void;
+  onOpenWindowsSignIn?: () => Promise<boolean>;
   // Hide the viewer and show the device list while the session stays connected.
   onMinimize?: () => void;
   minimized?: boolean;
@@ -202,6 +204,8 @@ export function LiveView({
   const shell = useRef<HTMLElement>(null);
   const stop = useRef<() => void>(() => {});
   const play = useRef<() => Promise<void>>(async () => {});
+  const [openingSignIn, setOpeningSignIn] = useState(false);
+  const [signInError, setSignInError] = useState(false);
   const permissions = useRef<ReturnType<typeof permissionRequests> | null>(
     null,
   );
@@ -1691,6 +1695,35 @@ export function LiveView({
         <span role="status" data-decoded-frames={frames}>
           {status}
         </span>
+        {ended && onOpenWindowsSignIn && (
+          <>
+            <button
+              type="button"
+              className="viewer-control"
+              disabled={openingSignIn}
+              onClick={async () => {
+                setOpeningSignIn(true);
+                setSignInError(false);
+                try {
+                  setSignInError(!(await onOpenWindowsSignIn()));
+                } catch {
+                  setSignInError(true);
+                } finally {
+                  setOpeningSignIn(false);
+                }
+              }}
+            >
+              {openingSignIn
+                ? "Opening Windows sign-in…"
+                : "Open Windows sign-in"}
+            </button>
+            {signInError && (
+              <span role="status">
+                Windows sign-in is unavailable. Try again.
+              </span>
+            )}
+          </>
+        )}
         {identity && identityNotice(identity) && (
           <span role="status" className="viewer-identity-notice">
             {identityNotice(identity)}

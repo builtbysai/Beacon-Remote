@@ -30,6 +30,7 @@ export async function waitForRestart(
 export async function waitForRestartAccess(
   options: RestartOptions & {
     observeSignIn?: () => Promise<unknown>;
+    wakeSignIn?: () => Promise<boolean>;
     progress?: (stage: RestartStage) => void;
   },
 ): Promise<RestartDestination | null> {
@@ -135,6 +136,17 @@ export async function waitForRestartAccess(
         ) {
           progress("sign-in-available");
           return { kind: "sign-in", machine };
+        }
+        if (
+          status.success &&
+          status.data.enabled &&
+          status.data.state === "unavailable" &&
+          status.data.wakeable &&
+          options.wakeSignIn &&
+          (await options.wakeSignIn())
+        ) {
+          // Recheck the machine and its policy after waiting for the prompt.
+          continue;
         }
       }
     }

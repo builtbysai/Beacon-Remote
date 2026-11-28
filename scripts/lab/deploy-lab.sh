@@ -9,7 +9,11 @@ PROFILE_NAME=${LAB_PROFILE:-BeaconTest}
 ADMIN_LAB=${LAB_ADMIN_ROOT:?Set LAB_ADMIN_ROOT to the BeaconLab folder of the SSH account on the laptop}
 S=scripts/lab
 export LAB_REMOTE_ROOT="C:/Users/$PROFILE_NAME/BeaconLab"
-SETUP=$(ls -t dist/BeaconRemoteSetup-*-signin-media.exe | head -1)
+SETUP=${LAB_SETUP:-$(ls -t dist/BeaconRemoteSetup-*-signin-media.exe | head -1)}
+if [[ ! -f "$SETUP" || "$SETUP" != *-signin-media.exe ]]; then
+  echo "Set LAB_SETUP to a signed development sign-in-media installer." >&2
+  exit 2
+fi
 echo "deploying $(basename "$SETUP") to $PROFILE_NAME"
 scp -q "$SETUP" "beacon-surfiena-link:C:/Users/$PROFILE_NAME/BeaconLab/BeaconRemoteSetup.exe"
 scp -q scripts/lab/Repair-LabSignIn.ps1 scripts/lab/Limit-LabMediaToCable.ps1 beacon-surfiena-link:BeaconLab/

@@ -52,10 +52,12 @@ const SERVER_CHANGE: usize = 106;
 const AUTOSTART: usize = 120;
 const FILES: usize = 121;
 const BOOT_START: usize = 122;
+const BOOT_START_LABEL: &str = "Report boot status (administrator setup)";
 const UPDATE: usize = 150;
 const UNATTENDED: usize = 151;
 const UNATTENDED_OFF: usize = 152;
 const SIGNIN_SETTINGS: usize = 153;
+const UNATTENDED_SIGNIN: usize = 154;
 const TAB_HOME: usize = 170;
 const TAB_ACCESS: usize = 171;
 const TAB_UNATTENDED: usize = 172;
@@ -143,13 +145,17 @@ struct State {
     update_offer: Option<UpdateOffer>,
     update_check: Option<JoinHandle<Result<Option<UpdateOffer>, HostError>>>,
     update_install: Option<JoinHandle<Result<(), HostError>>>,
-    signin_check: Option<JoinHandle<Result<Option<bool>, HostError>>>,
+    signin_check:
+        Option<JoinHandle<Result<beacon_remote_agent::signin_endpoint::Status, HostError>>>,
     /// Whether this run already brought the "finish the update" step forward (review R13): once per run.
     repair_offered: bool,
     /// Whether the session page currently open saw an actual session (not only a request that was declined or
     /// expired): only then may "lock when a remote session ends" lock Windows.
     session_ran: bool,
     signin_health: Option<bool>,
+    signin_installed: bool,
+    signin_enabled: bool,
+    signin_setup_incomplete: bool,
     signin_recheck: bool,
     helpers_job: Option<(JoinHandle<Result<(), HostError>>, u8)>,
     autostart: HWND,
@@ -157,7 +163,7 @@ struct State {
     support_job: Option<JoinHandle<Result<SupportCode, HostError>>>,
     access_job: Option<(JoinHandle<Result<(), HostError>>, LocalAccess)>,
     unattended_job: Option<JoinHandle<Result<(), HostError>>>,
-    start_after_setup: bool,
+    start_after_setup: Option<bool>,
     // Presentation (ADR 0029).
     window: HWND,
     palette: ui::Palette,
@@ -263,6 +269,9 @@ fn set_autostart(enabled: bool) -> bool {
         RegCloseKey(key);
         ok
     }
+}
+fn desktop_unattended_configured(access: LocalAccess, autostart: bool) -> bool {
+    access.trusted && access.allow_control && autostart
 }
 fn access_choice(access: LocalAccess) -> usize {
     match (access.trusted, access.allow_control) {
@@ -474,7 +483,9 @@ impl State {
         for id in [
             AUTOSTART,
             BOOT_START,
+            FILES,
             UNATTENDED,
+            UNATTENDED_SIGNIN,
             UNATTENDED_OFF,
             SIGNIN_SETTINGS,
         ] {
@@ -484,11 +495,22 @@ impl State {
         }
         // Keep the setup shortcut only while it can add something. Revocation
         // remains available even if a service's status could not be read.
-        let configured = self.access.trusted
-            && self.access.allow_control
-            && self.access.files
-            && self.autostart_on;
+        let configured = desktop_unattended_configured(self.access, self.autostart_on);
         let on_unattended = self.on_tab(2);
+        ShowWindow(
+            GetDlgItem(self.window, UNATTENDED_SIGNIN as i32),
+            if on_unattended
+                && cfg!(feature = "signin-media")
+                && (!configured
+                    || self.signin_setup_incomplete
+                    || !self.signin_enabled
+                    || self.boot_on != Some(true))
+            {
+                SW_SHOW
+            } else {
+                SW_HIDE
+            },
+        );
         ShowWindow(
             GetDlgItem(self.window, UNATTENDED as i32),
             if on_unattended && !configured {
@@ -503,27 +525,22 @@ impl State {
                 && (self.access.trusted
                     || self.autostart_on
                     || self.boot_on != Some(false)
-                    || self.signin_health.is_some())
+                    || self.signin_installed
+                    || self.signin_health.is_none())
             {
                 SW_SHOW
             } else {
                 SW_HIDE
             },
         );
-        let px = |value: i32| (value as f32 * self.scale).round() as i32;
-        MoveWindow(
-            GetDlgItem(self.window, UNATTENDED_OFF as i32),
-            px(28),
-            px(if configured { 300 } else { 352 }),
-            px(464),
-            px(44),
-            1,
-        );
         text(
             self.unattended_status,
-            &if configured {
-                "On · your own account can view and control this computer without asking."
-                    .to_owned()
+            &if configured && self.signin_setup_incomplete {
+                "Desktop access is on. Windows sign-in setup is incomplete.".to_owned()
+            } else if configured && self.signin_enabled && self.boot_on == Some(true) {
+                "On · desktop and Windows sign-in access are set up.".to_owned()
+            } else if configured {
+                "On · your account can connect after you sign in to Windows.".to_owned()
             } else if self.access.trusted {
                 "Partly on · finish setup to allow control and starting at sign-in.".to_owned()
             } else {
@@ -557,7 +574,7 @@ impl State {
         text(
             self.boot_start,
             if self.boot_on.is_some() {
-                "Start boot status before Windows sign-in (admin setup)"
+                BOOT_START_LABEL
             } else {
                 "Boot startup status unavailable · select to repair"
             },
@@ -616,23 +633,34 @@ impl State {
         self.access_job = Some((handle, target));
         self.show_access();
     }
-    unsafe fn setup_unattended(&mut self) {
-        if self.unattended_job.is_some()
+    unsafe fn setup_unattended(&mut self, include_signin: bool) {
+        if !self.paired
+            || (include_signin && !cfg!(feature = "signin-media"))
+            || self.unattended_job.is_some()
             || self.access_job.is_some()
             || self.helpers_job.is_some()
             || self.closing
         {
             return;
         }
-        text(self.status, "Setting up unattended owner access…");
-        self.start_after_setup = true;
-        self.unattended_job = Some(thread::spawn(|| {
-            // Boot startup is a separate optional setting. User-session access needs no service.
+        text(
+            self.status,
+            if include_signin {
+                "Setting up desktop and Windows sign-in access…"
+            } else {
+                "Setting up unattended desktop access…"
+            },
+        );
+        self.start_after_setup = Some(include_signin);
+        self.unattended_job = Some(thread::spawn(move || {
+            beacon_remote_agent::set_access(true, true)?;
             if !set_autostart(true) {
                 return Err("Could not enable start at sign-in".into());
             }
-            beacon_remote_agent::set_access(true, true)?;
-            beacon_remote_agent::set_files(true)
+            if include_signin {
+                beacon_remote_agent::signin_endpoint::setup()?;
+            }
+            Ok(())
         }));
         self.show_access();
         self.show_helpers();
@@ -646,7 +674,7 @@ impl State {
             return;
         }
         let wanted = self.boot_on != Some(true);
-        self.start_after_setup = false;
+        self.start_after_setup = None;
         text(
             self.status,
             "Updating boot startup · approve Windows administrator setup…",
@@ -1045,9 +1073,7 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
                 return;
             }
             self.signin_recheck = false;
-            self.signin_check = Some(thread::spawn(|| {
-                Ok(beacon_remote_agent::signin_endpoint::status()?.needs_repair())
-            }));
+            self.signin_check = Some(thread::spawn(beacon_remote_agent::signin_endpoint::status));
         }
     }
     /// One window, one place for everything: a connection request or a running session replaces the main view and
@@ -1181,14 +1207,22 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             .as_ref()
             .is_some_and(|job| job.is_finished())
         {
-            self.signin_health = self
+            let signin = self
                 .signin_check
                 .take()
                 .unwrap()
                 .join()
                 .ok()
-                .and_then(Result::ok)
-                .flatten();
+                .and_then(Result::ok);
+            self.signin_health = signin.as_ref().and_then(|status| status.needs_repair());
+            self.signin_installed = signin.as_ref().is_some_and(|status| status.installed);
+            self.signin_enabled = signin.is_some_and(|status| {
+                status.installed
+                    && status.automatic
+                    && status.running
+                    && !status.locally_disabled
+                    && status.media_supported
+            });
             text(
                 GetDlgItem(window, SIGNIN_SETTINGS as i32),
                 match self.signin_health {
@@ -1216,7 +1250,7 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
                 // The update's one remaining step starts by itself (review R13): Windows shows its administrator
                 // prompt now instead of waiting for someone to find Repair. Declining leaves the note and Repair.
                 if self.unattended_job.is_none() && self.access_job.is_none() {
-                    self.start_after_setup = false;
+                    self.start_after_setup = None;
                     self.unattended_job =
                         Some(thread::spawn(beacon_remote_agent::signin_endpoint::repair));
                 }
@@ -1243,22 +1277,28 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             let job = self.unattended_job.take().unwrap();
             let start_after_setup = std::mem::take(&mut self.start_after_setup);
             let result = job.join();
+            if start_after_setup == Some(true) {
+                self.signin_setup_incomplete = !matches!(&result, Ok(Ok(())));
+            }
             self.access = beacon_remote_agent::local_access();
             self.autostart_on = autostart_enabled();
             self.boot_on = beacon_remote_agent::availability::starts_at_boot().ok();
             match result {
                 Ok(Ok(())) => {
-                    text(self.status,"Unattended settings updated. Windows sign-in is required for desktop access.");
-                    if start_after_setup
-                        && self.access.trusted
-                        && self.worker.is_none()
-                        && !self.closing
-                    {
-                        self.start();
-                    }
+                    text(self.status, "Unattended settings updated.");
                 }
                 Ok(Err(error)) => text(self.status, &format!("Setup incomplete: {error}")),
                 Err(_) => text(self.status, "Unattended setup did not finish. Try again."),
+            }
+            // Desktop access can still start when the separate administrator step was declined.
+            if start_after_setup.is_some()
+                && self.access.trusted
+                && self.access.allow_control
+                && self.autostart_on
+                && self.worker.is_none()
+                && !self.closing
+            {
+                self.start();
             }
             self.show_access();
             self.show_helpers();
@@ -1649,14 +1689,12 @@ unsafe fn draw_item(state: &State, item: &DRAWITEMSTRUCT) {
             canvas.stroke(0.0, 0.0, w, h, 6.0, p.accent, 2.0);
         }
     } else {
-        let configured = state.access.trusted
-            && state.access.allow_control
-            && state.access.files
-            && state.autostart_on;
+        let configured = desktop_unattended_configured(state.access, state.autostart_on);
         let role = match id {
             // Stopping is routine, so it is the quiet button; starting and pairing lead.
             ACTION if label == "Stop host" => ui::Role::Secondary,
-            ACTION | UNATTENDED => ui::Role::Primary,
+            ACTION | UNATTENDED_SIGNIN => ui::Role::Primary,
+            UNATTENDED if !cfg!(feature = "signin-media") => ui::Role::Primary,
             UNATTENDED_OFF if configured => ui::Role::Danger,
             _ => ui::Role::Secondary,
         };
@@ -1818,7 +1856,12 @@ unsafe extern "system" fn procedure(
                     (*state).show_access();
                 }
                 BOOT_START => (*state).toggle_boot_start(),
-                FILES => {
+                FILES
+                    if (*state).unattended_job.is_none()
+                        && (*state).access_job.is_none()
+                        && (*state).helpers_job.is_none()
+                        && !(*state).closing =>
+                {
                     let wanted = !(*state).access.files;
                     if beacon_remote_agent::set_files(wanted).is_ok() {
                         (*state).access = beacon_remote_agent::local_access();
@@ -1846,7 +1889,8 @@ unsafe extern "system" fn procedure(
                 ACCESS_ASK => (*state).choose_access(window, 0),
                 ACCESS_VIEW => (*state).choose_access(window, 1),
                 ACCESS_CONTROL => (*state).choose_access(window, 2),
-                UNATTENDED => (*state).setup_unattended(),
+                UNATTENDED => (*state).setup_unattended(false),
+                UNATTENDED_SIGNIN => (*state).setup_unattended(true),
                 SIGNIN_SETTINGS => {
                     if (*state).unattended_job.is_none()
                         && (*state).access_job.is_none()
@@ -1860,7 +1904,7 @@ unsafe extern "system" fn procedure(
                 UNATTENDED_OFF => {
                     if (*state).unattended_job.is_none() && (*state).access_job.is_none() {
                         text((*state).status, "Turning off unattended access…");
-                        (*state).start_after_setup = false;
+                        (*state).start_after_setup = None;
                         (*state).unattended_job = Some(thread::spawn(|| {
                             let lowered = beacon_remote_agent::set_access(false, false);
                             // Local service removal must not depend on a successful policy POST.
@@ -2183,6 +2227,9 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             repair_offered: false,
             session_ran: false,
             signin_health: None,
+            signin_installed: false,
+            signin_enabled: false,
+            signin_setup_incomplete: false,
             signin_recheck: false,
             helpers_job: None,
             autostart: null_mut(),
@@ -2190,7 +2237,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             support_job: None,
             access_job: None,
             unattended_job: None,
-            start_after_setup: false,
+            start_after_setup: None,
             window: null_mut(),
             palette: ui::palette(),
             scale: factor,
@@ -2588,7 +2635,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             )?;
             let unattended_text = add(
                 "STATIC",
-                "Connect to your own computers when nobody is there to click Allow. The sharing indicator and Stop stay on screen, and you can turn this off here at any time.",
+                "Connect without someone clicking Allow. Desktop access starts after you sign in. Access to the Windows password screen needs one administrator approval. Sharing and Stop stay visible.",
                 UNATT,
                 (44, 194, 432, 62),
                 SS_NOPREFIX,
@@ -2598,13 +2645,13 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 "STATIC",
                 "",
                 UNATT,
-                (44, 260, 432, 22),
+                (44, 260, 432, 36),
                 SS_NOPREFIX,
                 H_STATUS as usize,
             )?;
             add(
                 "BUTTON",
-                "Set up unattended access",
+                "Set up desktop access only",
                 UNATT,
                 (28, 300, 464, 44),
                 owner_draw,
@@ -2612,9 +2659,17 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             )?;
             add(
                 "BUTTON",
-                "Turn off unattended access",
+                "Set up desktop and Windows sign-in access…",
                 UNATT,
                 (28, 352, 464, 44),
+                owner_draw,
+                UNATTENDED_SIGNIN,
+            )?;
+            add(
+                "BUTTON",
+                "Turn off unattended access",
+                UNATT,
+                (28, 404, 464, 44),
                 owner_draw,
                 UNATTENDED_OFF,
             )?;
@@ -2622,15 +2677,15 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 "BUTTON",
                 "Start Beacon Remote when I sign in to Windows",
                 UNATT,
-                (28, 410, 464, 26),
+                (28, 458, 464, 26),
                 owner_draw,
                 AUTOSTART,
             )?;
             state.boot_start = add(
                 "BUTTON",
-                "Start before Windows sign-in (administrator setup)",
+                BOOT_START_LABEL,
                 UNATT,
-                (28, 440, 464, 26),
+                (28, 488, 464, 26),
                 owner_draw,
                 BOOT_START,
             )?;
@@ -2715,7 +2770,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 "BUTTON",
                 "Sign-in screen access…",
                 UNATT,
-                (28, 474, 464, 40),
+                (28, 522, 464, 40),
                 owner_draw,
                 SIGNIN_SETTINGS,
             )?;
@@ -2872,7 +2927,29 @@ pub fn show_startup_error() {
 
 #[cfg(test)]
 mod fit_tests {
-    use super::{clip_ago, clip_mode_from, fit_factor, missing_field, pairing_link};
+    use super::{
+        clip_ago, clip_mode_from, desktop_unattended_configured, fit_factor, missing_field,
+        pairing_link, LocalAccess,
+    };
+
+    #[test]
+    fn desktop_unattended_setup_does_not_require_standing_file_access() {
+        let trusted = LocalAccess {
+            trusted: true,
+            allow_control: true,
+            ..LocalAccess::default()
+        };
+        assert!(desktop_unattended_configured(trusted, true));
+        assert!(!desktop_unattended_configured(trusted, false));
+        assert!(!desktop_unattended_configured(
+            LocalAccess {
+                allow_control: false,
+                files: true,
+                ..trusted
+            },
+            true
+        ));
+    }
 
     #[test]
     fn a_pairing_link_gives_its_server_and_code_and_nothing_else_does() {
