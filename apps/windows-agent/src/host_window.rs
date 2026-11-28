@@ -52,6 +52,7 @@ const SERVER_CHANGE: usize = 106;
 const AUTOSTART: usize = 120;
 const FILES: usize = 121;
 const BOOT_START: usize = 122;
+const BOOT_START_LABEL: &str = "Report boot status (administrator setup)";
 const UPDATE: usize = 150;
 const UNATTENDED: usize = 151;
 const UNATTENDED_OFF: usize = 152;
@@ -152,6 +153,7 @@ struct State {
     /// expired): only then may "lock when a remote session ends" lock Windows.
     session_ran: bool,
     signin_health: Option<bool>,
+    signin_installed: bool,
     signin_enabled: bool,
     signin_setup_incomplete: bool,
     signin_recheck: bool,
@@ -523,7 +525,8 @@ impl State {
                 && (self.access.trusted
                     || self.autostart_on
                     || self.boot_on != Some(false)
-                    || self.signin_health.is_some())
+                    || self.signin_installed
+                    || self.signin_health.is_none())
             {
                 SW_SHOW
             } else {
@@ -571,7 +574,7 @@ impl State {
         text(
             self.boot_start,
             if self.boot_on.is_some() {
-                "Start boot status before Windows sign-in (admin setup)"
+                BOOT_START_LABEL
             } else {
                 "Boot startup status unavailable · select to repair"
             },
@@ -1212,6 +1215,7 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
                 .ok()
                 .and_then(Result::ok);
             self.signin_health = signin.as_ref().and_then(|status| status.needs_repair());
+            self.signin_installed = signin.as_ref().is_some_and(|status| status.installed);
             self.signin_enabled = signin.is_some_and(|status| {
                 status.installed
                     && status.automatic
@@ -2223,6 +2227,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             repair_offered: false,
             session_ran: false,
             signin_health: None,
+            signin_installed: false,
             signin_enabled: false,
             signin_setup_incomplete: false,
             signin_recheck: false,
@@ -2678,7 +2683,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             )?;
             state.boot_start = add(
                 "BUTTON",
-                "Show this computer online at boot (administrator setup)",
+                BOOT_START_LABEL,
                 UNATT,
                 (28, 488, 464, 26),
                 owner_draw,
