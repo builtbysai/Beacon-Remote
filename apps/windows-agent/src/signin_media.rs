@@ -53,6 +53,7 @@ use zeroize::Zeroizing;
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FPS: u32 = 25;
+const BITRATE: u32 = 2_500_000;
 const SSRC: u32 = 7_230_003;
 const INTERVAL: Duration = Duration::from_millis(40);
 const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
@@ -220,7 +221,7 @@ fn video(
     };
     scope.authorize()?;
     crate::signin_worker::trace("video: capture started, starting encoder");
-    let mut encoder = match Encoder::new(WIDTH, HEIGHT, FPS, 2_500_000) {
+    let mut encoder = match Encoder::new(WIDTH, HEIGHT, FPS, BITRATE) {
         Ok(encoder) => encoder,
         Err(error) => {
             crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
@@ -228,7 +229,14 @@ fn video(
         }
     };
     crate::signin_worker::trace("video: encoder started");
-    let result = frames(&scope, &packets, &mut capture, &mut encoder);
+    let mut retired_encoder = None;
+    let result = frames(
+        &scope,
+        &packets,
+        &mut capture,
+        &mut encoder,
+        &mut retired_encoder,
+    );
     // Stop first, then release what can see or send the screen, then say so; the slow codec release comes last.
     scope.stop();
     drop(capture);
@@ -237,6 +245,7 @@ fn video(
     crate::signin_worker::trace("video: capture released");
     let releasing = Instant::now();
     drop(encoder);
+    drop(retired_encoder);
     crate::signin_worker::trace(&format!(
         "video: encoder released after {} ms",
         releasing.elapsed().as_millis()
@@ -249,6 +258,7 @@ fn frames(
     packets: &mpsc::Sender<Packet>,
     capture: &mut SignInCapture,
     encoder: &mut Encoder,
+    retired_encoder: &mut Option<Encoder>,
 ) -> Result<(), HostError> {
     let mut nv12 = Zeroizing::new(vec![0u8; (WIDTH * HEIGHT * 3 / 2) as usize]);
     let mut index = 0u64;
@@ -284,6 +294,18 @@ fn frames(
         scope.authorize()?;
         let encoded = match encoder.encode(&nv12, index) {
             Ok(encoded) => encoded,
+            Err(error) if encoder.is_hardware() => {
+                crate::signin_worker::trace(&format!(
+                    "video: hardware encoder failed: {error}; switching to software"
+                ));
+                scope.authorize()?;
+                let software = Encoder::software(WIDTH, HEIGHT, FPS, BITRATE)?;
+                // Release the failed transform after capture teardown so a slow
+                // driver cannot block acknowledgement of the desktop handoff.
+                *retired_encoder = Some(std::mem::replace(encoder, software));
+                scope.authorize()?;
+                encoder.encode(&nv12, index)?
+            }
             Err(error) => {
                 crate::signin_worker::trace(&format!("video: encoding failed: {error}"));
                 return Err(error);
