@@ -189,6 +189,28 @@ try {
   );
   if (after - before < 60 || !still)
     throw new Error("The desktop picture did not stay live");
+  if (process.argv.includes("--relock")) {
+    // One connection both ways: locking from the desktop brings the same view back to the lock screen.
+    await lab(
+      "launch",
+      "C:/Windows/System32/rundll32.exe",
+      "user32.dll,LockWorkStation",
+    );
+    mark("locked again from the desktop");
+    const beforeLock = await frames();
+    await pause(12_000);
+    const afterLock = await frames();
+    const ended = await evaluate(
+      `document.body.innerText.includes("Session ended") || document.body.innerText.includes("connection ended")`,
+    );
+    mark(
+      `after relock: ${afterLock - beforeLock} new frames${ended ? ", view ended" : ""}`,
+    );
+    if (ended || afterLock - beforeLock < 30)
+      throw new Error(
+        "The view did not follow the console back to the lock screen",
+      );
+  }
   result = "pass";
 } catch (error) {
   console.log(`${at().padStart(6)} s  FAILED: ${error.message}`);
