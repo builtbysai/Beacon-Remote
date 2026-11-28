@@ -1,5 +1,16 @@
 # Deployment gates
 
+November 28 (backend and web, owner approved: "push and merge and deploy everything that can be"):
+`12c7a810d5c217f10f7f6a74c852e5197912e872` (main after PR #195) is the current Remote production release. Encrypted
+backup and the restore drill passed first; rollback tags `rollback-c095bd5` for backend, web and backup; the old
+backend stopped, `migrate` and `verify` passed (identity schema and application role), backend healthy and web up,
+public `/health` and `/ready` 200, the served bundle is the new build, the health script's dry run passed every check,
+then `current` and `DEPLOYED_RELEASE` were repointed. Windows sign-in access stays **off** in production
+(`SIGNIN_AUTHORITY_ENABLED` / `SIGNIN_MEDIA_ENABLED` unset in the release image map) until repeat lab runs and the
+restart test pass. Rollback: `up -d --no-deps backend web` with the `rollback-c095bd5` images retagged, repoint
+`current` to the `c095bd5` release; the new migrations are additive. Host builds (Windows installer, Android) were not
+published in this rollout.
+
 November 24 (web only, owner approved): `c095bd54c48f185e92cdb11b46b27be6a79f3ddb` is the current Remote production
 release: the redesigned web frontend (new design system, tabbed inspector, card lists, pairing panel). Only the web
 container changed; the backend stays on the unchanged `975fc76` image (re-tagged). Encrypted backup first (service
