@@ -87,6 +87,8 @@ export function registerSigninAuthority(
     config.CONTROL_ENABLED === "true" &&
     Boolean(config.SESSION_SECRET);
   const mediaEnabled = enabled && config.SIGNIN_MEDIA_ENABLED === "true";
+  const continuity =
+    mediaEnabled && config.CONSOLE_CONTINUITY_ENABLED === "true";
   const signaling = registerSigninSignaling(
     app,
     pool,
@@ -281,6 +283,18 @@ export function registerSigninAuthority(
         await client.query("ROLLBACK");
         return reply.code(409).send({ error: "Presence rejected" });
       }
+      // A worker continues onto the owner's desktop only where the operator turned that on (ADR 0068). A signed
+      // report of it otherwise ends the sign-in authority at once, as signing in always did.
+      if (b.state === "owner-desktop" && !continuity) {
+        const stoppedLeases = await endLeases(client, b.machineId);
+        await client.query(
+          "UPDATE signin_endpoints SET worker_ready=false WHERE machine_id=$1",
+          [b.machineId],
+        );
+        await client.query("COMMIT");
+        void signaling.stopLeases(stoppedLeases);
+        return reply.code(409).send({ error: "Console continuity disabled" });
+      }
       const workerKey = b.workerPublicKey
         ? Buffer.from(b.workerPublicKey, "base64")
         : null;
@@ -344,7 +358,12 @@ export function registerSigninAuthority(
       if (invalidates) void signaling.stopLeases(stoppedLeases);
       // Presence replies grant no desktop credential or launch authority.
       return b.workerReady && workerKey !== null
-        ? { ok: true, mediaEnabled }
+        ? // Installed hosts reject unknown reply fields; only a continuity backend (ADR 0068) adds this one.
+          {
+            ok: true,
+            mediaEnabled,
+            ...(continuity ? { consoleContinuity: true } : {}),
+          }
         : { ok: true };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -374,7 +393,11 @@ export function registerSigninAuthority(
       return reply.code(404).send({ error: "Computer unavailable" });
     return {
       enabled: Boolean(result.rows[0].enabled),
-      state: result.rows[0].state ?? "unavailable",
+      // A worker on the owner's desktop is, for the viewer, a signed-in computer.
+      state:
+        result.rows[0].state === "owner-desktop"
+          ? "signed-in"
+          : (result.rows[0].state ?? "unavailable"),
       endpointReady: enabled && result.rows[0].endpointReady,
       connectable: mediaEnabled && result.rows[0].endpointReady,
       wakeable: mediaEnabled && Boolean(result.rows[0].wakeable),

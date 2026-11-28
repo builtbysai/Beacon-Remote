@@ -155,6 +155,21 @@ impl SignInCapture {
         result
     }
     fn start_inner(scope: Arc<SignInScope>) -> Result<Self, HostError> {
+        let inner = Some(Self::open(&scope)?);
+        Ok(Self { scope, inner })
+    }
+    /// ADR 0068: Windows switched the console's desktop (sign-in, the owner's desktop, UAC). Duplication is bound to
+    /// the desktop it was made on, so a continuing worker moves this thread to the new input desktop and opens the
+    /// screen again there, instead of ending. True when it switched (the caller shows no frame this pass).
+    fn follow(&mut self) -> Result<bool, HostError> {
+        if !crate::signin_worker::continuing() || !crate::signin_worker::follow_input_desktop() {
+            return Ok(false);
+        }
+        self.inner = None;
+        self.inner = Some(Self::open(&self.scope)?);
+        Ok(true)
+    }
+    fn open(scope: &Arc<SignInScope>) -> Result<Device, HostError> {
         // Reject before any graphics enumeration/device/capture is attempted.
         scope.authorize()?;
         let Primary {
@@ -194,21 +209,18 @@ impl SignInCapture {
             raw_height,
             raw_width.checked_mul(4).ok_or("Invalid sign-in width")?,
         )?;
-        Ok(Self {
-            scope,
-            inner: Some(Device {
-                device,
-                context,
-                output,
-                duplication,
-                desc,
-                rotation,
-                raw_width,
-                raw_height,
-                cursor: Cursor::default(),
-                staging: None,
-                pending: None,
-            }),
+        Ok(Device {
+            device,
+            context,
+            output,
+            duplication,
+            desc,
+            rotation,
+            raw_width,
+            raw_height,
+            cursor: Cursor::default(),
+            staging: None,
+            pending: None,
         })
     }
     pub fn display(&self) -> Result<Display, HostError> {
@@ -232,6 +244,15 @@ impl SignInCapture {
     /// CPU frame. Access loss/layout changes end the scope; fresh authorization
     /// is required rather than switching desktops or automatically recovering.
     pub fn next_frame(&mut self) -> Result<Option<SignInFrame>, HostError> {
+        match self.follow() {
+            Ok(true) => return Ok(None),
+            Ok(false) => {}
+            Err(error) => {
+                self.scope.stop();
+                self.inner.take();
+                return Err(error);
+            }
+        }
         let result = (|| {
             self.scope.authorize()?;
             let inner = self.inner.as_mut().ok_or("Sign-in capture ended")?;
@@ -361,6 +382,10 @@ impl SignInCapture {
             }))
         })();
         if result.is_err() {
+            // A desktop switch between the check above and this frame: open the screen on the new desktop.
+            if let Ok(true) = self.follow() {
+                return Ok(None);
+            }
             self.scope.stop();
             self.inner.take();
         }

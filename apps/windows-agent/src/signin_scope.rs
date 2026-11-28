@@ -153,7 +153,7 @@ impl SignInScope {
             .lock()
             .map_err(|_| "Sign-in authority unavailable")?
             .console;
-        if availability::current_sid()? != "S-1-5-18" || !signin_worker::on_signin_desktop(console)
+        if availability::current_sid()? != "S-1-5-18" || !signin_worker::on_console_desktop(console)
         {
             self.stop();
             return Err("Sign-in desktop unavailable".into());

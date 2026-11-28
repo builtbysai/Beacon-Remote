@@ -17,6 +17,9 @@ const schema = z.object({
   SIGNIN_AUTHORITY_ENABLED: z.literal("true").optional(),
   // Separate default-off switch for the integrated sign-in media journey.
   SIGNIN_MEDIA_ENABLED: z.literal("true").optional(),
+  // ADR 0068, default off: a sign-in connection continues onto the owner's desktop when the owner signs in, instead
+  // of handing over to a second connection. Needs sign-in media.
+  CONSOLE_CONTINUITY_ENABLED: z.literal("true").optional(),
   // Absolute cap on one session. Authority is re-proven every second, so this is a ceiling.
   SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24).optional(),
   // How long a session waits for its viewer to reconnect. Default: 120 s attended, 300 s trusted.
@@ -99,6 +102,9 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
   }
   if (config.SIGNIN_MEDIA_ENABLED && !config.SIGNIN_AUTHORITY_ENABLED) {
     throw new Error("Sign-in media requires separate sign-in authority");
+  }
+  if (config.CONSOLE_CONTINUITY_ENABLED && !config.SIGNIN_MEDIA_ENABLED) {
+    throw new Error("Console continuity requires sign-in media");
   }
   if (
     config.SIGNIN_AUTHORITY_ENABLED &&
