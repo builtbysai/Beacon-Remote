@@ -284,9 +284,9 @@ fn note(text: &str) {
     let Some(base) = std::env::var_os("LOCALAPPDATA") else {
         return;
     };
-    let path = std::path::Path::new(&base)
-        .join("Beacon Remote")
-        .join("feature-relay.log");
+    let folder = std::path::Path::new(&base).join("Beacon Remote");
+    let _ = std::fs::create_dir_all(&folder);
+    let path = folder.join("feature-relay.log");
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 64 * 1024) {
         let _ = std::fs::remove_file(&path);
     }
