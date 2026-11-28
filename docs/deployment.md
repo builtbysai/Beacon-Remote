@@ -1,5 +1,11 @@
 # Deployment gates
 
+November 28 (later, web only): `33019517fd1275a2c62fecadd77de3976edb9a9e` (main after PR #197) is the current Remote
+production release. Only the web container changed (open Windows sign-in from an ended viewer, presence-paced desktop
+fallback, restart wake); the backend and backup images are the unchanged `12c7a81` build re-tagged to this release.
+Encrypted backup first, rollback tag `beacon-remote-web:rollback-12c7a81`, public `/health` and `/ready` 200, the new
+bundle served, health dry run passed. Windows sign-in access stays off in production.
+
 November 28 (backend and web, owner approved: "push and merge and deploy everything that can be"):
 `12c7a810d5c217f10f7f6a74c852e5197912e872` (main after PR #195) is the current Remote production release. Encrypted
 backup and the restore drill passed first; rollback tags `rollback-c095bd5` for backend, web and backup; the old
