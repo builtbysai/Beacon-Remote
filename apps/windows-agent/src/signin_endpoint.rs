@@ -1620,8 +1620,8 @@ fn run_service() -> Result<(), HostError> {
             // are then expected and do not retire it. A different user, or another console, still ends it below.
             if continuity {
                 if let Some(active) = worker.as_mut() {
-                    let signed_in = console() == Some((active.console, "signed-in"));
-                    if signed_in && active.has_lease() && !active.continuing() {
+                    // As soon as the lease exists, so the worker knows before Windows unlocks.
+                    if active.has_lease() && !active.continuing() {
                         match active.continue_onto(&identity.owner_sid) {
                             Ok(()) => diag(machine, "continuing onto the owner's desktop"),
                             Err(error) => diag(machine, &format!("not continuing: {error}")),
