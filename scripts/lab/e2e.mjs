@@ -34,7 +34,7 @@ const password = JSON.parse(
       join(secrets, "remote", "lab", "surfiena-test-account.json"),
       "utf8",
     )
-  ).replace(/^﻿/, ""),
+  ).replace(/^\uFEFF/, ""),
 ).password;
 const started = Date.now();
 const at = () => ((Date.now() - started) / 1000).toFixed(1);
