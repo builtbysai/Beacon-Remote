@@ -1,0 +1,212 @@
+//! ADR 0068 stage 2, the worker's side of the feature relay: once the one console connection is on the owner's
+//! desktop, it opens the feature data channels (files, drive, print, clipboard, UI tree) on that connection and copies
+//! their messages to and from the owner's own session process (`beacon-remote-session feature-relay`) over a local
+//! pipe, without reading them. The features run there, as the owner, with the desktop session's permission rules.
+//!
+//! The pipe's server must be the owner's installed session program running as the owner; the worker refuses anything
+//! else before sending a byte. Lane 0 carries `start` (session and controller, for approval dialogs) and an `alive`
+//! every second while this worker's authority holds; without `alive` the features stop on their own.
+use crate::{signin_scope::SignInScope, HostError};
+use beacon_remote_session::relay_wire::{read_frame, write_frame, Kind};
+use bytes::BytesMut;
+use std::{sync::Arc, time::Duration};
+use tokio::io::AsyncWriteExt;
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
+
+/// Feature channels in lane order (lane = index + 1; lane 0 is control).
+pub(crate) const FEATURE_LABELS: [&str; 5] = [
+    "beacon-files-v1",
+    "beacon-drive-v1",
+    "beacon-print-v1",
+    "beacon-clipboard-v1",
+    "beacon-ui-tree-v1",
+];
+
+/// The owner's session program, installed per user: `…\AppData\Local\Programs\Beacon Remote\beacon-remote-session.exe`.
+pub(crate) fn is_owner_session_program(image: &std::path::Path) -> bool {
+    let text = image.to_string_lossy().to_ascii_lowercase();
+    text.ends_with(r"\appdata\local\programs\beacon remote\beacon-remote-session.exe")
+        && !image.components().any(|part| part.as_os_str() == "..")
+}
+
+/// Connects to the owner's relay for `console` and checks who serves it.
+async fn connect(
+    console: u32,
+    owner: &str,
+) -> Result<tokio::net::windows::named_pipe::NamedPipeClient, HostError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Pipes::GetNamedPipeServerProcessId,
+            Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+    };
+    let name = format!(r"\\.\pipe\beacon-remote-relay-{console}");
+    let mut last = String::new();
+    for _ in 0..20 {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(&name) {
+            Ok(client) => {
+                let handle = client.as_raw_handle();
+                let mut server = 0u32;
+                if unsafe { GetNamedPipeServerProcessId(handle as _, &mut server) } == 0 {
+                    return Err("Relay server unknown".into());
+                }
+                let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server) };
+                if process.is_null() {
+                    return Err("Relay server could not be checked".into());
+                }
+                let mut path = vec![0u16; 1024];
+                let mut length = path.len() as u32;
+                let read = unsafe {
+                    QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length)
+                };
+                let user = crate::signin_worker::process_user(process);
+                unsafe { CloseHandle(process) };
+                let image =
+                    std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+                if read == 0
+                    || !is_owner_session_program(&image)
+                    || !user.is_some_and(|user| user.eq_ignore_ascii_case(owner))
+                {
+                    return Err("Relay server is not the owner's session program".into());
+                }
+                return Ok(client);
+            }
+            Err(error) => last = error.to_string(),
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Err(format!("No feature relay for this console: {last}").into())
+}
+
+/// The pipe to the owner's relay, checked, and the owner's name, ready for [`run`]. Started in the background by the
+/// worker's peer loop once it is continuing on the owner's desktop.
+pub(crate) async fn prepare(
+    console: u32,
+) -> Result<tokio::net::windows::named_pipe::NamedPipeClient, HostError> {
+    let owner = crate::signin_worker::continued_owner().ok_or("Not continuing")?;
+    connect(console, &owner).await
+}
+
+/// Copies the feature channels (already opened on the console connection, in [`FEATURE_LABELS`] order) to and from
+/// the owner's relay until this worker's authority ends. Errors end only the relay, never the picture and input.
+pub(crate) async fn run(
+    pipe: tokio::net::windows::named_pipe::NamedPipeClient,
+    channels: Vec<Arc<dyn DataChannel>>,
+    scope: Arc<SignInScope>,
+) -> Result<(), HostError> {
+    let controller =
+        crate::signin_worker::continued_controller().unwrap_or_else(|| "Beacon Remote".into());
+    let (lease, _, _) = scope.signaling_binding()?;
+    crate::signin_worker::trace("relay: connected to the owner's session program");
+    let (mut input, output) = tokio::io::split(pipe);
+    let writer = Arc::new(tokio::sync::Mutex::new(output));
+    let control = |message: serde_json::Value| {
+        let writer = writer.clone();
+        async move {
+            let mut out = writer.lock().await;
+            write_frame(&mut *out, 0, Kind::Text, message.to_string().as_bytes()).await
+        }
+    };
+    control(serde_json::json!({"type":"start","session":lease,"controller":controller})).await?;
+    // Viewer to owner: one copy task per feature channel.
+    for (index, channel) in channels.iter().enumerate() {
+        let lane = (index + 1) as u8;
+        let channel = channel.clone();
+        let writer = writer.clone();
+        tokio::spawn(async move {
+            while let Some(event) = channel.poll().await {
+                let (kind, payload) = match event {
+                    DataChannelEvent::OnOpen => (Kind::Open, Vec::new()),
+                    DataChannelEvent::OnMessage(message) => (
+                        if message.is_string {
+                            Kind::Text
+                        } else {
+                            Kind::Binary
+                        },
+                        message.data.to_vec(),
+                    ),
+                    DataChannelEvent::OnClose | DataChannelEvent::OnError => {
+                        (Kind::Close, Vec::new())
+                    }
+                    _ => continue,
+                };
+                let closing = kind == Kind::Close;
+                let mut out = writer.lock().await;
+                if write_frame(&mut *out, lane, kind, &payload).await.is_err() || closing {
+                    break;
+                }
+            }
+        });
+    }
+    // Owner to viewer.
+    let reader_channels = channels.clone();
+    let reader = tokio::spawn(async move {
+        while let Ok(Some(frame)) = read_frame(&mut input).await {
+            let Some(channel) = (frame.channel as usize)
+                .checked_sub(1)
+                .and_then(|index| reader_channels.get(index))
+            else {
+                // Lane 0 from the owner's side (permission options and decisions) joins the viewer's signaling in a
+                // later step; until then it is read and set aside.
+                continue;
+            };
+            let sent = match frame.kind {
+                Kind::Text => channel
+                    .send_text(&String::from_utf8_lossy(&frame.payload))
+                    .await
+                    .is_ok(),
+                Kind::Binary => channel
+                    .send(BytesMut::from(&frame.payload[..]))
+                    .await
+                    .is_ok(),
+                Kind::Close => {
+                    let _ = channel.close().await;
+                    true
+                }
+                Kind::Open => true,
+            };
+            if !sent {
+                break;
+            }
+        }
+    });
+    // Keep the owner's side alive only while this worker's authority holds.
+    while scope.authorize().is_ok() && !reader.is_finished() {
+        if control(serde_json::json!({"type":"alive"})).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let _ = control(serde_json::json!({"type":"stop"})).await;
+    let _ = writer.lock().await.shutdown().await;
+    for channel in channels {
+        let _ = channel.close().await;
+    }
+    reader.abort();
+    crate::signin_worker::trace("relay: ended");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_owner_session_program;
+    use std::path::Path;
+
+    #[test]
+    fn only_the_owners_installed_session_program_may_serve_the_relay() {
+        assert!(is_owner_session_program(Path::new(
+            r"C:\Users\BeaconTest\AppData\Local\Programs\Beacon Remote\beacon-remote-session.exe"
+        )));
+        for refused in [
+            r"C:\Users\BeaconTest\Downloads\beacon-remote-session.exe",
+            r"C:\Users\BeaconTest\AppData\Local\Programs\Beacon Remote\other.exe",
+            r"C:\Users\BeaconTest\AppData\Local\Programs\Beacon Remote\..\x\beacon-remote-session.exe",
+        ] {
+            assert!(!is_owner_session_program(Path::new(refused)), "{refused}");
+        }
+    }
+}

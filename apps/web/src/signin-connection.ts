@@ -11,7 +11,17 @@ type Callbacks = {
   stream: (stream: MediaStream | null) => void;
   input: (channel: RTCDataChannel, scope: SignInInputScope) => () => void;
   ended: (reason: SignInEndReason) => void;
+  /** A feature channel the console connection carries once on the owner's desktop (ADR 0068 stage 2). */
+  feature?: (channel: RTCDataChannel) => void;
 };
+/** The feature channels a continuing console connection may open, in the worker's lane order. */
+export const FEATURE_LABELS = new Set([
+  "beacon-files-v1",
+  "beacon-drive-v1",
+  "beacon-print-v1",
+  "beacon-clipboard-v1",
+  "beacon-ui-tree-v1",
+]);
 export type SignInConnectionPorts = {
   reserve: typeof SignInLease.reserve;
   socket: (url: string) => WebSocket;
@@ -71,6 +81,7 @@ export class SignInConnection {
   private answered = false;
   private candidates: RTCIceCandidateInit[] = [];
   private channel?: RTCDataChannel;
+  private readonly features = new Set<string>();
   private disposeInput?: () => void;
   private track?: MediaStreamTrack;
   private serial = Promise.resolve();
@@ -255,6 +266,23 @@ export class SignInConnection {
       };
       peer.ondatachannel = (event) => {
         const channel = event.channel;
+        // ADR 0068 stage 2: once the console connection is on the owner's desktop, the worker opens the feature
+        // channels (each label once, ordered and reliable) after its input channel. Anything else still ends it.
+        if (
+          FEATURE_LABELS.has(channel.label) &&
+          this.live() &&
+          this.channel &&
+          this.callbacks.feature &&
+          !this.features.has(channel.label) &&
+          channel.ordered &&
+          channel.maxPacketLifeTime === null &&
+          channel.maxRetransmits === null &&
+          channel.protocol === ""
+        ) {
+          this.features.add(channel.label);
+          this.callbacks.feature(channel);
+          return;
+        }
         if (
           !this.live() ||
           this.channel ||

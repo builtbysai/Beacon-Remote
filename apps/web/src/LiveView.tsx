@@ -81,7 +81,7 @@ export type ViewGrant = {
   iceTransportPolicy: RTCIceTransportPolicy;
 };
 
-function transferLine(transfer: Transfer): string {
+export function transferLine(transfer: Transfer): string {
   const percent = transfer.size
     ? Math.floor((transfer.sent / transfer.size) * 100)
     : 0;

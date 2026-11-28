@@ -235,13 +235,38 @@ pub(crate) fn on_signin_desktop(console: u32) -> bool {
 /// The owner's `DOMAIN\name` once the service allowed continuing onto their desktop (this worker process only).
 static CONTINUED_USER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-pub(crate) fn allow_continuing(user: &str) {
+pub(crate) fn allow_continuing(user: &str, controller: &str) {
     if let Ok(mut slot) = CONTINUED_USER.lock() {
         *slot = Some(user.to_owned());
     }
+    if let Ok(mut slot) = CONTINUED_CONTROLLER.lock() {
+        *slot = Some(controller.to_owned());
+    }
+}
+/// Who is connected, for the feature relay's approval dialogs (ADR 0068 stage 2).
+static CONTINUED_CONTROLLER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub(crate) fn continued_controller() -> Option<String> {
+    CONTINUED_CONTROLLER
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+/// The owner's `DOMAIN\name` this worker continues for, if any.
+pub(crate) fn continued_owner() -> Option<String> {
+    continued_user()
 }
 fn continued_user() -> Option<String> {
     CONTINUED_USER.lock().ok().and_then(|slot| slot.clone())
+}
+/// `DOMAIN\name` of the user a process runs as (from its token), for checking the feature relay's server.
+pub(crate) fn process_user(process: HANDLE) -> Option<String> {
+    let mut token = null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    let token = owned(token).ok()?;
+    let sid = unsafe { availability::sid_of_token(token.as_raw_handle()) }.ok()?;
+    account_name(&sid)
 }
 /// Whether the service allowed this worker to follow the console onto its owner's desktop.
 pub(crate) fn continuing() -> bool {
@@ -1598,7 +1623,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                             indicator.stop_signal(),
                         )?);
                     }
-                    allow_continuing(&user);
+                    allow_continuing(&user, &controller_name);
                     note(machine, "continuing onto the owner's desktop");
                 }
                 SignInMessage::Authorization {

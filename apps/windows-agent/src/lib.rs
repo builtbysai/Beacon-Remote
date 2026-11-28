@@ -42,6 +42,7 @@ mod signin_lease;
 mod signin_media;
 #[cfg(windows)]
 mod signin_pixels;
+mod signin_relay;
 #[cfg(windows)]
 mod signin_revoke;
 #[cfg(windows)]
@@ -725,6 +726,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
     let instance = uuid::Uuid::new_v4().to_string();
     println!("Beacon Remote is reporting presence. No desktop capture or remote control is active. Ctrl+C stops this process.");
     while !cancel.load(Ordering::Acquire) {
+        helpers.feature_relay();
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
         let nonce = uuid::Uuid::new_v4().to_string();
         let console = ordinary_host_console();
