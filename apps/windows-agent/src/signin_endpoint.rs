@@ -1646,6 +1646,8 @@ fn run_service() -> Result<(), HostError> {
                 worker.take();
                 observed_epoch = epoch;
                 next_heartbeat = Instant::now();
+                // A console change (sign-out, a prompt someone raised at the keyboard) may allow a worker now.
+                next_launch = Instant::now();
             }
             let probe_error = worker.as_mut().and_then(|active| active.probe().err());
             let failed = probe_error.is_some();
@@ -1694,7 +1696,8 @@ fn run_service() -> Result<(), HostError> {
             // waiting, and if so raise the prompt so the next launch finds it.
             if acknowledged && worker.is_none() && Instant::now() >= next_wake_poll {
                 if let Some(console) = crate::signin_worker::locked_console() {
-                    next_wake_poll = Instant::now() + Duration::from_secs(1);
+                    // Half a second: this is the first step after a viewer's Connect.
+                    next_wake_poll = Instant::now() + Duration::from_millis(500);
                     match wake_requested(&http, &server, machine, &key, console) {
                         Some(true) => {
                             match crate::signin_worker::wake_prompt(machine, console) {
@@ -1729,7 +1732,10 @@ fn run_service() -> Result<(), HostError> {
                             diag(machine, &format!("worker launch failed: {text}"));
                             last_launch_error = text;
                         }
-                        next_launch = Instant::now() + Duration::from_secs(5);
+                        // Usually the lock picture is up, where no worker can run. Each attempt holds this loop for
+                        // about two seconds, which delayed a viewer's wake request by as much; so wait until a viewer
+                        // asks (that brings the next launch to 0.8 s) or the console changes, with a slow retry.
+                        next_launch = Instant::now() + Duration::from_secs(30);
                     }
                 }
             }
@@ -1851,15 +1857,22 @@ fn run_service() -> Result<(), HostError> {
                     worker.take();
                     acknowledged = false;
                 }
-                // A ready worker waiting for its viewer's lease looks every second, so the picture starts promptly.
+                // A ready worker waiting for its viewer's lease looks twice a second, so the picture starts promptly.
                 next_heartbeat = Instant::now()
                     + if worker.as_ref().is_some_and(|active| !active.has_lease()) {
-                        Duration::from_secs(1)
+                        Duration::from_millis(500)
                     } else {
                         Duration::from_secs(5)
                     };
             }
-            crate::pause(&cancel, Duration::from_millis(500));
+            // Quicker passes only while a viewer may be waiting for the first picture: a worker without its lease
+            // yet, or a locked console with no worker (a wake request may arrive).
+            let waiting = worker.as_ref().is_some_and(|active| !active.has_lease())
+                || (worker.is_none() && crate::signin_worker::locked_console().is_some());
+            crate::pause(
+                &cancel,
+                Duration::from_millis(if waiting { 250 } else { 500 }),
+            );
         }
         drop(worker);
         if revoke.pending()? {
