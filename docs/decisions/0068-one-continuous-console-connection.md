@@ -51,6 +51,21 @@ changes source; the connection does not end.
 - Known limits: keys held across a desktop switch are not released on the old desktop; the notice is a plain window;
   the sign-in view's title still reads "Windows sign-in" after signing in.
 
+## Stage 2 plan and progress
+
+The features run in the signed-in user's session process (they need the user's token, profile and clipboard); the
+worker relays their data channels to it without interpreting the contents.
+
+- Done (November 28): the feature transports talk through a local `Channel` interface (`windows-session/src/channel.rs`,
+  because WebRTC's `DataChannel` trait is sealed); `relay_wire` frames several channels over one stream (channel,
+  kind, bounded length; refuses unknown kinds, out-of-range lanes and oversized frames); `channel::relayed` turns one
+  stream into those lanes. Unit-tested over an in-memory stream.
+- Next: the worker creates the feature data channels on the console connection and copies each to its lane; the
+  user's session process listens on a named pipe whose ACL admits only SYSTEM, and accepts a client only if it is the
+  installed sign-in agent (process path and signature checked, as the service already does for itself); the host
+  starts that listener for the owner's console session; the viewer shows the feature tools in the one view. The same
+  local approvals and permission scopes apply; the relay adds no permission of its own.
+
 ## What stays true (security invariants)
 
 - **Who:** only the paired owner's browser login, only with standing trusted policy and control allowed, only while

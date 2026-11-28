@@ -19,6 +19,7 @@ pub mod print_submit;
 #[cfg(windows)]
 pub mod printers;
 #[cfg(windows)]
+pub mod relay_wire;
 pub mod sessions;
 pub mod ui_protocol;
 pub mod ui_tree;
