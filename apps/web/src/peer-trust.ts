@@ -22,7 +22,12 @@ export type IdentityVerdict =
   /** The computer's key is not the one pinned for it. Never accepted silently. */
   | { state: "changed"; code: string; pinned: string }
   /** A proof was sent and did not verify. */
-  | { state: "failed"; problem: string };
+  | { state: "failed"; problem: string }
+  /**
+   * A computer this browser has pinned (so its host signed before) arrived without a proof or without a key. A
+   * legitimate signing host does not stop signing, so this is treated as a downgrade, not as an older host.
+   */
+  | { state: "unproven"; pinned: string };
 
 export async function judgeOffer(input: {
   store: PinStore;
@@ -35,15 +40,21 @@ export async function judgeOffer(input: {
   proof: HostProof | undefined;
   nowMs: number;
 }): Promise<IdentityVerdict> {
-  if (!input.proof) return { state: "unsigned" };
-  const key = input.identityKey ? fromBase64url(input.identityKey) : null;
-  if (!key || key.length !== 32) return { state: "no-key" };
-  const code = await keyFingerprint(key);
-  // A pinned key that differs is reported and never replaced here. A first key is remembered only once its proof has
-  // checked out, so a proof that fails pins nothing.
   const pinned = input.store.get(input.machineId);
-  if (pinned !== undefined && pinned !== code)
-    return { state: "changed", code, pinned };
+  // Stripping the proof (or the listed key) must not turn a known, signing computer into an "older host".
+  if (!input.proof)
+    return pinned !== undefined
+      ? { state: "unproven", pinned }
+      : { state: "unsigned" };
+  const key = input.identityKey ? fromBase64url(input.identityKey) : null;
+  if (!key || key.length !== 32)
+    return pinned !== undefined
+      ? { state: "unproven", pinned }
+      : { state: "no-key" };
+  const code = await keyFingerprint(key);
+  // The proof is checked before the pin, so a forged proof under a new key is refused outright and is never offered
+  // to the person as "Trust the new key". A pinned key that differs is reported and never replaced here; a first key
+  // is remembered only once its proof has checked out.
   const result = await verifyHostProof({
     machineKey: key,
     sessionId: input.sessionId,
@@ -53,6 +64,8 @@ export async function judgeOffer(input: {
     nowMs: input.nowMs,
   });
   if (!result.ok) return { state: "failed", problem: result.problem };
+  if (pinned !== undefined && pinned !== code)
+    return { state: "changed", code, pinned };
   const firstUse =
     checkPin(input.store, input.machineId, code).state === "first-use";
   return { state: "verified", code, firstUse };
@@ -152,6 +165,8 @@ export function identityNotice(verdict: IdentityVerdict): string | null {
       return `This computer's identity key changed (was ${verdict.pinned}, now ${verdict.code}). Check the code in the Beacon Remote window on the computer before you trust this connection.`;
     case "failed":
       return "This computer could not prove who it is. The connection may not be from the computer you chose.";
+    case "unproven":
+      return `This computer proved its identity (key ${verdict.pinned}) before but did not this time. The connection may not be from the computer you chose.`;
   }
 }
 
@@ -168,6 +183,7 @@ export function admission(
     case "verified":
       return "admit";
     case "failed":
+    case "unproven":
       return "refuse";
     case "changed":
       return "hold";
