@@ -144,6 +144,13 @@ conflicts, Android outbound); drive and folder mapping; full input fidelity (lay
 relative mouse, touch and pen); multi-monitor, mixed DPI, hotplug and high refresh; reconnect after reload, network
 change, sleep and host restart; adaptive quality and diagnostics; audio. (solo to build, device for acceptance)
 
+Latency, November 28 (in source, not yet measured on a device): capture delivers up to 60 updates a second (was 30);
+with a graphics-card encoder the two smooth tiers encode at 60 fps (software stays at 30); a network sender that falls
+behind makes the host skip a capture instead of ending the session (only a sender stuck for 5 s ends it), and a frame
+that could not be queued restarts the encoder so the next frame is a keyframe. The sign-in service starts the owner's
+desktop host as soon as the console is signed in (the delayed Windows startup list took about 80 s on the lab
+laptop). Next: measure glass-to-glass latency and input round trip on the laptop before and after.
+
 Exit: each item has its test unit in testing-remaining recorded, including refusal and revoke cases.
 
 ### M6. Experience and responsiveness (cross-cutting)

@@ -7,6 +7,8 @@ pub mod availability;
 mod credentials;
 #[cfg(windows)]
 mod helper_lifetime;
+#[cfg(windows)]
+mod host_start;
 pub mod incoming;
 #[cfg(windows)]
 pub mod native_ui;
@@ -20,7 +22,6 @@ pub mod session_hub;
 #[cfg(windows)]
 pub mod session_view;
 mod sessions;
-#[cfg(windows)]
 mod signin_attention;
 #[cfg(windows)]
 pub mod signin_capture;

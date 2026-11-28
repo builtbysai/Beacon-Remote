@@ -48,6 +48,18 @@ pub const TIERS: [Tier; 5] = [
 ];
 pub const START: usize = 1;
 
+/// The frame rate actually encoded for a tier. A graphics-card encoder runs the 30 fps tiers at 60 fps, which halves
+/// how old the picture is before it is encoded and makes pointer movement follow the hand more closely; a software
+/// encoder keeps the tier's rate so the computer is not overloaded. The cost controller still steps down if even the
+/// conversion cannot keep up.
+pub fn encoded_fps(tier: Tier, hardware: bool) -> u32 {
+    if hardware && tier.fps >= 30 {
+        60
+    } else {
+        tier.fps
+    }
+}
+
 const GOOD_BEFORE_UPGRADE: Duration = Duration::from_secs(12);
 const HOLD_AFTER_CHANGE: Duration = Duration::from_secs(4);
 
@@ -157,6 +169,15 @@ mod tests {
         loss: 0.0,
         rtt: 0.04,
     };
+
+    #[test]
+    fn a_graphics_encoder_doubles_the_smooth_tiers_and_software_keeps_their_rate() {
+        assert_eq!(encoded_fps(TIERS[0], true), 60);
+        assert_eq!(encoded_fps(TIERS[1], true), 60);
+        assert_eq!(encoded_fps(TIERS[1], false), 30);
+        assert_eq!(encoded_fps(TIERS[2], true), 20);
+        assert_eq!(encoded_fps(TIERS[4], true), 10);
+    }
 
     #[test]
     fn starts_at_the_previous_fixed_quality() {

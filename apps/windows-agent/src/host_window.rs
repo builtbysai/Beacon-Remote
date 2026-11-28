@@ -2137,6 +2137,11 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
         }
         let _instance_guard = Instance(mutex);
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            // A background start (sign-in at logon, or the sign-in service starting the host early after a remote
+            // sign-in) finds the host already running: nothing to show, so leave the person's screen alone.
+            if background && link.is_none() {
+                return Ok(());
+            }
             // Bring the open window forward rather than putting a second window on screen.
             let existing = FindWindowW(wide("BeaconRemoteHostWindow").as_ptr(), null());
             if existing.is_null() {

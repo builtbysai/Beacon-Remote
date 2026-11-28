@@ -290,7 +290,9 @@ impl DesktopCapture {
             CursorCaptureSettings::WithCursor,
             DrawBorderSettings::WithBorder,
             SecondaryWindowSettings::Exclude,
-            MinimumUpdateIntervalSettings::Custom(Duration::from_millis(33)),
+            // Up to 60 updates a second, so the encoder always takes a recent picture (the 60 fps tiers need it; at
+            // 30 fps it still halves how stale a frame can be when it is taken).
+            MinimumUpdateIntervalSettings::Custom(Duration::from_millis(16)),
             DirtyRegionSettings::Default,
             ColorFormat::Bgra8,
             flags.clone(),

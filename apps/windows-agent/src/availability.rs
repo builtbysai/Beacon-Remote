@@ -250,7 +250,7 @@ struct PublicBinding {
     owner_sid: String,
 }
 
-unsafe fn sid_of_token(token: HANDLE) -> Result<String, HostError> {
+pub(crate) unsafe fn sid_of_token(token: HANDLE) -> Result<String, HostError> {
     let mut len = 0;
     GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len);
     let mut buffer = vec![0u8; len as usize];
