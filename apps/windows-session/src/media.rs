@@ -1404,6 +1404,8 @@ async fn media_cycle(
         let mut capture = None::<crate::capture::DesktopCapture>;
         // Since when the network sender has had no room for another frame (None while it keeps up).
         let mut backed_up = None::<Instant>;
+        // Where the host's share of the delay goes, summarised every 10 seconds (counts and milliseconds only).
+        let mut timing = crate::adapt::FrameTiming::default();
         while worker_active.load(Ordering::Acquire)
             && worker_session_active.load(Ordering::Acquire)
             && deadline.is_none_or(|end| Instant::now() < end)
@@ -1495,6 +1497,14 @@ async fn media_cycle(
                 Err(error) => return Err(error),
             };
             let encode_time = encode_started.elapsed();
+            if let Some(summary) = timing.record(
+                encode_started.duration_since(started),
+                encode_time,
+                fps,
+                Instant::now(),
+            ) {
+                println!("{summary}");
+            }
             let mut dropped = false;
             for packet in encoded {
                 match packets.try_send(packet) {
