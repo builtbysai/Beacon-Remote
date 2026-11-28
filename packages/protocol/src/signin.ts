@@ -33,7 +33,8 @@ export const signinHeartbeat = z
     ...signed,
     instanceId: z.uuid(),
     consoleSessionId: z.number().int().min(1).max(0xfffffffe),
-    state: z.enum(["unavailable", "sign-in", "signed-in"]),
+    // "owner-desktop" (ADR 0068): the same ready worker continues on a console its owner has signed in to.
+    state: z.enum(["unavailable", "sign-in", "signed-in", "owner-desktop"]),
     // The native endpoint must establish its worker/desktop boundary before reporting ready.
     workerReady: z.boolean(),
     // Present only in canonical domain v2. The private key remains in the
@@ -45,8 +46,18 @@ export const signinHeartbeat = z
       .optional(),
   })
   .strict()
-  .refine((b) => !b.workerReady || b.state === "sign-in")
-  .refine((b) => b.state === "sign-in" || b.workerPublicKey == null)
+  // A worker (ready, with its key) exists only on the sign-in screen or, continuing, on its owner's desktop.
+  .refine(
+    (b) =>
+      !b.workerReady || b.state === "sign-in" || b.state === "owner-desktop",
+  )
+  .refine(
+    (b) =>
+      b.state === "sign-in" ||
+      b.state === "owner-desktop" ||
+      b.workerPublicKey == null,
+  )
+  .refine((b) => b.state !== "owner-desktop" || b.workerReady)
   .refine((b) => !b.workerReady || b.workerPublicKey !== null);
 export function signinBindingMessage(b: z.infer<typeof signinBinding>): string {
   return `beacon-remote:signin-binding:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${b.publicKey ?? "off"}`;

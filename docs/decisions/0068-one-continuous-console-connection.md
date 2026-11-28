@@ -1,0 +1,63 @@
+# 0068: One continuous connection for the console (sign-in, desktop and back)
+
+Status: accepted by the owner November 28, 2026 ("implement these and merge everything into one"). Built in stages
+behind `CONSOLE_CONTINUITY_ENABLED` (backend, default off) until the lab laptop passes the acceptance list below.
+Supersedes the handoff in [signin-authority.md](../signin-authority.md) for trusted owner sessions once stage 3 lands.
+
+## Problem
+
+Today two separate programs serve one computer: the sign-in worker (SYSTEM, console session, Winlogon desktop only)
+and the desktop host (the signed-in user). Each has its own connection. Moving from the lock screen to the desktop is
+a handoff: retire the worker, prove its cleanup, wait for Windows to start the user's host, open a second connection.
+On the lab laptop that took 13–19 s after a password, up to 80 s after a cold boot, and every bug in the proof chain
+(the encoder release on November 28, for one) showed up as a failed sign-in. UAC prompts cannot be reached at all.
+Other tools (AnyDesk, RustDesk, TeamViewer) keep one connection and follow the active desktop.
+
+## Decision
+
+For a trusted computer with unattended control turned on, **one connection follows the console's input desktop**:
+lock screen, password prompt, the owner's desktop, UAC prompts, and back to the lock screen when it locks. The picture
+changes source; the connection does not end.
+
+### Stages
+
+1. **Continuous console stream.** The sign-in worker keeps its connection when the console signs in, if and only if
+   the signed-in user is the computer's owner. Its capture and input threads re-attach to the current input desktop
+   (`OpenInputDesktop`/`SetThreadDesktop`) and recreate DXGI duplication when Windows switches desktops. The backend
+   lease moves from scope `windows:sign-in` to `windows:console` instead of ending; renewal keeps the 15-second
+   expiry. The viewer keeps the same view.
+2. **One connection for every feature.** Files, clipboard, sound, printing and shared folders run in the user's own
+   host (they need the user's token, profile and clipboard). They are carried over the same connection: the worker
+   relays their data channels to the user host over an authenticated local pipe, without parsing their contents.
+3. **One path.** The handoff and the second ordinary connection are retired for trusted owner sessions. Attended
+   ("ask each time") computers keep the user host's own connection and its local approval, unchanged.
+4. **Privilege split** (from [0063](0063-system-session-attach-threat-model.md)): the network-facing WebRTC stack
+   moves out of the SYSTEM process into a low-privilege broker; the SYSTEM helper only captures and injects for the
+   current input desktop over a narrow local channel.
+
+## What stays true (security invariants)
+
+- **Who:** only the paired owner's browser login, only with standing trusted policy and control allowed, only while
+  the console user is the owner. Another user signing in, a console switch, logout, policy lowering, revoke, Stop and
+  local Disable each end the connection at once, exactly as they end a sign-in lease today.
+- **Visible:** a sharing indicator with Stop is on whichever desktop is shown, including the owner's desktop (the
+  worker draws it there itself; it does not rely on the user host being started).
+- **Short authority:** the lease still expires every 15 seconds unless renewed; a lost viewer ends media and input.
+- **Input released** on every desktop switch and on end, as the sign-in input does now.
+- **Logs** keep session ids, decisions and counts only; never pixels, keys or tokens.
+- **UAC:** reaching UAC prompts is a deliberate consequence of following the input desktop for the owner's own
+  trusted computer. It is in scope only for owner sessions with control; view-only never injects.
+
+## Risks accepted, and their mitigations
+
+- The SYSTEM worker now handles the owner's desktop as well as the sign-in screen, so a bug in its network code has a
+  larger reach. Mitigation: stage 4 splits the network code out; until then the worker's media and input code paths
+  are the ones already reviewed for the sign-in screen, and the feature stays default-off.
+- Desktop switching races (a switch between capture and inject). Mitigation: input is dropped, never redirected,
+  while the input desktop is changing; held keys are released on the old desktop first.
+
+## Acceptance (lab laptop, before turning the flag on anywhere)
+
+Locked → password → desktop with no second connection; desktop → lock → password → desktop; UAC prompt approve and
+deny; another user signing in ends it; Stop, Disable, revoke and logout each end it; restart and cold boot; the
+indicator visible on each desktop; glass-to-glass latency recorded before and after.
