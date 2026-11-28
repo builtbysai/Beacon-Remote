@@ -37,6 +37,8 @@ export function SignInView({
   const connection = useRef<SignInConnection | null>(null);
   const desktopHandler = useRef(onDesktop);
   desktopHandler.current = onDesktop;
+  // ADR 0068: with one connection the same view goes on to show the owner's desktop after signing in.
+  const [showingDesktop, setShowingDesktop] = useState(false);
   const [status, setStatus] = useState("Connecting to Windows sign-in…"),
     [ended, setEnded] = useState(false),
     [input, setInput] = useState(false),
@@ -64,6 +66,21 @@ export function SignInView({
     keep();
     const timer = setInterval(keep, 1500);
     return () => clearInterval(timer);
+  }, [picture, machineId]);
+  // While the picture is live, ask now and then whether Windows is signed in, so the title says what is shown.
+  useEffect(() => {
+    if (!picture) return;
+    let current = true;
+    const look = () =>
+      void signedIn(machineId).then((value) => {
+        if (current) setShowingDesktop(value);
+      });
+    look();
+    const timer = setInterval(look, 3000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
   }, [picture, machineId]);
   const reconnects = useRef(0);
   useEffect(() => {
@@ -302,7 +319,7 @@ export function SignInView({
       className={`live-view signin-view${input && picture ? " is-controlling" : ""}`}
       role="dialog"
       aria-modal="true"
-      aria-label={`${name} Windows sign-in`}
+      aria-label={`${name} ${showingDesktop ? "desktop" : "Windows sign-in"}`}
       onKeyDownCapture={(event) => {
         if (event.key === "Escape" && event.shiftKey) {
           event.preventDefault();
@@ -337,7 +354,7 @@ export function SignInView({
         <div className="viewer-identity">
           <div className="viewer-identity-text">
             <strong>{name}</strong>
-            <span>Windows sign-in</span>
+            <span>{showingDesktop ? "Desktop" : "Windows sign-in"}</span>
           </div>
         </div>
         <div className="viewer-spacer" />
@@ -427,7 +444,7 @@ export function SignInView({
             playsInline
             poster={still}
             tabIndex={input && picture && !ended ? 0 : -1}
-            aria-label="Windows sign-in screen. Shift+Escape stops control."
+            aria-label={`${showingDesktop ? "Desktop" : "Windows sign-in screen"}. Shift+Escape stops control.`}
             onLoadedData={() => {
               if (connection.current?.canInput()) setPicture(true);
             }}
