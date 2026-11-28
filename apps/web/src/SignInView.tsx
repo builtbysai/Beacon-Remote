@@ -117,7 +117,7 @@ export function SignInView({
       }
       reconnects.current += 1;
       setEnded(false);
-      setStatus("Windows put the password prompt away. Bringing it back…");
+      setStatus("Reopening Windows sign-in…");
       void wakeSignIn(machineId, AbortSignal.any([signal, abort.signal])).then(
         (ready) => {
           if (disposed) return;
@@ -216,7 +216,8 @@ export function SignInView({
                     !abort.signal.aborted &&
                     (await signedIn(machineId))
                   ) {
-                    if (disposed) return;
+                    if (disposed || signal.aborted || abort.signal.aborted)
+                      return;
                     setStatus("Signed in. Opening your desktop…");
                     signedInHandler.current();
                     return;

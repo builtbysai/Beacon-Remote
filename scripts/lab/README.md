@@ -53,8 +53,11 @@ clicks and keys from the viewer reached a laptop window, the viewer's End closed
 1. **Test server** (loopback only, throwaway schema, media and control on, account and pairing code written under
    `D:/Beacon-Secrets/remote/local/`): `pnpm dev:setup` once (needs Docker Desktop), then
    `pnpm --filter @beacon-remote/backend exec tsx scripts/lab-development.ts` (backend 3012, web 5176).
-2. **Tunnel**: `ssh -N -R 127.0.0.1:3012:127.0.0.1:3012 -o ExitOnForwardFailure=yes beacon-surfiena-link`. The host only
-   allows plain HTTP to its own loopback address, so the laptop's `127.0.0.1:3012` reaches the server through SSH.
+2. **Tunnel**: run `node scripts/lab/tunnel.mjs keep` in a dedicated terminal. It opens the loopback-only reverse tunnel
+   with the existing pinned host keys. It retries after a reboot or link drop, using the wired alias first and the
+   Tailscale alias when the wire is unavailable. Ctrl+C stops the keeper and any tunnel it started. Run
+   `node scripts/lab/tunnel.mjs status` for the local backend and the laptop's view of it. Set `LAB_HOST` to restrict it
+   to one SSH alias. A manual tunnel that still works can stay in place until it disconnects.
 3. **Host on the laptop**: build `cargo build --release -p beacon-remote-agent -p beacon-remote-session`, copy the three
    `beacon-remote-{agent,host,session}.exe` to `C:\Users\<lab user>\BeaconLab\builds\lab\`, pair with the agent's stdin
    prompts (server `http://127.0.0.1:3012`, a name, the code from `state/lab-development/pairing.json`), then start the host
@@ -70,6 +73,14 @@ The laptop's own approval is part of the product and is never bypassed by the to
 the lab host to trusted access (`beacon-remote-agent access trusted --control` with `LOCALAPPDATA` on the lab profile, or
 More options in the host); the sharing card with Stop still appears and Stop, sign-out and revocation still end the
 session. Back to asking every time: `... access attended`.
+
+For the restart test, select the lab computer, open **More**, choose **Restart computer…**, and leave **Reconnect
+automatically when this computer returns** checked. Keep the viewer and tunnel keeper open. Beacon waits for fresh
+presence, then opens Windows sign-in or the trusted desktop. If Windows shows the lock-screen picture, click the
+video or use **Ctrl+Alt+Delete** to reach the prompt, check the selected test account, and sign in. The keeper recovers
+the backend connection. The lab's cable-only media rules still require the wired path for dependable video.
+
+Set `LAB_SETUP` to the installer path when running `scripts/lab/deploy-lab.sh` to target a specific signed candidate.
 
 Input safety: the viewer sends keys to whatever window is in front on the laptop, and the person may have their own
 chat or documents open there. Raise a window you own with `lab.mjs raise`, confirm with `lab.mjs foreground`, then type.

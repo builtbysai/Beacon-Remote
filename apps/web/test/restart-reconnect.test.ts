@@ -49,6 +49,36 @@ test("control restart reaches separately enabled sign-in without making the ordi
     "sign-in-available",
   ]);
 });
+test("control restart wakes the lock picture and rechecks policy before opening sign-in", async () => {
+  for (const allowControl of [true, false]) {
+    let wakes = 0;
+    const recovered = waitForRestartAccess({
+      ...base,
+      observe: async () => [
+        { ...machine, online: false, allowControl: !wakes || allowControl },
+      ],
+      observeSignIn: async () =>
+        wakes
+          ? signInReady
+          : {
+              ...signInReady,
+              state: "unavailable",
+              endpointReady: false,
+              connectable: false,
+              wakeable: true,
+            },
+      wakeSignIn: async () => {
+        wakes++;
+        return true;
+      },
+      sleep: async () =>
+        assert.fail("A successful wake should recheck at once"),
+    });
+    if (allowControl) assert.equal((await recovered)?.kind, "sign-in");
+    else await assert.rejects(recovered, /permission changed/);
+    assert.equal(wakes, 1);
+  }
+});
 test("view-only recovery never queries or silently enters sign-in control", async () => {
   let calls = 0;
   const result = await waitForRestartAccess({
@@ -62,6 +92,7 @@ test("view-only recovery never queries or silently enters sign-in control", asyn
     observeSignIn: async () => {
       throw new Error("must not request control");
     },
+    wakeSignIn: async () => assert.fail("must not wake Windows"),
     sleep: async () => {},
   });
   assert.equal(result?.kind, "desktop");

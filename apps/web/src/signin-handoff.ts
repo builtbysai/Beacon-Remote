@@ -2,6 +2,7 @@ import {
   signinAuthorityState,
   signinHandoffStatus,
   signinDesktopGrant,
+  type Machine,
   type SignInContext,
 } from "@beacon-remote/protocol";
 import { api, ApiError } from "./api.js";
@@ -14,12 +15,12 @@ export type HandoffIO = {
     signal: AbortSignal,
   ) => Promise<unknown>;
   now: () => number;
-  wait: (signal: AbortSignal) => Promise<void>;
+  wait: (signal: AbortSignal, milliseconds?: number) => Promise<void>;
 };
 const defaults: HandoffIO = {
   request: (path, body, signal) => api(path, body, signal),
   now: () => performance.now(),
-  wait: (signal) =>
+  wait: (signal, milliseconds = 500) =>
     new Promise((resolve, reject) => {
       const abort = () => {
         clearTimeout(timer);
@@ -28,7 +29,7 @@ const defaults: HandoffIO = {
       const timer = setTimeout(() => {
         signal.removeEventListener("abort", abort);
         resolve();
-      }, 500);
+      }, milliseconds);
       signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) abort();
     }),
@@ -51,45 +52,86 @@ export async function signedIn(machine: string, io = defaults) {
 
 /**
  * The ordinary trusted desktop session after Windows signed in, for when the sign-in service could not hand its own
- * connection over. The desktop host needs a few seconds after sign-in to come online, so an unavailable computer is
- * asked again until `windowMs` ends; being signed out of Beacon or refused access ends it at once.
+ * connection over. Observe presence while Windows starts the host, then ask for a fresh policy grant.
  */
 export async function desktopAfterSignIn(
   machine: string,
   signal: AbortSignal,
   io = defaults,
-  windowMs = 45_000,
+  windowMs = 120_000,
 ): Promise<ViewGrant> {
-  const started = io.now();
-  for (;;) {
+  const deadline = io.now() + windowMs;
+  let nextAdmission = 0;
+  while (io.now() < deadline) {
     signal.throwIfAborted();
+    let grant: unknown;
     try {
-      const grant = await io.request(
-        `machines/${machine}/sessions`,
-        { source: "desktop", capability: "desktop:control" },
+      const { machines } = (await io.request(
+        "machines",
+        undefined,
         AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-      );
+      )) as { machines: Machine[] };
+      signal.throwIfAborted();
+      const host = machines.find((entry) => entry.id === machine);
       if (
-        grant &&
-        typeof grant === "object" &&
-        "id" in grant &&
-        typeof grant.id === "string"
+        !host ||
+        host.revokedAt ||
+        host.uninstallPending ||
+        host.uninstalledAt ||
+        host.accessMode !== "trusted" ||
+        !host.allowControl
       )
-        return grant as ViewGrant;
-      throw new Error("Unexpected desktop grant");
+        throw new ApiError(403);
+      if (host.online && io.now() >= nextAdmission && io.now() < deadline) {
+        // The session endpoint allows four requests per minute. A host may
+        // disappear again between presence and admission.
+        nextAdmission = io.now() + 16_000;
+        grant = await io.request(
+          `machines/${machine}/sessions`,
+          {
+            source: "desktop",
+            capability: "desktop:control",
+            requirePolicy: true,
+          },
+          AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+        );
+      }
     } catch (error) {
       signal.throwIfAborted();
       if (
         error instanceof ApiError &&
-        (error.status === 401 || error.status === 403)
+        error.status !== 404 &&
+        error.status !== 408 &&
+        error.status !== 409 &&
+        error.status !== 429 &&
+        error.status < 500
       )
         throw error;
-      if (io.now() - started >= windowMs) throw error;
+      await io.wait(signal, 1500);
+      continue;
     }
-    await io.wait(signal);
-    await io.wait(signal);
-    await io.wait(signal);
+    if (grant === undefined) {
+      await io.wait(signal, 1500);
+      continue;
+    }
+    const parsed = signinDesktopGrant.safeParse(grant);
+    if (parsed.success && !signal.aborted && io.now() < deadline)
+      return parsed.data;
+    if (
+      grant &&
+      typeof grant === "object" &&
+      "id" in grant &&
+      typeof grant.id === "string" &&
+      /^[0-9a-f-]{36}$/i.test(grant.id)
+    )
+      await io
+        .request(`sessions/${grant.id}/stop`, {}, AbortSignal.timeout(3000))
+        .catch(() => {});
+    signal.throwIfAborted();
+    if (io.now() < deadline) throw new Error("Unexpected desktop grant");
   }
+  signal.throwIfAborted();
+  throw new Error("The Windows desktop did not come online in time.");
 }
 
 export async function cancelSignInHandoff(
@@ -119,7 +161,7 @@ export async function handoffDesktop(
       throw new Error("Desktop handoff timed out");
   };
   try {
-    notice("Signing in… your desktop opens here next.");
+    notice("Reconnecting to Windows…");
     while (true) {
       current();
       const raw = await io.request(

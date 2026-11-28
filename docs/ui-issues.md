@@ -30,7 +30,21 @@ status.
 
 ## Sign-in to desktop
 
-- **Fixed (verified on the lab laptop, November 28):** the handoff to the desktop was refused because the sign-in worker
+- **Lock while sharing:** an ended trusted Windows desktop viewer now offers **Open Windows sign-in** when the
+  computer reports locked or signed out. It keeps the last picture while Windows opens the prompt. Starting sign-in
+  takes an explicit click and a fresh grant under the computer's current settings. A fresh lock on Surfiena
+  reached the prompt from the ended viewer and returned to the live desktop. Wake after a long idle lock still fails.
+
+- **Fixed (verified across three locked-console runs on the lab laptop, November 28):** the handoff was refused because the sign-in worker
   reported video as finished only after its hardware encoder shut down (over a second). Video now counts as stopped
-  once capture is released; the log showed `input released true, video stopped true` and the desktop opened with
-  mouse and keyboard. If a handoff still fails after sign-in, the viewer opens the ordinary desktop session.
+  once capture is released. Both repeat runs reached live desktop with control and recorded the handoff on the
+  backend. If the native handoff expires while the desktop host is starting, the viewer waits for fresh trusted policy
+  and keeps the last picture during the transition.
+- **Fixed in source:** a hardware encoder stall while Windows is still locked switches the sign-in stream to the
+  software encoder. The viewer says “Reconnecting to Windows…” while it checks which screen Windows is on.
+  Encoder fallback under a real hardware stall remains to be exercised with the new build.
+- **Restart:** confirmed that the viewer automatically reopened live Windows sign-in after a real reboot and lab
+  tunnel restoration. On the keeper repeat, the host took 82 seconds to start after Explorer and the previous viewer
+  ran out of session requests while waiting. The viewer now waits for presence before requesting a fresh grant.
+  A subsequent reboot reached the desktop automatically using fresh trusted policy, 80 seconds after password
+  submission. Shutdown and power-on are still open.
