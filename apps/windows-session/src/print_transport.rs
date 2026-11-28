@@ -4,13 +4,14 @@
 //! final spooler step is `print_submit::submit`. Printers are the owner's selection, read from
 //! `%LOCALAPPDATA%\BeaconRemote\print-printers.txt` (one name per line).
 
+use crate::channel::Channel;
 use crate::files_transport::PRINT_BIT;
 use crate::print_session::{Message, PrintSession, Reply};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::DataChannelEvent;
 
 /// Largest single chunk message, matching the drive channel's bound.
 pub const MAX_MESSAGE: usize = 512 * 1024;
@@ -91,7 +92,7 @@ pub fn answer(message: &[u8], flags: &AtomicU8, session: &mut PrintSession) -> V
 }
 
 pub fn start(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: crate::input_transport::Authority,
     flags: Arc<AtomicU8>,
     slot: PrinterSlot,
@@ -107,7 +108,7 @@ pub fn start(
 }
 
 async fn run(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: &crate::input_transport::Authority,
     flags: &AtomicU8,
     session: &mut PrintSession,

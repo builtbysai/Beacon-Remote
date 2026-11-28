@@ -4,12 +4,13 @@
 //! until then every request is answered `denied`. It only reads: names, roles, states and boxes, never what was typed
 //! and never a password field's name. Contents are never logged.
 
+use crate::channel::Channel;
 use crate::files_transport::UI_TREE_BIT;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::DataChannelEvent;
 
 /// A request is an id and a type; anything longer is not one.
 pub const MAX_MESSAGE: usize = 256;
@@ -97,7 +98,7 @@ fn read_foreground() -> Result<Read, String> {
 }
 
 pub fn start(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: crate::input_transport::Authority,
     flags: Arc<AtomicU8>,
 ) -> tokio::task::JoinHandle<()> {
@@ -110,7 +111,7 @@ pub fn start(
     })
 }
 
-async fn send(channel: &Arc<dyn DataChannel>, reply: &Value) -> Result<(), ()> {
+async fn send(channel: &Arc<dyn Channel>, reply: &Value) -> Result<(), ()> {
     tokio::time::timeout(
         Duration::from_millis(500),
         channel.send_text(&reply.to_string()),
@@ -121,7 +122,7 @@ async fn send(channel: &Arc<dyn DataChannel>, reply: &Value) -> Result<(), ()> {
 }
 
 async fn run(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: &crate::input_transport::Authority,
     flags: &AtomicU8,
 ) -> Result<(), ()> {

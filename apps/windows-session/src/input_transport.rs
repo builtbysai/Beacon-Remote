@@ -1,4 +1,5 @@
 //! One ordered, bounded input channel per freshly approved controller.
+use crate::channel::Channel;
 use crate::{input::WindowsInput, renewal::remaining};
 use beacon_remote_core::{ControlledDesktop, Input};
 use serde::Deserialize;
@@ -9,7 +10,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::DataChannelEvent;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,7 +62,7 @@ impl Drop for EndAuthority<'_> {
         self.0.end_input();
     }
 }
-pub fn start(channel: Arc<dyn DataChannel>, authority: Authority) -> tokio::task::JoinHandle<()> {
+pub fn start(channel: Arc<dyn Channel>, authority: Authority) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let result = run(channel.clone(), &authority).await;
         // Control has no transport-recovery authority. Cleanup is owned by run's
@@ -75,7 +76,7 @@ pub fn start(channel: Arc<dyn DataChannel>, authority: Authority) -> tokio::task
         }
     })
 }
-async fn run(channel: Arc<dyn DataChannel>, authority: &Authority) -> Result<(), ()> {
+async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()> {
     let display = crate::capture::display(authority.display_id.as_deref()).map_err(|_| ())?;
     let geometry = serde_json::json!({"type":"display", "id":display.id,"width":display.width,"height":display.height});
     let mut desktop = ControlledDesktop::new(WindowsInput::new(display));

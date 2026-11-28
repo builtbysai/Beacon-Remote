@@ -4,6 +4,7 @@
 //! Text messages are small JSON control messages; binary messages are `4-byte big-endian id` followed by
 //! file bytes. The viewer's transfer ids are odd and this computer's are even. One file per direction at a
 //! time. Everything stops when the session's authority ends or sharing is paused.
+use crate::channel::Channel;
 use crate::{
     files::{self, Incoming, Outgoing, Refusal, MAX_CHUNK, MAX_FILE, MAX_SESSION},
     input_transport::Authority,
@@ -16,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::DataChannelEvent;
 
 // The `reason` the viewer may attach to a rejection is accepted (the format is strict) but not needed here.
 #[allow(dead_code)]
@@ -478,7 +479,7 @@ impl Permissions {
 }
 
 pub fn start(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: Authority,
     permissions: Arc<AtomicU8>,
     retain_file_parts: bool,
@@ -501,7 +502,7 @@ pub fn start(
     })
 }
 
-async fn send(channel: &Arc<dyn DataChannel>, value: serde_json::Value) -> Result<(), ()> {
+async fn send(channel: &Arc<dyn Channel>, value: serde_json::Value) -> Result<(), ()> {
     tokio::time::timeout(
         Duration::from_millis(500),
         channel.send_text(&value.to_string()),
@@ -511,7 +512,7 @@ async fn send(channel: &Arc<dyn DataChannel>, value: serde_json::Value) -> Resul
     .map_err(|_| ())
 }
 
-async fn send_frame(channel: &Arc<dyn DataChannel>, frame: Frame) -> Result<(), ()> {
+async fn send_frame(channel: &Arc<dyn Channel>, frame: Frame) -> Result<(), ()> {
     match frame {
         Frame::Text(value) => send(channel, value).await,
         Frame::Binary(bytes) => tokio::time::timeout(
@@ -525,7 +526,7 @@ async fn send_frame(channel: &Arc<dyn DataChannel>, frame: Frame) -> Result<(), 
 }
 
 async fn send_download(
-    channel: &Arc<dyn DataChannel>,
+    channel: &Arc<dyn Channel>,
     frame: Frame,
     outbound: &mut Outbound,
     downloads: &DownloadCache,
@@ -539,7 +540,7 @@ async fn send_download(
 }
 
 async fn run(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: &Authority,
     flags: &AtomicU8,
     retain_file_parts: bool,
