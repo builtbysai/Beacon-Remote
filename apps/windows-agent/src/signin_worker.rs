@@ -11,8 +11,7 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::SigningKey;
 use std::{
-    os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
-    path::Path,
+    os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::{null, null_mut},
     sync::Arc,
     time::{Duration, Instant},
@@ -1422,21 +1421,12 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
     }
     let executable = std::env::current_exe()?;
     signin_endpoint::validate_binary(machine, &executable)?;
-    let token = worker_token(console)?;
-    // Winlogon can ignore the first secure attention request while the
-    // display is asleep. Bring it up from the actual console session first.
-    let display = prompt_helper(machine, console, &executable, token.as_handle(), true)?;
-    if display == 0 {
-        return Ok(());
-    }
-    if display != wake_code(WakeStep::StillPicture, 0) {
-        return Err(format!("The display helper ended with status {display:#010x}").into());
-    }
     // Windows ignores injected key presses on the lock-screen picture; Ctrl+Alt+Del (allowed for services by the
     // owner's setup) is what takes it to the password prompt. Sent only on a locked console, checked just above; the
     // helper below then looks whether the prompt came up and, if it did not, presses as before and says so.
     // The same fixed-purpose path as the viewer's Ctrl+Alt+Del: SendSAS aimed at the console session through this
     // service's own restricted worker token.
+    let token = worker_token(console)?;
     let deadline = crate::signin_scope::tick() + 2000 * crate::signin_scope::TICKS_PER_MILLISECOND;
     match crate::signin_attention::request(token.as_handle(), console, deadline, || true) {
         crate::signin_attention::Outcome::Requested => {
@@ -1451,25 +1441,11 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
             "Ctrl+Alt+Del could not be sent; pressing a key instead",
         ),
     }
-    match prompt_helper(machine, console, &executable, token.as_handle(), false)? {
-        0 => Ok(()),
-        code => Err(format!("The prompt helper ended with status {code:#010x}").into()),
-    }
-}
-
-fn prompt_helper(
-    machine: &str,
-    console: u32,
-    executable: &Path,
-    token: BorrowedHandle<'_>,
-    display_only: bool,
-) -> Result<u32, HostError> {
     let job = Job::new()?;
     let mut attributes = Attributes::new(&job)?;
     let executable_wide = wide(&executable.to_string_lossy());
-    let mode = if display_only { " display" } else { "" };
     let mut command = wide(&format!(
-        "\"{}\" signin-wake {machine} {console}{mode}",
+        "\"{}\" signin-wake {machine} {console}",
         executable.to_string_lossy()
     ));
     let mut desktop = wide("winsta0\\Default");
@@ -1531,7 +1507,10 @@ fn prompt_helper(
         return Err(std::io::Error::last_os_error().into());
     }
     drop(job);
-    Ok(code)
+    match code {
+        0 => Ok(()),
+        code => Err(format!("The prompt helper ended with status {code:#010x}").into()),
+    }
 }
 
 /// What the prompt helper does on the desktop that has the input.
@@ -1552,7 +1531,7 @@ fn wake_target(input_desktop: Option<&str>) -> WakeTarget {
     }
 }
 
-/// `beacon-remote-agent signin-wake <machine> <console> [display]`, started only by `wake_prompt`.
+/// `beacon-remote-agent signin-wake <machine> <console>`, started only by `wake_prompt`.
 pub(crate) fn run_wake(arguments: &[String]) -> Result<(), HostError> {
     use windows_sys::Win32::System::Power::{
         SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
@@ -1565,8 +1544,7 @@ pub(crate) fn run_wake(arguments: &[String]) -> Result<(), HostError> {
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
         MOUSEEVENTF_MOVE, MOUSEINPUT, VK_CONTROL,
     };
-    let display_only = arguments.len() == 5 && arguments[4] == "display";
-    if arguments.len() != 4 && !display_only {
+    if arguments.len() != 4 {
         return Err("Invalid prompt helper invocation".into());
     }
     system()?;
@@ -1633,9 +1611,6 @@ pub(crate) fn run_wake(arguments: &[String]) -> Result<(), HostError> {
             wake_exit(WakeStep::OpenInput, last_error());
         }
         let input = Desktop(input);
-        if locked_console() != Some(console) {
-            wake_exit(WakeStep::Unlocked, 0);
-        }
         match wake_target(object_name(input.0).as_deref()) {
             WakeTarget::Prompt => return Ok(()),
             WakeTarget::Other if press == 0 => wake_exit(WakeStep::NotPicture, 0),
@@ -1644,7 +1619,6 @@ pub(crate) fn run_wake(arguments: &[String]) -> Result<(), HostError> {
                 std::thread::sleep(std::time::Duration::from_millis(WAKE_SETTLE_MS));
                 continue;
             }
-            WakeTarget::Picture if display_only => wake_exit(WakeStep::StillPicture, 0),
             WakeTarget::Picture if press == WAKE_PRESSES => break,
             WakeTarget::Picture => {}
         }
@@ -1709,7 +1683,6 @@ mod tests {
         assert_eq!(wake_target(Some("Screen-saver")), WakeTarget::Other);
         assert_eq!(wake_target(None), WakeTarget::Other);
         assert_eq!(wake_code(WakeStep::StillPicture, 4), 0x5706_0004);
-        assert_eq!(wake_code(WakeStep::StillPicture, 0), 0x5706_0000);
         assert_eq!(wake_code(WakeStep::OpenInput, 5), 0x5701_0005);
         // Outside a locked console session the helper refuses before it looks at any desktop.
         assert!(run_wake(&["agent".into(), "signin-wake".into()]).is_err());
