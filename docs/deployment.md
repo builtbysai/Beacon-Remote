@@ -1,5 +1,12 @@
 # Deployment gates
 
+November 28 (evening, backend and web): `976d35829ab4ab5a3cca2879c2d0b2be24a648e2` (main after PR #206) is the current
+Remote production release. Encrypted backup and restore drill passed first; rollback tags `rollback-1fce954` for
+backend, web and backup; old backend stopped, migration 030 (additive: the `owner-desktop` endpoint state) applied,
+schema and role verification passed, backend healthy, web up, `/health` and `/ready` 200, new bundle served, health dry
+run passed, no backend errors. One connection (ADR 0068) and Windows sign-in access stay off in production
+(`CONSOLE_CONTINUITY_ENABLED` and the `SIGNIN_*` flags are unset).
+
 November 28 (web only): `1fce954eaa69714641c8994f7df470459f15d0e2` (main after PR #199, R06 admission fixes) is the current
 Remote production release; backend and backup images are the unchanged `12c7a81` build re-tagged. Encrypted backup
 first, rollback tag `beacon-remote-web:rollback-3301951`, `/health` and `/ready` 200, new bundle served, health dry run
