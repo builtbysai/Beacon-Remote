@@ -1707,7 +1707,8 @@ fn run_service() -> Result<(), HostError> {
                                     &format!("could not raise the password prompt: {error}"),
                                 ),
                             }
-                            next_launch = Instant::now() + Duration::from_millis(800);
+                            // The helper returns once the prompt is up, so the worker can start almost at once.
+                            next_launch = Instant::now() + Duration::from_millis(200);
                         }
                         // A backend without this route: look again much later.
                         None => next_wake_poll = Instant::now() + Duration::from_secs(60),

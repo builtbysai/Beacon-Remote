@@ -1701,7 +1701,8 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
     let deadline = crate::signin_scope::tick() + 2000 * crate::signin_scope::TICKS_PER_MILLISECOND;
     match crate::signin_attention::request(token.as_handle(), console, deadline, || true) {
         crate::signin_attention::Outcome::Requested => {
-            std::thread::sleep(std::time::Duration::from_millis(600));
+            // The helper below looks for the prompt every 100 ms, so only a short head start is needed.
+            std::thread::sleep(std::time::Duration::from_millis(200));
         }
         crate::signin_attention::Outcome::PolicyUnavailable => signin_endpoint::diag(
             machine,
@@ -1868,7 +1869,27 @@ pub(crate) fn run_wake(arguments: &[String]) -> Result<(), HostError> {
     unsafe {
         SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     }
-    std::thread::sleep(std::time::Duration::from_millis(WAKE_SETTLE_MS));
+    // Look every 100 ms instead of sleeping the whole settle time: after Ctrl+Alt+Del the prompt is often already up,
+    // and every saved moment is a moment sooner the viewer sees the picture.
+    let prompt_within = |ms: u64| {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        loop {
+            let input = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+            if !input.is_null() {
+                let input = Desktop(input);
+                if wake_target(object_name(input.0).as_deref()) == WakeTarget::Prompt {
+                    return true;
+                }
+            }
+            if std::time::Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    if prompt_within(WAKE_SETTLE_MS) {
+        return Ok(());
+    }
     // One pass more than presses: the last pass only looks whether the last press brought the prompt up.
     for press in 0..=WAKE_PRESSES {
         let input = unsafe {
@@ -1910,7 +1931,9 @@ pub(crate) fn run_wake(arguments: &[String]) -> Result<(), HostError> {
         if sent as usize != keys.len() {
             wake_exit(WakeStep::Send, last_error());
         }
-        std::thread::sleep(std::time::Duration::from_millis(WAKE_SETTLE_MS));
+        if prompt_within(WAKE_SETTLE_MS) {
+            return Ok(());
+        }
     }
     wake_exit(WakeStep::StillPicture, WAKE_PRESSES)
 }
