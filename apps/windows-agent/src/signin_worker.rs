@@ -248,8 +248,10 @@ pub(crate) fn continuing() -> bool {
     continued_user().is_some()
 }
 
-/// The console's signed-in user as `DOMAIN\name` while it is active and unlocked, or None.
-pub(crate) fn console_user(console: u32) -> Option<String> {
+/// The active console session's user as `DOMAIN\name`, locked or not. While Windows unlocks it reports the session as
+/// locked for a moment after the input desktop has already moved to the user's desktop; a continuing worker must not
+/// end there.
+fn console_owner_session(console: u32) -> Option<String> {
     let mut bytes = null_mut();
     let mut count = 0;
     if unsafe {
@@ -271,7 +273,6 @@ pub(crate) fn console_user(console: u32) -> Option<String> {
             .filter(|level| {
                 level.SessionId == console
                     && level.SessionState == WTSActive
-                    && level.SessionFlags == 1
                     && level.UserName[0] != 0
             })
             .map(|level| {
@@ -296,7 +297,7 @@ pub(crate) fn owner_desktop_console(console: u32) -> bool {
         return false;
     };
     session_id().ok() == Some(console)
-        && console_user(console).is_some_and(|current| current.eq_ignore_ascii_case(&user))
+        && console_owner_session(console).is_some_and(|current| current.eq_ignore_ascii_case(&user))
 }
 
 /// The console still belongs to this worker: showing sign-in, or (continuing) its owner's desktop.
@@ -668,7 +669,7 @@ pub(crate) fn account_name(sid: &str) -> Option<String> {
 /// ADR 0068, service side: the console's signed-in, unlocked user is `owner` (by account id, from the user's token).
 pub(crate) fn console_owner_is(console: u32, owner: &str) -> bool {
     use windows_sys::Win32::System::RemoteDesktop::WTSQueryUserToken;
-    if console_user(console).is_none() {
+    if console_owner_session(console).is_none() {
         return false;
     }
     let _tcb = Privilege::tcb();
@@ -746,7 +747,8 @@ impl Worker {
     pub(crate) fn console_ok(&self) -> bool {
         locked_console() == Some(self.console)
             || self.continued.as_ref().is_some_and(|(owner, user)| {
-                console_user(self.console).is_some_and(|current| current.eq_ignore_ascii_case(user))
+                console_owner_session(self.console)
+                    .is_some_and(|current| current.eq_ignore_ascii_case(user))
                     && console_owner_is(self.console, owner)
             })
     }
