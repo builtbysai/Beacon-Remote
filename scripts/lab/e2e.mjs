@@ -1,0 +1,221 @@
+// End-to-end lab run: locked Windows → Connect → password prompt → password typed through the viewer → desktop, with
+// timings and the lab laptop's own log lines, in one command. Uses an isolated headless Chrome signed in to the lab
+// fixture (never the person's browser) and the BeaconTest account, whose password is read from the private lab file
+// and never printed. Run `node scripts/lab/doctor.mjs` first if anything is unreachable.
+//
+//   node scripts/lab/e2e.mjs [--keep-locked] [--headed]
+//
+// Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
+// the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { openViewer } from "../acceptance/viewer.mjs";
+
+const exec = promisify(execFile);
+const state = process.env.REMOTE_DEV_STATE_DIR;
+const secrets = process.env.BEACON_PRIVATE_DIR;
+const signinLog = process.env.LAB_SIGNIN_LOG;
+if (!state || !secrets || !process.env.LAB_REMOTE_ROOT || !signinLog) {
+  console.error(
+    "Enter the workspace and set LAB_REMOTE_ROOT and LAB_SIGNIN_LOG (supervisor.log path on the laptop).",
+  );
+  process.exit(2);
+}
+const headed = process.argv.includes("--headed");
+const session = JSON.parse(
+  await readFile(join(state, "lab-development", "session.json"), "utf8"),
+);
+// Written by PowerShell, so it may start with a byte-order mark.
+const password = JSON.parse(
+  (
+    await readFile(
+      join(secrets, "remote", "lab", "surfiena-test-account.json"),
+      "utf8",
+    )
+  ).replace(/^﻿/, ""),
+).password;
+const started = Date.now();
+const at = () => ((Date.now() - started) / 1000).toFixed(1);
+const marks = {};
+const mark = (name) => {
+  marks[name] = Number(at());
+  console.log(`${at().padStart(6)} s  ${name}`);
+};
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(what, test, seconds) {
+  const end = Date.now() + seconds * 1000;
+  while (Date.now() < end) {
+    if (await test().catch(() => false)) return true;
+    await pause(500);
+  }
+  throw new Error(`Timed out after ${seconds} s waiting for ${what}`);
+}
+const lab = (...args) =>
+  exec("node", ["scripts/lab/lab.mjs", ...args], { windowsHide: true });
+
+// 1. Lock the test account's session, as a person walking away would.
+await lab(
+  "launch",
+  "C:/Windows/System32/rundll32.exe",
+  "user32.dll,LockWorkStation",
+);
+mark("locked");
+await pause(8000);
+
+const viewer = await openViewer({
+  origin: session.origin,
+  cookie: session.cookie,
+  headless: !headed,
+});
+let result = "fail";
+try {
+  const { command, evaluate, goto, clickText } = viewer;
+  await goto(`${session.origin}/#computers`);
+  await until(
+    "the computer list",
+    () => evaluate(`document.body.innerText.includes("SURFIENA-TEST")`),
+    20,
+  );
+  if (!(await clickText("Connect"))) throw new Error("No Connect button");
+  mark("Connect clicked");
+  const video = `document.querySelector(".signin-view video, .live-view video")`;
+  await until(
+    "a live picture",
+    () =>
+      evaluate(
+        `(() => { const v = ${video}; return !!v && v.videoWidth > 0 && v.readyState >= 2; })()`,
+      ),
+    45,
+  );
+  mark("first picture");
+  const centre = await evaluate(
+    `(() => { const r = ${video}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  );
+  const click = async () => {
+    for (const type of ["mousePressed", "mouseReleased"])
+      await command("Input.dispatchMouseEvent", {
+        type,
+        x: centre.x,
+        y: centre.y,
+        button: "left",
+        clickCount: 1,
+      });
+  };
+  // A click raises the password prompt from the lock picture and focuses the viewer.
+  await click();
+  await pause(3000);
+  await click();
+  await pause(1000);
+  mark("prompt raised");
+  for (const character of password) {
+    const upper = /[A-Z]/.test(character);
+    const code = /[a-z]/i.test(character)
+      ? `Key${character.toUpperCase()}`
+      : /\d/.test(character)
+        ? `Digit${character}`
+        : "";
+    if (!code)
+      throw new Error(
+        "The lab password has a character this runner does not type",
+      );
+    const base = {
+      key: character,
+      code,
+      windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
+      modifiers: upper ? 8 : 0,
+    };
+    if (upper)
+      await command("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: "Shift",
+        code: "ShiftLeft",
+        windowsVirtualKeyCode: 16,
+        modifiers: 8,
+      });
+    await command("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      text: character,
+      ...base,
+    });
+    await command("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+    if (upper)
+      await command("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "Shift",
+        code: "ShiftLeft",
+        windowsVirtualKeyCode: 16,
+      });
+  }
+  for (const type of ["keyDown", "keyUp"])
+    await command("Input.dispatchKeyEvent", {
+      type,
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      ...(type === "keyDown" ? { text: "\r" } : {}),
+    });
+  mark("password submitted");
+  // The desktop: either the same view now labelled Desktop (one connection, ADR 0068) or the desktop view.
+  let path = "";
+  await until(
+    "the desktop",
+    async () => {
+      path = await evaluate(`(() => {
+        const live = document.querySelector('.live-view:not(.signin-view)[data-state="viewing"]');
+        if (live) return "desktop view (second connection)";
+        const label = document.querySelector('.signin-view .viewer-identity-text span');
+        return label && label.textContent === "Desktop" ? "same view (one connection)" : "";
+      })()`);
+      return Boolean(path);
+    },
+    150,
+  );
+  mark(`desktop shown: ${path}`);
+  // Reaching the desktop is not enough: the picture must keep coming. Hold the session and count decoded frames.
+  const frames = () =>
+    evaluate(
+      `(() => { const v = document.querySelector('.live-view video'); return v ? v.getVideoPlaybackQuality().totalVideoFrames : -1; })()`,
+    );
+  const before = await frames();
+  await pause(15_000);
+  const after = await frames();
+  const still = await evaluate(
+    `!document.body.innerText.includes("Session ended") && !document.body.innerText.includes("connection ended")`,
+  );
+  mark(
+    `held 15 s: ${after - before} new frames${still ? "" : ", but the view says it ended"}`,
+  );
+  if (after - before < 60 || !still)
+    throw new Error("The desktop picture did not stay live");
+  result = "pass";
+} catch (error) {
+  console.log(`${at().padStart(6)} s  FAILED: ${error.message}`);
+} finally {
+  await viewer.close().catch(() => {});
+}
+
+// The laptop's own account of the run (states and counts only).
+const { stdout } = await exec(
+  "ssh",
+  [
+    "beacon-surfiena-link",
+    `powershell -NoProfile -Command "Get-Content '${signinLog}' -Tail 60 | Select-String -Pattern 'continuing|handoff|media cleanup|desktop host|draining|authority'"`,
+  ],
+  { windowsHide: true },
+).catch(() => ({ stdout: "(laptop log unavailable)" }));
+console.log(
+  "\nLaptop log:\n" + stdout.trim().split("\n").slice(-10).join("\n"),
+);
+if (marks["password submitted"] !== undefined) {
+  const shown = Object.entries(marks).find(([name]) =>
+    name.startsWith("desktop shown"),
+  );
+  if (shown)
+    console.log(
+      `\nPassword to desktop: ${(shown[1] - marks["password submitted"]).toFixed(1)} s; Connect to picture: ${(marks["first picture"] - marks["Connect clicked"]).toFixed(1)} s`,
+    );
+}
+console.log(`Result: ${result}`);
+process.exitCode = result === "pass" ? 0 : 1;
