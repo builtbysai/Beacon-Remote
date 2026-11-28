@@ -3,6 +3,7 @@ mod adapt;
 mod audio;
 #[cfg(windows)]
 mod capture;
+mod channel;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]

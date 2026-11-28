@@ -1208,7 +1208,7 @@ async fn media_cycle(
             )
             .await?;
         Some(crate::input_transport::start(
-            channel,
+            crate::channel::rtc(channel),
             input_authority(true),
         ))
     } else {
@@ -1227,7 +1227,7 @@ async fn media_cycle(
             )
             .await?;
         Some(crate::files_transport::start(
-            channel,
+            crate::channel::rtc(channel),
             input_authority(false),
             extras.clone(),
             true,
@@ -1253,7 +1253,7 @@ async fn media_cycle(
             )
             .await?;
         Some(crate::drive_transport::start(
-            channel,
+            crate::channel::rtc(channel),
             input_authority(false),
             extras.clone(),
             drive_slot.clone(),
@@ -1277,7 +1277,7 @@ async fn media_cycle(
             )
             .await?;
         Some(crate::print_transport::start(
-            channel,
+            crate::channel::rtc(channel),
             input_authority(false),
             extras.clone(),
             print_slot.clone(),
@@ -1297,7 +1297,7 @@ async fn media_cycle(
             )
             .await?;
         Some(crate::clipboard_transport::start(
-            channel,
+            crate::channel::rtc(channel),
             input_authority(false),
             extras.clone(),
             indicator_control.clone(),
@@ -1317,7 +1317,7 @@ async fn media_cycle(
             )
             .await?;
         Some(crate::ui_tree_transport::start(
-            channel,
+            crate::channel::rtc(channel),
             input_authority(false),
             extras.clone(),
         ))
@@ -1822,7 +1822,7 @@ async fn media_cycle(
                                                 continue;
                                             }
                                             indicator_control.store(true, Ordering::Release);
-                                            input_worker = Some(crate::input_transport::start(channel, input_authority(false)));
+                                            input_worker = Some(crate::input_transport::start(crate::channel::rtc(channel), input_authority(false)));
                                             upgraded_control = true;
                                         }
                                         LiveScope::Print => {

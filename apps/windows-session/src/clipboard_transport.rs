@@ -4,13 +4,14 @@
 //! Contents are never logged. In Automatic mode a change made at this computer is pushed to the viewer unless the
 //! program that made it marked it as protected.
 
+use crate::channel::Channel;
 use crate::clipboard::{ClipboardText, Mode, MAX_WRITE_CHARS};
 use crate::files_transport::CLIPBOARD_BIT;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::DataChannelEvent;
 
 /// Largest message accepted: 8,000 characters is at most 32,000 bytes of UTF-8, plus the envelope.
 pub const MAX_MESSAGE: usize = 64 * 1024;
@@ -142,7 +143,7 @@ pub fn answer(
 }
 
 pub fn start(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: crate::input_transport::Authority,
     flags: Arc<AtomicU8>,
     control: Arc<AtomicBool>,
@@ -156,7 +157,7 @@ pub fn start(
     })
 }
 
-async fn send(channel: &Arc<dyn DataChannel>, reply: &Value) -> Result<(), ()> {
+async fn send(channel: &Arc<dyn Channel>, reply: &Value) -> Result<(), ()> {
     tokio::time::timeout(
         Duration::from_millis(500),
         channel.send_text(&reply.to_string()),
@@ -167,7 +168,7 @@ async fn send(channel: &Arc<dyn DataChannel>, reply: &Value) -> Result<(), ()> {
 }
 
 async fn run(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: &crate::input_transport::Authority,
     flags: &AtomicU8,
     control: &AtomicBool,

@@ -3,6 +3,7 @@
 //! the shared permission flags) and a folder is configured. Commands run through `drive_exec` under a `Grant`,
 //! so the folder boundary, link refusal, read-only rights and expiry all apply to every message.
 
+use crate::channel::Channel;
 use crate::drive_exec::execute;
 use crate::drive_map::{Grant, Rights};
 use crate::drive_wire;
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::DataChannelEvent;
 
 /// Longest a single mapping may last, matching the protocol's eight hour bound.
 const MAX_LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
@@ -49,7 +50,7 @@ pub fn answer(message: &[u8], flags: &AtomicU8, grant: Option<&Grant>, now: Inst
 use crate::files_transport::DRIVE_BIT;
 
 pub fn start(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: crate::input_transport::Authority,
     flags: Arc<AtomicU8>,
     slot: GrantSlot,
@@ -64,7 +65,7 @@ pub fn start(
 }
 
 async fn run(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Channel>,
     authority: &crate::input_transport::Authority,
     flags: &AtomicU8,
     slot: &GrantSlot,
