@@ -54,7 +54,8 @@ export async function wakeSignIn(
         }
       }
     }
-    await pause(1000, signal);
+    // Half a second: the prompt and its worker are usually ready a second or two after the ask.
+    await pause(500, signal);
   }
   return false;
 }
