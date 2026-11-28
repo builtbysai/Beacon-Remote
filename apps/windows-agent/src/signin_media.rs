@@ -263,8 +263,22 @@ fn frames(
     let mut nv12 = Zeroizing::new(vec![0u8; (WIDTH * HEIGHT * 3 / 2) as usize]);
     let mut index = 0u64;
     let mut last_encoded = Instant::now();
+    // Since when the network sender has had no room for another frame (None while it keeps up).
+    let mut backed_up = None::<Instant>;
     loop {
         scope.authorize()?;
+        // The sender still has queued frames: skip this capture rather than encode a frame that cannot be sent. A
+        // slow moment lowers the frame rate instead of ending the sign-in view; only a sender stuck for 5 s ends it.
+        if packets.capacity() == 0 {
+            let since = *backed_up.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(5) {
+                crate::signin_worker::trace("video: the network sender was stuck for 5 seconds");
+                return Err(rejected());
+            }
+            thread::sleep(INTERVAL);
+            continue;
+        }
+        backed_up = None;
         let started = Instant::now();
         let captured = match capture.next_frame() {
             Ok(captured) => captured,
@@ -322,9 +336,28 @@ fn frames(
             })
             .collect::<Vec<_>>();
         scope.authorize()?;
+        let mut dropped = false;
         for packet in encoded {
             scope.authorize()?;
-            packets.try_send(packet).map_err(|_| rejected())?;
+            match packets.try_send(packet) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    dropped = true;
+                    break;
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => return Err(rejected()),
+            }
+        }
+        if dropped {
+            // Part of a frame could not be queued. A fresh encoder starts with a keyframe, so the picture recovers on
+            // the next frame. The old one is released after capture teardown, like a failed graphics encoder.
+            let fresh = Encoder::new(WIDTH, HEIGHT, FPS, BITRATE)?;
+            let old = std::mem::replace(encoder, fresh);
+            if retired_encoder.is_none() {
+                *retired_encoder = Some(old);
+            }
+            index = 0;
+            continue;
         }
         index = index.checked_add(1).ok_or_else(rejected)?;
         if let Some(delay) = INTERVAL.checked_sub(started.elapsed()) {
