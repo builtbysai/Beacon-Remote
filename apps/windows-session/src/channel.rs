@@ -23,8 +23,6 @@ pub trait Channel: Send + Sync + 'static {
 /// Feature channels carried over one local stream (the relay pipe from the sign-in worker, ADR 0068 stage 2). Each
 /// returned channel is one numbered lane of `beacon_remote_session::relay_wire`; the far end's `Open` and `Close`
 /// frames become this side's open and close events, and the end of the stream closes every lane.
-// Used once the session process serves the worker's relay pipe (ADR 0068 stage 2, next step).
-#[allow(dead_code)]
 pub fn relayed<S>(stream: S, lanes: u8) -> Vec<Arc<Relayed>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
@@ -73,8 +71,6 @@ where
 }
 
 /// One lane of a relay stream (see [`relayed`]).
-// Used once the session process serves the worker's relay pipe (ADR 0068 stage 2, next step).
-#[allow(dead_code)]
 pub struct Relayed {
     lane: u8,
     writer: Arc<tokio::sync::Mutex<tokio::io::WriteHalf<Box<dyn RelayStream>>>>,
@@ -82,14 +78,12 @@ pub struct Relayed {
 }
 
 /// What a relay stream must be; boxed so lanes share one writer type.
-// Used once the session process serves the worker's relay pipe (ADR 0068 stage 2, next step).
-#[allow(dead_code)]
 pub trait RelayStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> RelayStream for T {}
 
-#[allow(dead_code)]
 impl Relayed {
-    /// Tells the far end this lane is open.
+    /// Tells the far end this lane is open (the worker announces lanes; this side's tests use it too).
+    #[cfg(test)]
     pub async fn open(&self) -> io::Result<()> {
         self.frame(beacon_remote_session::relay_wire::Kind::Open, &[])
             .await

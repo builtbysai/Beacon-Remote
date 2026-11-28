@@ -719,7 +719,7 @@ struct MediaAuthorization {
 
 /// Access the viewer can ask for while connected. Audio is not requested live: it needs a new media track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LiveScope {
+pub(crate) enum LiveScope {
     Control,
     Files,
     Recording,
@@ -730,7 +730,7 @@ enum LiveScope {
 }
 
 impl LiveScope {
-    fn parse(value: &Value) -> Option<Self> {
+    pub(crate) fn parse(value: &Value) -> Option<Self> {
         match value.as_str()? {
             "control" => Some(Self::Control),
             "files" => Some(Self::Files),
@@ -742,7 +742,7 @@ impl LiveScope {
             _ => None,
         }
     }
-    fn wire(self) -> &'static str {
+    pub(crate) fn wire(self) -> &'static str {
         match self {
             Self::Control => "control",
             Self::Files => "files",
@@ -753,7 +753,7 @@ impl LiveScope {
             Self::UiTree => "ui_tree",
         }
     }
-    fn consent(self) -> crate::ui_bridge::LivePermission {
+    pub(crate) fn consent(self) -> crate::ui_bridge::LivePermission {
         match self {
             Self::Control => crate::ui_bridge::LivePermission::Control,
             Self::Files => crate::ui_bridge::LivePermission::Files,
@@ -812,6 +812,143 @@ impl LiveState {
             LiveScope::UiTree => {
                 self.ui_tree_channel && self.extras & crate::files_transport::UI_TREE_BIT == 0
             }
+        }
+    }
+}
+
+/// Whether a feature scope may be asked for now (the same rule `LiveState::allows` applies), for the one-connection
+/// relay (ADR 0068 stage 2): the relay owns the feature channels but not input, so input counts as busy (the worker
+/// has control) and the desktop is shown.
+pub(crate) fn scope_allowed(
+    scope: LiveScope,
+    live: bool,
+    channel_open: bool,
+    clipboard_mode: crate::clipboard::Mode,
+    extras: u8,
+) -> bool {
+    LiveState {
+        desktop: true,
+        paused: false,
+        live,
+        input_busy: true,
+        files_channel: channel_open,
+        drive_channel: channel_open,
+        print_channel: channel_open,
+        clipboard_channel: channel_open,
+        clipboard_mode,
+        ui_tree_channel: channel_open,
+        extras,
+    }
+    .allows(scope)
+}
+
+/// Adds an approved feature scope (everything but control) to this connection's permissions. Shared by the desktop
+/// session and the one-connection relay (ADR 0068 stage 2), so both grant exactly the same way.
+pub(crate) fn apply_approved(
+    scope: LiveScope,
+    extras: &Arc<AtomicU8>,
+    drive_slot: &crate::drive_transport::GrantSlot,
+    print_slot: &crate::print_transport::PrinterSlot,
+) {
+    match scope {
+        LiveScope::Control => {}
+        LiveScope::Print => {
+            // With no printer chosen in advance, the person picks one in the Windows print dialog, in a process and
+            // task of their own so the connection keeps renewing meanwhile.
+            let has_printer = print_slot
+                .lock()
+                .map(|slot| !slot.is_empty())
+                .unwrap_or(false);
+            if has_printer {
+                extras.fetch_or(crate::files_transport::PRINT_BIT, Ordering::AcqRel);
+                println!(
+                    "Viewer {} permission added for this connection.",
+                    scope.wire()
+                );
+            } else {
+                let slot = print_slot.clone();
+                let flags = extras.clone();
+                tokio::spawn(async move {
+                    if let Ok(Some(name)) =
+                        tokio::task::spawn_blocking(crate::folder_picker::pick_printer_in_child)
+                            .await
+                    {
+                        let installed =
+                            beacon_remote_session::printers::installed().unwrap_or_default();
+                        if installed.iter().any(|printer| printer == &name) {
+                            if let Ok(mut slot) = slot.lock() {
+                                *slot = vec![name];
+                                flags.fetch_or(crate::files_transport::PRINT_BIT, Ordering::AcqRel);
+                                println!("Viewer print permission added for this connection.");
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        // Approval to set the clipboard, for this connection only.
+        LiveScope::Clipboard => {
+            extras.fetch_or(crate::files_transport::CLIPBOARD_BIT, Ordering::AcqRel);
+            println!(
+                "Viewer {} permission added for this connection.",
+                scope.wire()
+            );
+        }
+        // Approval to read the screen's structure, for this connection only.
+        LiveScope::UiTree => {
+            extras.fetch_or(crate::files_transport::UI_TREE_BIT, Ordering::AcqRel);
+            println!(
+                "Viewer {} permission added for this connection.",
+                scope.wire()
+            );
+        }
+        // Drive mapping only adds its own bit; file and recording permissions are untouched. With no folder set up in
+        // advance, the person picks the one to share now, in a task of its own: the connection must keep renewing
+        // while the folder dialog is open. Cancelling the picker leaves drive access off.
+        LiveScope::Drive => {
+            let has_folder = drive_slot
+                .lock()
+                .map(|slot| slot.is_some())
+                .unwrap_or(false);
+            if has_folder {
+                extras.fetch_or(crate::files_transport::DRIVE_BIT, Ordering::AcqRel);
+                println!(
+                    "Viewer {} permission added for this connection.",
+                    scope.wire()
+                );
+            } else {
+                let slot = drive_slot.clone();
+                let flags = extras.clone();
+                tokio::spawn(async move {
+                    if let Ok(Some(folder)) =
+                        tokio::task::spawn_blocking(crate::folder_picker::pick_in_child).await
+                    {
+                        if let Some(grant) =
+                            crate::drive_transport::grant_for_chosen_folder(folder, Instant::now())
+                        {
+                            if let Ok(mut slot) = slot.lock() {
+                                *slot = Some(grant);
+                                flags.fetch_or(crate::files_transport::DRIVE_BIT, Ordering::AcqRel);
+                                println!("Viewer drive permission added for this connection.");
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        // Only this approved scope is added; the transport reports it to the viewer.
+        LiveScope::Files | LiveScope::Recording => {
+            let mut granted = crate::files_transport::Permissions::read(extras);
+            if scope == LiveScope::Files {
+                granted.files = true;
+            } else {
+                granted.recording = true;
+            }
+            granted.publish(extras);
+            println!(
+                "Viewer {} permission added for this connection.",
+                scope.wire()
+            );
         }
     }
 }
@@ -1825,80 +1962,9 @@ async fn media_cycle(
                                             input_worker = Some(crate::input_transport::start(crate::channel::rtc(channel), input_authority(false)));
                                             upgraded_control = true;
                                         }
-                                        LiveScope::Print => {
-                                            // With no printer chosen in advance, the person picks one in the Windows print dialog,
-                                            // in a process and task of their own so the connection keeps renewing meanwhile.
+                                        other => {
                                             if Instant::now() < expires {
-                                                let has_printer = print_slot.lock().map(|slot| !slot.is_empty()).unwrap_or(false);
-                                                if has_printer {
-                                                    extras.fetch_or(crate::files_transport::PRINT_BIT, Ordering::AcqRel);
-                                                    println!("Viewer {} permission added for this connection.", scope.wire());
-                                                } else {
-                                                    let slot = print_slot.clone();
-                                                    let flags = extras.clone();
-                                                    tokio::spawn(async move {
-                                                        if let Ok(Some(name)) = tokio::task::spawn_blocking(crate::folder_picker::pick_printer_in_child).await {
-                                                            let installed = beacon_remote_session::printers::installed().unwrap_or_default();
-                                                            if installed.iter().any(|printer| printer == &name) {
-                                                                if let Ok(mut slot) = slot.lock() {
-                                                                    *slot = vec![name];
-                                                                    flags.fetch_or(crate::files_transport::PRINT_BIT, Ordering::AcqRel);
-                                                                    println!("Viewer print permission added for this connection.");
-                                                                }
-                                                            }
-                                                        }
-                                                    });
-                                                }
-                                            }
-                                        }
-                                        LiveScope::Clipboard => {
-                                            // Approval to set the clipboard, for this connection only.
-                                            if Instant::now() < expires {
-                                                extras.fetch_or(crate::files_transport::CLIPBOARD_BIT, Ordering::AcqRel);
-                                                println!("Viewer {} permission added for this connection.", scope.wire());
-                                            }
-                                        }
-                                        LiveScope::UiTree => {
-                                            // Approval to read the screen's structure, for this connection only.
-                                            if Instant::now() < expires {
-                                                extras.fetch_or(crate::files_transport::UI_TREE_BIT, Ordering::AcqRel);
-                                                println!("Viewer {} permission added for this connection.", scope.wire());
-                                            }
-                                        }
-                                        LiveScope::Drive => {
-                                            // Drive mapping only adds its own bit; file and recording permissions are untouched.
-                                            // With no folder set up in advance, the person picks the one to share now, in a task of its
-                                            // own: this loop must keep renewing the connection while the folder dialog is open.
-                                            // Cancelling the picker leaves drive access off.
-                                            if Instant::now() < expires {
-                                                let has_folder = drive_slot.lock().map(|slot| slot.is_some()).unwrap_or(false);
-                                                if has_folder {
-                                                    extras.fetch_or(crate::files_transport::DRIVE_BIT, Ordering::AcqRel);
-                                                    println!("Viewer {} permission added for this connection.", scope.wire());
-                                                } else {
-                                                    let slot = drive_slot.clone();
-                                                    let flags = extras.clone();
-                                                    tokio::spawn(async move {
-                                                        if let Ok(Some(folder)) = tokio::task::spawn_blocking(crate::folder_picker::pick_in_child).await {
-                                                            if let Some(grant) = crate::drive_transport::grant_for_chosen_folder(folder, Instant::now()) {
-                                                                if let Ok(mut slot) = slot.lock() {
-                                                                    *slot = Some(grant);
-                                                                    flags.fetch_or(crate::files_transport::DRIVE_BIT, Ordering::AcqRel);
-                                                                    println!("Viewer drive permission added for this connection.");
-                                                                }
-                                                            }
-                                                        }
-                                                    });
-                                                }
-                                            }
-                                        }
-                                        LiveScope::Files | LiveScope::Recording => {
-                                            // Only this approved scope is added; the transport reports it to the viewer.
-                                            if Instant::now() < expires {
-                                                let mut granted = crate::files_transport::Permissions::read(&extras);
-                                                if scope == LiveScope::Files { granted.files = true; } else { granted.recording = true; }
-                                                granted.publish(&extras);
-                                                println!("Viewer {} permission added for this connection.", scope.wire());
+                                                apply_approved(other, &extras, &drive_slot, &print_slot);
                                             }
                                         }
                                     }

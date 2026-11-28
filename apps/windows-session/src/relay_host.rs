@@ -1,0 +1,432 @@
+//! ADR 0068 stage 2: the user's side of the one console connection's feature relay.
+//!
+//! The sign-in worker (SYSTEM) owns the connection; files, shared folders, printing, clipboard and the screen's
+//! structure must run as the signed-in user. This serves those features over one local stream from the worker, using
+//! the same transports, permission checks, local approval dialog and grant step as an ordinary desktop session.
+//!
+//! Lanes: 0 control (JSON), 1 files, 2 drive, 3 print, 4 clipboard, 5 UI tree.
+//! Worker to user, on lane 0: `alive` (the worker's lease was just renewed; nothing works without it),
+//! `permission-prompt` / `permission-commit` / `permission-dismiss` (from the backend's arbiter, unchanged), `stop`.
+//! User to worker, on lane 0: `permission-options` (what may be asked for now) and `permission-decision`.
+//! The relay grants nothing by itself: every feature still needs its scope, and the user's desktop must be unlocked.
+use crate::{
+    channel::{relayed, Channel},
+    media::{apply_approved, LiveScope},
+};
+use serde_json::{json, Value};
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+use webrtc::data_channel::DataChannelEvent;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+pub const LANE_CONTROL: usize = 0;
+pub const LANE_FILES: usize = 1;
+pub const LANE_DRIVE: usize = 2;
+pub const LANE_PRINT: usize = 3;
+pub const LANE_CLIPBOARD: usize = 4;
+pub const LANE_UI_TREE: usize = 5;
+pub const LANES: u8 = 6;
+
+/// The owner's standing local choices for files and recording, as a trusted desktop session starts with. Who is
+/// connected and the session id arrive in the worker's first control message (`start`).
+pub struct Settings {
+    pub local_files: bool,
+    pub local_recording: bool,
+}
+
+/// The worker's `start` message: the session it serves and who is connected (shown in approval dialogs).
+async fn start_message(control: &Arc<dyn Channel>) -> Result<(String, String), Error> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(event)) = tokio::time::timeout_at(deadline.into(), control.poll()).await {
+        if let DataChannelEvent::OnMessage(message) = event {
+            let body: Value = serde_json::from_slice(&message.data)?;
+            let text = |key: &str| {
+                body[key]
+                    .as_str()
+                    .filter(|value| {
+                        !value.is_empty()
+                            && value.len() <= 254
+                            && !value.chars().any(char::is_control)
+                    })
+                    .map(str::to_owned)
+            };
+            if body["type"] == "start" {
+                if let (Some(session), Some(controller)) = (text("session"), text("controller")) {
+                    return Ok((session, controller));
+                }
+            }
+            return Err("The relay did not start with its session".into());
+        }
+    }
+    Err("The relay did not start in time".into())
+}
+
+/// Feature scopes this relay serves (control and recording stay with the worker's own connection).
+const SCOPES: [LiveScope; 5] = [
+    LiveScope::Files,
+    LiveScope::Drive,
+    LiveScope::Print,
+    LiveScope::Clipboard,
+    LiveScope::UiTree,
+];
+
+struct Prompt {
+    id: uuid::Uuid,
+    scope: LiveScope,
+    deadline: Instant,
+    open: Arc<AtomicBool>,
+    dialog: Option<tokio::task::JoinHandle<Result<bool, Error>>>,
+    approved: bool,
+}
+impl Drop for Prompt {
+    fn drop(&mut self) {
+        self.open.store(false, Ordering::Release);
+    }
+}
+
+async fn tell(control: &Arc<dyn Channel>, message: Value) -> Result<(), Error> {
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        control.send_text(&message.to_string()),
+    )
+    .await??;
+    Ok(())
+}
+
+pub async fn serve<S>(stream: S, settings: Settings) -> Result<(), Error>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    let lanes: Vec<Arc<dyn Channel>> = relayed(stream, LANES)
+        .into_iter()
+        .map(|lane| lane as Arc<dyn Channel>)
+        .collect();
+    let control = lanes[LANE_CONTROL].clone();
+    let (session, controller) = start_message(&control).await?;
+    let epoch = Instant::now();
+    let lease = Arc::new(AtomicU64::new(0));
+    let session_active = Arc::new(AtomicBool::new(true));
+    let peer_active = Arc::new(AtomicBool::new(true));
+    let connected = Arc::new(AtomicBool::new(true));
+    let generation = Arc::new(AtomicU64::new(1));
+    let extras = Arc::new(AtomicU8::new(
+        crate::files_transport::Permissions {
+            files: settings.local_files,
+            recording: settings.local_recording,
+        }
+        .bits(),
+    ));
+    let authority = || crate::input_transport::Authority {
+        last_activity: Arc::new(AtomicU64::new(0)),
+        session: session.clone(),
+        display_id: None,
+        deadline: None,
+        epoch,
+        lease: lease.clone(),
+        session_active: session_active.clone(),
+        peer_active: peer_active.clone(),
+        connected: connected.clone(),
+        viewer_generation: generation.clone(),
+        generation: 1,
+        end_session_on_input_loss: false,
+    };
+    let drive_slot: crate::drive_transport::GrantSlot = Arc::new(std::sync::Mutex::new(
+        crate::drive_transport::configured_grant(Instant::now()),
+    ));
+    let print_slot: crate::print_transport::PrinterSlot = Arc::new(std::sync::Mutex::new(
+        crate::print_transport::selected_printers(),
+    ));
+    let indicator_control = Arc::new(AtomicBool::new(true));
+    let workers = [
+        crate::files_transport::start(
+            lanes[LANE_FILES].clone(),
+            authority(),
+            extras.clone(),
+            true,
+            Arc::default(),
+        ),
+        crate::drive_transport::start(
+            lanes[LANE_DRIVE].clone(),
+            authority(),
+            extras.clone(),
+            drive_slot.clone(),
+        ),
+        crate::print_transport::start(
+            lanes[LANE_PRINT].clone(),
+            authority(),
+            extras.clone(),
+            print_slot.clone(),
+        ),
+        crate::clipboard_transport::start(
+            lanes[LANE_CLIPBOARD].clone(),
+            authority(),
+            extras.clone(),
+            indicator_control.clone(),
+        ),
+        crate::ui_tree_transport::start(lanes[LANE_UI_TREE].clone(), authority(), extras.clone()),
+    ];
+    let allows = |scope: LiveScope, extras: u8| {
+        let lane = match scope {
+            LiveScope::Files => LANE_FILES,
+            LiveScope::Drive => LANE_DRIVE,
+            LiveScope::Print => LANE_PRINT,
+            LiveScope::Clipboard => LANE_CLIPBOARD,
+            LiveScope::UiTree => LANE_UI_TREE,
+            LiveScope::Control | LiveScope::Recording => return false,
+        };
+        let open = !workers[lane - 1].is_finished();
+        crate::media::scope_allowed(
+            scope,
+            authority().live() && !crate::pause::is_paused(),
+            open,
+            crate::clipboard::mode(),
+            extras,
+        )
+    };
+    let mut prompt: Option<Prompt> = None;
+    let mut advertised: Option<Vec<&'static str>> = None;
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let result: Result<(), Error> = async {
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {
+                    let now_extras = extras.load(Ordering::Acquire);
+                    let offered: Vec<&'static str> = SCOPES
+                        .into_iter()
+                        .filter(|scope| allows(*scope, now_extras))
+                        .map(LiveScope::wire)
+                        .collect();
+                    if advertised.as_ref() != Some(&offered) {
+                        tell(&control, json!({"type":"permission-options","scopes":offered})).await?;
+                        advertised = Some(offered);
+                    }
+                    if prompt.as_ref().is_some_and(|p| Instant::now() >= p.deadline || !allows(p.scope, now_extras)) {
+                        if let Some(p) = prompt.take() {
+                            tell(&control, json!({"type":"permission-decision","id":p.id.to_string(),"approved":false})).await?;
+                        }
+                    }
+                    if let Some(p) = prompt.as_mut() {
+                        if p.dialog.as_ref().is_some_and(|dialog| dialog.is_finished()) {
+                            let approved = matches!(p.dialog.take().expect("finished dialog").await, Ok(Ok(true)))
+                                && allows(p.scope, extras.load(Ordering::Acquire))
+                                && Instant::now() < p.deadline;
+                            p.approved = approved;
+                            tell(&control, json!({"type":"permission-decision","id":p.id.to_string(),"approved":approved})).await?;
+                            if !approved {
+                                prompt = None;
+                            }
+                        }
+                    }
+                }
+                event = control.poll() => {
+                    let Some(event) = event else { break };
+                    let DataChannelEvent::OnMessage(message) = event else {
+                        if matches!(event, DataChannelEvent::OnClose | DataChannelEvent::OnError) { break }
+                        continue;
+                    };
+                    if !message.is_string || message.data.len() > 4096 { break }
+                    let Ok(body) = serde_json::from_slice::<Value>(&message.data) else { break };
+                    let id = body["id"].as_str().and_then(|id| uuid::Uuid::parse_str(id).ok());
+                    match body["type"].as_str() {
+                        Some("alive") => lease.store(epoch.elapsed().as_millis().max(1) as u64, Ordering::Release),
+                        Some("stop") => break,
+                        Some("permission-prompt") => {
+                            let (Some(id), Some(scope)) = (id, LiveScope::parse(&body["scope"])) else { continue };
+                            let Some(timeout_ms) = body["timeoutMs"].as_u64().filter(|ms| (1..=30_000).contains(ms)) else { continue };
+                            if prompt.is_some() || !allows(scope, extras.load(Ordering::Acquire)) {
+                                tell(&control, json!({"type":"permission-decision","id":id.to_string(),"approved":false})).await?;
+                                continue;
+                            }
+                            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+                            let open = Arc::new(AtomicBool::new(true));
+                            let dialog_open = open.clone();
+                            let controller = controller.clone();
+                            let session = format!("S-{}", session.chars().take(4).collect::<String>().to_uppercase());
+                            let dialog = tokio::task::spawn_blocking(move || {
+                                crate::ui_bridge::request_live_permission(&controller, dialog_open, deadline, "", &session, scope.consent())
+                            });
+                            prompt = Some(Prompt { id, scope, deadline, open, dialog: Some(dialog), approved: false });
+                        }
+                        Some("permission-dismiss") if prompt.as_ref().is_some_and(|p| Some(p.id) == id) => prompt = None,
+                        Some("permission-commit") if prompt.as_ref().is_some_and(|p| Some(p.id) == id && p.approved && Instant::now() < p.deadline) => {
+                            if let Some(p) = prompt.take() {
+                                if allows(p.scope, extras.load(Ordering::Acquire)) {
+                                    apply_approved(p.scope, &extras, &drive_slot, &print_slot);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+    drop(prompt);
+    session_active.store(false, Ordering::Release);
+    for worker in workers {
+        let _ = tokio::time::timeout(Duration::from_secs(2), worker).await;
+    }
+    result
+}
+
+/// The relay pipe for one console session: `\\.\pipe\beacon-remote-relay-<session>`.
+pub fn pipe_name(session: u32) -> String {
+    format!(r"\\.\pipe\beacon-remote-relay-{session}")
+}
+
+/// Whether a connecting process is the installed sign-in agent (under Program Files\Beacon Remote Sign-in).
+pub fn is_signin_agent(image: &std::path::Path, program_files: &std::path::Path) -> bool {
+    let root = program_files.join("Beacon Remote Sign-in");
+    image.starts_with(&root)
+        && image
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("beacon-remote-agent.exe"))
+        && !image.components().any(|part| part.as_os_str() == "..")
+}
+
+/// `beacon-remote-session feature-relay [--local-files] [--local-recording]`, started by the desktop host for the
+/// console session: serves the one connection's features, one worker connection at a time. The pipe admits only
+/// SYSTEM (its DACL), and the connecting process must be the installed sign-in agent.
+#[cfg(windows)]
+pub fn run() -> Result<(), Error> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, LocalFree, INVALID_HANDLE_VALUE},
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            SECURITY_ATTRIBUTES,
+        },
+        Storage::FileSystem::{
+            FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+        },
+        System::{
+            Pipes::{
+                CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
+                PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+            },
+            RemoteDesktop::ProcessIdToSessionId,
+            Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+    };
+    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let settings = || Settings {
+        local_files: std::env::args().any(|arg| arg == "--local-files"),
+        local_recording: std::env::args().any(|arg| arg == "--local-recording"),
+    };
+    let mut session = 0u32;
+    if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let program_files = std::path::PathBuf::from(
+        std::env::var_os("ProgramW6432")
+            .or_else(|| std::env::var_os("ProgramFiles"))
+            .ok_or("Program Files unknown")?,
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let name = wide(&pipe_name(session));
+    // Only SYSTEM may open it; protected from inherited entries.
+    let sddl = wide("D:P(A;;GA;;;SY)");
+    loop {
+        let mut descriptor = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        // One instance at a time, created first by this process: nobody else can serve this name meanwhile.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                name.as_ptr(),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                64 * 1024,
+                64 * 1024,
+                0,
+                &attributes,
+            )
+        };
+        unsafe { LocalFree(descriptor) };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let result = runtime.block_on(async {
+            let pipe = unsafe {
+                tokio::net::windows::named_pipe::NamedPipeServer::from_raw_handle(handle as _)
+            }?;
+            pipe.connect().await?;
+            let mut client = 0u32;
+            if unsafe { GetNamedPipeClientProcessId(handle, &mut client) } == 0 {
+                return Err::<(), Error>("Relay client unknown".into());
+            }
+            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) };
+            if process.is_null() {
+                return Err("Relay client could not be checked".into());
+            }
+            let mut path = vec![0u16; 1024];
+            let mut length = path.len() as u32;
+            let read =
+                unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) };
+            unsafe { CloseHandle(process) };
+            let image =
+                std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+            if read == 0 || !is_signin_agent(&image, &program_files) {
+                return Err("Relay client is not the sign-in agent".into());
+            }
+            serve(pipe, settings()).await
+        });
+        if let Err(error) = result {
+            println!("Feature relay ended: {error}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn only_the_installed_signin_agent_may_connect() {
+        let files = Path::new(r"C:\Program Files");
+        assert!(is_signin_agent(
+            Path::new(r"C:\Program Files\Beacon Remote Sign-in\76d6\abc\beacon-remote-agent.exe"),
+            files
+        ));
+        for refused in [
+            r"C:\Users\Ann\beacon-remote-agent.exe",
+            r"C:\Program Files\Beacon Remote Sign-in\x\other.exe",
+            r"C:\Program Files\Beacon Remote Sign-in\..\Evil\beacon-remote-agent.exe",
+            r"C:\Program Files\Beacon Remote\beacon-remote-agent.exe",
+        ] {
+            assert!(!is_signin_agent(Path::new(refused), files), "{refused}");
+        }
+        assert_eq!(pipe_name(2), r"\\.\pipe\beacon-remote-relay-2");
+    }
+}
