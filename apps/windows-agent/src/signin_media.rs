@@ -152,7 +152,15 @@ impl PeerConnectionEventHandler for Handler {
         }
     }
     async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
-        // Only our one locally created ordered input lane is supported.
+        // The feature channels this worker opens itself once on the owner's desktop (ADR 0068 stage 2) are reported
+        // here too; they are ours, so ignore them. Any other channel was not asked for: end the scope.
+        if channel
+            .label()
+            .await
+            .is_ok_and(|label| crate::signin_relay::FEATURE_LABELS.contains(&label.as_str()))
+        {
+            return;
+        }
         self.scope.stop();
         let _ = timeout(Duration::from_millis(250), channel.close()).await;
     }
