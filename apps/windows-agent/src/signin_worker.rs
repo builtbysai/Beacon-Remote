@@ -339,24 +339,36 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
     if !owner_desktop_console(console) {
         return false;
     }
-    // Media runs on pooled threads; whichever one checks moves to the current input desktop first.
-    follow_input_desktop();
     let station = unsafe { GetProcessWindowStation() };
     if !object_name(station).is_some_and(|name| name.eq_ignore_ascii_case("WinSta0")) {
         return false;
     }
-    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
-    let mut input = 0i32;
-    unsafe {
-        GetUserObjectInformationW(
-            desktop,
-            UOI_IO,
-            std::ptr::from_mut(&mut input).cast(),
-            std::mem::size_of_val(&input) as u32,
-            null_mut(),
-        ) != 0
-            && input != 0
+    // Media runs on pooled threads; whichever one checks moves to the current input desktop first. While Windows
+    // switches desktops (an unlock, a UAC prompt) there is a moment with no input desktop to move to; the console
+    // still belongs to the owner, so look again briefly (at most ~200 ms) rather than end the connection on it.
+    for attempt in 0..10 {
+        follow_input_desktop();
+        let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+        let mut input = 0i32;
+        let on_input = unsafe {
+            GetUserObjectInformationW(
+                desktop,
+                UOI_IO,
+                std::ptr::from_mut(&mut input).cast(),
+                std::mem::size_of_val(&input) as u32,
+                null_mut(),
+            ) != 0
+                && input != 0
+        };
+        if on_input {
+            return true;
+        }
+        if attempt == 9 || !owner_desktop_console(console) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    false
 }
 
 /// Moves this thread to the console's current input desktop when Windows has switched (sign-in ↔ desktop ↔ UAC).

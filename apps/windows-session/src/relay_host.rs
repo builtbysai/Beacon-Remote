@@ -277,6 +277,32 @@ where
     result
 }
 
+/// One line in `%LOCALAPPDATA%\Beacon Remote\feature-relay.log` (decisions and errors only, never content); the file
+/// is started afresh once it passes 64 KiB.
+fn note(text: &str) {
+    use std::io::Write;
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let path = std::path::Path::new(&base)
+        .join("Beacon Remote")
+        .join("feature-relay.log");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 64 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{seconds} {text}");
+    }
+}
+
 /// The relay pipe for one console session: `\\.\pipe\beacon-remote-relay-<session>`.
 pub fn pipe_name(session: u32) -> String {
     format!(r"\\.\pipe\beacon-remote-relay-{session}")
@@ -397,12 +423,17 @@ pub fn run() -> Result<(), Error> {
             let image =
                 std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
             if read == 0 || !is_signin_agent(&image, &program_files) {
+                note(&format!(
+                    "refused a client (image read {read}, path accepted {})",
+                    is_signin_agent(&image, &program_files)
+                ));
                 return Err("Relay client is not the sign-in agent".into());
             }
+            note("serving the sign-in agent");
             serve(pipe, settings()).await
         });
         if let Err(error) = result {
-            println!("Feature relay ended: {error}");
+            note(&format!("feature relay ended: {error}"));
         }
     }
 }
