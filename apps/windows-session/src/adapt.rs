@@ -60,6 +60,47 @@ pub fn encoded_fps(tier: Tier, hardware: bool) -> u32 {
     }
 }
 
+/// The host's share of the delay per frame, summarised every 10 seconds for the session log: capturing and converting
+/// the picture, and encoding it. Counts and milliseconds only, never pixels.
+#[derive(Default)]
+pub struct FrameTiming {
+    since: Option<Instant>,
+    frames: u32,
+    convert: Duration,
+    encode: Duration,
+    worst: Duration,
+}
+
+impl FrameTiming {
+    pub fn record(
+        &mut self,
+        convert: Duration,
+        encode: Duration,
+        fps: u32,
+        now: Instant,
+    ) -> Option<String> {
+        let since = *self.since.get_or_insert(now);
+        self.frames += 1;
+        self.convert += convert;
+        self.encode += encode;
+        self.worst = self.worst.max(convert + encode);
+        if now.duration_since(since) < Duration::from_secs(10) {
+            return None;
+        }
+        let per = |total: Duration| total.as_secs_f64() * 1000.0 / f64::from(self.frames);
+        let summary = format!(
+            "Video timing: {} frames at {fps} fps target; capture+convert {:.1} ms, encode {:.1} ms, slowest frame {:.1} ms.",
+            self.frames,
+            per(self.convert),
+            per(self.encode),
+            self.worst.as_secs_f64() * 1000.0
+        );
+        *self = Self::default();
+        self.since = Some(now);
+        Some(summary)
+    }
+}
+
 const GOOD_BEFORE_UPGRADE: Duration = Duration::from_secs(12);
 const HOLD_AFTER_CHANGE: Duration = Duration::from_secs(4);
 
@@ -169,6 +210,21 @@ mod tests {
         loss: 0.0,
         rtt: 0.04,
     };
+
+    #[test]
+    fn frame_timing_summarises_every_ten_seconds_then_starts_again() {
+        let t0 = Instant::now();
+        let mut timing = FrameTiming::default();
+        let ms = Duration::from_millis;
+        assert_eq!(timing.record(ms(4), ms(6), 60, t0), None);
+        assert_eq!(timing.record(ms(6), ms(4), 60, at(t0, 5)), None);
+        let summary = timing.record(ms(5), ms(5), 60, at(t0, 10)).unwrap();
+        assert_eq!(
+            summary,
+            "Video timing: 3 frames at 60 fps target; capture+convert 5.0 ms, encode 5.0 ms, slowest frame 10.0 ms."
+        );
+        assert_eq!(timing.record(ms(1), ms(1), 60, at(t0, 11)), None);
+    }
 
     #[test]
     fn a_graphics_encoder_doubles_the_smooth_tiers_and_software_keeps_their_rate() {
