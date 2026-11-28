@@ -124,7 +124,8 @@ for (const continuity of [true, false])
         );
         const ready = await post("/api/signin/heartbeat", beat("sign-in"));
         assert.equal(ready.statusCode, 200);
-        assert.equal(ready.json().consoleContinuity, continuity);
+        // Only a continuity backend adds the field; installed hosts reject unknown reply fields.
+        assert.equal(ready.json().consoleContinuity, continuity || undefined);
         const grant = await post(`/api/machines/${machine}/signin-leases`);
         assert.equal(grant.statusCode, 200);
         const lease = grant.json().id as string;

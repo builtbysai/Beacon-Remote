@@ -261,6 +261,14 @@ pub enum SignInMessage {
         challenge: String,
     },
     Stopped {},
+    /// ADR 0068, service to worker: the console is signed in by the computer's owner (verified by account id), so the
+    /// worker may follow it onto their desktop for this lease. Carries the owner's `DOMAIN\name` for the worker's own
+    /// per-frame check; no token, key or credential.
+    Continue {
+        lease_id: String,
+        console_session_id: u32,
+        user: String,
+    },
 }
 impl SignInMessage {
     fn valid(&self, console: u32) -> bool {
@@ -335,6 +343,17 @@ impl SignInMessage {
             Self::AttentionResult {
                 lease_id, sequence, ..
             } => valid_id(lease_id) && *sequence > 0,
+            Self::Continue {
+                lease_id,
+                console_session_id,
+                user,
+            } => {
+                valid_id(lease_id)
+                    && *console_session_id == console
+                    && user.contains('\\')
+                    && user.len() <= 64
+                    && !user.chars().any(char::is_control)
+            }
             Self::Probe { challenge } | Self::Retire { challenge } => valid_id(challenge),
             Self::Stop { .. } | Self::Stopped { .. } => true,
         }
@@ -347,6 +366,7 @@ impl SignInMessage {
                 | Self::Probe { .. }
                 | Self::AttentionResult { .. }
                 | Self::Retire { .. }
+                | Self::Continue { .. }
         )
     }
     /// Decode only after a successful separately signed /signin/authorize
@@ -655,6 +675,30 @@ impl SignInChannel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continuing_names_one_lease_console_and_user_and_comes_only_from_the_service() {
+        let lease = uuid::Uuid::new_v4().to_string();
+        let message = |lease_id: &str, console_session_id, user: &str| SignInMessage::Continue {
+            lease_id: lease_id.into(),
+            console_session_id,
+            user: user.into(),
+        };
+        assert!(message(&lease, 2, r"SURFACE\Ann").valid(2));
+        assert!(message(&lease, 2, r"SURFACE\Ann").is_service_message());
+        for refused in [
+            message(&lease, 3, r"SURFACE\Ann"),
+            message("not-a-lease", 2, r"SURFACE\Ann"),
+            message(&lease, 2, "Ann"),
+            message(&lease, 2, "SURFACE\\Ann\r\nX"),
+            message(&lease, 2, &format!(r"D\{}", "a".repeat(80))),
+        ] {
+            assert!(!refused.valid(2));
+        }
+        // No other fields can ride along.
+        let mut body = serde_json::to_value(message(&lease, 2, r"SURFACE\Ann")).unwrap();
+        body["token"] = serde_json::json!("x");
+        assert!(serde_json::from_value::<SignInMessage>(body).is_err());
+    }
     #[test]
     fn retirement_is_role_bound_context_bound_and_does_not_carry_grants_or_commands() {
         let instance = uuid::Uuid::new_v4().to_string();

@@ -102,6 +102,8 @@ try {
     CONTROL_ENABLED: "true",
     SIGNIN_AUTHORITY_ENABLED: "true",
     SIGNIN_MEDIA_ENABLED: "true",
+    // ADR 0068 stage 1 is tested here first: one connection from the lock screen onto the owner's desktop.
+    CONSOLE_CONTINUITY_ENABLED: "true",
   });
   await app.listen({ host: "127.0.0.1", port: api });
   process.env.REMOTE_API_ORIGIN = `http://127.0.0.1:${api}`;

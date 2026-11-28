@@ -35,6 +35,22 @@ changes source; the connection does not end.
    moves out of the SYSTEM process into a low-privilege broker; the SYSTEM helper only captures and injects for the
    current input desktop over a narrow local channel.
 
+## Stage 1 as built (November 28, not yet run on a device)
+
+- Backend: endpoint state `owner-desktop` (migration 030); accepted only with `CONSOLE_CONTINUITY_ENABLED`, otherwise a
+  signed report of it ends the sign-in authority at once. A live lease stays live in it. The heartbeat reply carries
+  `consoleContinuity` only when on (installed hosts reject unknown reply fields). Tests cover both modes.
+- Service: when the console is signed in and the user's token is the owner's (account id), it sends the worker
+  `Continue` (lease, console, `DOMAIN\name`) instead of retiring it, keeps its checks satisfied on that console, and
+  reports `owner-desktop` while unlocked. A different user, another console, Stop, Disable and revoke end it as before.
+- Worker: capture and input follow the console's input desktop (`follow_input_desktop`), rebuilding screen
+  duplication after a switch; an input event that crosses a switch is dropped; a notice with Stop is shown on the
+  owner's desktop (`signin_banner.rs`) before anything is shown or injected there. The worker re-checks the console's
+  user by name every pass (it has no privileges); the service re-checks by account id.
+- The lab fixture turns continuity on. Production does not.
+- Known limits: keys held across a desktop switch are not released on the old desktop; the notice is a plain window;
+  the sign-in view's title still reads "Windows sign-in" after signing in.
+
 ## What stays true (security invariants)
 
 - **Who:** only the paired owner's browser login, only with standing trusted policy and control allowed, only while

@@ -358,7 +358,12 @@ export function registerSigninAuthority(
       if (invalidates) void signaling.stopLeases(stoppedLeases);
       // Presence replies grant no desktop credential or launch authority.
       return b.workerReady && workerKey !== null
-        ? { ok: true, mediaEnabled, consoleContinuity: continuity }
+        ? // Installed hosts reject unknown reply fields; only a continuity backend (ADR 0068) adds this one.
+          {
+            ok: true,
+            mediaEnabled,
+            ...(continuity ? { consoleContinuity: true } : {}),
+          }
         : { ok: true };
     } catch (error) {
       await client.query("ROLLBACK");
