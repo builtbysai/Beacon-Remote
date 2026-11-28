@@ -103,7 +103,11 @@ try {
     SIGNIN_AUTHORITY_ENABLED: "true",
     SIGNIN_MEDIA_ENABLED: "true",
     // ADR 0068 stage 1 is tested here first: one connection from the lock screen onto the owner's desktop.
-    CONSOLE_CONTINUITY_ENABLED: "true",
+    // LAB_CONTINUITY=off serves a laptop still running a host from before it (such hosts reject the extra
+    // heartbeat reply field, so their sign-in worker never becomes ready).
+    ...(process.env.LAB_CONTINUITY === "off"
+      ? {}
+      : { CONSOLE_CONTINUITY_ENABLED: "true" as const }),
   });
   await app.listen({ host: "127.0.0.1", port: api });
   process.env.REMOTE_API_ORIGIN = `http://127.0.0.1:${api}`;

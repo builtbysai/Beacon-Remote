@@ -627,6 +627,44 @@ pub(crate) struct Worker {
     /// ADR 0068: the owner (account id, `DOMAIN\name`) this worker continues for on their desktop.
     continued: Option<(String, String)>,
 }
+/// `DOMAIN\name` for an account id (service side), so a worker can be told whom it may continue for before the
+/// owner signs in.
+pub(crate) fn account_name(sid: &str) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{Authorization::ConvertStringSidToSidW, LookupAccountSidW, SID_NAME_USE},
+    };
+    let text = wide(sid);
+    let mut raw = null_mut();
+    if unsafe { ConvertStringSidToSidW(text.as_ptr(), &mut raw) } == 0 {
+        return None;
+    }
+    let mut name = [0u16; 256];
+    let mut domain = [0u16; 256];
+    let (mut name_len, mut domain_len) = (name.len() as u32, domain.len() as u32);
+    let mut kind: SID_NAME_USE = 0;
+    let found = unsafe {
+        LookupAccountSidW(
+            null(),
+            raw,
+            name.as_mut_ptr(),
+            &mut name_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut kind,
+        )
+    } != 0;
+    unsafe {
+        LocalFree(raw);
+    }
+    found.then(|| {
+        format!(
+            "{}\\{}",
+            String::from_utf16_lossy(&domain[..domain_len as usize]),
+            String::from_utf16_lossy(&name[..name_len as usize])
+        )
+    })
+}
 /// ADR 0068, service side: the console's signed-in, unlocked user is `owner` (by account id, from the user's token).
 pub(crate) fn console_owner_is(console: u32, owner: &str) -> bool {
     use windows_sys::Win32::System::RemoteDesktop::WTSQueryUserToken;
@@ -715,17 +753,17 @@ impl Worker {
     pub(crate) fn continuing(&self) -> bool {
         self.continued.is_some()
     }
-    /// ADR 0068: the owner signed in on this worker's console. Tell the worker it may follow onto their desktop for
-    /// its current lease. Only with a live lease, and only after the account-id check.
+    /// ADR 0068: tell the worker, as soon as its lease is authorized, whose desktop it may follow onto: the owner's
+    /// (`DOMAIN\name` resolved from the owner's account id). Sending it then, rather than once Windows has unlocked,
+    /// means the worker already knows when the unlock happens and does not end its stream in between. Nothing is
+    /// allowed by this alone: the worker follows only while the console's user is that name, and the service keeps
+    /// checking the console's user by account id (`console_ok`).
     pub(crate) fn continue_onto(&mut self, owner: &str) -> Result<(), HostError> {
         if self.continued.is_some() {
             return Ok(());
         }
         let lease = self.lease.clone().ok_or("No sign-in lease to continue")?;
-        if !console_owner_is(self.console, owner) {
-            return Err("The console's user is not the owner".into());
-        }
-        let user = console_user(self.console).ok_or("The console is not signed in")?;
+        let user = account_name(owner).ok_or("The owner's account name is unavailable")?;
         self.channel
             .as_mut()
             .ok_or("Sign-in worker channel is closed")?
