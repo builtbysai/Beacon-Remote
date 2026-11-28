@@ -145,7 +145,10 @@ impl Drop for SignInFrame {
 pub struct SignInCapture {
     scope: Arc<SignInScope>,
     inner: Option<Device>,
+    /// Re-opens in a row after a desktop change (ADR 0068); a real fault keeps failing and ends the scope.
+    reopened: u32,
 }
+const MAX_REOPENS: u32 = 5;
 impl SignInCapture {
     pub fn start(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let result = Self::start_inner(scope.clone());
@@ -156,7 +159,30 @@ impl SignInCapture {
     }
     fn start_inner(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let inner = Some(Self::open(&scope)?);
-        Ok(Self { scope, inner })
+        Ok(Self {
+            scope,
+            inner,
+            reopened: 0,
+        })
+    }
+    /// A continuing worker's capture failed, most likely because Windows switched desktops and another check had
+    /// already moved this thread (so `follow` saw no switch): open the screen again on the current desktop.
+    fn reopen(&mut self) -> bool {
+        if !crate::signin_worker::continuing()
+            || self.reopened >= MAX_REOPENS
+            || self.scope.authorize().is_err()
+        {
+            return false;
+        }
+        self.reopened += 1;
+        self.inner = None;
+        match Self::open(&self.scope) {
+            Ok(device) => {
+                self.inner = Some(device);
+                true
+            }
+            Err(_) => false,
+        }
     }
     /// ADR 0068: Windows switched the console's desktop (sign-in, the owner's desktop, UAC). Duplication is bound to
     /// the desktop it was made on, so a continuing worker moves this thread to the new input desktop and opens the
@@ -386,8 +412,13 @@ impl SignInCapture {
             if let Ok(true) = self.follow() {
                 return Ok(None);
             }
+            if self.reopen() {
+                return Ok(None);
+            }
             self.scope.stop();
             self.inner.take();
+        } else if matches!(result, Ok(Some(_))) {
+            self.reopened = 0;
         }
         result
     }
