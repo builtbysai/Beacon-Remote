@@ -43,3 +43,24 @@ admission, not only that the pin was replaced.
 
 References: ADR 0061/0062, `apps/web/src/peer-trust.ts`, `apps/web/test/peer-trust.test.ts`, the offer handler in
 `apps/web/src/LiveView.tsx`.
+
+## Security review of the built rule (November 28)
+
+The admission rule as built (`apps/web/src/peer-trust.ts`, `judgeOffer` and `admission`) was reviewed against a
+signaling path that can rewrite offers, strip fields and list any key for a computer. Two weaknesses were found and
+fixed:
+
+1. **Pin compared before the proof was checked.** A different key was reported as "changed" before its proof was
+   verified, so a forged proof under a new key reached the person as "Trust the new key". The proof is now verified
+   against the listed key first; a forgery is "failed" and refused, and only a properly proven new key is held for
+   the person's choice.
+2. **Downgrade by stripping the proof.** A computer this browser had pinned could be presented without a proof (or
+   without a listed key) and was admitted as an "older host" outside strict mode. A pinned computer must now keep
+   proving who it is: such an offer is "unproven" and refused before anything is answered, with words that say the
+   computer proved itself before.
+
+Unchanged by design: a computer never pinned in this browser and offering no proof is admitted with a notice unless
+strict mode is on (older hosts do not sign yet); a properly proven new key still depends on the person comparing the
+code with the host window, which is the defence against a server that lists and signs with its own key. Unit tests
+cover the forgery, the three stripping cases and the held key change. A device run with a re-enrolled computer is
+still open.

@@ -1404,7 +1404,9 @@ export function LiveView({
                   finish(
                     verdict.state === "failed"
                       ? "This computer's identity proof did not check out, so nothing was shown or sent. Try again; if it keeps happening, check the computer."
-                      : "Strict mode: this computer could not prove who it is.",
+                      : verdict.state === "unproven"
+                        ? "This computer proved who it is before but did not this time, so nothing was shown or sent. Check that its Beacon Remote app is up to date, then try again."
+                        : "Strict mode: this computer could not prove who it is.",
                   );
                   return;
                 }

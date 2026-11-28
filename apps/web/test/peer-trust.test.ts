@@ -90,9 +90,8 @@ test("without a key from the server there is nothing to check against", async ()
   }
 });
 
-test("a different key from the one pinned is reported and never replaces the pin", async () => {
-  const storage = memoryStorage();
-  const store = browserPinStore(storage);
+test("a forged proof under a new key is refused, never offered as a key change", async () => {
+  const store = browserPinStore(memoryStorage());
   await judgeOffer({ ...base, store });
   const pinned = store.get("machine-1");
   const other = Uint8Array.from(Buffer.from(vector.machinePublicHex, "hex"));
@@ -102,7 +101,38 @@ test("a different key from the one pinned is reported and never replaces the pin
     store,
     identityKey: base64url(other),
   });
+  assert.equal(verdict.state, "failed");
+  assert.equal(admission(verdict, false), "refuse");
+  assert.equal(trustChangedKey(store, "machine-1", verdict), false);
+  assert.equal(store.get("machine-1"), pinned);
+});
+
+test("a known signing computer that stops proving who it is is refused, not treated as an older host", async () => {
+  const store = browserPinStore(memoryStorage());
+  await judgeOffer({ ...base, store });
+  const pinned = store.get("machine-1")!;
+  for (const stripped of [
+    { proof: undefined },
+    { identityKey: undefined },
+    { identityKey: "not-a-key" },
+  ]) {
+    const verdict = await judgeOffer({ ...base, store, ...stripped });
+    assert.deepEqual(verdict, { state: "unproven", pinned });
+    assert.equal(admission(verdict, false), "refuse");
+    assert.match(identityNotice(verdict)!, /did not this time/);
+  }
+  assert.equal(store.get("machine-1"), pinned);
+});
+
+test("a different, properly proven key from the one pinned is held and never replaces the pin", async () => {
+  const storage = memoryStorage();
+  const store = browserPinStore(storage);
+  // This browser remembered an earlier key for the computer; the computer now proves a different one.
+  store.set("machine-1", "AAAA-AAAA-AAAA-AAAA-AAAA");
+  const pinned = store.get("machine-1");
+  const verdict = await judgeOffer({ ...base, store });
   assert.equal(verdict.state, "changed");
+  assert.equal(admission(verdict, false), "hold");
   assert.equal(verdict.state === "changed" && verdict.pinned, pinned);
   assert.equal(store.get("machine-1"), pinned);
   assert.match(identityNotice(verdict)!, /identity key changed/);
@@ -197,4 +227,5 @@ test("admission: failed proofs are refused, changed keys held, old hosts admitte
   assert.equal(admission({ state: "unsigned" }, true), "refuse");
   assert.equal(admission({ state: "no-key" }, false), "admit");
   assert.equal(admission({ state: "no-key" }, true), "refuse");
+  assert.equal(admission({ state: "unproven", pinned: "A" }, false), "refuse");
 });
