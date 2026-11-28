@@ -1527,6 +1527,8 @@ fn run_service() -> Result<(), HostError> {
         let mut next_heartbeat = Instant::now();
         let mut disable_acknowledged = false;
         let mut next_disable = Instant::now();
+        // The console session the owner's desktop host was started for (or given up on), and attempts so far.
+        let mut host_start: Option<(u32, u8, bool)> = None;
         while !cancel.load(Ordering::Acquire) {
             if revoke.pending()? {
                 // A locally disabled worker may keep its Retry window while
@@ -1570,6 +1572,33 @@ fn run_service() -> Result<(), HostError> {
                 &cancel,
                 &revoke,
             )?;
+            // Start the owner's desktop host the moment the console is signed in, instead of waiting for Windows'
+            // delayed startup list (see host_start). Once per console session, so an unlock does not restart a host
+            // the owner chose to close; a few tries while the profile finishes loading.
+            if let Some((session, "signed-in")) = console() {
+                let entry = match host_start {
+                    Some(entry) if entry.0 == session => entry,
+                    _ => (session, 0, false),
+                };
+                let (_, attempts, done) = entry;
+                host_start = Some(if done || attempts >= 10 {
+                    entry
+                } else {
+                    match crate::host_start::start(session, &identity.owner_sid) {
+                        Ok(true) => {
+                            diag(machine, "started the desktop host for the signed-in owner");
+                            (session, attempts + 1, true)
+                        }
+                        Ok(false) => (session, attempts + 1, false),
+                        Err(error) => {
+                            if attempts == 0 {
+                                diag(machine, &format!("desktop host early start: {error}"));
+                            }
+                            (session, attempts + 1, false)
+                        }
+                    }
+                });
+            }
             let epoch = session_epoch.load(Ordering::Acquire);
             if worker.as_ref().is_some_and(|active| {
                 epoch != observed_epoch || console() == Some((active.console, "signed-in"))

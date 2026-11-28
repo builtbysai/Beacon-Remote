@@ -1365,13 +1365,45 @@ async fn media_cycle(
     let worker_display = grant.display_id.clone();
     let viewer_generation = socket.viewer_generation.clone();
     let worker_viewer_generation = viewer_generation.clone();
+    // The frame rate being encoded now (see `adapt::encoded_fps`), for the samples' durations.
+    let video_fps = Arc::new(std::sync::atomic::AtomicU32::new(
+        crate::adapt::TIERS[crate::adapt::START].fps,
+    ));
+    let worker_fps = video_fps.clone();
     let worker = tokio::task::spawn_blocking(move || -> Result<(), Error> {
+        // A graphics encoder at the doubled rate when the tier allows it, otherwise software at the tier's own rate.
+        let open = |tier: crate::adapt::Tier| -> Result<(Encoder, u32), Error> {
+            let fast = crate::adapt::encoded_fps(tier, true);
+            let encoder = Encoder::new(tier.width, tier.height, fast, tier.bitrate)?;
+            let fps = crate::adapt::encoded_fps(tier, encoder.is_hardware());
+            if fps == fast {
+                return Ok((encoder, fps));
+            }
+            drop(encoder);
+            Ok((
+                Encoder::software(tier.width, tier.height, fps, tier.bitrate)?,
+                fps,
+            ))
+        };
         let mut tier = crate::adapt::TIERS[worker_quality.load(Ordering::Acquire)];
-        let mut encoder = Encoder::new(tier.width, tier.height, tier.fps, tier.bitrate)?;
+        let (mut encoder, mut fps) = open(tier)?;
+        worker_fps.store(fps, Ordering::Release);
+        println!(
+            "Video encoder: {}, {}x{} at {fps} fps.",
+            if encoder.is_hardware() {
+                "graphics card"
+            } else {
+                "software"
+            },
+            tier.width,
+            tier.height
+        );
         let mut nv12 = vec![128; (tier.width * tier.height * 3 / 2) as usize];
         let mut index = 0;
         let mut busy = 0.0_f64;
         let mut capture = None::<crate::capture::DesktopCapture>;
+        // Since when the network sender has had no room for another frame (None while it keeps up).
+        let mut backed_up = None::<Instant>;
         while worker_active.load(Ordering::Acquire)
             && worker_session_active.load(Ordering::Acquire)
             && deadline.is_none_or(|end| Instant::now() < end)
@@ -1397,10 +1429,25 @@ async fn media_cycle(
             if wanted != tier {
                 // A new encoder starts with a keyframe, so the viewer recovers at once.
                 tier = wanted;
-                encoder = Encoder::new(tier.width, tier.height, tier.fps, tier.bitrate)?;
+                (encoder, fps) = open(tier)?;
+                worker_fps.store(fps, Ordering::Release);
                 nv12 = vec![128; (tier.width * tier.height * 3 / 2) as usize];
                 index = 0;
             }
+            let interval = Duration::from_micros(1_000_000 / u64::from(fps));
+            // The network sender still has the last frames queued: skip this one rather than encode a frame that
+            // cannot be sent (dropping an encoded frame would break the picture until the next keyframe). A slow
+            // moment lowers the frame rate instead of ending the session; only a sender stuck for seconds ends it.
+            if packets.capacity() == 0 {
+                let since = *backed_up.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_secs(5) {
+                    worker_active.store(false, Ordering::Release);
+                    return Err("Media consumer stalled".into());
+                }
+                std::thread::sleep(interval);
+                continue;
+            }
+            backed_up = None;
             let started = Instant::now();
             if desktop {
                 if capture.is_none() {
@@ -1439,13 +1486,16 @@ async fn media_cycle(
                 Err(error) if encoder.is_hardware() => {
                     // A graphics driver that misbehaves mid-session must not end the session.
                     println!("Hardware encoder failed ({error}); switching to software.");
-                    encoder = Encoder::software(tier.width, tier.height, tier.fps, tier.bitrate)?;
+                    fps = crate::adapt::encoded_fps(tier, false);
+                    encoder = Encoder::software(tier.width, tier.height, fps, tier.bitrate)?;
+                    worker_fps.store(fps, Ordering::Release);
                     index = 0;
                     continue;
                 }
                 Err(error) => return Err(error),
             };
             let encode_time = encode_started.elapsed();
+            let mut dropped = false;
             for packet in encoded {
                 match packets.try_send(packet) {
                     Ok(()) => {}
@@ -1455,13 +1505,20 @@ async fn media_cycle(
                         return Err("Media sender had already ended".into());
                     }
                     Err(mpsc::error::TrySendError::Full(_)) => {
-                        worker_active.store(false, Ordering::Release);
-                        return Err("Media consumer stalled".into());
+                        dropped = true;
+                        break;
                     }
                 }
             }
+            if dropped {
+                // Part of a frame could not be queued. A fresh encoder starts with a keyframe, so the picture
+                // recovers on the next frame instead of staying broken.
+                (encoder, fps) = open(tier)?;
+                worker_fps.store(fps, Ordering::Release);
+                index = 0;
+                continue;
+            }
             index += 1;
-            let interval = Duration::from_micros(1_000_000 / u64::from(tier.fps));
             // Waiting for a graphics encoder is not computer load; only converting and a software encode are.
             let load = if encoder.is_hardware() {
                 started.elapsed().saturating_sub(encode_time)
@@ -1683,7 +1740,7 @@ async fn media_cycle(
                     if !connected.load(Ordering::Acquire) || viewer_generation.load(Ordering::Acquire) != generation {continue;}
                     let budget=lease_remaining.min(deadline.map_or(lease_remaining, |end| end.saturating_duration_since(Instant::now()))).min(Duration::from_millis(500));
                     if budget.is_zero() {break;}
-                    timeout(budget,track.sample_writer(7_230_001,payload).write_sample(&Sample{data:bytes::Bytes::from(packet.bytes),duration:Duration::from_micros(1_000_000/u64::from(crate::adapt::TIERS[quality.load(Ordering::Acquire)].fps)),..Sample::new(Instant::now())})).await??;
+                    timeout(budget,track.sample_writer(7_230_001,payload).write_sample(&Sample{data:bytes::Bytes::from(packet.bytes),duration:Duration::from_micros(1_000_000/u64::from(video_fps.load(Ordering::Acquire).max(1))),..Sample::new(Instant::now())})).await??;
                     if !reported_first_packet {println!("First video packet sent: generation {generation}, {} ms.",setup_started.elapsed().as_millis()); reported_first_packet=true;}
                 }
                 message=socket.next()=>{
