@@ -1247,15 +1247,28 @@ struct HeartbeatAck {
     ok: bool,
     #[serde(default)]
     media_enabled: bool,
+    /// ADR 0068: the backend lets a worker continue onto the owner's desktop.
+    #[serde(default)]
+    console_continuity: bool,
 }
+#[cfg(test)]
 fn heartbeat_ack(bytes: &[u8]) -> Option<bool> {
+    heartbeat_reply(bytes).map(|(media, _)| media)
+}
+/// The acknowledged reply: (media allowed, console continuity allowed).
+fn heartbeat_reply(bytes: &[u8]) -> Option<(bool, bool)> {
     if bytes.len() > 4096 {
         return None;
     }
     serde_json::from_slice::<HeartbeatAck>(bytes)
         .ok()
         .filter(|ack| ack.ok)
-        .map(|ack| ack.media_enabled)
+        .map(|ack| {
+            (
+                ack.media_enabled,
+                ack.media_enabled && ack.console_continuity,
+            )
+        })
 }
 fn signed_in_console(info: &WTSINFOEXW, session: u32) -> bool {
     info.Level == 1
@@ -1529,6 +1542,8 @@ fn run_service() -> Result<(), HostError> {
         let mut next_disable = Instant::now();
         // The console session the owner's desktop host was started for (or given up on), and attempts so far.
         let mut host_start: Option<(u32, u8, bool)> = None;
+        // ADR 0068: the backend lets a worker follow its console onto the owner's desktop.
+        let mut continuity = false;
         while !cancel.load(Ordering::Acquire) {
             if revoke.pending()? {
                 // A locally disabled worker may keep its Retry window while
@@ -1600,8 +1615,26 @@ fn run_service() -> Result<(), HostError> {
                 });
             }
             let epoch = session_epoch.load(Ordering::Acquire);
+            // ADR 0068: the owner signed in on this worker's console. With continuity on, the same connection follows
+            // onto their desktop instead of handing over; Windows' session events for that console (unlock, lock)
+            // are then expected and do not retire it. A different user, or another console, still ends it below.
+            if continuity {
+                if let Some(active) = worker.as_mut() {
+                    let signed_in = console() == Some((active.console, "signed-in"));
+                    if signed_in && active.has_lease() && !active.continuing() {
+                        match active.continue_onto(&identity.owner_sid) {
+                            Ok(()) => diag(machine, "continuing onto the owner's desktop"),
+                            Err(error) => diag(machine, &format!("not continuing: {error}")),
+                        }
+                    }
+                    if active.continuing() && active.console_ok() {
+                        observed_epoch = epoch;
+                    }
+                }
+            }
             if worker.as_ref().is_some_and(|active| {
-                epoch != observed_epoch || console() == Some((active.console, "signed-in"))
+                epoch != observed_epoch
+                    || (console() == Some((active.console, "signed-in")) && !active.continuing())
             }) {
                 if let Some(active) = worker.as_mut() {
                     attempt_handoff(active, &mut pending_handoff, machine);
@@ -1708,7 +1741,7 @@ fn run_service() -> Result<(), HostError> {
                     // probe. Never publish that worker under another console.
                     if worker.as_ref().is_some_and(|active| {
                         active.console != console
-                            || crate::signin_worker::locked_console() != Some(console)
+                            || !active.console_ok()
                             || session_epoch.load(Ordering::Acquire) != observed_epoch
                     }) {
                         // Signing in unlocks the console between probes: hand the viewer over to the desktop here
@@ -1728,8 +1761,15 @@ fn run_service() -> Result<(), HostError> {
                     let active_instance = worker
                         .as_ref()
                         .map_or(instance.as_str(), |active| active.instance.as_str());
-                    if worker.is_some() {
-                        state = "sign-in";
+                    if let Some(active) = worker.as_ref() {
+                        // A continuing worker on its owner's unlocked desktop (ADR 0068); otherwise the sign-in screen.
+                        state = if active.continuing()
+                            && crate::signin_worker::locked_console() != Some(console)
+                        {
+                            "owner-desktop"
+                        } else {
+                            "sign-in"
+                        };
                     }
                     let timestamp =
                         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
@@ -1772,9 +1812,10 @@ fn run_service() -> Result<(), HostError> {
                             if response.take(4097).read_to_end(&mut body).is_ok()
                                 && body.len() <= 4096
                             {
-                                if let Some(allowed) = heartbeat_ack(&body) {
+                                if let Some((allowed, continues)) = heartbeat_reply(&body) {
                                     acknowledged = true;
                                     media_allowed = allowed;
+                                    continuity = continues;
                                 }
                             }
                         }
@@ -2055,6 +2096,19 @@ mod tests {
             assert_eq!(super::heartbeat_ack(bytes), None);
         }
         assert_eq!(super::heartbeat_ack(&[b' '; 4097]), None);
+        // ADR 0068: continuity only with media, and only when the backend says so.
+        assert_eq!(
+            super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":true,"consoleContinuity":true}"#),
+            Some((true, true))
+        );
+        assert_eq!(
+            super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":false,"consoleContinuity":true}"#),
+            Some((false, false))
+        );
+        assert_eq!(
+            super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":true}"#),
+            Some((true, false))
+        );
     }
     #[test]
     fn local_disable_uses_only_separate_signed_purpose_and_strict_bounded_ack() {

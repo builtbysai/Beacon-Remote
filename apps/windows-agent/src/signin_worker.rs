@@ -225,6 +225,152 @@ pub(crate) fn on_signin_desktop(console: u32) -> bool {
     }
 }
 
+// ---- ADR 0068: one connection follows the console onto its owner's desktop. ----
+//
+// The service verifies the console's user by account id (it holds the privilege to read the user's token) and then
+// tells this worker, with `Continue`, the owner's `DOMAIN\name`. The worker has no privileges of its own, so it checks
+// the console's user by name on every pass; the service keeps checking by account id. Nothing here applies until the
+// service has sent `Continue` for the current lease.
+
+/// The owner's `DOMAIN\name` once the service allowed continuing onto their desktop (this worker process only).
+static CONTINUED_USER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn allow_continuing(user: &str) {
+    if let Ok(mut slot) = CONTINUED_USER.lock() {
+        *slot = Some(user.to_owned());
+    }
+}
+fn continued_user() -> Option<String> {
+    CONTINUED_USER.lock().ok().and_then(|slot| slot.clone())
+}
+/// Whether the service allowed this worker to follow the console onto its owner's desktop.
+pub(crate) fn continuing() -> bool {
+    continued_user().is_some()
+}
+
+/// The console's signed-in user as `DOMAIN\name` while it is active and unlocked, or None.
+pub(crate) fn console_user(console: u32) -> Option<String> {
+    let mut bytes = null_mut();
+    let mut count = 0;
+    if unsafe {
+        WTSQuerySessionInformationW(
+            null_mut(),
+            console,
+            WTSSessionInfoEx,
+            &mut bytes,
+            &mut count,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let user = if count as usize >= std::mem::size_of::<WTSINFOEXW>() {
+        let info = unsafe { &*bytes.cast::<WTSINFOEXW>() };
+        (info.Level == 1)
+            .then_some(unsafe { &info.Data.WTSInfoExLevel1 })
+            .filter(|level| {
+                level.SessionId == console
+                    && level.SessionState == WTSActive
+                    && level.SessionFlags == 1
+                    && level.UserName[0] != 0
+            })
+            .map(|level| {
+                let text = |units: &[u16]| {
+                    let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+                    String::from_utf16_lossy(&units[..end])
+                };
+                format!("{}\\{}", text(&level.DomainName), text(&level.UserName))
+            })
+    } else {
+        None
+    };
+    unsafe {
+        WTSFreeMemory(bytes.cast());
+    }
+    user
+}
+
+/// The console is signed in, unlocked, by the user the service allowed this worker to continue for.
+pub(crate) fn owner_desktop_console(console: u32) -> bool {
+    let Some(user) = continued_user() else {
+        return false;
+    };
+    session_id().ok() == Some(console)
+        && console_user(console).is_some_and(|current| current.eq_ignore_ascii_case(&user))
+}
+
+/// The console still belongs to this worker: showing sign-in, or (continuing) its owner's desktop.
+pub(crate) fn console_allowed(console: u32) -> bool {
+    locked_console() == Some(console) || owner_desktop_console(console)
+}
+
+/// This thread may capture or inject: on the sign-in desktop, or (continuing) on the console's input desktop while
+/// the owner is signed in there.
+pub(crate) fn on_console_desktop(console: u32) -> bool {
+    if on_signin_desktop(console) {
+        return true;
+    }
+    if !owner_desktop_console(console) {
+        return false;
+    }
+    // Media runs on pooled threads; whichever one checks moves to the current input desktop first.
+    follow_input_desktop();
+    let station = unsafe { GetProcessWindowStation() };
+    if !object_name(station).is_some_and(|name| name.eq_ignore_ascii_case("WinSta0")) {
+        return false;
+    }
+    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    let mut input = 0i32;
+    unsafe {
+        GetUserObjectInformationW(
+            desktop,
+            UOI_IO,
+            std::ptr::from_mut(&mut input).cast(),
+            std::mem::size_of_val(&input) as u32,
+            null_mut(),
+        ) != 0
+            && input != 0
+    }
+}
+
+/// Moves this thread to the console's current input desktop when Windows has switched (sign-in ↔ desktop ↔ UAC).
+/// True when it moved: the caller rebuilds what was bound to the old desktop (screen duplication) and drops input
+/// that was in flight. Only for a worker allowed to continue, and only for threads that own no windows.
+pub(crate) fn follow_input_desktop() -> bool {
+    use windows_sys::Win32::System::StationsAndDesktops::{
+        CloseDesktop, OpenInputDesktop, SetThreadDesktop, DESKTOP_JOURNALPLAYBACK,
+        DESKTOP_READOBJECTS, DESKTOP_SWITCHDESKTOP, DESKTOP_WRITEOBJECTS,
+    };
+    if continued_user().is_none() {
+        return false;
+    }
+    let current = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    let input = unsafe {
+        OpenInputDesktop(
+            0,
+            0,
+            DESKTOP_READOBJECTS
+                | DESKTOP_WRITEOBJECTS
+                | DESKTOP_JOURNALPLAYBACK
+                | DESKTOP_SWITCHDESKTOP,
+        )
+    };
+    if input.is_null() {
+        return false;
+    }
+    let same = object_name(current)
+        .zip(object_name(input))
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(&b));
+    if same || unsafe { SetThreadDesktop(input) } == 0 {
+        unsafe {
+            CloseDesktop(input);
+        }
+        return false;
+    }
+    // The thread now uses `input`; the old desktop handle belongs to the process and stays open.
+    true
+}
+
 struct Privilege {
     token: OwnedHandle,
     previous: TOKEN_PRIVILEGES,
@@ -478,6 +624,24 @@ pub(crate) struct Worker {
     last_ready: Option<Instant>,
     /// Why the last retirement was or was not confirmed, for the supervisor's log (states only).
     pub(crate) retire_detail: String,
+    /// ADR 0068: the owner (account id, `DOMAIN\name`) this worker continues for on their desktop.
+    continued: Option<(String, String)>,
+}
+/// ADR 0068, service side: the console's signed-in, unlocked user is `owner` (by account id, from the user's token).
+pub(crate) fn console_owner_is(console: u32, owner: &str) -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::WTSQueryUserToken;
+    if console_user(console).is_none() {
+        return false;
+    }
+    let _tcb = Privilege::tcb();
+    let mut raw = null_mut();
+    if unsafe { WTSQueryUserToken(console, &mut raw) } == 0 {
+        return false;
+    }
+    let Ok(token) = owned(raw) else {
+        return false;
+    };
+    unsafe { availability::sid_of_token(token.as_raw_handle()) }.is_ok_and(|sid| sid == owner)
 }
 pub(crate) struct RetiredLease {
     pub lease: String,
@@ -501,7 +665,7 @@ impl Worker {
             && !self.disable_requested()
             && !self.revoke.requested()
             && self.channel.is_some()
-            && locked_console() == Some(self.console)
+            && self.console_ok()
             && unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } == WAIT_TIMEOUT
     }
     pub(crate) fn retire_for_handoff(&mut self) -> Option<RetiredLease> {
@@ -539,6 +703,42 @@ impl Worker {
     }
     pub(crate) fn has_lease(&self) -> bool {
         self.lease.is_some()
+    }
+    /// The console still belongs to this worker: locked, or (continuing) signed in by the owner it continues for.
+    pub(crate) fn console_ok(&self) -> bool {
+        locked_console() == Some(self.console)
+            || self.continued.as_ref().is_some_and(|(owner, user)| {
+                console_user(self.console).is_some_and(|current| current.eq_ignore_ascii_case(user))
+                    && console_owner_is(self.console, owner)
+            })
+    }
+    pub(crate) fn continuing(&self) -> bool {
+        self.continued.is_some()
+    }
+    /// ADR 0068: the owner signed in on this worker's console. Tell the worker it may follow onto their desktop for
+    /// its current lease. Only with a live lease, and only after the account-id check.
+    pub(crate) fn continue_onto(&mut self, owner: &str) -> Result<(), HostError> {
+        if self.continued.is_some() {
+            return Ok(());
+        }
+        let lease = self.lease.clone().ok_or("No sign-in lease to continue")?;
+        if !console_owner_is(self.console, owner) {
+            return Err("The console's user is not the owner".into());
+        }
+        let user = console_user(self.console).ok_or("The console is not signed in")?;
+        self.channel
+            .as_mut()
+            .ok_or("Sign-in worker channel is closed")?
+            .send(
+                &SignInMessage::Continue {
+                    lease_id: lease,
+                    console_session_id: self.console,
+                    user: user.clone(),
+                },
+                Duration::from_millis(500),
+            )?;
+        self.continued = Some((owner.to_owned(), user));
+        Ok(())
     }
     pub(crate) fn attention_pending(&self) -> bool {
         self.attention.is_some()
@@ -649,6 +849,7 @@ impl Worker {
             retirement_confirmed: false,
             last_ready: None,
             retire_detail: String::new(),
+            continued: None,
         };
         if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
             return Err(std::io::Error::last_os_error().into());
@@ -702,7 +903,7 @@ impl Worker {
     pub fn probe(&mut self) -> Result<(), HostError> {
         // A failed/mismatched/timed-out probe can never leave an old Ready live.
         self.last_ready = None;
-        if locked_console() != Some(self.console)
+        if !self.console_ok()
             || unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } != WAIT_TIMEOUT
         {
             return Err("The worker's console or process changed".into());
@@ -837,7 +1038,7 @@ impl Worker {
             console: self.console,
         }
         .authorize(&lease)?;
-        if !allowed() || locked_console() != Some(self.console) {
+        if !allowed() || !self.console_ok() {
             return Err("Sign-in authority ended".into());
         }
         self.channel
@@ -1029,7 +1230,7 @@ fn observe_draining(
         // Say which condition ended this, once: a worker that drains with no reason is hard to diagnose.
         let reason = if indicator.closed() {
             Some("the Disable window closed".to_owned())
-        } else if !on_signin_desktop(console) {
+        } else if !on_signin_desktop(console) && !owner_desktop_console(console) {
             Some(format!(
                 "this is no longer the sign-in desktop (check {})",
                 DESKTOP_CHECK.load(std::sync::atomic::Ordering::Relaxed)
@@ -1180,6 +1381,9 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
     let mut locally_disabled = false;
     let mut cleanup_confirmed = true;
     let mut draining = None;
+    // ADR 0068: who is connected (from the last authorization), and the notice on the owner's desktop once continuing.
+    let mut controller_name = String::new();
+    let mut banner: Option<crate::signin_banner::Banner> = None;
     channel.send(
         &SignInMessage::Ready {
             instance_id: instance.clone(),
@@ -1331,6 +1535,32 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                         .attention
                         .finish(sequence, outcome, crate::signin_scope::tick())?;
                 }
+                SignInMessage::Continue {
+                    lease_id,
+                    console_session_id,
+                    user,
+                } => {
+                    if locally_disabled || draining.is_some() || console_session_id != console {
+                        return Ok(false);
+                    }
+                    let active = scope
+                        .0
+                        .as_ref()
+                        .ok_or("Missing sign-in scope to continue")?;
+                    let (lease, _, _) = active.signaling_binding()?;
+                    if lease != lease_id {
+                        return Err("Sign-in scope changed before continuing".into());
+                    }
+                    // Sharing stays visible on the owner's desktop before anything is shown or injected there.
+                    if banner.is_none() {
+                        banner = Some(crate::signin_banner::Banner::show(
+                            &controller_name,
+                            indicator.stop_signal(),
+                        )?);
+                    }
+                    allow_continuing(&user);
+                    note(machine, "continuing onto the owner's desktop");
+                }
                 SignInMessage::Authorization {
                     lease_id,
                     instance_id,
@@ -1355,6 +1585,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                     STAGE.store(20, std::sync::atomic::Ordering::Relaxed);
                     note(machine, "authorization received");
                     indicator.authorize(&controller)?;
+                    controller_name = controller.clone();
                     note(machine, "owner shown on the Disable window");
                     STAGE.store(21, std::sync::atomic::Ordering::Relaxed);
                     if let Some(active) = &scope.0 {
@@ -1885,6 +2116,7 @@ mod tests {
             retirement_confirmed: false,
             last_ready: None,
             retire_detail: String::new(),
+            continued: None,
         }
     }
     #[test]

@@ -195,6 +195,11 @@ impl Sink for WindowsSink {
         Layout::read()
     }
     fn send(&mut self, event: Event) -> Result<(), HostError> {
+        // ADR 0068: Windows switched desktops (sign-in, the owner's desktop, UAC) since the last event. This event was
+        // meant for the old one: drop it rather than deliver it somewhere the person did not aim it.
+        if crate::signin_worker::continuing() && crate::signin_worker::follow_input_desktop() {
+            return Ok(());
+        }
         let mut input = INPUT::default();
         let _dpi = if matches!(event, Event::Pointer(..)) {
             Some(Dpi::physical()?)

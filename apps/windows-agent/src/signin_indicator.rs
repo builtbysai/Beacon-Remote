@@ -99,7 +99,9 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                     || unsafe { IsWindowVisible(state.label) } == 0
                     || unsafe { IsWindowVisible(state.button) } == 0
                     || unsafe { IsWindowEnabled(state.button) } == 0
-                    || !signin_worker::on_signin_desktop(state.console) =>
+                    // This window stays on the sign-in desktop; continuing onto the owner's desktop (ADR 0068)
+                    // keeps it alive while the console still belongs to the worker.
+                    || !signin_worker::console_allowed(state.console) =>
             {
                 unsafe {
                     DestroyWindow(window);

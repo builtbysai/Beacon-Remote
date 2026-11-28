@@ -23,6 +23,7 @@ pub mod session_hub;
 pub mod session_view;
 mod sessions;
 mod signin_attention;
+mod signin_banner;
 #[cfg(windows)]
 pub mod signin_capture;
 #[cfg(windows)]
