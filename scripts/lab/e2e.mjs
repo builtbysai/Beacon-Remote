@@ -14,7 +14,8 @@
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { openViewer } from "../acceptance/viewer.mjs";
 
@@ -394,8 +395,29 @@ try {
     await writeFile(local, "");
     const remote = `${process.env.LAB_REMOTE_ROOT}/${name}`;
     await lab("put", local, remote);
-    await lab("launch", "C:/Windows/System32/notepad.exe", remote);
-    await pause(3000);
+    // LAB_INPUT_TARGET=box: a plain Windows text box (scripts/lab/input-box.ps1) instead of Notepad, to tell our
+    // injection apart from an editor's own text handling.
+    const box = process.env.LAB_INPUT_TARGET === "box";
+    if (box) {
+      const script = `${process.env.LAB_REMOTE_ROOT}/input-box.ps1`;
+      await lab(
+        "put",
+        join(dirname(fileURLToPath(import.meta.url)), "input-box.ps1"),
+        script,
+      );
+      await lab(
+        "launch",
+        "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        script,
+        "-Path",
+        remote,
+      );
+    } else await lab("launch", "C:/Windows/System32/notepad.exe", remote);
+    await pause(box ? 5000 : 3000);
     let front = "";
     for (
       let attempt = 0;
@@ -494,19 +516,21 @@ try {
     await pause(800);
     await evaluate(`document.querySelector(".live-view video").focus(), true`);
     await pause(200);
-    // Save: Ctrl+S through the viewer.
-    await command("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      code: "ControlLeft",
-      key: "Control",
-      modifiers: 2,
-    });
-    await press("KeyS", "s", 2);
-    await command("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      code: "ControlLeft",
-      key: "Control",
-    });
+    // Save: Ctrl+S through the viewer (the text box saves by itself).
+    if (!box)
+      await command("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        code: "ControlLeft",
+        key: "Control",
+        modifiers: 2,
+      });
+    if (!box) await press("KeyS", "s", 2);
+    if (!box)
+      await command("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        code: "ControlLeft",
+        key: "Control",
+      });
     await pause(2000);
     const back = join(tmpdir(), `back-${name}`);
     await lab("get", remote, back);
