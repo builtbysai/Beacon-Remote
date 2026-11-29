@@ -741,6 +741,68 @@ try {
     );
     mark("privacy: turned off; the laptop's screen is back");
   }
+  if (process.argv.includes("--monitors")) {
+    // Several monitors (ADR 0068): the toolbar names the shown monitor; each click shows the next. Checked by the
+    // button's words and by the picture changing, then back to the first. Needs a second monitor on the laptop.
+    const monitorButton = `[...document.querySelectorAll(".signin-view button")].find((b) => /^Monitor \\d+ of \\d+$/.test(b.textContent.trim()))`;
+    const words = () => evaluate(`${monitorButton}?.textContent.trim() ?? ""`);
+    const thumbnail = () =>
+      evaluate(`(() => {
+        const v = document.querySelector(".live-view video");
+        const c = document.createElement("canvas");
+        c.width = 32; c.height = 18;
+        const g = c.getContext("2d");
+        g.drawImage(v, 0, 0, 32, 18);
+        return [...g.getImageData(0, 0, 32, 18).data];
+      })()`);
+    const difference = (a, b) =>
+      a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
+    await until(
+      "the monitor button",
+      async () => Boolean(await words()),
+      20,
+    ).catch(() => {
+      throw new Error("No monitor button: the laptop reports one monitor");
+    });
+    const count = Number((await words()).split(" of ")[1]);
+    mark(
+      `monitors: the laptop has ${count}; the viewer shows "${await words()}"`,
+    );
+    let before = await thumbnail();
+    for (let next = 2; next <= count + 1; next++) {
+      const index = next > count ? 1 : next;
+      await evaluate(`(${monitorButton}.click(), true)`);
+      await until(
+        `monitor ${index}`,
+        async () => (await words()) === `Monitor ${index} of ${count}`,
+        15,
+      );
+      await pause(1500);
+      const after = await thumbnail();
+      const changed = difference(before, after);
+      mark(
+        `monitors: showing ${index} of ${count} (picture changed by ${changed.toFixed(1)})`,
+      );
+      if (changed < 2)
+        throw new Error(`The picture did not change for monitor ${index}`);
+      const shotAt = process.argv.indexOf("--monitors-shot");
+      if (shotAt > 0) {
+        const { result } = await command("Page.captureScreenshot", {
+          format: "png",
+        });
+        await writeFile(
+          process.argv[shotAt + 1].replace(/\.png$/, `-${index}.png`),
+          Buffer.from(result.data, "base64"),
+        );
+      }
+      const hold = Number(process.env.LAB_MONITOR_HOLD ?? 0);
+      if (hold > 0 && index !== 1) {
+        console.log(`        monitor ${index} stays shown for ${hold} s…`);
+        await pause(hold * 1000);
+      }
+      before = after;
+    }
+  }
   if (process.argv.includes("--print")) {
     // Stage 2 (ADR 0068): printing over the same connection. A person at the laptop clicks Allow and chooses a
     // printer in the dialog Windows opens; the viewer then sends a small text file to it.
