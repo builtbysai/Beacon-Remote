@@ -56,6 +56,29 @@ const FPS: u32 = 25;
 const BITRATE: u32 = 2_500_000;
 const SSRC: u32 = 7_230_003;
 const INTERVAL: Duration = Duration::from_millis(40);
+/// ADR 0068: once continuing on the owner's desktop with a graphics-card encoder, the picture runs like the desktop
+/// host's smooth tier instead of the sign-in screen's 25 fps.
+const SMOOTH_FPS: u32 = 60;
+const SMOOTH_BITRATE: u32 = 5_000_000;
+const SMOOTH_INTERVAL: Duration = Duration::from_millis(16);
+/// The time since the previous sample, within one fast frame and one second (the first is one sign-in interval).
+fn sample_duration(last: &mut Option<Instant>) -> Duration {
+    let now = Instant::now();
+    let duration = last
+        .map(|previous| now.saturating_duration_since(previous))
+        .unwrap_or(INTERVAL)
+        .clamp(SMOOTH_INTERVAL, Duration::from_secs(1));
+    *last = Some(now);
+    duration
+}
+/// The frame rate, bitrate and pacing for what is on screen now.
+fn tier(smooth: bool) -> (u32, u32, Duration) {
+    if smooth {
+        (SMOOTH_FPS, SMOOTH_BITRATE, SMOOTH_INTERVAL)
+    } else {
+        (FPS, BITRATE, INTERVAL)
+    }
+}
 const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
 fn rejected() -> HostError {
     "Sign-in media ended or unavailable".into()
@@ -282,8 +305,29 @@ fn frames(
     let mut last_encoded = Instant::now();
     // Since when the network sender has had no room for another frame (None while it keeps up).
     let mut backed_up = None::<Instant>;
+    let mut smooth = false;
     loop {
         scope.authorize()?;
+        // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
+        // fresh encoder at the new rate also starts with a keyframe.
+        let wanted = crate::signin_worker::continuing()
+            && encoder.is_hardware()
+            && crate::signin_worker::continued_owner().is_some();
+        if wanted != smooth {
+            let (fps, bitrate, _) = tier(wanted);
+            if let Ok(fresh) = Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
+                if !wanted || fresh.is_hardware() {
+                    let old = std::mem::replace(encoder, fresh);
+                    if retired_encoder.is_none() {
+                        *retired_encoder = Some(old);
+                    }
+                    index = 0;
+                    smooth = wanted;
+                    crate::signin_worker::trace(&format!("video: {fps} fps tier"));
+                }
+            }
+        }
+        let interval = tier(smooth).2;
         // The sender still has queued frames: skip this capture rather than encode a frame that cannot be sent. A
         // slow moment lowers the frame rate instead of ending the sign-in view; only a sender stuck for 5 s ends it.
         if packets.capacity() == 0 {
@@ -292,7 +336,7 @@ fn frames(
                 crate::signin_worker::trace("video: the network sender was stuck for 5 seconds");
                 return Err(rejected());
             }
-            thread::sleep(INTERVAL);
+            thread::sleep(interval);
             continue;
         }
         backed_up = None;
@@ -368,7 +412,8 @@ fn frames(
         if dropped {
             // Part of a frame could not be queued. A fresh encoder starts with a keyframe, so the picture recovers on
             // the next frame. The old one is released after capture teardown, like a failed graphics encoder.
-            let fresh = Encoder::new(WIDTH, HEIGHT, FPS, BITRATE)?;
+            let (fps, bitrate, _) = tier(smooth);
+            let fresh = Encoder::new(WIDTH, HEIGHT, fps, bitrate)?;
             let old = std::mem::replace(encoder, fresh);
             if retired_encoder.is_none() {
                 *retired_encoder = Some(old);
@@ -377,7 +422,7 @@ fn frames(
             continue;
         }
         index = index.checked_add(1).ok_or_else(rejected)?;
-        if let Some(delay) = INTERVAL.checked_sub(started.elapsed()) {
+        if let Some(delay) = interval.checked_sub(started.elapsed()) {
             thread::sleep(delay);
         }
     }
@@ -575,6 +620,9 @@ async fn peer(
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
             let mut sent=0u64;
+            // Each sample's duration is the real time since the previous one, so RTP timestamps follow the actual frame
+            // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
+            let mut last_sample=None::<Instant>;
             // ADR 0068 stage 2: the feature relay to the owner's session program, once continuing on their desktop.
             let mut relay_connect=None::<tokio::task::JoinHandle<Result<tokio::net::windows::named_pipe::NamedPipeClient,HostError>>>;
             let mut relay_started=false;
@@ -659,7 +707,7 @@ async fn peer(
                     let payload=parameters.rtp_parameters.codecs.first().ok_or_else(rejected)?.payload_type;
                     // Bytes owns zeroizing storage, including while buffered in RTP.
                     let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
-                    checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:INTERVAL,..Sample::new(Instant::now())})).await?;
+                    checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
                     sent+=1;
                     if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
                 },
@@ -980,6 +1028,20 @@ mod tests {
         async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
             self.channels.try_send(channel).unwrap();
         }
+    }
+    #[test]
+    fn sample_timestamps_follow_the_real_frame_rate() {
+        let mut last = None;
+        assert_eq!(super::sample_duration(&mut last), super::INTERVAL);
+        // Back to back: never shorter than one fast frame.
+        assert_eq!(super::sample_duration(&mut last), super::SMOOTH_INTERVAL);
+        last = Some(Instant::now() - Duration::from_millis(33));
+        let measured = super::sample_duration(&mut last);
+        assert!(measured >= Duration::from_millis(33) && measured < Duration::from_millis(60));
+        last = Some(Instant::now() - Duration::from_secs(5));
+        assert_eq!(super::sample_duration(&mut last), Duration::from_secs(1));
+        assert_eq!(super::tier(true).0, 60);
+        assert_eq!(super::tier(false).0, 25);
     }
     #[tokio::test]
     async fn real_loopback_peers_exchange_scoped_input_bytes_without_os_input() {
