@@ -1,5 +1,23 @@
 # RDP/VNC parity and beyond: delivery roadmap
 
+## Where it stands, November 29 (the one connection, ADR 0068)
+
+Measured or checked on the lab laptop unless marked otherwise. Older sections below are the November 17 audit.
+
+| Area                      | Now                                                                                                                                        | Gap to RDP / VNC / AnyDesk / Parsec                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Lock screen → desktop     | One connection from the sign-in screen onto the owner's desktop; password to desktop 0.5–1 s; restart and sign-out reach sign-in in ~3.6 s | RDP needs a separate logon; this is ahead for the owner's own computer                        |
+| Keystroke to picture      | 270–300 ms on the lab's internet path (computer's own part ~36 ms); 60 fps on the desktop                                                  | RDP/Parsec on a LAN: tens of ms. A direct LAN path and an input echo are the remaining levers |
+| Pointer                   | Drawn by the viewer at the mouse (no round trip), shape from the computer (built Nov 29; lab check pending)                                | Parity with RDP/VNC once accepted                                                             |
+| Monitors                  | Switch between monitors, including portrait (3 checked)                                                                                    | All monitors at once (RDP multimon, AnyDesk) is missing                                       |
+| Clipboard                 | Automatic both ways for the owner's own connection (built Nov 29); buttons otherwise                                                       | Text only; RDP also moves files and images through the clipboard                              |
+| Files, folder, printing   | One-time setup; send, drop, download, shared folder, printing over the one connection                                                      | Drive mapping is a list, not a mounted drive                                                  |
+| Privacy mode, local input | Screen blanked and local keyboard/mouse blocked; Ctrl+Alt+Del ends it                                                                      | Parity with AnyDesk/TeamViewer                                                                |
+| UAC, Ctrl+Alt+Del         | Prompts shown and answerable in the view; Ctrl+Alt+Del from the viewer                                                                     | Parity                                                                                        |
+| Power                     | Restart; wake through another device on the network, including the phone; Wake & connect                                                   | Waking from off depends on the network card (USB adapters lose power)                         |
+| Already-unlocked computer | Still the older second connection (helper)                                                                                                 | Stage 3: one path for every trusted connection                                                |
+| Text clarity when still   | Video quality throughout                                                                                                                   | RDP keeps text crisp; an idle sharpening pass is planned                                      |
+
 Owner-requested scope, audited November 17, 2026 against `1afcc9e` and the
 current device receipts. This is a development plan, not a parity/release claim.
 The supplied `beacon-remote-vs-rdp-gaps.md` is an input to this audit; its embedded
