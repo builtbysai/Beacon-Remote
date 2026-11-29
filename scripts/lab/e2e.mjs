@@ -87,6 +87,10 @@ const viewer = await openViewer({
 let result = "fail";
 try {
   const { command, evaluate, goto, clickText } = viewer;
+  // Page errors and console errors are kept so a failed run can say what the viewer hit.
+  await command("Page.addScriptToEvaluateOnNewDocument", {
+    source: `window.__labErrors = []; addEventListener("error", (e) => __labErrors.push(String(e.message))); addEventListener("unhandledrejection", (e) => __labErrors.push(String(e.reason))); const original = console.error; console.error = (...a) => { __labErrors.push(a.map(String).join(" ")); original(...a); };`,
+  });
   if (process.argv.includes("--latency")) await command("Page.enable", {});
   if (process.argv.includes("--latency"))
     // Keep the page's peer connections reachable for their transport statistics (this headless lab browser only).
@@ -253,11 +257,18 @@ try {
     });
     await pause(80);
   }
-  await pause(1500);
-  const pointer = await evaluate(
-    `(() => { const c = document.querySelector(".live-view video")?.style.cursor ?? ""; return c.startsWith("url(") ? "drawn here" : c || "not set"; })()`,
+  // The computer sends the shape with its next captured frame: allow a few seconds.
+  let pointer = "";
+  for (let wait = 0; wait < 30 && pointer !== "drawn here"; wait++) {
+    await pause(200);
+    pointer = await evaluate(
+      `(() => { const c = document.querySelector(".live-view video")?.style.cursor ?? ""; return c.startsWith("url(") ? "drawn here" : c || "not set"; })()`,
+    );
+  }
+  const said = await evaluate(
+    `document.querySelector(".live-view video")?.dataset.pointer ?? "no message"`,
   );
-  mark(`pointer: ${pointer}`);
+  mark(`pointer: ${pointer} (last message: ${said})`);
   if (process.argv.includes("--latency")) {
     // Keystroke to picture: a key pressed in the viewer, through the laptop's input, capture, encoder, the network and
     // this browser's decoder, until the shown picture changes. Notepad with a full page of text makes each keystroke
@@ -1134,6 +1145,10 @@ try {
 } catch (error) {
   if (error.message !== "boot check complete")
     console.log(`${at().padStart(6)} s  FAILED: ${error.message}`);
+  const pageErrors = await viewer
+    .evaluate(`(window.__labErrors ?? []).slice(-5).join(" | ")`)
+    .catch(() => "");
+  if (pageErrors) console.log(`        page errors: ${pageErrors}`);
   // What the viewer was telling the person at that moment (status lines and tool buttons only).
 } finally {
   await viewer.close().catch(() => {});

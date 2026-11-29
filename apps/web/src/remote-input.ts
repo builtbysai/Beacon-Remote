@@ -249,8 +249,11 @@ export function attachRemoteInput(
       Math.min(box.width, box.height * aspect),
       display.width,
     ).then((style) => {
-      if (generation === cursorGeneration && !disposed && element.style)
+      if (generation === cursorGeneration && !disposed && element.style) {
         element.style.cursor = style;
+        if (cursorShape && style === "none" && element.dataset)
+          element.dataset.pointer = "undrawable";
+      }
     });
   };
   const resizeCursor = () => showCursor();
@@ -964,6 +967,13 @@ export function attachRemoteInput(
         // A pointer this page cannot use (too large, unexpected) is left out, never fatal: hide ours, carry on.
         const cursor = signInCursor(event.data, signIn);
         cursorShape = cursor ? cursor.shape : null;
+        // What the last pointer message was (for diagnostics): a shape, hidden, or refused.
+        if (element.dataset)
+          element.dataset.pointer = cursor
+            ? cursor.shape
+              ? "shape"
+              : "hidden"
+            : "refused";
         showCursor();
         return;
       }
