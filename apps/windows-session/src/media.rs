@@ -641,6 +641,7 @@ async fn stream(
         recording_allowed,
         audio_allowed: audio_allowed && desktop,
         extras,
+        tools: by_policy && grant.local_files,
         epoch: Instant::now(),
         lease: Arc::new(AtomicU64::new(0)),
         ice: Arc::new(std::sync::Mutex::new(grant.ice_servers.clone())),
@@ -715,6 +716,73 @@ struct MediaAuthorization {
     // Live file/recording permission for the current viewer connection. It starts as the consent
     // above on every connection and is shared with the sharing window's status and revoke controls.
     extras: Arc<AtomicU8>,
+    // The owner's one-time setup: their own trusted account gets files, clipboard, the shared folder and printing
+    // without a prompt per connection (`preset_tools`).
+    tools: bool,
+}
+
+/// The owner's one-time setup ("Files and tools without asking", for their own account in trusted mode): files, the
+/// clipboard, the shared folder and printing start allowed, with no prompt per connection. The folder is the one chosen
+/// in advance, otherwise Downloads\Beacon Remote; the printer is the one chosen in advance, otherwise Windows' default.
+/// The sharing notice and Stop are unchanged, and the owner turns the setting off on this computer.
+pub(crate) fn preset_tools(
+    extras: &Arc<AtomicU8>,
+    drive_slot: &crate::drive_transport::GrantSlot,
+    print_slot: &crate::print_transport::PrinterSlot,
+) {
+    use crate::files_transport::{CLIPBOARD_BIT, DRIVE_BIT, FILES_BIT, PRINT_BIT};
+    let mut bits = FILES_BIT | CLIPBOARD_BIT;
+    if let Ok(mut slot) = drive_slot.lock() {
+        if slot.is_none() {
+            if let Some(folder) = default_shared_folder() {
+                *slot = crate::drive_transport::grant_for_chosen_folder(folder, Instant::now());
+            }
+        }
+        if slot.is_some() {
+            bits |= DRIVE_BIT;
+        }
+    }
+    if let Ok(mut slot) = print_slot.lock() {
+        if slot.is_empty() {
+            if let Some(printer) = default_printer() {
+                *slot = vec![printer];
+            }
+        }
+        if !slot.is_empty() {
+            bits |= PRINT_BIT;
+        }
+    }
+    extras.fetch_or(bits, Ordering::AcqRel);
+}
+
+/// Downloads\Beacon Remote (where received files already go), created if missing.
+fn default_shared_folder() -> Option<std::path::PathBuf> {
+    let folder = std::path::PathBuf::from(std::env::var_os("USERPROFILE")?)
+        .join("Downloads")
+        .join("Beacon Remote");
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder)
+}
+
+/// Windows' default printer, if one is set.
+#[cfg(windows)]
+fn default_printer() -> Option<String> {
+    use windows_sys::Win32::Graphics::Printing::GetDefaultPrinterW;
+    let mut length = 0u32;
+    unsafe { GetDefaultPrinterW(std::ptr::null_mut(), &mut length) };
+    if length == 0 || length > 1024 {
+        return None;
+    }
+    let mut name = vec![0u16; length as usize];
+    if unsafe { GetDefaultPrinterW(name.as_mut_ptr(), &mut length) } == 0 {
+        return None;
+    }
+    let name = String::from_utf16_lossy(&name[..length.saturating_sub(1) as usize]);
+    (!name.is_empty()).then_some(name)
+}
+#[cfg(not(windows))]
+fn default_printer() -> Option<String> {
+    None
 }
 
 /// Access the viewer can ask for while connected. Audio is not requested live: it needs a new media track.
@@ -1402,6 +1470,9 @@ async fn media_cycle(
     let print_slot: crate::print_transport::PrinterSlot = Arc::new(std::sync::Mutex::new(
         crate::print_transport::selected_printers(),
     ));
+    if desktop && authorization.tools {
+        preset_tools(&extras, &drive_slot, &print_slot);
+    }
     // Printing (P2-1) gets its own channel, answered only while the print permission is granted.
     let print_worker = if desktop {
         let channel = pc
@@ -2629,6 +2700,7 @@ a=fingerprint:sha-256 {}
                 recording_allowed: false,
                 audio_allowed: false,
                 extras: Arc::default(),
+                tools: false,
                 epoch: Instant::now()
                     - Duration::from_millis(if mode == "lease" { MAX_AGE_MS + 1 } else { 10 }),
                 lease: Arc::new(AtomicU64::new(1)),

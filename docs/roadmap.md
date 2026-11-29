@@ -171,6 +171,14 @@ logs its own part). Keystroke to picture went from a median of 325–560 ms to 2
 - The lab path is the internet (38 ms round trip), not the cable: Chrome gathers candidates only on its default-route
   interface, and this lab's only shared network with the laptop is a cable that is not that route. The worker does
   offer host candidates on every network, the cable included. Two computers on one home network would pair directly.
+- The 60 fps tier is chosen only once the connection shows the owner's desktop: running it on the sign-in screen
+  made the first picture 2–4 s slower (connect to picture 7.4–9.4 s instead of about 5 s).
+
+Console connection tools, November 29 (ADR 0068 stage 2): with the owner's trusted account, files, clipboard, the
+shared folder (Downloads\Beacon Remote) and the default printer are set up once when trusted control is turned on, and
+never ask again. Privacy mode blanks the laptop's screen with a capture-excluded overlay while the owner's session
+helper blocks the local keyboard and mouse; Ctrl+Alt+Del or a desktop switch ends it. A toolbar button switches between
+monitors. Not yet on the ordinary desktop path (LiveView and the session helper).
 
 Next: about 130 ms is still unaccounted for between the viewer sending a key and the worker injecting it, or between
 Windows composing the change and the capture seeing it; time each on the laptop, and measure through the desktop
@@ -248,8 +256,8 @@ where they are in M2–M9 and the [parity backlog](rdp-vnc-parity-roadmap.md).
 | 1     | Follow the input desktop (lock picture, UAC, sign-in) in one view       | VNC services, RustDesk, AnyDesk, TeamViewer | Separate sign-in worker and ordinary helper with a handoff; wake on request | M2                       |
 | 2     | Send Ctrl+Alt+Del from the viewer                                       | All of them (needs the SAS policy)          | Built; setup now sets the services-only policy (owner decision, Nov 27)     | M2                       |
 | 3     | Lock the computer when a session ends (setting)                         | AnyDesk, RustDesk, TeamViewer               | Built Nov 28: optional, tray or `access lock-on-end on`; device run open    | M2 / M9                  |
-| 4     | Privacy mode: blank the local screen during unattended work             | AnyDesk, TeamViewer, RustDesk, BeyondTrust  | Missing (backlog note); must keep Stop reachable and never hide sharing     | M8 (design first)        |
-| 5     | Block local keyboard and mouse while a controller works                 | AnyDesk, TeamViewer, MeshCentral            | Missing; same rule: local Stop always works                                 | M8 (design first)        |
+| 4     | Privacy mode: blank the local screen during unattended work             | AnyDesk, TeamViewer, RustDesk, BeyondTrust  | Console connection, Nov 29: one click blanks the screen; Stop stays visible | M8                       |
+| 5     | Block local keyboard and mouse while a controller works                 | AnyDesk, TeamViewer, MeshCentral            | With privacy mode (relay hooks); Ctrl+Alt+Del always ends it; user-checked  | M8                       |
 | 6     | UAC prompts reachable from the viewer                                   | RustDesk/AnyDesk services, BeyondTrust      | Ordinary helper stops at the secure desktop by design (UIPI)                | M2 (sign-in worker path) |
 | 7     | Restart into Safe Mode with networking and reconnect                    | AnyDesk, TeamViewer, BeyondTrust            | Restart and reconnect exist; Safe Mode missing                              | M8 power                 |
 | 8     | Direct LAN connection and discovery                                     | RustDesk, AnyDesk, TeamViewer, MeshCentral  | ICE prefers direct; no discovery or offline-LAN mode                        | M8 network               |
@@ -257,7 +265,7 @@ where they are in M2–M9 and the [parity backlog](rdp-vnc-parity-roadmap.md).
 | 10    | Annotation and pointer on the remote screen                             | TeamViewer, BeyondTrust, AnyDesk            | Chat only                                                                   | M6                       |
 | 11    | Switch sides during a support session                                   | TeamViewer, AnyDesk                         | Missing                                                                     | M6                       |
 | 12    | Codec choice and 4:4:4 text clarity (H.264/H.265/AV1, VP9)              | RDP, AnyDesk, TeamViewer, RustDesk          | H.264 hardware/software; no 4:4:4 or AV1                                    | M5 performance           |
-| 13    | All monitors at once and monitor switching in the toolbar               | All of them                                 | One display at a time with selection                                        | M5 displays              |
+| 13    | All monitors at once and monitor switching in the toolbar               | All of them                                 | One display at a time; toolbar switch on the console connection (Nov 29)    | M5 displays              |
 | 14    | Credential injection from a vault (no password shown to the technician) | BeyondTrust                                 | Missing; the owner types credentials themselves                             | M9 (design first)        |
 | 15    | Clientless gateway to existing RDP/VNC/SSH hosts                        | Apache Guacamole                            | Not planned; would be its own authenticated gateway                         | M8 (decide)              |
 | 16    | Self-hosted server and relay in one package                             | RustDesk, MeshCentral                       | Self-hosting docs exist; no one-step package                                | M9 operations            |

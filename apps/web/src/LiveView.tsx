@@ -294,6 +294,10 @@ export function LiveView({
   const [ended, setEnded] = useState(false);
   const [controlReady, setControlReady] = useState(false);
   inputLive.current = controlReady;
+  // Control is ready: the keyboard goes to the computer at once, without a first click on the picture.
+  useEffect(() => {
+    if (controlReady && !ended) video.current?.focus({ preventScroll: true });
+  }, [controlReady, ended]);
   // The computer said it is an Android phone: Back, Home and Recents replace the clipboard button.
   const [phoneHost, setPhoneHost] = useState(false);
   scaleNow.current = scale;
@@ -935,7 +939,7 @@ export function LiveView({
             setStatus(
               grant.source === "desktop"
                 ? controlling && controlGranted
-                  ? "Connected — click the screen to control it. Shift+Esc gives your keyboard back."
+                  ? "Connected — you have control. Shift+Esc gives your keyboard back."
                   : controlling
                     ? "Connected — view only. Control was not allowed on the computer."
                     : "Connected — view only."
@@ -980,7 +984,7 @@ export function LiveView({
           if (!ready) setInputRoundTripMillis(null);
           if (upgraded && ready)
             setStatus(
-              "Connected — click the screen to control it. Shift+Esc gives your keyboard back.",
+              "Connected — you have control. Shift+Esc gives your keyboard back.",
             );
         },
         () => {
@@ -1212,7 +1216,7 @@ export function LiveView({
         setStatus(
           grant.source === "desktop"
             ? controlling && controlGranted
-              ? "Connected — click the screen to control it. Shift+Esc gives your keyboard back."
+              ? "Connected — you have control. Shift+Esc gives your keyboard back."
               : controlling
                 ? "Connected — view only. Control was not allowed on the computer."
                 : "Connected — view only."

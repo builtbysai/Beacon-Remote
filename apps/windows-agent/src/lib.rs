@@ -42,6 +42,7 @@ mod signin_lease;
 mod signin_media;
 #[cfg(windows)]
 mod signin_pixels;
+mod signin_privacy;
 mod signin_relay;
 #[cfg(windows)]
 mod signin_revoke;
@@ -357,17 +358,25 @@ pub fn lock_workstation() {
     }
 }
 
+/// Files and tools for the owner's own account after an access change: the one setup step that turns on "connect
+/// without asking" (trusted with control, from not trusted) turns them on too, so there is nothing else to set up; the
+/// owner can still turn them off on their own. Any other change keeps the current choice, and leaving trusted mode
+/// clears it.
+fn tools_after(current: LocalAccess, trusted: bool, allow_control: bool) -> bool {
+    trusted && (current.files || (allow_control && !current.trusted))
+}
+
 /// Raises or lowers this computer's access. Lowering takes effect locally at once, whether or not
 /// the server can be reached (the next presence report repeats it); raising needs the server.
 pub fn set_access(trusted: bool, allow_control: bool) -> Result<(), HostError> {
+    let current = local_access();
     let access = LocalAccess {
         trusted,
         allow_control: trusted && allow_control,
-        helpers: local_access().helpers,
-        files: trusted && local_access().files,
-        lock_on_end: local_access().lock_on_end,
+        helpers: current.helpers,
+        files: tools_after(current, trusted, allow_control),
+        lock_on_end: current.lock_on_end,
     };
-    let current = local_access();
     let raising =
         (access.trusted && !current.trusted) || (access.allow_control && !current.allow_control);
     let identity = load_identity()?;
@@ -1011,7 +1020,11 @@ pub fn cli() -> Result<(), HostError> {
                             (true, false) => "trusted, viewing only",
                             (true, true) => "trusted, viewing and control",
                         },
-                        if access.files { ", files allowed" } else { "" }
+                        if access.files {
+                            ", files and tools allowed"
+                        } else {
+                            ""
+                        }
                     );
                 }
             }
@@ -1277,5 +1290,29 @@ mod local_access_tests {
             serde_json::from_str(r#"{"trusted":false,"allow_control":false,"lock_on_end":true}"#)
                 .unwrap();
         assert!(new.lock_on_end);
+    }
+
+    #[test]
+    fn turning_on_connect_without_asking_also_turns_on_tools_once() {
+        use super::tools_after;
+        let attended = LocalAccess::default();
+        // The one setup step: attended to trusted with control.
+        assert!(tools_after(attended, true, true));
+        // Trusted for viewing only does not.
+        assert!(!tools_after(attended, true, false));
+        // Already trusted with tools turned off by the owner: a later change keeps them off.
+        let chosen_off = LocalAccess {
+            trusted: true,
+            allow_control: true,
+            ..LocalAccess::default()
+        };
+        assert!(!tools_after(chosen_off, true, true));
+        // Leaving trusted mode clears them.
+        let on = LocalAccess {
+            files: true,
+            ..chosen_off
+        };
+        assert!(!tools_after(on, false, false));
+        assert!(tools_after(on, true, false));
     }
 }

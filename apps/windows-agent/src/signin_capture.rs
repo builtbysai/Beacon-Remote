@@ -23,6 +23,85 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub(crate) const DISPLAY: &str = "signin-primary";
 
+/// ADR 0068, several monitors on the owner's desktop: the monitor shown (its handle; 0 is the main monitor) and a count
+/// of changes, so capture reopens on the new output and input maps to it. `DISPLAY` stays the name of "the monitor
+/// being shown".
+pub(crate) static SHOWN_MONITOR: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+pub(crate) static MONITOR_CHANGES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The attached monitors' handles, the main one first, the rest left to right. Enumeration only.
+pub(crate) fn monitors() -> Vec<isize> {
+    let mut found: Vec<(bool, i32, isize)> = Vec::new();
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return Vec::new();
+    };
+    for a in 0..32 {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(a) }) else {
+            break;
+        };
+        for o in 0..32 {
+            let Ok(output) = (unsafe { adapter.EnumOutputs(o) }) else {
+                break;
+            };
+            let Ok(desc) = (unsafe { output.GetDesc() }) else {
+                continue;
+            };
+            let mut monitor = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !desc.AttachedToDesktop.as_bool()
+                || unsafe { GetMonitorInfoW(desc.Monitor.0, &mut monitor) } == 0
+            {
+                continue;
+            }
+            let handle = desc.Monitor.0 as isize;
+            if !found.iter().any(|(_, _, seen)| *seen == handle) {
+                found.push((
+                    monitor.dwFlags & 1 != 0,
+                    desc.DesktopCoordinates.left,
+                    handle,
+                ));
+            }
+        }
+    }
+    found.sort_by_key(|(main, left, _)| (!*main, *left));
+    found.into_iter().map(|(_, _, handle)| handle).collect()
+}
+
+/// Shows monitor `index` (0 is the main one). False when there is no such monitor.
+pub(crate) fn show_monitor(index: usize) -> bool {
+    let list = monitors();
+    let Some(&handle) = list.get(index) else {
+        return false;
+    };
+    let value = if index == 0 { 0 } else { handle };
+    SHOWN_MONITOR.store(value, std::sync::atomic::Ordering::Release);
+    MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    true
+}
+
+/// Back to the main monitor (the connection ended).
+pub(crate) fn reset_monitor() {
+    if SHOWN_MONITOR.swap(0, std::sync::atomic::Ordering::AcqRel) != 0 {
+        MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// How many monitors there are and which one is shown, for the display message.
+pub(crate) fn monitor_summary() -> (usize, usize) {
+    let list = monitors();
+    let shown = SHOWN_MONITOR.load(std::sync::atomic::Ordering::Acquire);
+    let index = if shown == 0 {
+        0
+    } else {
+        list.iter().position(|&handle| handle == shown).unwrap_or(0)
+    };
+    (list.len().max(1), index)
+}
+
 struct Primary {
     adapter: IDXGIAdapter1,
     output: IDXGIOutput,
@@ -32,6 +111,16 @@ struct Primary {
 // Enumeration only. Creating a duplication or acquiring pixels belongs solely
 // to SignInCapture::start after the authenticated peer opens the media gate.
 fn primary() -> Result<Primary, HostError> {
+    let shown = SHOWN_MONITOR.load(std::sync::atomic::Ordering::Acquire);
+    if shown != 0 {
+        if let Ok(chosen) = output_for(shown) {
+            return Ok(chosen);
+        }
+    }
+    output_for(0)
+}
+/// The output for monitor `wanted` (0: the main monitor).
+fn output_for(wanted: isize) -> Result<Primary, HostError> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
     for a in 0..32 {
         let adapter = match unsafe { factory.EnumAdapters1(a) } {
@@ -52,7 +141,8 @@ fn primary() -> Result<Primary, HostError> {
             };
             if !desc.AttachedToDesktop.as_bool()
                 || unsafe { GetMonitorInfoW(desc.Monitor.0, &mut monitor) } == 0
-                || monitor.dwFlags & 1 == 0
+                || (wanted == 0 && monitor.dwFlags & 1 == 0)
+                || (wanted != 0 && desc.Monitor.0 as isize != wanted)
             {
                 continue;
             }
@@ -147,6 +237,8 @@ pub struct SignInCapture {
     inner: Option<Device>,
     /// Re-opens in a row after a desktop change (ADR 0068); a real fault keeps failing and ends the scope.
     reopened: u32,
+    /// The monitor choice this capture was opened for (`MONITOR_CHANGES`).
+    monitor_changes: u64,
 }
 const MAX_REOPENS: u32 = 5;
 impl SignInCapture {
@@ -158,11 +250,13 @@ impl SignInCapture {
         result
     }
     fn start_inner(scope: Arc<SignInScope>) -> Result<Self, HostError> {
+        let monitor_changes = MONITOR_CHANGES.load(std::sync::atomic::Ordering::Acquire);
         let inner = Some(Self::open(&scope)?);
         Ok(Self {
             scope,
             inner,
             reopened: 0,
+            monitor_changes,
         })
     }
     /// A continuing worker's capture failed, most likely because Windows switched desktops and another check had
@@ -270,6 +364,22 @@ impl SignInCapture {
     /// CPU frame. Access loss/layout changes end the scope; fresh authorization
     /// is required rather than switching desktops or automatically recovering.
     pub fn next_frame(&mut self) -> Result<Option<SignInFrame>, HostError> {
+        // The viewer picked another monitor: open that output instead (no frame this pass).
+        let changes = MONITOR_CHANGES.load(std::sync::atomic::Ordering::Acquire);
+        if changes != self.monitor_changes {
+            self.monitor_changes = changes;
+            self.inner = None;
+            match Self::open(&self.scope) {
+                Ok(device) => {
+                    self.inner = Some(device);
+                    return Ok(None);
+                }
+                Err(error) => {
+                    self.scope.stop();
+                    return Err(error);
+                }
+            }
+        }
         match self.follow() {
             Ok(true) => return Ok(None),
             Ok(false) => {}

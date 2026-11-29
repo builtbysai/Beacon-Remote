@@ -27,6 +27,26 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
     "beacon-ui-tree-v1",
 ];
 
+/// The running relay's control lane, for messages the worker itself sends the owner's side (privacy mode's input
+/// block). None while there is no relay.
+static CONTROL: std::sync::Mutex<Option<mpsc::Sender<serde_json::Value>>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn set_control(sender: Option<mpsc::Sender<serde_json::Value>>) {
+    if let Ok(mut control) = CONTROL.lock() {
+        *control = sender;
+    }
+}
+
+/// Sends one control message to the owner's relay, if one is running (never waits).
+pub(crate) fn control(message: serde_json::Value) {
+    if let Ok(control) = CONTROL.lock() {
+        if let Some(sender) = control.as_ref() {
+            let _ = sender.try_send(message);
+        }
+    }
+}
+
 /// The owner's lane-0 message as the server's permission arbiter takes it: its offered scopes or a decision on a
 /// prompt. Anything else (or anything malformed) is not forwarded.
 pub(crate) fn owner_permission(payload: &[u8]) -> Option<Command> {
@@ -257,6 +277,7 @@ pub(crate) async fn run(
         let _ = channel.close().await;
     }
     reader.abort();
+    set_control(None);
     crate::signin_worker::trace("relay: ended");
     Ok(())
 }

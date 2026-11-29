@@ -24,6 +24,8 @@ mod folder_picker;
 mod input;
 #[cfg(windows)]
 mod input_transport;
+#[cfg(any(windows, test))]
+mod local_block;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]

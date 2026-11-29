@@ -50,16 +50,18 @@ use webrtc::{
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 use zeroize::Zeroizing;
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 720;
+// Full HD, the most the sign-in display protocol allows: text on the owner's desktop was soft at 1280x720. Frames
+// keep their aspect ratio (letterboxed), and the viewer maps input from the display message.
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
 const FPS: u32 = 25;
-const BITRATE: u32 = 2_500_000;
+const BITRATE: u32 = 3_000_000;
 const SSRC: u32 = 7_230_003;
 const INTERVAL: Duration = Duration::from_millis(40);
 /// ADR 0068: once continuing on the owner's desktop with a graphics-card encoder, the picture runs like the desktop
 /// host's smooth tier instead of the sign-in screen's 25 fps.
 const SMOOTH_FPS: u32 = 60;
-const SMOOTH_BITRATE: u32 = 5_000_000;
+const SMOOTH_BITRATE: u32 = 8_000_000;
 const SMOOTH_INTERVAL: Duration = Duration::from_millis(16);
 /// The time since the previous sample, within one fast frame and one second (the first is one sign-in interval).
 fn sample_duration(last: &mut Option<Instant>) -> Duration {
@@ -70,6 +72,15 @@ fn sample_duration(last: &mut Option<Instant>) -> Duration {
         .clamp(SMOOTH_INTERVAL, Duration::from_secs(1));
     *last = Some(now);
     duration
+}
+/// Whether the connection is showing the owner's unlocked desktop now (ADR 0068): the 60 fps tier is for that. The
+/// sign-in screen keeps the calmer tier, whose first Full HD frames reach the viewer sooner.
+fn on_owner_desktop(scope: &Arc<SignInScope>) -> bool {
+    crate::signin_worker::continuing()
+        && scope.signaling_binding().is_ok_and(|(_, _, console)| {
+            crate::signin_worker::owner_desktop_console(console)
+                && crate::signin_worker::locked_console() != Some(console)
+        })
 }
 /// The frame rate, bitrate and pacing for what is on screen now.
 fn tier(smooth: bool) -> (u32, u32, Duration) {
@@ -277,7 +288,10 @@ fn video(
     };
     scope.authorize()?;
     crate::signin_worker::trace("video: capture started, starting encoder");
-    let mut encoder = match Encoder::new(WIDTH, HEIGHT, FPS, BITRATE) {
+    // Start at the tier for what is on screen: the sign-in screen gets the calm tier (its first picture arrives
+    // sooner); a connection that is already on the owner's desktop starts smooth rather than reopening at once.
+    let (fps, bitrate, _) = tier(on_owner_desktop(&scope));
+    let mut encoder = match Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
         Ok(encoder) => encoder,
         Err(error) => {
             crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
@@ -321,7 +335,9 @@ fn frames(
     let mut last_encoded = Instant::now();
     // Since when the network sender has had no room for another frame (None while it keeps up).
     let mut backed_up = None::<Instant>;
-    let mut smooth = false;
+    // Already at the smooth tier if the encoder was opened for it (a graphics-card encoder on a continuing connection).
+    let mut smooth = on_owner_desktop(scope) && encoder.is_hardware();
+    let mut desktop_checked = Instant::now();
     // Latency trace (timings only): injected input to the next changed frame, and encode time.
     let mut input_to_frame = Vec::<u128>::new();
     let mut encode_ms = Vec::<u128>::new();
@@ -333,9 +349,13 @@ fn frames(
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
         // fresh encoder at the new rate also starts with a keyframe.
-        let wanted = crate::signin_worker::continuing()
-            && encoder.is_hardware()
-            && crate::signin_worker::continued_owner().is_some();
+        // Asking Windows where the console stands costs a few calls, so look four times a second, not every frame.
+        let wanted = if desktop_checked.elapsed() >= Duration::from_millis(250) {
+            desktop_checked = Instant::now();
+            on_owner_desktop(scope) && encoder.is_hardware()
+        } else {
+            smooth
+        };
         if wanted != smooth {
             let (fps, bitrate, _) = tier(wanted);
             if let Ok(fresh) = Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
@@ -506,9 +526,26 @@ async fn input(
     let mut adapter = None::<SignInInput>;
     let mut rate = Instant::now();
     let mut messages = 0u32;
+    let mut monitors_announced = false;
+    let mut desktop_checked = Instant::now();
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{scope.authorize_signaling()?;if adapter.is_some(){
             scope.authorize()?;
+            // Reaching the owner's desktop: tell the viewer at once (its title says Desktop without waiting for the
+            // server's view of the console) along with the monitors it can switch between. Again after a relock.
+            if desktop_checked.elapsed()>=Duration::from_millis(100) && crate::signin_worker::continuing() {
+                desktop_checked=Instant::now();
+                if !monitors_announced && on_owner_desktop(&scope) {
+                    monitors_announced=true;
+                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
+                    let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
+                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors.max(1),"monitor":monitor});
+                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
+                    monitors_announced=false;
+                }
+            }
             if let Some((sequence,outcome))=scope.attention.result(crate::signin_scope::tick()) {
                 let reply=serde_json::json!({"type":"secure-attention","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"sequence":sequence,"status":outcome});
                 checked(&scope,true,channel.send_text(&reply.to_string())).await?;
@@ -533,6 +570,14 @@ async fn input(
                 if rate.elapsed()>=Duration::from_secs(1){rate=Instant::now();messages=0;}
                 messages+=1;if messages>500{return Err(rejected());}
                 adapter.as_mut().ok_or_else(rejected)?.receive(message.data.to_vec())?;
+                // A monitor switch: send the new monitor's geometry so the viewer maps the pointer to it.
+                if adapter.as_mut().ok_or_else(rejected)?.take_geometry_change() {
+                    let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
+                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
+                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors,"monitor":monitor});
+                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                }
             },
             Some(DataChannelEvent::OnClose|DataChannelEvent::OnError)|None=>return Err(rejected()),
             _=>{},
@@ -704,6 +749,7 @@ async fn peer(
                                 }
                                 let relay_scope=scope.clone();
                                 let (steps,to_owner)=mpsc::channel(8);let (from_owner,replies)=mpsc::channel(8);
+                                crate::signin_relay::set_control(Some(steps.clone()));
                                 relay_steps=Some(steps);relay_replies=Some(replies);
                                 tokio::spawn(async move {
                                     if let Err(error)=crate::signin_relay::run(pipe,lanes,relay_scope,to_owner,from_owner).await {
@@ -767,6 +813,7 @@ async fn peer(
                 },
             }}}.await;
             scope.stop();
+            crate::signin_privacy::clear();
             receiver.close();while receiver.try_recv().is_ok(){}
             // Close transport before waiting for encoder/input cleanup. No
             // queued video may be sent during a potentially slow key release.
@@ -902,6 +949,9 @@ impl SignInMedia {
     }
     pub(crate) fn stop_and_cleanup(&mut self) -> bool {
         self.scope.stop();
+        // Privacy mode and a monitor choice never outlive the connection.
+        crate::signin_privacy::clear();
+        crate::signin_capture::reset_monitor();
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();
         };

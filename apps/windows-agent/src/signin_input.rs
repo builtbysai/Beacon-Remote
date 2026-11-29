@@ -74,12 +74,18 @@ struct Layout {
 impl Layout {
     fn read() -> Result<Self, HostError> {
         let _dpi = Dpi::physical()?;
-        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+        // The monitor shown to the viewer (ADR 0068, several monitors), else the main one.
+        let shown = crate::signin_capture::SHOWN_MONITOR.load(Ordering::Acquire);
+        let monitor = if shown != 0 {
+            shown as _
+        } else {
+            unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }
+        };
         let mut info = MONITORINFOEXW::default();
         info.monitorInfo.cbSize = std::mem::size_of_val(&info) as u32;
         if monitor.is_null()
             || unsafe { GetMonitorInfoW(monitor, (&mut info as *mut MONITORINFOEXW).cast()) } == 0
-            || info.monitorInfo.dwFlags & 1 == 0
+            || (shown == 0 && info.monitorInfo.dwFlags & 1 == 0)
         {
             return Err(rejected());
         }
@@ -521,6 +527,14 @@ enum SignInEvent {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum AttentionInput {
     SecureAttention {},
+    /// Privacy mode on the owner's desktop (ADR 0068): blank the local monitor while the viewer works.
+    LocalPrivacy {
+        blank: bool,
+    },
+    /// Show another of the owner's monitors (ADR 0068); 0 is the main one.
+    SelectMonitor {
+        index: u8,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -559,8 +573,14 @@ pub struct SignInInput {
     state: Arc<Mutex<Tracked<WindowsSink>>>,
     cancel: Arc<AtomicBool>,
     watchdog: Option<JoinHandle<()>>,
+    /// The viewer switched monitors: the display message must be sent again.
+    geometry_changed: bool,
 }
 impl SignInInput {
+    /// Whether the display message must be sent again (a monitor switch); clears it.
+    pub fn take_geometry_change(&mut self) -> bool {
+        std::mem::take(&mut self.geometry_changed)
+    }
     pub fn start(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let result = Self::start_inner(scope.clone());
         if result.is_err() {
@@ -600,6 +620,7 @@ impl SignInInput {
             scope,
             state,
             cancel,
+            geometry_changed: false,
             watchdog: Some(watchdog),
         })
     }
@@ -631,6 +652,28 @@ impl SignInInput {
                     // keys/buttons before the service can request secure attention.
                     state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
                     self.scope.request_attention(command.sequence)
+                }
+                SignInEvent::Attention(AttentionInput::LocalPrivacy { blank }) => {
+                    // Shares the input lane's replay sequence; only while continuing on the owner's own desktop (the
+                    // sign-in screen has nothing private to hide, and Windows' own screens must stay visible).
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    if *blank && !crate::signin_worker::continuing() {
+                        return Err(rejected());
+                    }
+                    crate::signin_privacy::set(*blank);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::SelectMonitor { index }) => {
+                    // Nothing held may cross to another monitor's coordinates; then capture and input both move.
+                    state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
+                    if !crate::signin_worker::continuing()
+                        || !crate::signin_capture::show_monitor(usize::from(*index))
+                    {
+                        return Err(rejected());
+                    }
+                    state.layout = state.sink.layout()?;
+                    self.geometry_changed = true;
+                    Ok(())
                 }
             }
         })();

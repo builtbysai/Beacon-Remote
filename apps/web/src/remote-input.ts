@@ -885,22 +885,26 @@ export function attachRemoteInput(
         );
         return;
       }
-      if (
-        disposed ||
-        !signIn.live() ||
-        display ||
-        typeof event.data !== "string"
-      ) {
+      if (disposed || !signIn.live() || typeof event.data !== "string") {
         onFailure();
         return;
       }
       const next = signInDisplay(event.data, signIn);
-      if (!next) {
+      // Only one display message, unless the computer reports several monitors: then it repeats it after a switch.
+      if (!next || (display && next.monitors === undefined)) {
         onFailure();
         return;
       }
+      const switched = display !== null;
       encoded = { width: next.encodedWidth, height: next.encodedHeight };
       display = next;
+      if (next.monitors !== undefined)
+        element.dispatchEvent(
+          new CustomEvent("beacon-monitors", {
+            detail: { count: next.monitors, index: next.monitor ?? 0 },
+          }),
+        );
+      if (switched) return;
       onPlatform("desktop");
       onState(true);
       send({ type: "keep_alive" });
@@ -1149,6 +1153,23 @@ export function attachRemoteInput(
     onNotice("Requesting Ctrl+Alt+Delete…");
   };
   element.addEventListener("beacon-secure-attention", secureAttention);
+  // Privacy mode on the owner's desktop (one connection): blank the computer's own monitor, or show it again.
+  const privacy = (event: Event) => {
+    if (!signIn) return;
+    send({
+      type: "local_privacy",
+      blank: (event as CustomEvent).detail === true,
+    });
+  };
+  element.addEventListener("beacon-privacy", privacy);
+  // Show another of the owner's monitors; the computer answers with the new display.
+  const selectMonitor = (event: Event) => {
+    const index = Number((event as CustomEvent).detail);
+    if (!signIn || !Number.isInteger(index) || index < 0 || index > 15) return;
+    release();
+    send({ type: "select_monitor", index });
+  };
+  element.addEventListener("beacon-monitor", selectMonitor);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1244,6 +1265,8 @@ export function attachRemoteInput(
     element.removeEventListener("contextmenu", context);
     element.removeEventListener("beacon-keyboard", openKeyboard);
     element.removeEventListener("beacon-secure-attention", secureAttention);
+    element.removeEventListener("beacon-privacy", privacy);
+    element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);
     element.removeEventListener(

@@ -62,6 +62,32 @@ export function SignInView({
   desktopHandler.current = onDesktop;
   // ADR 0068: with one connection the same view goes on to show the owner's desktop after signing in.
   const [showingDesktop, setShowingDesktop] = useState(false);
+  // When the computer itself last said it shows the desktop; the server's view lags it by a few seconds.
+  const desktopSaidAt = useRef(0);
+  // Privacy mode on the owner's desktop: the computer's own monitor is blanked while you work. Windows ends it on any
+  // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
+  const [privacy, setPrivacy] = useState(false);
+  // The owner's monitors, when the computer has more than one: which is shown, and a button to show the next.
+  const [monitors, setMonitors] = useState({ count: 1, index: 0 });
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const update = (event: Event) => {
+      const detail = (event as CustomEvent).detail as {
+        count: number;
+        index: number;
+      };
+      setMonitors({ count: detail.count, index: detail.index });
+      // The computer sends its monitors only once it shows the owner's desktop: say so now, not at the next poll.
+      desktopSaidAt.current = Date.now();
+      setShowingDesktop(true);
+    };
+    element.addEventListener("beacon-monitors", update);
+    return () => element.removeEventListener("beacon-monitors", update);
+  }, []);
+  useEffect(() => {
+    if (!showingDesktop) setPrivacy(false);
+  }, [showingDesktop]);
   // Files over the same connection (stage 2): sending, and saving what the computer offers.
   const files = useRef<FileSender | null>(null);
   const downloads = useRef(new DownloadResume());
@@ -276,6 +302,11 @@ export function SignInView({
     [input, setInput] = useState(false),
     [picture, setPicture] = useState(false),
     [needsPlay, setNeedsPlay] = useState(false);
+  // Control is ready: typing goes to the computer at once (the password, then the desktop), no first click needed.
+  useEffect(() => {
+    if (input && picture && !ended)
+      video.current?.focus({ preventScroll: true });
+  }, [input, picture, ended]);
   const [fullscreen, setFullscreen] = useState(false);
   const [attentionPending, setAttentionPending] = useState(false);
   // Windows puts an idle password prompt away after a short while; the view raises it again and reconnects, as a
@@ -305,7 +336,9 @@ export function SignInView({
     let current = true;
     const look = () =>
       void signedIn(machineId).then((value) => {
-        if (current) setShowingDesktop(value);
+        // A "not signed in" that may predate the computer's own word is ignored for a short while.
+        if (current && (value || Date.now() - desktopSaidAt.current > 12_000))
+          setShowingDesktop(value);
       });
     look();
     const timer = setInterval(look, 3000);
@@ -844,6 +877,43 @@ export function SignInView({
                       }}
                     />
                   </>
+                )}
+                {monitors.count > 1 && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    title="Show the computer's next monitor"
+                    onClick={() =>
+                      video.current?.dispatchEvent(
+                        new CustomEvent("beacon-monitor", {
+                          detail: (monitors.index + 1) % monitors.count,
+                        }),
+                      )
+                    }
+                  >
+                    <ViewerIcon name="recents" />
+                    <span>
+                      Monitor {monitors.index + 1} of {monitors.count}
+                    </span>
+                  </button>
+                )}
+                {showingDesktop && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    aria-pressed={privacy}
+                    title="Blank this computer's own screen and block its keyboard and mouse while you work (Ctrl+Alt+Del there takes control back)"
+                    onClick={() => {
+                      const next = !privacy;
+                      video.current?.dispatchEvent(
+                        new CustomEvent("beacon-privacy", { detail: next }),
+                      );
+                      setPrivacy(next);
+                    }}
+                  >
+                    <ViewerIcon name="privacy" />
+                    <span>{privacy ? "Privacy on" : "Privacy"}</span>
+                  </button>
                 )}
                 {driveReady && (
                   <button
