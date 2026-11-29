@@ -740,12 +740,21 @@ try {
     await evaluate(
       `(navigator.clipboard.readText = async () => "Beacon Remote lab clipboard", ${button("Send clipboard")}.click(), true)`,
     );
+    // With the owner's one-time setup the clipboard is set at once; without it the owner is asked.
+    let direct = false;
     await until(
-      "the owner's approval prompt",
-      () =>
-        evaluate(
-          `document.body.innerText.includes("Waiting for approval on the device")`,
-        ),
+      "the clipboard to be set or the owner's approval prompt",
+      async () => {
+        direct = await evaluate(
+          `document.body.innerText.includes("Sent your clipboard to the computer.")`,
+        );
+        return (
+          direct ||
+          (await evaluate(
+            `document.body.innerText.includes("Waiting for approval on the device")`,
+          ))
+        );
+      },
       20,
     ).catch(async (error) => {
       // What the viewer was telling the person instead (status lines only).
@@ -754,8 +763,11 @@ try {
       ).catch(() => "");
       throw new Error(`${error.message} (viewer said: ${shown || "nothing"})`);
     });
-    mark("clipboard: the owner's computer is asking for approval");
-    if (process.argv.includes("--approve")) {
+    if (direct) mark("clipboard: set at once (the owner's one-time setup)");
+    else mark("clipboard: the owner's computer is asking for approval");
+    if (direct) {
+      // Nothing to approve or cancel.
+    } else if (process.argv.includes("--approve")) {
       // A person at the laptop allows it in the Beacon Remote window; then the same Send goes through.
       console.log("        waiting up to 30 s for Allow on the laptop…");
       await until(
