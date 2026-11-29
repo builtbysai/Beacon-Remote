@@ -319,6 +319,54 @@ pub fn is_signin_agent(image: &std::path::Path, program_files: &std::path::Path)
         && !image.components().any(|part| part.as_os_str() == "..")
 }
 
+/// Whether the client connected to `pipe` runs as LocalSystem. Impersonates it on this thread only long enough to read
+/// its token's user, and always reverts.
+#[cfg(windows)]
+fn client_is_local_system(pipe: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{
+            GetTokenInformation, IsWellKnownSid, RevertToSelf, TokenUser, WinLocalSystemSid,
+            TOKEN_QUERY, TOKEN_USER,
+        },
+        System::{
+            Pipes::ImpersonateNamedPipeClient,
+            Threading::{GetCurrentThread, OpenThreadToken},
+        },
+    };
+    if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
+        return false;
+    }
+    let mut token = std::ptr::null_mut();
+    let opened = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) };
+    let reverted = unsafe { RevertToSelf() } != 0;
+    if !reverted {
+        // Never continue impersonating someone else.
+        std::process::abort();
+    }
+    if opened == 0 {
+        return false;
+    }
+    // TOKEN_USER plus its SID; u64 storage keeps it aligned.
+    let mut buffer = [0u64; 16];
+    let mut needed = 0u32;
+    let read = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut needed,
+        )
+    };
+    unsafe { CloseHandle(token) };
+    if read == 0 {
+        return false;
+    }
+    let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
+    unsafe { IsWellKnownSid(user.User.Sid, WinLocalSystemSid) != 0 }
+}
+
 /// `beacon-remote-session feature-relay [--local-files] [--local-recording]`, started by the desktop host for the
 /// console session: serves the one connection's features, one worker connection at a time. The pipe admits only
 /// SYSTEM (its DACL), and the connecting process must be the installed sign-in agent.
@@ -411,23 +459,27 @@ pub fn run() -> Result<(), Error> {
             if unsafe { GetNamedPipeClientProcessId(handle, &mut client) } == 0 {
                 return Err::<(), Error>("Relay client unknown".into());
             }
-            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) };
-            if process.is_null() {
-                return Err("Relay client could not be checked".into());
-            }
-            let mut path = vec![0u16; 1024];
-            let mut length = path.len() as u32;
-            let read =
-                unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) };
-            unsafe { CloseHandle(process) };
-            let image =
-                std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
-            if read == 0 || !is_signin_agent(&image, &program_files) {
-                note(&format!(
-                    "refused a client (image read {read}, path accepted {})",
-                    is_signin_agent(&image, &program_files)
-                ));
+            // The client must be LocalSystem (checked on its own token at identification level, which needs no
+            // privilege). The sign-in worker's process is hardened against this user, so its image path can only be
+            // checked when it is readable; when it is, it must be the installed sign-in agent.
+            if !client_is_local_system(handle) {
+                note("refused a client that is not LocalSystem");
                 return Err("Relay client is not the sign-in agent".into());
+            }
+            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) };
+            if !process.is_null() {
+                let mut path = vec![0u16; 1024];
+                let mut length = path.len() as u32;
+                let read = unsafe {
+                    QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length)
+                };
+                unsafe { CloseHandle(process) };
+                let image =
+                    std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+                if read != 0 && !is_signin_agent(&image, &program_files) {
+                    note("refused a LocalSystem client that is not the sign-in agent");
+                    return Err("Relay client is not the sign-in agent".into());
+                }
             }
             note("serving the sign-in agent");
             serve(pipe, settings()).await
