@@ -38,6 +38,39 @@ pub fn send_magic(mac: &str) -> bool {
         > 0
 }
 
+/// Part of the owner's one-time elevated setup: lets this computer's physical network cards wake it on a magic packet,
+/// so Wake & connect works without a trip to Device Manager. Best effort and silent: a card or driver without the
+/// setting is left as it is, and nothing here can fail the setup. Firmware (BIOS/UEFI) wake settings stay the owner's.
+#[cfg(windows)]
+pub fn enable_wake_on_magic_packet() -> bool {
+    let Some(system) = std::env::var_os("SystemRoot") else {
+        return false;
+    };
+    let powershell = std::path::Path::new(&system)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let script = "Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object { \
+        Set-NetAdapterPowerManagement -Name $_.Name -WakeOnMagicPacket Enabled -ErrorAction SilentlyContinue; \
+        Set-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword '*WakeOnMagicPacket' -RegistryValue 1 -ErrorAction SilentlyContinue }";
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new(powershell)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// A name for a local network that two computers on it will agree on without revealing its addresses.
 pub fn lan_name(gateway: &str, network: &str, prefix: u8) -> String {
     let digest = Sha256::digest(format!("{gateway}|{network}/{prefix}").as_bytes());

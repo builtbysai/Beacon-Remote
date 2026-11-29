@@ -104,7 +104,13 @@ object Api {
     }
 
     /** Signed presence. With wait the server holds the call until someone asks for this phone. */
-    fun heartbeat(identity: Identity, wait: Boolean, handled: String?, expected: AccessBinding = identity.accessBinding()): JSONObject {
+    fun heartbeat(
+        identity: Identity,
+        wait: Boolean,
+        handled: String?,
+        expected: AccessBinding = identity.accessBinding(),
+        lan: String? = null,
+    ): JSONObject {
         if (!identity.paired || identity.accessBinding() != expected) throw java.io.IOException("Pairing changed")
         val timestamp = System.currentTimeMillis()
         val nonce = UUID.randomUUID().toString()
@@ -116,6 +122,11 @@ object Api {
                 .put("timestamp", timestamp)
                 .put("nonce", nonce)
                 .put("signature", signature)
+        // The local network's name, so the phone can wake the owner's computers on it (ADR 0042). No addresses of its
+        // own: a phone cannot be woken this way.
+        if (lan != null && Regex("^[0-9a-f]{16}$").matches(lan)) {
+            body.put("network", JSONObject().put("macs", org.json.JSONArray()).put("lan", lan))
+        }
         val query = buildString {
             if (wait) append("?wait=1")
             if (handled != null) append(if (isEmpty()) "?" else "&").append("handled=").append(handled)

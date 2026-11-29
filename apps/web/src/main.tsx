@@ -180,6 +180,8 @@ function App() {
   const [pairOpen, setPairOpen] = useState(false);
   const addComputer = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
+  // The computer being woken by "Wake & connect", if any.
+  const [waking, setWaking] = useState<string | null>(null);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [, setClock] = useState(Date.now());
@@ -539,6 +541,54 @@ function App() {
       machine,
       controlEnabled ? "desktop:control" : "desktop:view",
     );
+  }
+
+  /**
+   * One click for an asleep or switched-off computer (ADR 0042): another of the owner's devices on its network sends
+   * the wake signal, then this waits until the computer is reachable (its desktop, or the Windows sign-in screen)
+   * and connects the usual way. Gives up after two minutes with a plain reason.
+   */
+  async function wakeAndConnect(machine: Machine) {
+    connecting.current?.abort();
+    const attempt = new AbortController();
+    connecting.current = attempt;
+    setError("");
+    setWaking(machine.id);
+    try {
+      await api(`machines/${machine.id}/wake`, {}, attempt.signal);
+      const deadline = Date.now() + 120_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (attempt.signal.aborted) return;
+        const { machines: latest } = await api<{ machines: Machine[] }>(
+          "machines",
+          undefined,
+          attempt.signal,
+        ).catch(() => ({ machines: [] as Machine[] }));
+        const now = latest.find((entry) => entry.id === machine.id);
+        if (!now || now.revokedAt) return;
+        if (
+          now.online ||
+          now.bootState === "locked" ||
+          now.bootState === "signed-out"
+        ) {
+          setMachines(latest);
+          setWaking(null);
+          if (connecting.current === attempt) await connect(now);
+          return;
+        }
+      }
+      setError(
+        `${machine.name} did not wake. Its network card may not be set to wake on a magic packet, or it is on Wi-Fi only.`,
+      );
+    } catch {
+      if (!attempt.signal.aborted)
+        setError(
+          `Could not ask another device to wake ${machine.name}. Try again in a moment.`,
+        );
+    } finally {
+      setWaking((current) => (current === machine.id ? null : current));
+    }
   }
 
   async function testVideo(
@@ -1417,6 +1467,18 @@ function App() {
                           }
                         >
                           Connect
+                        </button>
+                      ) : !machine.revokedAt &&
+                        !stale &&
+                        machine.canWake &&
+                        mediaEnabled ? (
+                        <button
+                          className="device-open"
+                          disabled={busy || waking !== null}
+                          onClick={() => void wakeAndConnect(machine)}
+                          title="Wakes this computer through another of your devices on its network, then connects"
+                        >
+                          {waking === machine.id ? "Waking…" : "Wake & connect"}
                         </button>
                       ) : (
                         <span />

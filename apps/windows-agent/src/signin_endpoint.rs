@@ -566,6 +566,8 @@ fn install(machine: &str, server: &str, owner: &str, enable: bool) -> Result<(),
     // The one setting outside Beacon's own folders: services may send Ctrl+Alt+Del, so the service can bring the
     // password prompt up from the lock-screen picture. Put back when the last installation goes.
     crate::sas_policy::allow_services(&data_root)?;
+    // Wake & connect: the network cards may wake this computer on a magic packet (best effort, never fails setup).
+    let _ = crate::network::enable_wake_on_magic_packet();
     service.start::<&str>(&[])?;
     Ok(())
 }
