@@ -73,6 +73,15 @@ fn sample_duration(last: &mut Option<Instant>) -> Duration {
     *last = Some(now);
     duration
 }
+/// Whether the connection is showing the owner's unlocked desktop now (ADR 0068): the 60 fps tier is for that. The
+/// sign-in screen keeps the calmer tier, whose first Full HD frames reach the viewer sooner.
+fn on_owner_desktop(scope: &Arc<SignInScope>) -> bool {
+    crate::signin_worker::continuing()
+        && scope.signaling_binding().is_ok_and(|(_, _, console)| {
+            crate::signin_worker::owner_desktop_console(console)
+                && crate::signin_worker::locked_console() != Some(console)
+        })
+}
 /// The frame rate, bitrate and pacing for what is on screen now.
 fn tier(smooth: bool) -> (u32, u32, Duration) {
     if smooth {
@@ -279,9 +288,9 @@ fn video(
     };
     scope.authorize()?;
     crate::signin_worker::trace("video: capture started, starting encoder");
-    // Start at the tier this connection will use: a continuing connection would otherwise open an encoder only to
-    // replace it at once, and opening one at Full HD costs the first picture a second or more.
-    let (fps, bitrate, _) = tier(crate::signin_worker::continuing());
+    // Start at the tier for what is on screen: the sign-in screen gets the calm tier (its first picture arrives
+    // sooner); a connection that is already on the owner's desktop starts smooth rather than reopening at once.
+    let (fps, bitrate, _) = tier(on_owner_desktop(&scope));
     let mut encoder = match Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
         Ok(encoder) => encoder,
         Err(error) => {
@@ -327,7 +336,8 @@ fn frames(
     // Since when the network sender has had no room for another frame (None while it keeps up).
     let mut backed_up = None::<Instant>;
     // Already at the smooth tier if the encoder was opened for it (a graphics-card encoder on a continuing connection).
-    let mut smooth = crate::signin_worker::continuing() && encoder.is_hardware();
+    let mut smooth = on_owner_desktop(scope) && encoder.is_hardware();
+    let mut desktop_checked = Instant::now();
     // Latency trace (timings only): injected input to the next changed frame, and encode time.
     let mut input_to_frame = Vec::<u128>::new();
     let mut encode_ms = Vec::<u128>::new();
@@ -339,9 +349,13 @@ fn frames(
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
         // fresh encoder at the new rate also starts with a keyframe.
-        let wanted = crate::signin_worker::continuing()
-            && encoder.is_hardware()
-            && crate::signin_worker::continued_owner().is_some();
+        // Asking Windows where the console stands costs a few calls, so look four times a second, not every frame.
+        let wanted = if desktop_checked.elapsed() >= Duration::from_millis(250) {
+            desktop_checked = Instant::now();
+            on_owner_desktop(scope) && encoder.is_hardware()
+        } else {
+            smooth
+        };
         if wanted != smooth {
             let (fps, bitrate, _) = tier(wanted);
             if let Ok(fresh) = Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
