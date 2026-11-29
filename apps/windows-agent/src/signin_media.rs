@@ -162,7 +162,23 @@ impl PeerConnectionEventHandler for Handler {
                     .nth(1)
                     .unwrap_or("?")
                     .to_owned();
-                crate::signin_worker::trace(&format!("ice: offering a {kind} candidate"));
+                // The kind of network only (never the address): which path a viewer could take.
+                let network = candidate
+                    .candidate
+                    .split_whitespace()
+                    .nth(4)
+                    .and_then(|address| address.parse::<std::net::Ipv4Addr>().ok())
+                    .map(|ip| match ip.octets() {
+                        [10, 77, 0, _] => "lab cable",
+                        [10, ..] | [192, 168, ..] => "private",
+                        [172, b, ..] if (16..32).contains(&b) => "private",
+                        [100, b, ..] if (64..128).contains(&b) => "carrier or Tailscale",
+                        _ => "public",
+                    })
+                    .unwrap_or("not IPv4");
+                crate::signin_worker::trace(&format!(
+                    "ice: offering a {kind} candidate ({network})"
+                ));
                 if self.candidates.try_send(candidate).is_err() {
                     self.scope.stop();
                 }
