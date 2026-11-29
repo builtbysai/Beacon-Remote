@@ -1011,7 +1011,11 @@ pub fn cli() -> Result<(), HostError> {
                             (true, false) => "trusted, viewing only",
                             (true, true) => "trusted, viewing and control",
                         },
-                        if access.files { ", files allowed" } else { "" }
+                        if access.files {
+                            ", files and tools allowed"
+                        } else {
+                            ""
+                        }
                     );
                 }
             }

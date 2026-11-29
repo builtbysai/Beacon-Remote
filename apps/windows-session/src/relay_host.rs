@@ -147,6 +147,10 @@ where
     let print_slot: crate::print_transport::PrinterSlot = Arc::new(std::sync::Mutex::new(
         crate::print_transport::selected_printers(),
     ));
+    // The owner's one-time setup covers every tool on the one connection too: no prompt per connection.
+    if settings.local_files {
+        crate::media::preset_tools(&extras, &drive_slot, &print_slot);
+    }
     let indicator_control = Arc::new(AtomicBool::new(true));
     let workers = [
         crate::files_transport::start(

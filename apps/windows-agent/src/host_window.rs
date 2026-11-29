@@ -2654,7 +2654,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             )?;
             state.files = add(
                 "BUTTON",
-                "Also let my account send files to this computer",
+                "Let my account use files, clipboard, folder, printing",
                 ACCESS,
                 (28, 552, 464, 26),
                 owner_draw,
