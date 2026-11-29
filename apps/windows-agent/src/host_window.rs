@@ -365,6 +365,25 @@ unsafe fn place(window: HWND) {
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
     );
 }
+/// Puts the window in the bottom-right corner of the usable screen area, clear of the taskbar.
+unsafe fn place_corner(window: HWND) {
+    let mut work = RECT::default();
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, std::ptr::addr_of_mut!(work).cast(), 0);
+    let mut area = RECT::default();
+    GetWindowRect(window, &mut area);
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    let x = (work.right - width - 16).max(work.left);
+    let y = (work.bottom - height - 16).max(work.top);
+    SetWindowPos(
+        window,
+        null_mut(),
+        x,
+        y,
+        0,
+        0,
+        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+    );
+}
 fn windows_name() -> String {
     unsafe {
         let mut buffer = [0u16; 16];
@@ -1102,6 +1121,13 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             if wanted != self.session_height {
                 self.session_height = wanted;
                 self.resize_for_page(wanted);
+                // A question during a session comes to the middle and front; once answered, back to the corner.
+                if view.prompt.is_some() {
+                    place(self.window);
+                    SetForegroundWindow(self.window);
+                } else {
+                    place_corner(self.window);
+                }
             }
         }
         let _ = window;
@@ -1144,7 +1170,15 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
         } else {
             Placement::Shown
         };
-        restore(self.window);
+        // A question needs the person here, so it comes to the front in the middle. A session that asked nothing (the
+        // owner's own trusted computer) shows its notice with Stop in a corner, on top but without taking the
+        // keyboard from whatever the person working remotely is typing into.
+        let asking = view.prompt.is_some();
+        if asking {
+            restore(self.window);
+        } else {
+            ShowWindow(self.window, SW_SHOWNOACTIVATE);
+        }
         let mut shown: Vec<HWND> = Vec::new();
         unsafe extern "system" fn collect(child: HWND, list: LPARAM) -> i32 {
             let list = &mut *(list as *mut Vec<HWND>);
@@ -1164,7 +1198,11 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
         }
         self.session_height = beacon_remote_agent::session_view::height(view);
         self.resize_for_page(self.session_height);
-        place(self.window);
+        if asking {
+            place(self.window);
+        } else {
+            place_corner(self.window);
+        }
         let mut client = RECT::default();
         GetClientRect(self.window, &mut client);
         match beacon_remote_agent::session_view::embed(self.window, client, self.scale) {
@@ -1179,9 +1217,11 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE,
+                    SWP_NOMOVE | SWP_NOSIZE | if asking { 0 } else { SWP_NOACTIVATE },
                 );
-                SetForegroundWindow(self.window);
+                if asking {
+                    SetForegroundWindow(self.window);
+                }
             }
             Err(_) => {
                 for &child in &shown {
