@@ -56,7 +56,7 @@ pub struct Helpers {
     job: Option<crate::helper_lifetime::Job>,
     /// ADR 0068 stage 2: the feature relay for this console session, while the owner allows unattended control.
     /// With whether it was started with local files allowed, so a change restarts it.
-    relay: Option<(Child, bool)>,
+    relay: Option<(Child, bool, Arc<Mutex<ChildStdin>>)>,
     // None: no fixed expiry. The helper ends itself on Stop, revocation or a lapsed lease.
     children: HashMap<String, HelperEntry>,
     handled: HashMap<String, u64>,
@@ -124,7 +124,7 @@ impl Helpers {
     pub fn feature_relay(&mut self) {
         let access = crate::local_access();
         let wanted = access.trusted && access.allow_control;
-        if let Some((child, files)) = self.relay.as_mut() {
+        if let Some((child, files, _)) = self.relay.as_mut() {
             let running = matches!(child.try_wait(), Ok(None));
             if running && wanted && *files == access.files {
                 return;
@@ -148,10 +148,11 @@ impl Helpers {
                 return;
             };
             let mut command = helper_command(helper);
+            // Its live permission questions go to this host window, like a desktop session's (ADR 0059).
             command
                 .arg("feature-relay")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null());
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped());
             if access.files {
                 command.arg("--local-files");
             }
@@ -167,7 +168,14 @@ impl Helpers {
                 let _ = child.wait();
                 return;
             }
-            self.relay = Some((child, access.files));
+            let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            };
+            let pipe = Arc::new(Mutex::new(stdin));
+            crate::session_hub::attach_relay(stdout, &pipe);
+            self.relay = Some((child, access.files, pipe));
         }
     }
     pub fn handled(&self, id: &str) -> bool {

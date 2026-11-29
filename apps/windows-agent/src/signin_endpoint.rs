@@ -1106,38 +1106,57 @@ pub fn status() -> Result<Status, HostError> {
     }
 }
 
-/// Whether a viewer asked for the password prompt on this locked console. `None` when the backend has no such route
-/// (older server) or cannot be reached, so the caller backs off; a refusal is a plain no.
+/// What the server said about a viewer waiting for the password prompt on this locked console.
+#[derive(Debug, PartialEq, Eq)]
+enum Wake {
+    Requested,
+    No,
+    /// The server could not be reached (restarting, network blip): ask again soon.
+    Unreachable,
+    /// An older server without the route: ask again much later.
+    NoRoute,
+}
 fn wake_requested(
     http: &reqwest::blocking::Client,
     server: &reqwest::Url,
     machine: &str,
     key: &SigningKey,
     console: u32,
-) -> Option<bool> {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_millis() as u64;
+) -> Wake {
+    let Ok(timestamp) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return Wake::No;
+    };
+    let timestamp = timestamp.as_millis() as u64;
     let nonce = uuid::Uuid::new_v4().to_string();
     let message = wake_message(machine, timestamp, &nonce, console);
-    let response = http
-        .post(server.join("/api/signin/wake").ok()?)
+    let Ok(url) = server.join("/api/signin/wake") else {
+        return Wake::NoRoute;
+    };
+    let Ok(response) = http
+        .post(url)
         .json(&serde_json::json!({
             "version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,"consoleSessionId":console,
             "signature": STANDARD.encode(key.sign(message.as_bytes()).to_bytes())
         }))
         .send()
-        .ok()?;
+    else {
+        return Wake::Unreachable;
+    };
     if response.status().as_u16() == 404 {
-        return None;
+        return Wake::NoRoute;
     }
     if !response.status().is_success() {
-        return Some(false);
+        return Wake::No;
     }
     let mut bytes = Vec::new();
-    response.take(4097).read_to_end(&mut bytes).ok()?;
-    Some(wake_answer(&bytes))
+    if response.take(4097).read_to_end(&mut bytes).is_err() {
+        return Wake::Unreachable;
+    }
+    if wake_answer(&bytes) {
+        Wake::Requested
+    } else {
+        Wake::No
+    }
 }
 fn wake_message(machine: &str, timestamp: u64, nonce: &str, console: u32) -> String {
     format!("beacon-remote:signin-wake:v1\n{machine}\n{timestamp}\n{nonce}\n{console}")
@@ -1699,7 +1718,7 @@ fn run_service() -> Result<(), HostError> {
                     // Half a second: this is the first step after a viewer's Connect.
                     next_wake_poll = Instant::now() + Duration::from_millis(500);
                     match wake_requested(&http, &server, machine, &key, console) {
-                        Some(true) => {
+                        Wake::Requested => {
                             match crate::signin_worker::wake_prompt(machine, console) {
                                 Ok(()) => diag(machine, "raised the password prompt for a viewer"),
                                 Err(error) => diag(
@@ -1711,8 +1730,12 @@ fn run_service() -> Result<(), HostError> {
                             next_launch = Instant::now() + Duration::from_millis(200);
                         }
                         // A backend without this route: look again much later.
-                        None => next_wake_poll = Instant::now() + Duration::from_secs(60),
-                        Some(false) => {}
+                        Wake::NoRoute => next_wake_poll = Instant::now() + Duration::from_secs(60),
+                        // A restarting server or a network blip must not hold a viewer's Connect for a minute.
+                        Wake::Unreachable => {
+                            next_wake_poll = Instant::now() + Duration::from_secs(2)
+                        }
+                        Wake::No => {}
                     }
                 }
             }
@@ -2023,6 +2046,41 @@ mod tests {
         assert!(!super::wake_answer(br#"{"wake":false}"#));
         assert!(!super::wake_answer(br#"{"wake":true,"lease":"x"}"#));
         assert!(!super::wake_answer(b"not json"));
+    }
+
+    /// A server that cannot be reached is asked again soon; only a server without the route is left for a minute.
+    #[test]
+    fn an_unreachable_server_is_not_mistaken_for_one_without_wake() {
+        use std::io::{Read, Write};
+        let http = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        assert_eq!(
+            super::wake_requested(&http, &url, "m", &key, 1),
+            super::Wake::Unreachable
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url =
+            reqwest::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            );
+        });
+        assert_eq!(
+            super::wake_requested(&http, &url, "m", &key, 1),
+            super::Wake::NoRoute
+        );
+        server.join().unwrap();
     }
 
     #[test]

@@ -104,7 +104,14 @@ pub enum Event {
     PeerReady,
     Answer(String),
     Candidate(Candidate),
+    /// ADR 0068 stage 2: a live permission step for the owner's feature relay, already checked and in the relay's
+    /// own control format.
+    Permission(serde_json::Value),
 }
+/// The live permission scopes the owner's feature relay serves (control and recording stay with this worker).
+pub(crate) const RELAY_SCOPES: [&str; 5] = ["files", "drive", "print", "clipboard", "ui_tree"];
+/// A sign-in lease is never resumed, so its permission generation is always the first.
+const PERMISSION_GENERATION: u16 = 0;
 #[derive(Serialize)]
 #[serde(
     tag = "type",
@@ -112,8 +119,38 @@ pub enum Event {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
-    Offer { sdp: String },
+    Offer {
+        sdp: String,
+    },
     Candidate(Candidate),
+    PermissionOptions {
+        generation: u16,
+        scopes: Vec<String>,
+    },
+    PermissionDecision {
+        generation: u16,
+        id: String,
+        approved: bool,
+    },
+}
+impl Command {
+    /// The relay's permission options, as the server's arbiter expects them.
+    pub(crate) fn permission_options(scopes: Vec<String>) -> Self {
+        Self::PermissionOptions {
+            generation: PERMISSION_GENERATION,
+            scopes,
+        }
+    }
+    pub(crate) fn permission_decision(id: String, approved: bool) -> Self {
+        Self::PermissionDecision {
+            generation: PERMISSION_GENERATION,
+            id,
+            approved,
+        }
+    }
+}
+fn canonical_uuid(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|parsed| !parsed.is_nil() && parsed.to_string() == id)
 }
 #[derive(Deserialize)]
 #[serde(
@@ -124,9 +161,27 @@ pub enum Command {
 )]
 enum Incoming {
     Ready(Ready),
-    PeerReady { scope: String },
-    Answer { sdp: String },
+    PeerReady {
+        scope: String,
+    },
+    Answer {
+        sdp: String,
+    },
     Candidate(Candidate),
+    PermissionPrompt {
+        generation: u16,
+        id: String,
+        scope: String,
+        timeout_ms: u64,
+    },
+    PermissionDismiss {
+        generation: u16,
+        id: String,
+    },
+    PermissionCommit {
+        generation: u16,
+        id: String,
+    },
 }
 struct Protocol {
     binding: Binding,
@@ -247,6 +302,36 @@ impl Protocol {
             Incoming::Candidate(candidate) if self.paired && candidate.valid() => {
                 Ok(Event::Candidate(candidate))
             }
+            // The server sends these only on a continuing lease; the owner's relay decides with its own local prompt.
+            Incoming::PermissionPrompt {
+                generation,
+                id,
+                scope,
+                timeout_ms,
+            } if self.answered
+                && generation == PERMISSION_GENERATION
+                && canonical_uuid(&id)
+                && RELAY_SCOPES.contains(&scope.as_str())
+                && (1..=30_000).contains(&timeout_ms) =>
+            {
+                Ok(Event::Permission(
+                    serde_json::json!({"type":"permission-prompt","id":id,"scope":scope,"timeoutMs":timeout_ms}),
+                ))
+            }
+            Incoming::PermissionDismiss { generation, id }
+                if self.answered && generation == PERMISSION_GENERATION && canonical_uuid(&id) =>
+            {
+                Ok(Event::Permission(
+                    serde_json::json!({"type":"permission-dismiss","id":id}),
+                ))
+            }
+            Incoming::PermissionCommit { generation, id }
+                if self.answered && generation == PERMISSION_GENERATION && canonical_uuid(&id) =>
+            {
+                Ok(Event::Permission(
+                    serde_json::json!({"type":"permission-commit","id":id}),
+                ))
+            }
             _ => Err(rejected()),
         }
     }
@@ -259,6 +344,15 @@ impl Protocol {
                 self.offered = true
             }
             Command::Candidate(candidate) if candidate.valid() => {}
+            Command::PermissionOptions { generation, scopes }
+                if self.answered
+                    && *generation == PERMISSION_GENERATION
+                    && scopes.len() <= RELAY_SCOPES.len()
+                    && scopes
+                        .iter()
+                        .all(|scope| RELAY_SCOPES.contains(&scope.as_str())) => {}
+            Command::PermissionDecision { generation, id, .. }
+                if self.answered && *generation == PERMISSION_GENERATION && canonical_uuid(id) => {}
             _ => return Err(rejected()),
         }
         let body = serde_json::to_string(command).map_err(|_| rejected())?;
@@ -719,6 +813,97 @@ mod tests {
         assert!(protocol(binding, key.into())
             .receive(&bad.to_string())
             .is_err());
+    }
+    /// ADR 0068 stage 2: relay permission steps pass only once connected, only for relay scopes, and only well formed.
+    #[test]
+    fn permission_steps_are_strict_and_never_include_control() {
+        let binding = binding();
+        let key = "fixture-public-key";
+        let id = uuid::Uuid::new_v4().to_string();
+        let prompt = |scope: &str| {
+            format!(
+                r#"{{"type":"permission-prompt","generation":0,"id":"{id}","scope":"{scope}","timeoutMs":30000}}"#
+            )
+        };
+        let mut state = protocol(binding.clone(), key.into());
+        state.receive(&ready(&binding, key).to_string()).unwrap();
+        state
+            .receive(r#"{"type":"peer-ready","scope":"windows:sign-in"}"#)
+            .unwrap();
+        // Not before the connection is answered, either way.
+        assert!(state.receive(&prompt("files")).is_err());
+        assert!(state
+            .encode(&Command::permission_options(vec!["files".into()]))
+            .is_err());
+        state
+            .encode(&Command::Offer {
+                sdp: "offer".into(),
+            })
+            .unwrap();
+        state
+            .receive(r#"{"type":"answer","sdp":"answer"}"#)
+            .unwrap();
+        let Event::Permission(step) = state.receive(&prompt("ui_tree")).unwrap() else {
+            panic!("a prompt for a relay scope passes");
+        };
+        assert_eq!(
+            step,
+            serde_json::json!({"type":"permission-prompt","id":id,"scope":"ui_tree","timeoutMs":30000})
+        );
+        for refused in [
+            prompt("control"),
+            prompt("recording"),
+            prompt("files").replace("\"generation\":0", "\"generation\":1"),
+            prompt("files").replace("30000", "30001"),
+            prompt("files").replace(&id, "not-a-uuid"),
+            prompt("files").replace(&id, &id.to_uppercase()),
+            prompt("files").replace("}", r#","extra":true}"#),
+            format!(
+                r#"{{"type":"permission-commit","generation":0,"id":"{}"}}"#,
+                uuid::Uuid::nil()
+            ),
+        ] {
+            assert!(state.receive(&refused).is_err(), "{refused}");
+        }
+        assert!(matches!(
+            state
+                .receive(&format!(
+                    r#"{{"type":"permission-commit","generation":0,"id":"{id}"}}"#
+                ))
+                .unwrap(),
+            Event::Permission(_)
+        ));
+        assert!(matches!(
+            state
+                .receive(&format!(
+                    r#"{{"type":"permission-dismiss","generation":0,"id":"{id}"}}"#
+                ))
+                .unwrap(),
+            Event::Permission(_)
+        ));
+        let sent = state
+            .encode(&Command::permission_options(vec![
+                "files".into(),
+                "drive".into(),
+            ]))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sent).unwrap(),
+            serde_json::json!({"type":"permission-options","generation":0,"scopes":["files","drive"]})
+        );
+        assert!(state
+            .encode(&Command::permission_options(vec!["control".into()]))
+            .is_err());
+        assert!(state
+            .encode(&Command::permission_decision("not-a-uuid".into(), true))
+            .is_err());
+        let decision = state
+            .encode(&Command::permission_decision(id.clone(), false))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&decision).unwrap(),
+            serde_json::json!({"type":"permission-decision","generation":0,"id":id,"approved":false})
+        );
     }
     #[test]
     fn ordinary_identity_cannot_start_signaling_or_read_installed_machine_configuration() {

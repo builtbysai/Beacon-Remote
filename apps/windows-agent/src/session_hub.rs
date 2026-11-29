@@ -31,6 +31,11 @@ struct Hub {
     view: View,
     pipe: Option<Weak<Mutex<ChildStdin>>>,
     generation: u64,
+    /// ADR 0068 stage 2: the owner's feature relay, a second, long-lived helper that only ever asks live permission
+    /// questions for the one console connection. Kept apart so a desktop session never replaces it.
+    relay: Option<Weak<Mutex<ChildStdin>>>,
+    relay_prompt: Option<(Prompt, Instant)>,
+    relay_generation: u64,
 }
 static HUB: Mutex<Hub> = Mutex::new(Hub {
     view: View {
@@ -39,13 +44,67 @@ static HUB: Mutex<Hub> = Mutex::new(Hub {
     },
     pipe: None,
     generation: 0,
+    relay: None,
+    relay_prompt: None,
+    relay_generation: 0,
 });
 
 fn hub() -> std::sync::MutexGuard<'static, Hub> {
     HUB.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Starts reading a new helper's reports. Only one helper runs at a time.
+/// Starts reading the feature relay's reports. Only its questions are kept; it shares nothing on its own.
+pub fn attach_relay(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
+    let generation = {
+        let mut hub = hub();
+        hub.relay_generation += 1;
+        hub.relay_prompt = None;
+        hub.relay = Some(Arc::downgrade(pipe));
+        hub.relay_generation
+    };
+    let writer = Arc::downgrade(pipe);
+    thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            let read = Read::take(&mut reader, wire::MAX_LINE as u64 + 2).read_line(&mut line);
+            if !matches!(read, Ok(count) if count > 0) {
+                break;
+            }
+            if !line.ends_with('\n') {
+                if let Some(pipe) = writer.upgrade() {
+                    write(&pipe, &ToHelper::Stop);
+                }
+                break;
+            }
+            let Ok(message) = wire::parse_to_host(&line) else {
+                continue;
+            };
+            let mut hub = hub();
+            if hub.relay_generation != generation {
+                return;
+            }
+            match message {
+                ToHost::Prompt(prompt) => hub.relay_prompt = Some((prompt, Instant::now())),
+                ToHost::Withdraw { id } => {
+                    if hub.relay_prompt.as_ref().is_some_and(|(p, _)| p.id == id) {
+                        hub.relay_prompt = None;
+                    }
+                }
+                // The relay reports no sharing state of its own.
+                ToHost::State(_) => {}
+                ToHost::Ended => hub.relay_prompt = None,
+            }
+        }
+        let mut hub = hub();
+        if hub.relay_generation == generation {
+            hub.relay_prompt = None;
+            hub.relay = None;
+        }
+    });
+}
+
+/// Starts reading a new helper's reports. Only one desktop-session helper runs at a time.
 pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
     let generation = {
         let mut hub = hub();
@@ -109,25 +168,63 @@ fn current_pipe() -> Option<Arc<Mutex<ChildStdin>>> {
     hub().pipe.as_ref().and_then(Weak::upgrade)
 }
 
-/// The latest reports.
-pub fn view() -> View {
-    hub().view.clone()
+fn relay_pipe() -> Option<Arc<Mutex<ChildStdin>>> {
+    hub().relay.as_ref().and_then(Weak::upgrade)
 }
 
-/// A message for the helper, if one is running.
+/// The latest reports: the desktop session's question first, otherwise the relay's.
+pub fn view() -> View {
+    let hub = hub();
+    let mut view = hub.view.clone();
+    if view.prompt.is_none() {
+        view.prompt = hub.relay_prompt.clone();
+    }
+    view
+}
+
+/// A message for the desktop-session helper, if one is running.
 pub fn send(message: &ToHelper) {
     if let Some(pipe) = current_pipe() {
         write(&pipe, message);
     }
 }
 
-/// The host window's heartbeat. The window's own UI thread sends it, so a hung window stops it.
+/// The host window's heartbeat, to every helper. The window's own UI thread sends it, so a hung window stops it.
 pub fn alive() {
     send(&ToHelper::Alive);
+    if let Some(pipe) = relay_pipe() {
+        write(&pipe, &ToHelper::Alive);
+    }
 }
 
 /// The person's answer to the pending request. Decline is `allow: false`.
 pub fn answer(id: u32, allow: bool, control: bool, files: bool, recording: bool, audio: bool) {
+    // The question on screen is the desktop session's when it has one (see `view`); otherwise the relay's.
+    let for_relay = {
+        let hub = hub();
+        hub.view.prompt.is_none() && hub.relay_prompt.as_ref().is_some_and(|(p, _)| p.id == id)
+    };
+    if for_relay {
+        if let Some(pipe) = relay_pipe() {
+            // The relay asks only about a feature scope; it never grants control, recording or sound.
+            write(
+                &pipe,
+                &ToHelper::Answer {
+                    id,
+                    allow,
+                    control: false,
+                    files: false,
+                    recording: false,
+                    audio: false,
+                },
+            );
+        }
+        let mut hub = hub();
+        if hub.relay_prompt.as_ref().is_some_and(|(p, _)| p.id == id) {
+            hub.relay_prompt = None;
+        }
+        return;
+    }
     if let Some(pipe) = current_pipe() {
         write(
             &pipe,

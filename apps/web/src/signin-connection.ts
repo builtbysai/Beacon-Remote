@@ -13,7 +13,18 @@ type Callbacks = {
   ended: (reason: SignInEndReason) => void;
   /** A feature channel the console connection carries once on the owner's desktop (ADR 0068 stage 2). */
   feature?: (channel: RTCDataChannel) => void;
+  /** A live permission step for those features (options, pending, result, unavailable). */
+  permission?: (message: unknown) => void;
 };
+/** The viewer's permission commands on a continuing console connection; a sign-in lease's generation is always 0. */
+export type SignInPermissionCommand =
+  | {
+      type: "permission-request";
+      generation: number;
+      attempt: string;
+      scope: string;
+    }
+  | { type: "permission-cancel"; generation: number; id: string };
 /** The feature channels a continuing console connection may open, in the worker's lane order. */
 export const FEATURE_LABELS = new Set([
   "beacon-files-v1",
@@ -221,6 +232,12 @@ export class SignInConnection {
     const parsed = signinViewerSignal.safeParse(JSON.parse(raw));
     if (!parsed.success) throw new Error();
     const message = parsed.data;
+    if (message.type.startsWith("permission-")) {
+      // Only once the connection carries the feature tools, and only for a view that asked.
+      if (!this.features.size || !this.callbacks.permission) throw new Error();
+      this.callbacks.permission(message);
+      return;
+    }
     if (message.type === "ready") {
       if (this.ready || message.leaseId !== this.lease.grant.id)
         throw new Error();
@@ -279,8 +296,17 @@ export class SignInConnection {
           channel.maxRetransmits === null &&
           channel.protocol === ""
         ) {
+          const first = this.features.size === 0;
           this.features.add(channel.label);
           this.callbacks.feature(channel);
+          // The feature channels prove the server runs this lease as one continuous connection, so it now accepts
+          // permission requests; ask for the tools on offer.
+          if (first && this.callbacks.permission)
+            try {
+              this.send({ type: "permission-hello", generation: 0 });
+            } catch {
+              this.end("unavailable");
+            }
           return;
         }
         if (
@@ -329,7 +355,7 @@ export class SignInConnection {
       this.send({ type: "answer", sdp: answer.sdp });
       this.answered = true;
       this.publish();
-    } else {
+    } else if (message.type === "candidate") {
       if (!this.peer || !this.paired) throw new Error();
       if (!message.candidate) return;
       const candidate = {
@@ -348,6 +374,15 @@ export class SignInConnection {
   private publish() {
     if (this.canInput() && this.track)
       this.callbacks.stream(new MediaStream([this.track]));
+  }
+  /** Sends a permission request or cancel; only once the connection carries the feature tools. */
+  permission(command: SignInPermissionCommand) {
+    if (!this.features.size || !this.callbacks.permission) return;
+    try {
+      this.send(command);
+    } catch {
+      this.end("unavailable");
+    }
   }
   stop() {
     this.lease.stop();

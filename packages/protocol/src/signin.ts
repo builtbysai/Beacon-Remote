@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { viewerPermissionSignal } from "./session-permissions.js";
 
 export const signinAttentionInput = z
   .object({ type: z.literal("secure_attention") })
@@ -262,6 +263,8 @@ export const signinViewerSignal = z.discriminatedUnion("type", [
     .object({ type: z.literal("offer"), sdp: z.string().min(1).max(32768) })
     .strict(),
   signinSignalCandidate,
+  // ADR 0068 stage 2: live permission requests for the tools a continuing console connection carries.
+  ...viewerPermissionSignal.options,
 ]);
 export const signinDisplay = z
   .object({

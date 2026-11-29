@@ -6,11 +6,16 @@
 //! The pipe's server must be the owner's installed session program running as the owner; the worker refuses anything
 //! else before sending a byte. Lane 0 carries `start` (session and controller, for approval dialogs) and an `alive`
 //! every second while this worker's authority holds; without `alive` the features stop on their own.
-use crate::{signin_scope::SignInScope, HostError};
+use crate::{
+    signin_scope::SignInScope,
+    signin_signaling::{Command, RELAY_SCOPES},
+    HostError,
+};
 use beacon_remote_session::relay_wire::{read_frame, write_frame, Kind};
 use bytes::BytesMut;
 use std::{sync::Arc, time::Duration};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc;
 use webrtc::data_channel::{DataChannel, DataChannelEvent};
 
 /// Feature channels in lane order (lane = index + 1; lane 0 is control).
@@ -21,6 +26,45 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
     "beacon-clipboard-v1",
     "beacon-ui-tree-v1",
 ];
+
+/// The owner's lane-0 message as the server's permission arbiter takes it: its offered scopes or a decision on a
+/// prompt. Anything else (or anything malformed) is not forwarded.
+pub(crate) fn owner_permission(payload: &[u8]) -> Option<Command> {
+    if payload.len() > 4096 {
+        return None;
+    }
+    let body: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    match body["type"].as_str()? {
+        "permission-options" => {
+            let scopes = body["scopes"].as_array()?;
+            if scopes.len() > RELAY_SCOPES.len() {
+                return None;
+            }
+            let scopes = scopes
+                .iter()
+                .map(|scope| {
+                    scope
+                        .as_str()
+                        .filter(|scope| RELAY_SCOPES.contains(scope))
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(Command::permission_options(scopes))
+        }
+        "permission-decision" => {
+            let id = body["id"].as_str()?;
+            let parsed = uuid::Uuid::parse_str(id).ok()?;
+            if parsed.is_nil() || parsed.to_string() != id {
+                return None;
+            }
+            Some(Command::permission_decision(
+                id.to_owned(),
+                body["approved"].as_bool()?,
+            ))
+        }
+        _ => None,
+    }
+}
 
 /// The owner's session program, installed per user: `…\AppData\Local\Programs\Beacon Remote\beacon-remote-session.exe`.
 pub(crate) fn is_owner_session_program(image: &std::path::Path) -> bool {
@@ -97,6 +141,10 @@ pub(crate) async fn run(
     pipe: tokio::net::windows::named_pipe::NamedPipeClient,
     channels: Vec<Arc<dyn DataChannel>>,
     scope: Arc<SignInScope>,
+    // Permission steps from the viewer's signaling, already checked, in the relay's control format.
+    mut to_owner: mpsc::Receiver<serde_json::Value>,
+    // The owner's permission options and decisions, for the viewer's signaling.
+    from_owner: mpsc::Sender<Command>,
 ) -> Result<(), HostError> {
     let controller =
         crate::signin_worker::continued_controller().unwrap_or_else(|| "Beacon Remote".into());
@@ -146,14 +194,21 @@ pub(crate) async fn run(
     }
     // Owner to viewer.
     let reader_channels = channels.clone();
+    let reader_from_owner = from_owner.clone();
     let reader = tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame(&mut input).await {
             let Some(channel) = (frame.channel as usize)
                 .checked_sub(1)
                 .and_then(|index| reader_channels.get(index))
             else {
-                // Lane 0 from the owner's side (permission options and decisions) joins the viewer's signaling in a
-                // later step; until then it is read and set aside.
+                // Lane 0 from the owner's side: permission options and decisions, for the viewer's signaling.
+                if frame.channel == 0 && frame.kind == Kind::Text {
+                    if let Some(command) = owner_permission(&frame.payload) {
+                        if reader_from_owner.send(command).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 continue;
             };
             let sent = match frame.kind {
@@ -177,13 +232,26 @@ pub(crate) async fn run(
         }
     });
     // Keep the owner's side alive only while this worker's authority holds.
+    let mut alive = tokio::time::interval(Duration::from_secs(1));
+    alive.tick().await;
     while scope.authorize().is_ok() && !reader.is_finished() {
-        if control(serde_json::json!({"type":"alive"})).await.is_err() {
-            break;
+        tokio::select! {
+            _ = alive.tick() => {
+                if control(serde_json::json!({"type":"alive"})).await.is_err() {
+                    break;
+                }
+            }
+            step = to_owner.recv() => {
+                let Some(step) = step else { break };
+                if control(step).await.is_err() {
+                    break;
+                }
+            }
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
     }
     let _ = control(serde_json::json!({"type":"stop"})).await;
+    // The tools are gone with the relay: the viewer stops offering them.
+    let _ = from_owner.try_send(Command::permission_options(Vec::new()));
     let _ = writer.lock().await.shutdown().await;
     for channel in channels {
         let _ = channel.close().await;
@@ -209,6 +277,34 @@ mod tests {
             r"C:\Users\BeaconTest\AppData\Local\Programs\Beacon Remote\..\x\beacon-remote-session.exe",
         ] {
             assert!(!is_owner_session_program(Path::new(refused)), "{refused}");
+        }
+    }
+
+    #[test]
+    fn only_the_owners_options_and_decisions_reach_signaling() {
+        use super::{owner_permission, Command};
+        let id = uuid::Uuid::new_v4().to_string();
+        assert!(matches!(
+            owner_permission(br#"{"type":"permission-options","scopes":["files","clipboard"]}"#),
+            Some(Command::PermissionOptions { scopes, .. }) if scopes == ["files", "clipboard"]
+        ));
+        assert!(matches!(
+            owner_permission(
+                format!(r#"{{"type":"permission-decision","id":"{id}","approved":true}}"#)
+                    .as_bytes()
+            ),
+            Some(Command::PermissionDecision { approved: true, .. })
+        ));
+        for refused in [
+            r#"{"type":"permission-options","scopes":["control"]}"#.to_owned(),
+            r#"{"type":"permission-options","scopes":"files"}"#.to_owned(),
+            r#"{"type":"permission-options","scopes":["files","files","files","files","files","files"]}"#.to_owned(),
+            r#"{"type":"permission-decision","id":"x","approved":true}"#.to_owned(),
+            format!(r#"{{"type":"permission-decision","id":"{id}","approved":"yes"}}"#),
+            r#"{"type":"offer","sdp":"x"}"#.to_owned(),
+            "not json".to_owned(),
+        ] {
+            assert!(owner_permission(refused.as_bytes()).is_none(), "{refused}");
         }
     }
 }
