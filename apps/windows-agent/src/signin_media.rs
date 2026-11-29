@@ -322,6 +322,9 @@ fn frames(
     // Since when the network sender has had no room for another frame (None while it keeps up).
     let mut backed_up = None::<Instant>;
     let mut smooth = false;
+    // Latency trace (timings only): injected input to the next changed frame, and encode time.
+    let mut input_to_frame = Vec::<u128>::new();
+    let mut encode_ms = Vec::<u128>::new();
     loop {
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
@@ -372,6 +375,21 @@ fn frames(
             if index == 0 {
                 crate::signin_worker::trace("video: first frame captured");
             }
+            if let Some(input) = crate::signin_input::LAST_INPUT
+                .lock()
+                .ok()
+                .and_then(|mut last| last.take())
+            {
+                input_to_frame.push(input.elapsed().as_millis());
+                if input_to_frame.len() >= 20 {
+                    input_to_frame.sort_unstable();
+                    crate::signin_worker::trace(&format!(
+                        "latency: input to changed frame median {} ms, p90 {} ms",
+                        input_to_frame[10], input_to_frame[18]
+                    ));
+                    input_to_frame.clear();
+                }
+            }
             pixels::nv12(
                 &frame.image.bgra,
                 frame.image.width,
@@ -383,6 +401,7 @@ fn frames(
         }
         last_encoded = Instant::now();
         scope.authorize()?;
+        let encoding = Instant::now();
         let encoded = match encoder.encode(&nv12, index) {
             Ok(encoded) => encoded,
             Err(error) if encoder.is_hardware() => {
@@ -404,6 +423,21 @@ fn frames(
         };
         if index == 0 {
             crate::signin_worker::trace("video: first frame encoded");
+        }
+        encode_ms.push(encoding.elapsed().as_millis());
+        if encode_ms.len() >= 300 {
+            encode_ms.sort_unstable();
+            crate::signin_worker::trace(&format!(
+                "latency: encode median {} ms, p90 {} ms ({})",
+                encode_ms[150],
+                encode_ms[270],
+                if encoder.is_hardware() {
+                    "graphics card"
+                } else {
+                    "software"
+                }
+            ));
+            encode_ms.clear();
         }
         // Own every packet in zeroizing memory before rechecking authority.
         let encoded = encoded
@@ -567,21 +601,8 @@ fn configured_peer(
         .with_data_channel_send_buffer_limit(8192)
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(handler)
-        // Each local address, so the viewer can reach this computer directly on the same network (one wildcard
-        // socket offered only the public address: every frame went out to the internet and back).
-        .with_udp_addrs({
-            let addrs = beacon_remote_session::local_addrs::udp_bind_addrs();
-            crate::signin_worker::trace(&format!(
-                "media: binding {} local address(es){}",
-                addrs.len(),
-                if addrs.iter().any(|a| a.starts_with("0.0.0.0")) {
-                    " (wildcard: no adapter list)"
-                } else {
-                    ""
-                }
-            ));
-            addrs
-        });
+        // The WebRTC stack expands the wildcard into one socket per local interface, so each becomes a host candidate.
+        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()]);
     Ok((codec, builder))
 }
 fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostError> {

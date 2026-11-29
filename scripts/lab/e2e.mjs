@@ -73,6 +73,8 @@ const viewer = await openViewer({
   origin: session.origin,
   cookie: session.cookie,
   headless: !headed,
+  // --cable: let the lab browser use the direct cable, as two computers on one network would.
+  allInterfaces: process.argv.includes("--cable"),
 });
 let result = "fail";
 try {
@@ -81,7 +83,7 @@ try {
   if (process.argv.includes("--latency"))
     // Keep the page's peer connections reachable for their transport statistics (this headless lab browser only).
     await command("Page.addScriptToEvaluateOnNewDocument", {
-      source: `(() => { const Original = window.RTCPeerConnection; window.__peers = []; window.RTCPeerConnection = function (...args) { const peer = new Original(...args); window.__peers.push(peer); return peer; }; window.RTCPeerConnection.prototype = Original.prototype; Object.setPrototypeOf(window.RTCPeerConnection, Original); })();`,
+      source: `(() => { const Original = window.RTCPeerConnection; window.__peers = []; window.RTCPeerConnection = function (...args) { const peer = new Original(...args); window.__peers.push(peer); return peer; }; window.RTCPeerConnection.prototype = Original.prototype; Object.setPrototypeOf(window.RTCPeerConnection, Original); window.__added = []; const add = Original.prototype.addIceCandidate; Original.prototype.addIceCandidate = function (candidate) { const text = String(candidate?.candidate ?? ""); const parts = text.split(" "); window.__added.push((parts[7] ?? "?") + " " + (parts[4] ?? "?")); return add.apply(this, arguments).catch((error) => { window.__added.push("rejected: " + error.message); throw error; }); }; })();`,
     });
   await goto(`${session.origin}/#computers`);
   await until(
@@ -345,6 +347,12 @@ try {
         if (s.type === "remote-candidate" || s.type === "local-candidate")
           offered.push((s.type === "remote-candidate" ? "laptop " : "viewer ") + s.candidateType + " " + (s.address ?? "?") + ":" + s.port + "/" + s.protocol);
       });
+      report.forEach((s) => {
+        if (s.type === "candidate-pair") {
+          const local = report.get(s.localCandidateId), remote = report.get(s.remoteCandidateId);
+          offered.push("pair " + (local?.candidateType ?? "?") + " to " + (remote?.candidateType ?? "?") + " " + (remote?.address ?? "") + " " + s.state + (s.nominated ? " nominated" : ""));
+        }
+      });
       window.__offered = offered;
       if (!video) return { rtt, route };
       return {
@@ -371,6 +379,9 @@ try {
       );
     console.log(
       `        candidates: ${(await evaluate(`(window.__offered || []).join("; ")`)) || "none"}`,
+    );
+    console.log(
+      `        added from the laptop: ${(await evaluate(`(window.__added || []).join("; ")`)) || "none"}`,
     );
     await lab("close", "beacon-latency").catch(() => {});
   }
