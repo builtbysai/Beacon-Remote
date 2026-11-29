@@ -62,6 +62,12 @@ export function SignInView({
   desktopHandler.current = onDesktop;
   // ADR 0068: with one connection the same view goes on to show the owner's desktop after signing in.
   const [showingDesktop, setShowingDesktop] = useState(false);
+  // Privacy mode on the owner's desktop: the computer's own monitor is blanked while you work. Windows ends it on any
+  // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
+  const [privacy, setPrivacy] = useState(false);
+  useEffect(() => {
+    if (!showingDesktop) setPrivacy(false);
+  }, [showingDesktop]);
   // Files over the same connection (stage 2): sending, and saving what the computer offers.
   const files = useRef<FileSender | null>(null);
   const downloads = useRef(new DownloadResume());
@@ -844,6 +850,24 @@ export function SignInView({
                       }}
                     />
                   </>
+                )}
+                {showingDesktop && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    aria-pressed={privacy}
+                    title="Blank this computer's own screen while you work"
+                    onClick={() => {
+                      const next = !privacy;
+                      video.current?.dispatchEvent(
+                        new CustomEvent("beacon-privacy", { detail: next }),
+                      );
+                      setPrivacy(next);
+                    }}
+                  >
+                    <ViewerIcon name="privacy" />
+                    <span>{privacy ? "Privacy on" : "Privacy"}</span>
+                  </button>
                 )}
                 {driveReady && (
                   <button

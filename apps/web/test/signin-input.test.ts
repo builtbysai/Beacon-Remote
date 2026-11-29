@@ -33,6 +33,18 @@ test("sign-in input uses the native namespace and positive sequence without ordi
       type: "secure_attention",
     }),
   );
+  // Privacy mode on the owner's desktop: exactly one boolean.
+  assert.deepEqual(
+    JSON.parse(signInInput(scope, 3, { type: "local_privacy", blank: true }))
+      .input,
+    { type: "local_privacy", blank: true },
+  );
+  assert.throws(() =>
+    signInInput(scope, 3, { type: "local_privacy", blank: "yes" }),
+  );
+  assert.throws(() =>
+    signInInput(scope, 3, { type: "local_privacy", blank: true, all: true }),
+  );
   assert.throws(() => signInInput(scope, 0, { type: "keep_alive" }));
   assert.throws(() => signInInput(scope, 2, { type: "clipboard_read" }));
   assert.throws(() => signInInput(scope, 2, { type: "nav", action: "home" }));

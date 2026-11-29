@@ -1149,6 +1149,15 @@ export function attachRemoteInput(
     onNotice("Requesting Ctrl+Alt+Delete…");
   };
   element.addEventListener("beacon-secure-attention", secureAttention);
+  // Privacy mode on the owner's desktop (one connection): blank the computer's own monitor, or show it again.
+  const privacy = (event: Event) => {
+    if (!signIn) return;
+    send({
+      type: "local_privacy",
+      blank: (event as CustomEvent).detail === true,
+    });
+  };
+  element.addEventListener("beacon-privacy", privacy);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1244,6 +1253,7 @@ export function attachRemoteInput(
     element.removeEventListener("contextmenu", context);
     element.removeEventListener("beacon-keyboard", openKeyboard);
     element.removeEventListener("beacon-secure-attention", secureAttention);
+    element.removeEventListener("beacon-privacy", privacy);
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);
     element.removeEventListener(

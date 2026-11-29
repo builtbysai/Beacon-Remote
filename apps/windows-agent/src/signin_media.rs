@@ -769,6 +769,7 @@ async fn peer(
                 },
             }}}.await;
             scope.stop();
+            crate::signin_privacy::clear();
             receiver.close();while receiver.try_recv().is_ok(){}
             // Close transport before waiting for encoder/input cleanup. No
             // queued video may be sent during a potentially slow key release.
@@ -904,6 +905,8 @@ impl SignInMedia {
     }
     pub(crate) fn stop_and_cleanup(&mut self) -> bool {
         self.scope.stop();
+        // Privacy mode never outlives the connection.
+        crate::signin_privacy::clear();
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();
         };

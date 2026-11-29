@@ -521,6 +521,10 @@ enum SignInEvent {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum AttentionInput {
     SecureAttention {},
+    /// Privacy mode on the owner's desktop (ADR 0068): blank the local monitor while the viewer works.
+    LocalPrivacy {
+        blank: bool,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -631,6 +635,16 @@ impl SignInInput {
                     // keys/buttons before the service can request secure attention.
                     state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
                     self.scope.request_attention(command.sequence)
+                }
+                SignInEvent::Attention(AttentionInput::LocalPrivacy { blank }) => {
+                    // Shares the input lane's replay sequence; only while continuing on the owner's own desktop (the
+                    // sign-in screen has nothing private to hide, and Windows' own screens must stay visible).
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    if *blank && !crate::signin_worker::continuing() {
+                        return Err(rejected());
+                    }
+                    crate::signin_privacy::set(*blank);
+                    Ok(())
                 }
             }
         })();

@@ -42,6 +42,7 @@ mod signin_lease;
 mod signin_media;
 #[cfg(windows)]
 mod signin_pixels;
+mod signin_privacy;
 mod signin_relay;
 #[cfg(windows)]
 mod signin_revoke;

@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { viewerPermissionSignal } from "./session-permissions.js";
 
-export const signinAttentionInput = z
-  .object({ type: z.literal("secure_attention") })
-  .strict();
+export const signinAttentionInput = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("secure_attention") }).strict(),
+  // ADR 0068: privacy mode on the owner's desktop (the local monitor blanked while the viewer works).
+  z.object({ type: z.literal("local_privacy"), blank: z.boolean() }).strict(),
+]);
 
 // Deliberately distinct from boot presence and ordinary desktop authorization.
 const signed = {
