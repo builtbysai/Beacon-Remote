@@ -24,6 +24,7 @@ import {
   permissionRequests,
   type PermissionRequestView,
 } from "./permission-requests.js";
+import { PrintClient, PrintRefused } from "./print-client.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import "./signin-view.css";
@@ -96,6 +97,58 @@ export function SignInView({
     setClipStatus(
       error instanceof Error ? error.message : "The clipboard request failed.",
     );
+  };
+  // Printing over the same connection, to the printer the computer's owner chose when they allowed it.
+  const printer = useRef<PrintClient | null>(null);
+  const printInput = useRef<HTMLInputElement>(null);
+  const [printReady, setPrintReady] = useState(false);
+  const printTo = useRef("");
+  const startPrint = async () => {
+    const client = printer.current;
+    if (!client) return;
+    setClipStatus("");
+    try {
+      const name = (await client.printers())[0];
+      if (!name) {
+        setClipStatus(
+          "No printer was chosen on the computer. Ask for Printing access again.",
+        );
+        return;
+      }
+      printTo.current = name;
+      printInput.current?.click();
+    } catch (error) {
+      if (error instanceof PrintRefused && error.reason === "not-permitted") {
+        if (permissionView.options.includes("print"))
+          permissions.current?.request("print");
+        else
+          setClipStatus(
+            "The computer's owner has not allowed printing for this connection.",
+          );
+        return;
+      }
+      setClipStatus(
+        error instanceof Error ? error.message : "Printing failed.",
+      );
+    }
+  };
+  const printFile = async (file: File | undefined) => {
+    const client = printer.current;
+    const name = printTo.current;
+    if (!client || !file || !name) return;
+    setClipStatus(`Sending ${file.name} to ${name}…`);
+    try {
+      await client.printFile(
+        Date.now() % 4_000_000_000,
+        name,
+        new Uint8Array(await file.arrayBuffer()),
+      );
+      setClipStatus(`Printed ${file.name} on ${name}.`);
+    } catch (error) {
+      setClipStatus(
+        error instanceof Error ? error.message : "Printing failed.",
+      );
+    }
   };
   const sendClipboard = async () => {
     const client = clipboard.current;
@@ -278,6 +331,27 @@ export function SignInView({
           if (!disposed) permissions.current?.receive(message);
         },
         feature: (channel) => {
+          if (channel.label === "beacon-print-v1" && !printer.current) {
+            const client = new PrintClient({
+              get open() {
+                return channel.readyState === "open";
+              },
+              send: (text) => channel.send(text),
+            });
+            printer.current = client;
+            channel.onmessage = (message) =>
+              client.receive(String(message.data));
+            channel.onopen = () => {
+              if (!disposed) setPrintReady(true);
+            };
+            channel.onclose = () => {
+              client.close();
+              if (printer.current === client) printer.current = null;
+              if (!disposed) setPrintReady(false);
+            };
+            if (channel.readyState === "open") setPrintReady(true);
+            return;
+          }
           if (channel.label === "beacon-clipboard-v1" && !clipboard.current) {
             const client = new ClipboardClient(
               {
@@ -461,6 +535,9 @@ export function SignInView({
       files.current = null;
       clipboard.current?.close();
       clipboard.current = null;
+      printer.current?.close();
+      printer.current = null;
+      setPrintReady(false);
       permissions.current?.reset();
       setFileReady(false);
       setClipMode(null);
@@ -625,6 +702,28 @@ export function SignInView({
                       hidden
                       onChange={(event) => {
                         void sendFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
+                  </>
+                )}
+                {printReady && (
+                  <>
+                    <button
+                      type="button"
+                      className="rail-button"
+                      disabled={permissionView.busy}
+                      onClick={() => void startPrint()}
+                    >
+                      <ViewerIcon name="print" />
+                      <span>Print</span>
+                    </button>
+                    <input
+                      ref={printInput}
+                      type="file"
+                      hidden
+                      onChange={(event) => {
+                        void printFile(event.target.files?.[0]);
                         event.target.value = "";
                       }}
                     />
