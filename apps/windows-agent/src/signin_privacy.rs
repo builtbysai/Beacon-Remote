@@ -276,18 +276,31 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
                 }
                 let module = GetModuleHandleW(null());
                 let keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), module, 0);
+                let keyboard_error = std::io::Error::last_os_error();
                 let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0);
+                let mouse_error = std::io::Error::last_os_error();
+                // Where Windows refuses the hooks (seen on the lab laptop), its own BlockInput does the same job:
+                // physical keyboard and mouse stop, injected input (the viewer's) still passes, and Windows lifts it
+                // on Ctrl+Alt+Del. Only this thread may lift it, which it does when privacy ends.
+                let blocked_by_call = (keyboard_hook.is_null() || mouse_hook.is_null())
+                    && windows_sys::Win32::UI::Input::KeyboardAndMouse::BlockInput(1) != 0;
+                let state = |hook: bool, error: &std::io::Error| {
+                    if hook {
+                        "blocked".to_owned()
+                    } else {
+                        format!("hook refused ({error})")
+                    }
+                };
                 crate::signin_worker::trace(&format!(
-                    "privacy: local keyboard {}, mouse {}",
-                    if keyboard_hook.is_null() {
-                        "NOT blocked"
+                    "privacy: local keyboard {}, mouse {}{}",
+                    state(!keyboard_hook.is_null(), &keyboard_error),
+                    state(!mouse_hook.is_null(), &mouse_error),
+                    if blocked_by_call {
+                        "; both blocked with BlockInput instead"
+                    } else if keyboard_hook.is_null() || mouse_hook.is_null() {
+                        "; BlockInput refused too"
                     } else {
-                        "blocked"
-                    },
-                    if mouse_hook.is_null() {
-                        "NOT blocked"
-                    } else {
-                        "blocked"
+                        ""
                     }
                 ));
                 // A thread timer wakes the loop to notice the stop signal; otherwise it only answers the hooks.
