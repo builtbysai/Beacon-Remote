@@ -54,7 +54,7 @@ unsafe fn apply_pending(state: &Ui) {
         return;
     }
     let text = wide(&format!(
-        "Authorized owner: {}\r\nWaiting for a secure connection.",
+        "Remote access by {}\r\nThey can see and control this screen while connected. Disable ends it now.",
         update.controller
     ));
     if unsafe { SetWindowTextW(state.label, text.as_ptr()) } == 0 {
@@ -529,8 +529,7 @@ mod tests {
         let count = unsafe { GetWindowTextW(state.label, text.as_mut_ptr(), text.len() as i32) };
         let text = String::from_utf16_lossy(&text[..count as usize]);
         assert!(
-            text.contains("owner&fixture@example.test")
-                && text.contains("Waiting for a secure connection")
+            text.contains("owner&fixture@example.test") && text.contains("Disable ends it now")
         );
         for (message, w) in [(WM_CLOSE, 0), (WM_COMMAND, DISABLE)] {
             unsafe {

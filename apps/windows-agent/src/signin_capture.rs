@@ -419,6 +419,19 @@ impl SignInCapture {
                 unsafe {
                     texture.GetDesc(&mut desc);
                 }
+                // A monitor turned a quarter (portrait) reports its mode upright but delivers frames in the panel's
+                // own orientation, which the rotation step turns upright. Taken once, from the first frame.
+                if inner.staging.is_none()
+                    && matches!(
+                        inner.rotation,
+                        Rotation::Clockwise90 | Rotation::Clockwise270
+                    )
+                    && desc.Width == inner.raw_height
+                    && desc.Height == inner.raw_width
+                    && desc.Width != desc.Height
+                {
+                    std::mem::swap(&mut inner.raw_width, &mut inner.raw_height);
+                }
                 if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
                     || desc.Width != inner.raw_width
                     || desc.Height != inner.raw_height
@@ -426,7 +439,11 @@ impl SignInCapture {
                     || desc.ArraySize != 1
                     || desc.SampleDesc.Count != 1
                 {
-                    return Err("Sign-in frame geometry changed".into());
+                    return Err(format!(
+                        "Sign-in frame geometry changed ({}x{} format {} for a {}x{} mode)",
+                        desc.Width, desc.Height, desc.Format.0, inner.raw_width, inner.raw_height
+                    )
+                    .into());
                 }
                 signin_pixels::dimensions(
                     desc.Width,
