@@ -609,18 +609,46 @@ try {
       30,
     );
     await evaluate(`(${button("Shared folder")}.click(), true)`);
+    // With the owner's one-time setup the folder opens at once; without it the owner is asked.
+    let listed = false;
     await until(
-      "the owner's approval prompt",
-      () =>
-        evaluate(
-          `document.body.innerText.includes("Waiting for approval on the device")`,
-        ),
+      "the shared folder or the owner's approval prompt",
+      async () => {
+        listed = await evaluate(
+          `Boolean(document.querySelector(".signin-drive"))`,
+        );
+        return (
+          listed ||
+          (await evaluate(
+            `document.body.innerText.includes("Waiting for approval on the device")`,
+          ))
+        );
+      },
       20,
     ).catch(async (error) => {
       throw new Error(
         `${error.message} (viewer said: ${(await said()) || "nothing"})`,
       );
     });
+    if (listed) {
+      const count = await evaluate(
+        `document.querySelectorAll(".signin-drive li").length`,
+      );
+      mark(
+        `drive: the shared folder opened at once (${count} entries; the owner's one-time setup)`,
+      );
+    }
+  }
+  if (
+    process.argv.includes("--drive") &&
+    !(await evaluate(`Boolean(document.querySelector(".signin-drive"))`))
+  ) {
+    const button = (label) =>
+      `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+    const said = () =>
+      evaluate(
+        `[...document.querySelectorAll(".viewer-status")].map((p) => p.textContent.trim()).filter(Boolean).join(" | ")`,
+      ).catch(() => "");
     mark("drive: the owner's computer is asking for approval");
     console.log(
       "        waiting up to 30 s for Allow, then up to 60 s for a folder to be picked…",
@@ -656,6 +684,56 @@ try {
     const finalWords = await said();
     if (finalWords.includes("declined"))
       throw new Error(`A second request was made (viewer said: ${finalWords})`);
+  }
+  if (process.argv.includes("--privacy")) {
+    // Privacy mode: the laptop's own screen goes dark (a panel excluded from capture) while the viewer still sees the
+    // desktop. Checked from both sides, then turned off again.
+    const button = (label) =>
+      `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+    const brightness = () =>
+      evaluate(`(() => {
+        const v = document.querySelector(".live-view video");
+        const c = document.createElement("canvas");
+        c.width = 64; c.height = 36;
+        const g = c.getContext("2d");
+        g.drawImage(v, 0, 0, 64, 36);
+        const d = g.getImageData(0, 0, 64, 36).data;
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+        return sum / (d.length / 4) / 3;
+      })()`);
+    await until("Privacy", () => evaluate(`Boolean(${button("Privacy")})`), 30);
+    await evaluate(`(${button("Privacy")}.click(), true)`);
+    await until(
+      "the privacy panel on the laptop",
+      async () =>
+        (await lab("windows")).stdout.includes("Beacon Remote privacy"),
+      15,
+    );
+    await pause(1500);
+    const seen = await brightness();
+    mark(
+      `privacy: the laptop's screen is covered; the viewer still sees the desktop (brightness ${seen.toFixed(0)} of 255)`,
+    );
+    if (seen < 25)
+      throw new Error("The viewer sees a dark screen: the panel was captured");
+    const shotAt = process.argv.indexOf("--privacy-shot");
+    if (shotAt > 0)
+      await lab(
+        "shot",
+        "--scale",
+        "0.4",
+        "--out",
+        process.argv[shotAt + 1],
+      ).catch(() => {});
+    await evaluate(`(${button("Privacy on")}.click(), true)`);
+    await until(
+      "the privacy panel to close",
+      async () =>
+        !(await lab("windows")).stdout.includes("Beacon Remote privacy"),
+      15,
+    );
+    mark("privacy: turned off; the laptop's screen is back");
   }
   if (process.argv.includes("--print")) {
     // Stage 2 (ADR 0068): printing over the same connection. A person at the laptop clicks Allow and chooses a
