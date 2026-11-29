@@ -553,6 +553,17 @@ impl SignInCapture {
                     let image = (local && key.0).then(|| inner.cursor.image()).flatten();
                     drawn_by_viewer = image.is_some();
                     if local {
+                        crate::signin_worker::trace(&format!(
+                            "pointer: {}",
+                            match (&image, key.0) {
+                                (Some(image), _) =>
+                                    format!("{}x{} drawn by the viewer", image.width, image.height),
+                                (None, true) => "in the picture (too large or no shape)".to_owned(),
+                                (None, false) => "hidden".to_owned(),
+                            }
+                        ));
+                    }
+                    if local {
                         if let Ok(mut update) = CURSOR_UPDATE.lock() {
                             *update = Some(image);
                         }

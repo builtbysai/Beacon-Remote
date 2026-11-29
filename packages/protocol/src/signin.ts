@@ -307,7 +307,7 @@ export const signinDisplay = z
   })
   .strict();
 // The pointer for a viewer that draws it itself: its image and hotspot whenever it changes, or null to hide the
-// viewer's own pointer (hidden on the computer, or too large and left in the picture). At most 64x64, straight RGBA.
+// viewer's own pointer (hidden on the computer, or too large and left in the picture). At most 128x128, straight RGBA.
 export const signinCursor = z
   .object({
     type: z.literal("cursor"),
@@ -315,11 +315,11 @@ export const signinCursor = z
     ...signinContext,
     shape: z
       .object({
-        width: z.number().int().min(1).max(64),
-        height: z.number().int().min(1).max(64),
-        hotX: z.number().int().min(0).max(63),
-        hotY: z.number().int().min(0).max(63),
-        rgba: z.base64().max(21848),
+        width: z.number().int().min(1).max(128),
+        height: z.number().int().min(1).max(128),
+        hotX: z.number().int().min(0).max(127),
+        hotY: z.number().int().min(0).max(127),
+        rgba: z.base64().max(87384),
       })
       .strict()
       .nullable(),

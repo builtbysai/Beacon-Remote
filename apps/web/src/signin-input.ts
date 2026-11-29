@@ -52,7 +52,8 @@ export function signInDisplay(raw: string, scope: SignInContext) {
 /** The computer's pointer for this viewer to draw itself, or null when the message is not one for this scope. */
 export function signInCursor(raw: string, scope: SignInContext) {
   try {
-    if (raw.length > 24_000 || !raw.startsWith('{"type":"cursor"')) return null;
+    if (raw.length > 120_000 || !raw.startsWith('{"type":"cursor"'))
+      return null;
     const parsed = signinCursor.safeParse(JSON.parse(raw));
     if (!parsed.success) return null;
     const cursor = parsed.data;

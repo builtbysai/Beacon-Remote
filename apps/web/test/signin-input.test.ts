@@ -168,7 +168,7 @@ test("the computer's pointer is accepted only for this connection, within size, 
     null,
   );
   assert.equal(signInCursor(message({ ...one, hotX: 1 }), scope), null);
-  assert.equal(signInCursor(message({ ...one, width: 65 }), scope), null);
+  assert.equal(signInCursor(message({ ...one, width: 129 }), scope), null);
   assert.equal(signInCursor(message(one, { extra: 1 }), scope), null);
   assert.equal(signInCursor("not json", scope), null);
   // Viewers ask for it with the strict attention message.

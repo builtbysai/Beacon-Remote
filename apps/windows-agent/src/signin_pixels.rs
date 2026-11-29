@@ -89,7 +89,7 @@ struct Shape {
     bytes: Zeroizing<Vec<u8>>,
 }
 /// The largest pointer the viewer draws itself (larger ones, such as accessibility sizes, stay in the picture).
-pub(crate) const LOCAL_CURSOR_MAX: usize = 64;
+pub(crate) const LOCAL_CURSOR_MAX: usize = 128;
 /// A pointer image for the viewer to draw at its own mouse position: straight RGBA, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CursorImage {
@@ -360,7 +360,7 @@ mod tests {
         );
         // Too large for the viewer: it stays in the picture.
         cursor
-            .shape(2, 65, 1, 260, (0, 0), Zeroizing::new(vec![0; 260]))
+            .shape(2, 129, 1, 516, (0, 0), Zeroizing::new(vec![0; 516]))
             .unwrap();
         assert!(cursor.image().is_none());
     }
