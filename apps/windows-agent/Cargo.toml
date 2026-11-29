@@ -21,6 +21,8 @@ uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 sha2 = "0.11"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# Already in the tree through zip; used directly for the viewer's pointer image (a small PNG).
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
 [target.'cfg(windows)'.dependencies]
 beacon-remote-session = { path = "../windows-session" }

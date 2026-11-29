@@ -548,8 +548,8 @@ async fn input(
             }
             // The pointer the viewer draws itself: its shape when it changes, or none to hide the viewer's own.
             if let Some(update)=crate::signin_capture::take_cursor_update() {
-                let shape=update.map(|image| serde_json::json!({"width":image.width,"height":image.height,"hotX":image.hot_x,"hotY":image.hot_y,
-                    "rgba":base64::Engine::encode(&base64::engine::general_purpose::STANDARD,&image.rgba)}));
+                let shape=update.map(|(image,png)| serde_json::json!({"width":image.width,"height":image.height,"hotX":image.hot_x,"hotY":image.hot_y,
+                    "png":base64::Engine::encode(&base64::engine::general_purpose::STANDARD,&png)}));
                 let message=serde_json::json!({"type":"cursor","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"shape":shape});
                 checked(&scope,true,channel.send_text(&message.to_string())).await?;
             }

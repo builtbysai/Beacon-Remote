@@ -32,17 +32,20 @@ pub(crate) static LOCAL_CURSOR: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 /// The latest pointer change not yet sent: Some(image) to draw it, None for the viewer to hide its own (hidden, or
 /// left in the picture because it is too large).
-static CURSOR_UPDATE: std::sync::Mutex<Option<Option<signin_pixels::CursorImage>>> =
-    std::sync::Mutex::new(None);
+/// A pointer for the viewer: its image and the same image as a PNG.
+pub(crate) type PointerUpdate = Option<(signin_pixels::CursorImage, Vec<u8>)>;
+static CURSOR_UPDATE: std::sync::Mutex<Option<PointerUpdate>> = std::sync::Mutex::new(None);
 /// What was last published (visible, shape generation, local), so a change is sent once.
 static CURSOR_PUBLISHED: std::sync::Mutex<Option<(bool, u64, bool)>> = std::sync::Mutex::new(None);
+/// The largest pointer PNG sent: with its message around it, it stays under the connection's 4096-byte limit.
+const POINTER_PNG_MAX: usize = 2600;
 pub(crate) fn set_local_cursor(on: bool) {
     LOCAL_CURSOR.store(on, std::sync::atomic::Ordering::Release);
     if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
         *published = None;
     }
 }
-pub(crate) fn take_cursor_update() -> Option<Option<signin_pixels::CursorImage>> {
+pub(crate) fn take_cursor_update() -> Option<PointerUpdate> {
     CURSOR_UPDATE.lock().ok()?.take()
 }
 pub(crate) static SHOWN_MONITOR: std::sync::atomic::AtomicIsize =
@@ -550,14 +553,35 @@ impl SignInCapture {
             let mut drawn_by_viewer = false;
             if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
                 if *published != Some(key) {
-                    let image = (local && key.0).then(|| inner.cursor.image()).flatten();
+                    // As a PNG small enough for one message (halved until it fits), or left in the picture.
+                    let image = (local && key.0)
+                        .then(|| inner.cursor.image())
+                        .flatten()
+                        .and_then(|image| {
+                            // The message keeps the pointer's real size and hotspot; the PNG may be smaller.
+                            let mut smaller = image.clone();
+                            loop {
+                                let png = signin_pixels::png(&smaller);
+                                if png.len() <= POINTER_PNG_MAX {
+                                    break Some((image, png));
+                                }
+                                if smaller.width <= 16 && smaller.height <= 16 {
+                                    break None;
+                                }
+                                smaller = signin_pixels::halve(&smaller);
+                            }
+                        });
                     drawn_by_viewer = image.is_some();
                     if local {
                         crate::signin_worker::trace(&format!(
                             "pointer: {}",
                             match (&image, key.0) {
-                                (Some(image), _) =>
-                                    format!("{}x{} drawn by the viewer", image.width, image.height),
+                                (Some((image, png)), _) => format!(
+                                    "{}x{} drawn by the viewer ({} bytes)",
+                                    image.width,
+                                    image.height,
+                                    png.len()
+                                ),
                                 (None, true) => "in the picture (too large or no shape)".to_owned(),
                                 (None, false) => "hidden".to_owned(),
                             }

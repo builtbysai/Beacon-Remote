@@ -158,8 +158,8 @@ test("the computer's pointer is accepted only for this connection, within size, 
       shape,
       ...overrides,
     });
-  const pixel = Buffer.from([255, 255, 255, 255]).toString("base64");
-  const one = { width: 1, height: 1, hotX: 0, hotY: 0, rgba: pixel };
+  const pixel = Buffer.from("not really a png").toString("base64");
+  const one = { width: 1, height: 1, hotX: 0, hotY: 0, png: pixel };
   assert.deepEqual(signInCursor(message(one), scope)?.shape, one);
   assert.equal(signInCursor(message(null), scope)?.shape, null);
   // The computer's JSON has its keys in alphabetical order, so "type" is not first.

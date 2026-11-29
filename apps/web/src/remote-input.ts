@@ -17,39 +17,36 @@ type CursorShape = {
   height: number;
   hotX: number;
   hotY: number;
-  rgba: string;
+  png: string;
 };
 /**
  * Draws the computer's pointer as this page's own cursor over the picture, so it follows the mouse with no network
- * round trip. Scaled to the picture's size on screen; null hides it (hidden on the computer, or in the picture).
+ * round trip. `width`/`height`/hotspot are the pointer's real size on the computer's screen (the PNG may be smaller);
+ * it is scaled to the picture's size here. Null hides it (hidden on the computer, or left in the picture).
  */
-export function localCursorStyle(
+export async function localCursorStyle(
   shape: CursorShape | null,
   pictureWidth: number,
   desktopWidth: number,
-): string {
+): Promise<string> {
   if (!shape) return "none";
-  const bytes = Uint8ClampedArray.from(atob(shape.rgba), (c) =>
-    c.charCodeAt(0),
-  );
-  if (bytes.length !== shape.width * shape.height * 4) return "none";
   const scale = Math.min(
     2,
     Math.max(0.35, desktopWidth > 0 ? pictureWidth / desktopWidth : 1),
   );
-  const source = document.createElement("canvas");
-  source.width = shape.width;
-  source.height = shape.height;
-  source
-    .getContext("2d")
-    ?.putImageData(new ImageData(bytes, shape.width, shape.height), 0, 0);
+  const image = new Image();
+  image.src = `data:image/png;base64,${shape.png}`;
+  try {
+    await image.decode();
+  } catch {
+    return "none";
+  }
   const target = document.createElement("canvas");
-  target.width = Math.max(1, Math.round(shape.width * scale));
-  target.height = Math.max(1, Math.round(shape.height * scale));
+  target.width = Math.max(1, Math.min(128, Math.round(shape.width * scale)));
+  target.height = Math.max(1, Math.min(128, Math.round(shape.height * scale)));
   const context = target.getContext("2d");
   if (!context) return "none";
-  context.imageSmoothingEnabled = scale < 1;
-  context.drawImage(source, 0, 0, target.width, target.height);
+  context.drawImage(image, 0, 0, target.width, target.height);
   const hotX = Math.min(target.width - 1, Math.round(shape.hotX * scale));
   const hotY = Math.min(target.height - 1, Math.round(shape.hotY * scale));
   return `url(${target.toDataURL("image/png")}) ${hotX} ${hotY}, default`;
@@ -240,15 +237,21 @@ export function attachRemoteInput(
   // The pointer drawn here (one connection): whether the computer agreed to send it, and its latest shape.
   let localCursor = false;
   let cursorShape: CursorShape | null = null;
+  let cursorGeneration = 0;
   const showCursor = () => {
     if (!localCursor || !display || !element.style) return;
     const box = element.getBoundingClientRect();
     const aspect = display.width / Math.max(1, display.height);
-    element.style.cursor = localCursorStyle(
+    // A newer pointer replaces an older one that is still loading.
+    const generation = ++cursorGeneration;
+    void localCursorStyle(
       cursorShape,
       Math.min(box.width, box.height * aspect),
       display.width,
-    );
+    ).then((style) => {
+      if (generation === cursorGeneration && !disposed && element.style)
+        element.style.cursor = style;
+    });
   };
   const resizeCursor = () => showCursor();
   window.addEventListener("resize", resizeCursor);

@@ -90,10 +90,41 @@ struct Shape {
 }
 /// The largest pointer the viewer draws itself (larger ones, such as accessibility sizes, stay in the picture).
 pub(crate) const LOCAL_CURSOR_MAX: usize = 128;
-/// The largest pointer image sent: larger ones are halved until they fit.
-pub(crate) const LOCAL_CURSOR_SENT: u32 = 64;
-/// Half the size, each pixel the alpha-weighted average of a 2x2 block (odd edges keep their last row or column).
-fn halve(image: &CursorImage) -> CursorImage {
+/// The pointer as a PNG (RGBA, 8 bits): the sign-in connection carries messages of at most 4096 bytes, and a pointer
+/// is mostly transparent, so it compresses to a few hundred bytes where raw RGBA would not fit.
+pub(crate) fn png(image: &CursorImage) -> Vec<u8> {
+    use std::io::Write;
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(data);
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        out.extend_from_slice(&crc.sum().to_be_bytes());
+    }
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&image.width.to_be_bytes());
+    header.extend_from_slice(&image.height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA, no interlace
+                                                // Each row starts with filter 0 (none).
+    let row = (image.width * 4) as usize;
+    let mut raw = Vec::with_capacity((row + 1) * image.height as usize);
+    for line in image.rgba.chunks_exact(row) {
+        raw.push(0);
+        raw.extend_from_slice(line);
+    }
+    let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let _ = zlib.write_all(&raw);
+    let data = zlib.finish().unwrap_or_default();
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &data);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+/// Half the size (for a pointer PNG too large for one message), each pixel the alpha-weighted average of a 2x2 block (odd edges keep their last row or column).
+pub(crate) fn halve(image: &CursorImage) -> CursorImage {
     let (width, height) = (image.width.div_ceil(2), image.height.div_ceil(2));
     let mut rgba = vec![0u8; (width * height * 4) as usize];
     for y in 0..height {
@@ -206,12 +237,6 @@ impl Cursor {
             hot_y: shape.hot_y.min(shape.height as u32 - 1),
             rgba,
         };
-        // A data-channel message holds at most 64 KB, so a high-DPI pointer is halved (averaged) until it fits in
-        // 64x64 (~22 KB as text); the viewer scales it to the picture anyway, which is smaller than the screen.
-        let mut image = image;
-        while image.width > LOCAL_CURSOR_SENT || image.height > LOCAL_CURSOR_SENT {
-            image = halve(&image);
-        }
         Some(image)
     }
     pub(crate) fn position(&mut self, timestamp: i64, x: i32, y: i32, visible: bool) {
@@ -405,7 +430,7 @@ mod tests {
             cursor.image().unwrap().rgba,
             [3, 2, 1, 255, 0, 0, 0, 255, 0, 0, 0, 0]
         );
-        // A high-DPI pointer is halved until it fits in 64x64, hotspot with it.
+        // A high-DPI pointer keeps its real size; halving (for a PNG too large for one message) moves the hotspot too.
         cursor
             .shape(
                 2,
@@ -419,14 +444,61 @@ mod tests {
         let image = cursor.image().unwrap();
         assert_eq!(
             (image.width, image.height, image.hot_x, image.hot_y),
+            (100, 2, 99, 1)
+        );
+        let half = halve(&image);
+        assert_eq!(
+            (half.width, half.height, half.hot_x, half.hot_y),
             (50, 1, 49, 0)
         );
-        assert_eq!(&image.rgba[..4], &[255, 255, 255, 255]);
+        assert_eq!(&half.rgba[..4], &[255, 255, 255, 255]);
         // Too large for the viewer: it stays in the picture.
         cursor
             .shape(2, 129, 1, 516, (0, 0), Zeroizing::new(vec![0; 516]))
             .unwrap();
         assert!(cursor.image().is_none());
+    }
+    #[test]
+    fn the_pointer_png_is_a_valid_rgba_image_that_inflates_back_to_its_pixels() {
+        use std::io::Read;
+        let image = CursorImage {
+            width: 2,
+            height: 2,
+            hot_x: 0,
+            hot_y: 0,
+            rgba: vec![255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 128],
+        };
+        let png = png(&image);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(&png[16..29], &[0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0]);
+        let idat_length = u32::from_be_bytes(png[33..37].try_into().unwrap()) as usize;
+        assert_eq!(&png[37..41], b"IDAT");
+        let mut raw = Vec::new();
+        flate2::read::ZlibDecoder::new(&png[41..41 + idat_length])
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert_eq!(
+            raw,
+            [0, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 128]
+        );
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        // A typical 32x32 pointer, mostly transparent, is far below the message limit.
+        let mut arrow = vec![0u8; 32 * 32 * 4];
+        for y in 0..20 {
+            for x in 0..=y / 2 {
+                arrow[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4]
+                    .copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+        let small = super::png(&CursorImage {
+            width: 32,
+            height: 32,
+            hot_x: 0,
+            hot_y: 0,
+            rgba: arrow,
+        });
+        assert!(small.len() < 600, "{}", small.len());
     }
     #[test]
     fn gpu_readback_rejects_unbounded_and_truncated_rows() {

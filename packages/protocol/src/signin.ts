@@ -307,7 +307,7 @@ export const signinDisplay = z
   })
   .strict();
 // The pointer for a viewer that draws it itself: its image and hotspot whenever it changes, or null to hide the
-// viewer's own pointer (hidden on the computer, or too large and left in the picture). At most 128x128, straight RGBA.
+// viewer's own pointer (hidden on the computer, or too large and left in the picture). A PNG at most 128x128, small enough for one message.
 export const signinCursor = z
   .object({
     type: z.literal("cursor"),
@@ -319,7 +319,7 @@ export const signinCursor = z
         height: z.number().int().min(1).max(128),
         hotX: z.number().int().min(0).max(127),
         hotY: z.number().int().min(0).max(127),
-        rgba: z.base64().max(87384),
+        png: z.base64().max(3600),
       })
       .strict()
       .nullable(),
