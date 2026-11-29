@@ -1,4 +1,5 @@
-//! Privacy mode for the one console connection (owner's desktop only): the local monitor shows a dark panel saying the
+//! Privacy mode for the one console connection (owner's desktop only): the local keyboard and mouse are blocked and
+//! the local monitor shows a dark panel saying the
 //! computer is being used remotely, while the viewer keeps seeing the real desktop. The panel is excluded from screen
 //! capture (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004+), click-through and never takes focus, so the viewer's own
 //! input reaches the windows under it.
@@ -209,6 +210,47 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
         }
         SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
         ShowWindow(window, SW_SHOWNOACTIVATE);
+        // The local keyboard and mouse are blocked too, so nobody at the computer can work blind against the viewer.
+        // Low-level hooks drop only physical input (the viewer's input is injected and passes), and Windows never lets
+        // them hold back Ctrl+Alt+Del, the way back.
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT,
+            MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL,
+        };
+        unsafe extern "system" fn keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+            const LLKHF_INJECTED: u32 = 0x10;
+            if code == 0 && unsafe { (*(l as *const KBDLLHOOKSTRUCT)).flags } & LLKHF_INJECTED == 0
+            {
+                return 1;
+            }
+            unsafe { CallNextHookEx(null_mut(), code, w, l) }
+        }
+        unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+            const LLMHF_INJECTED: u32 = 0x1;
+            if code == 0 && unsafe { (*(l as *const MSLLHOOKSTRUCT)).flags } & LLMHF_INJECTED == 0 {
+                return 1;
+            }
+            unsafe { CallNextHookEx(null_mut(), code, w, l) }
+        }
+        let keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), instance, 0);
+        let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), instance, 0);
+        struct Hooks(
+            windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
+            windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
+        );
+        impl Drop for Hooks {
+            fn drop(&mut self) {
+                unsafe {
+                    if !self.0.is_null() {
+                        UnhookWindowsHookEx(self.0);
+                    }
+                    if !self.1.is_null() {
+                        UnhookWindowsHookEx(self.1);
+                    }
+                }
+            }
+        }
+        let _hooks = Hooks(keyboard_hook, mouse_hook);
         let mut message: MSG = std::mem::zeroed();
         loop {
             // Close on request, or as soon as the desktop receiving input is no longer this one (Ctrl+Alt+Del, lock,
@@ -246,7 +288,15 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
                 }
                 DispatchMessageW(&message);
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            // Wake at once for input: the hooks above run on this thread, and every key or click (the viewer's too)
+            // waits for them, so the loop must never sleep through one.
+            windows_sys::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjects(
+                0,
+                null(),
+                0,
+                200,
+                windows_sys::Win32::UI::WindowsAndMessaging::QS_ALLINPUT,
+            );
         }
     }
 }

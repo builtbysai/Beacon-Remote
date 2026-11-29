@@ -856,7 +856,7 @@ export function SignInView({
                     type="button"
                     className="rail-button"
                     aria-pressed={privacy}
-                    title="Blank this computer's own screen while you work"
+                    title="Blank this computer's own screen and block its keyboard and mouse while you work (Ctrl+Alt+Del there takes control back)"
                     onClick={() => {
                       const next = !privacy;
                       video.current?.dispatchEvent(
