@@ -287,7 +287,14 @@ try {
             `document.body.innerText.includes("Sent your clipboard to the computer.")`,
           ),
         10,
-      );
+      ).catch(async (error) => {
+        const shown = await evaluate(
+          `[...document.querySelectorAll(".viewer-status")].map((p) => p.textContent.trim()).filter(Boolean).join(" | ")`,
+        ).catch(() => "");
+        throw new Error(
+          `${error.message} (viewer said: ${shown || "nothing"})`,
+        );
+      });
       mark("clipboard: the owner's computer confirmed it was set");
     } else {
       await until("Cancel", () => evaluate(`Boolean(${button("Cancel")})`), 5);

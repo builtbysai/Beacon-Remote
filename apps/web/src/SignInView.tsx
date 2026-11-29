@@ -540,7 +540,10 @@ export function SignInView({
       )}
       {(clipStatus || permissionView.status) && (
         <p className="viewer-status" role="status">
-          {permissionView.status || clipStatus}{" "}
+          {/* A request in progress speaks first; after it, the latest clipboard result. */}
+          {permissionView.busy
+            ? permissionView.status
+            : clipStatus || permissionView.status}{" "}
           {permissionView.canCancel && (
             <button
               type="button"
