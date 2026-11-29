@@ -25,6 +25,12 @@ import {
   type PermissionRequestView,
 } from "./permission-requests.js";
 import { PrintClient, PrintRefused } from "./print-client.js";
+import {
+  DriveClient,
+  DriveRefused,
+  readFile,
+  type DriveEntry,
+} from "./drive-client.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import "./signin-view.css";
@@ -147,6 +153,53 @@ export function SignInView({
     } catch (error) {
       setClipStatus(
         error instanceof Error ? error.message : "Printing failed.",
+      );
+    }
+  };
+  // The folder the computer's owner shared, over the same connection: browse it and download files.
+  const drive = useRef<DriveClient | null>(null);
+  const [driveReady, setDriveReady] = useState(false);
+  const [driveEntries, setDriveEntries] = useState<DriveEntry[] | null>(null);
+  const browseDrive = async () => {
+    const client = drive.current;
+    if (!client) return;
+    setClipStatus("");
+    try {
+      setDriveEntries(await client.list([]));
+    } catch (error) {
+      setDriveEntries(null);
+      if (error instanceof DriveRefused && error.reason === "not-permitted") {
+        if (permissionView.options.includes("drive"))
+          permissions.current?.request("drive");
+        else
+          setClipStatus(
+            "The computer's owner has not shared a folder for this connection.",
+          );
+        return;
+      }
+      setClipStatus(
+        error instanceof Error ? error.message : "The shared folder failed.",
+      );
+    }
+  };
+  const downloadEntry = async (entry: DriveEntry) => {
+    const client = drive.current;
+    if (!client) return;
+    setClipStatus(`Downloading ${entry.name}…`);
+    try {
+      const bytes = await readFile(client, [entry.name], entry.size);
+      const url = URL.createObjectURL(
+        new Blob([bytes as Uint8Array<ArrayBuffer>]),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = entry.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setClipStatus(`Downloaded ${entry.name}.`);
+    } catch (error) {
+      setClipStatus(
+        error instanceof Error ? error.message : "The download failed.",
       );
     }
   };
@@ -331,6 +384,30 @@ export function SignInView({
           if (!disposed) permissions.current?.receive(message);
         },
         feature: (channel) => {
+          if (channel.label === "beacon-drive-v1" && !drive.current) {
+            const client = new DriveClient({
+              get open() {
+                return channel.readyState === "open";
+              },
+              send: (text) => channel.send(text),
+            });
+            drive.current = client;
+            channel.onmessage = (message) =>
+              client.receive(String(message.data));
+            channel.onopen = () => {
+              if (!disposed) setDriveReady(true);
+            };
+            channel.onclose = () => {
+              client.close();
+              if (drive.current === client) drive.current = null;
+              if (!disposed) {
+                setDriveReady(false);
+                setDriveEntries(null);
+              }
+            };
+            if (channel.readyState === "open") setDriveReady(true);
+            return;
+          }
           if (channel.label === "beacon-print-v1" && !printer.current) {
             const client = new PrintClient({
               get open() {
@@ -538,6 +615,10 @@ export function SignInView({
       printer.current?.close();
       printer.current = null;
       setPrintReady(false);
+      drive.current?.close();
+      drive.current = null;
+      setDriveReady(false);
+      setDriveEntries(null);
       permissions.current?.reset();
       setFileReady(false);
       setClipMode(null);
@@ -603,50 +684,84 @@ export function SignInView({
           {ended ? "Close" : "Stop control"}
         </button>
       </header>
-      <p
-        className="viewer-status"
-        role="status"
-        hidden={!(picture || ended) || status === "Windows sign-in"}
-      >
-        {status}
-      </p>
-      {transfer && (
-        <p className="viewer-status" role="status">
-          {transferLine(transfer)}
+      {/* The viewer layout has one notice row; every notice stacks inside it. */}
+      <div className="signin-notices">
+        <p
+          className="viewer-status"
+          role="status"
+          hidden={!(picture || ended) || status === "Windows sign-in"}
+        >
+          {status}
         </p>
-      )}
-      {(clipStatus || permissionView.status) && (
-        <p className="viewer-status" role="status">
-          {/* A request in progress speaks first; after it, the latest clipboard result. */}
-          {permissionView.busy
-            ? permissionView.status
-            : clipStatus || permissionView.status}{" "}
-          {permissionView.canCancel && (
+        {transfer && (
+          <p className="viewer-status" role="status">
+            {transferLine(transfer)}
+          </p>
+        )}
+        {(clipStatus || permissionView.status) && (
+          <p className="viewer-status" role="status">
+            {/* A request in progress speaks first; after it, the latest clipboard result. */}
+            {permissionView.busy
+              ? permissionView.status
+              : clipStatus || permissionView.status}{" "}
+            {permissionView.canCancel && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => permissions.current?.cancel()}
+              >
+                Cancel
+              </button>
+            )}
+          </p>
+        )}
+        {offer && (
+          <p className="viewer-status" role="status">
+            The computer is offering {offer.name}.{" "}
+            <button type="button" onClick={() => files.current?.accept(offer)}>
+              Save
+            </button>{" "}
             <button
               type="button"
               className="secondary"
-              onClick={() => permissions.current?.cancel()}
+              onClick={() => files.current?.decline(offer)}
             >
-              Cancel
+              Decline
             </button>
-          )}
-        </p>
-      )}
-      {offer && (
-        <p className="viewer-status" role="status">
-          The computer is offering {offer.name}.{" "}
-          <button type="button" onClick={() => files.current?.accept(offer)}>
-            Save
-          </button>{" "}
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => files.current?.decline(offer)}
+          </p>
+        )}
+        {driveEntries && (
+          <div
+            className="viewer-status signin-drive"
+            role="region"
+            aria-label="Shared folder"
           >
-            Decline
-          </button>
-        </p>
-      )}
+            {driveEntries.length === 0 ? (
+              <p>The shared folder is empty.</p>
+            ) : (
+              <ul>
+                {driveEntries.map((entry) => (
+                  <li key={entry.name}>
+                    <span>
+                      {entry.name}
+                      {entry.isDir ? "/" : ""}
+                    </span>
+                    {!entry.isDir && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void downloadEntry(entry)}
+                      >
+                        Download
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
       <div className="v-body">
         {!ended && (
           <div
@@ -706,6 +821,20 @@ export function SignInView({
                       }}
                     />
                   </>
+                )}
+                {driveReady && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    aria-expanded={driveEntries !== null}
+                    disabled={permissionView.busy}
+                    onClick={() =>
+                      driveEntries ? setDriveEntries(null) : void browseDrive()
+                    }
+                  >
+                    <ViewerIcon name="panel" />
+                    <span>Shared folder</span>
+                  </button>
                 )}
                 {printReady && (
                   <>

@@ -20,6 +20,37 @@
 .signin-view .viewer-status[hidden] {
   display: none;
 }
+/* Every notice (status, transfer, permission, offer, shared folder) in the layout's one notice row. */
+.signin-view .signin-notices {
+  grid-row: 2;
+  display: grid;
+  min-width: 0;
+}
+.signin-view .signin-notices > .viewer-status {
+  grid-row: auto;
+}
+.signin-view .signin-drive {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.signin-view .signin-drive ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+.signin-view .signin-drive li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.signin-view .signin-drive li span {
+  overflow-wrap: anywhere;
+}
 .signin-view.is-controlling video {
   cursor: none;
   touch-action: none;
