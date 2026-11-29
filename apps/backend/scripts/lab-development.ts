@@ -15,6 +15,7 @@ import { hash } from "@node-rs/argon2";
 import { createServer } from "vite";
 import { createApp } from "../src/app.js";
 import { applyMigrations } from "../src/migrations.js";
+import { endInterruptedSessions } from "../src/sessions.js";
 
 const root = resolve(import.meta.dirname, "../../..");
 const database = localDatabaseUrl(
@@ -75,6 +76,9 @@ process.once("SIGINT", () => void stop().then(() => process.exit(0)));
 process.once("SIGTERM", () => void stop().then(() => process.exit(0)));
 try {
   await applyMigrations(pool);
+  // As the production server does at startup: sessions and sign-in leases belonged to the previous process, and a
+  // kept schema would otherwise block every new connection with "A controller is already active".
+  await endInterruptedSessions(pool);
   // A kept schema keeps its account and the login file that names it.
   if (kept !== undefined)
     account = (
