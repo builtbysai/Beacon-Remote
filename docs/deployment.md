@@ -1,5 +1,11 @@
 # Deployment gates
 
+November 29 (web only): `93c00ac065257dae888d0b4a0698aad8d2ee9643` (main after PR #215, latency work) is the current
+Remote production release. Only the web container changed; the backend and backup images are the unchanged `1440e65`
+build re-tagged to this release. Backup service run first, rollback tag `beacon-remote-web:rollback-1440e65`, public
+`/health` and `/ready` 200, `current` and `DEPLOYED_RELEASE` repointed, all nine health dry-run checks passed. One
+connection and Windows sign-in access stay off in production.
+
 November 29 (early, backend and web): `1440e65a15750c2afd9186cd07c0f6bb12b6a64b` (main after PR #214) is the current
 Remote production release: one-connection features (relay, live permissions, clipboard, shared folder, print), the wake
 retry fix and the host-window and input fixes. No new migration (migrate ran clean; schema and role verification
