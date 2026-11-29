@@ -131,6 +131,15 @@ impl PeerConnectionEventHandler for Handler {
         match local_candidate(event) {
             Ok(None) => {}
             Ok(Some(candidate)) => {
+                // Which kinds of path this computer offers (never the addresses).
+                let kind = candidate
+                    .candidate
+                    .split_whitespace()
+                    .skip_while(|part| *part != "typ")
+                    .nth(1)
+                    .unwrap_or("?")
+                    .to_owned();
+                crate::signin_worker::trace(&format!("ice: offering a {kind} candidate"));
                 if self.candidates.try_send(candidate).is_err() {
                     self.scope.stop();
                 }
@@ -499,7 +508,19 @@ fn configured_peer(
         .with_handler(handler)
         // Each local address, so the viewer can reach this computer directly on the same network (one wildcard
         // socket offered only the public address: every frame went out to the internet and back).
-        .with_udp_addrs(beacon_remote_session::local_addrs::udp_bind_addrs());
+        .with_udp_addrs({
+            let addrs = beacon_remote_session::local_addrs::udp_bind_addrs();
+            crate::signin_worker::trace(&format!(
+                "media: binding {} local address(es){}",
+                addrs.len(),
+                if addrs.iter().any(|a| a.starts_with("0.0.0.0")) {
+                    " (wildcard: no adapter list)"
+                } else {
+                    ""
+                }
+            ));
+            addrs
+        });
     Ok((codec, builder))
 }
 fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostError> {
