@@ -245,6 +245,13 @@ where
                     match body["type"].as_str() {
                         Some("alive") => lease.store(epoch.elapsed().as_millis().max(1) as u64, Ordering::Release),
                         Some("stop") => break,
+                        // Privacy mode (ADR 0068): the worker draws the dark panel; the local keyboard and mouse are
+                        // blocked here, as the owner, where Windows allows it.
+                        Some("block-input") => {
+                            let on = body["on"].as_bool() == Some(true);
+                            let done = crate::local_block::set(on);
+                            note(&format!("local input {} ({})", if on { "blocked" } else { "released" }, if done { "ok" } else { "refused" }));
+                        }
                         Some("permission-prompt") => {
                             let (Some(id), Some(scope)) = (id, LiveScope::parse(&body["scope"])) else { continue };
                             let Some(timeout_ms) = body["timeoutMs"].as_u64().filter(|ms| (1..=30_000).contains(ms)) else { continue };
@@ -279,6 +286,8 @@ where
     }
     .await;
     drop(prompt);
+    // Never leave the local keyboard and mouse blocked past this connection.
+    crate::local_block::set(false);
     session_active.store(false, Ordering::Release);
     for worker in workers {
         let _ = tokio::time::timeout(Duration::from_secs(2), worker).await;

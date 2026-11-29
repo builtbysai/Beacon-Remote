@@ -726,6 +726,7 @@ async fn peer(
                                 }
                                 let relay_scope=scope.clone();
                                 let (steps,to_owner)=mpsc::channel(8);let (from_owner,replies)=mpsc::channel(8);
+                                crate::signin_relay::set_control(Some(steps.clone()));
                                 relay_steps=Some(steps);relay_replies=Some(replies);
                                 tokio::spawn(async move {
                                     if let Err(error)=crate::signin_relay::run(pipe,lanes,relay_scope,to_owner,from_owner).await {

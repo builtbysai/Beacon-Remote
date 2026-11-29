@@ -57,11 +57,15 @@ pub(crate) fn set(on: bool) {
         .name("signin-privacy".into())
         .spawn(move || {
             crate::signin_worker::trace("privacy: on");
+            // The owner's relay blocks the local keyboard and mouse while the panel is up, and releases them however
+            // the panel closes (off, Ctrl+Alt+Del or another screen, the connection ending).
+            crate::signin_relay::control(serde_json::json!({"type":"block-input","on":true}));
             if let Err(error) = run(&owned) {
                 crate::signin_worker::trace(&format!(
                     "privacy: the panel could not be shown: {error}"
                 ));
             }
+            crate::signin_relay::control(serde_json::json!({"type":"block-input","on":false}));
             crate::signin_worker::trace("privacy: off");
             owned.store(true, Ordering::Release);
         })
@@ -216,116 +220,7 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
         }
         SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
         ShowWindow(window, SW_SHOWNOACTIVATE);
-        // The local keyboard and mouse are blocked too, so nobody at the computer can work blind against the viewer.
-        // Low-level hooks drop only physical input (the viewer's input is injected and passes), and Windows never lets
-        // them hold back Ctrl+Alt+Del, the way back.
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT,
-            MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL,
-        };
-        unsafe extern "system" fn keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-            const LLKHF_INJECTED: u32 = 0x10;
-            if code == 0 && unsafe { (*(l as *const KBDLLHOOKSTRUCT)).flags } & LLKHF_INJECTED == 0
-            {
-                return 1;
-            }
-            unsafe { CallNextHookEx(null_mut(), code, w, l) }
-        }
-        unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-            const LLMHF_INJECTED: u32 = 0x1;
-            if code == 0 && unsafe { (*(l as *const MSLLHOOKSTRUCT)).flags } & LLMHF_INJECTED == 0 {
-                return 1;
-            }
-            unsafe { CallNextHookEx(null_mut(), code, w, l) }
-        }
-        // The hooks get a thread of their own that does nothing but answer them: Windows removes a low-level hook that
-        // is slow to answer, and this panel's loop also checks the desktop, which let the touchpad through on the lab
-        // laptop.
-        let stop_hooks = Arc::new(AtomicBool::new(false));
-        struct StopHooks(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
-        impl Drop for StopHooks {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::Release);
-                if let Some(thread) = self.1.take() {
-                    let _ = thread.join();
-                }
-            }
-        }
-        let hook_stop = stop_hooks.clone();
-        let hook_thread = std::thread::Builder::new()
-            .name("signin-privacy-input".into())
-            .spawn(move || {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{
-                    GetMessageW, KillTimer, SetTimer, TranslateMessage,
-                };
-                let name = wide("Default");
-                let desktop = OpenDesktopW(
-                    name.as_ptr(),
-                    0,
-                    0,
-                    DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS,
-                );
-                if desktop.is_null() || SetThreadDesktop(desktop) == 0 {
-                    crate::signin_worker::trace(
-                        "privacy: local input could not be blocked (desktop)",
-                    );
-                    if !desktop.is_null() {
-                        CloseDesktop(desktop);
-                    }
-                    return;
-                }
-                let module = GetModuleHandleW(null());
-                let keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), module, 0);
-                let keyboard_error = std::io::Error::last_os_error();
-                let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0);
-                let mouse_error = std::io::Error::last_os_error();
-                // Where Windows refuses the hooks (seen on the lab laptop), its own BlockInput does the same job:
-                // physical keyboard and mouse stop, injected input (the viewer's) still passes, and Windows lifts it
-                // on Ctrl+Alt+Del. Only this thread may lift it, which it does when privacy ends.
-                let blocked_by_call = (keyboard_hook.is_null() || mouse_hook.is_null())
-                    && windows_sys::Win32::UI::Input::KeyboardAndMouse::BlockInput(1) != 0;
-                let state = |hook: bool, error: &std::io::Error| {
-                    if hook {
-                        "blocked".to_owned()
-                    } else {
-                        format!("hook refused ({error})")
-                    }
-                };
-                crate::signin_worker::trace(&format!(
-                    "privacy: local keyboard {}, mouse {}{}",
-                    state(!keyboard_hook.is_null(), &keyboard_error),
-                    state(!mouse_hook.is_null(), &mouse_error),
-                    if blocked_by_call {
-                        "; both blocked with BlockInput instead"
-                    } else if keyboard_hook.is_null() || mouse_hook.is_null() {
-                        "; BlockInput refused too"
-                    } else {
-                        ""
-                    }
-                ));
-                // A thread timer wakes the loop to notice the stop signal; otherwise it only answers the hooks.
-                let timer = SetTimer(null_mut(), 0, 100, None);
-                let mut message: MSG = std::mem::zeroed();
-                while !hook_stop.load(Ordering::Acquire)
-                    && GetMessageW(&mut message, null_mut(), 0, 0) > 0
-                {
-                    TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
-                KillTimer(null_mut(), timer);
-                if blocked_by_call {
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::BlockInput(0);
-                }
-                if !keyboard_hook.is_null() {
-                    UnhookWindowsHookEx(keyboard_hook);
-                }
-                if !mouse_hook.is_null() {
-                    UnhookWindowsHookEx(mouse_hook);
-                }
-                CloseDesktop(desktop);
-            })
-            .ok();
-        let _hooks = StopHooks(stop_hooks, hook_thread);
+        // The local keyboard and mouse are blocked by the owner's relay (see `set`): Windows denies this worker input hooks.
         let mut message: MSG = std::mem::zeroed();
         loop {
             // Close on request, or as soon as the desktop receiving input is no longer this one (Ctrl+Alt+Del, lock,
