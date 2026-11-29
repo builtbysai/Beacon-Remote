@@ -65,6 +65,21 @@ export function SignInView({
   // Privacy mode on the owner's desktop: the computer's own monitor is blanked while you work. Windows ends it on any
   // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
   const [privacy, setPrivacy] = useState(false);
+  // The owner's monitors, when the computer has more than one: which is shown, and a button to show the next.
+  const [monitors, setMonitors] = useState({ count: 1, index: 0 });
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const update = (event: Event) => {
+      const detail = (event as CustomEvent).detail as {
+        count: number;
+        index: number;
+      };
+      setMonitors({ count: detail.count, index: detail.index });
+    };
+    element.addEventListener("beacon-monitors", update);
+    return () => element.removeEventListener("beacon-monitors", update);
+  }, []);
   useEffect(() => {
     if (!showingDesktop) setPrivacy(false);
   }, [showingDesktop]);
@@ -850,6 +865,25 @@ export function SignInView({
                       }}
                     />
                   </>
+                )}
+                {monitors.count > 1 && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    title="Show the computer's next monitor"
+                    onClick={() =>
+                      video.current?.dispatchEvent(
+                        new CustomEvent("beacon-monitor", {
+                          detail: (monitors.index + 1) % monitors.count,
+                        }),
+                      )
+                    }
+                  >
+                    <ViewerIcon name="recents" />
+                    <span>
+                      Monitor {monitors.index + 1} of {monitors.count}
+                    </span>
+                  </button>
                 )}
                 {showingDesktop && (
                   <button

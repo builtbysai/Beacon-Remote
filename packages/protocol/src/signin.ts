@@ -5,6 +5,13 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("secure_attention") }).strict(),
   // ADR 0068: privacy mode on the owner's desktop (the local monitor blanked while the viewer works).
   z.object({ type: z.literal("local_privacy"), blank: z.boolean() }).strict(),
+  // Show another of the owner's monitors (0 is the main one).
+  z
+    .object({
+      type: z.literal("select_monitor"),
+      index: z.number().int().min(0).max(15),
+    })
+    .strict(),
 ]);
 
 // Deliberately distinct from boot presence and ordinary desktop authorization.
@@ -289,6 +296,10 @@ export const signinDisplay = z
       .max(1080)
       .refine((v) => v % 2 === 0),
     cursorComposited: z.literal(true),
+    // ADR 0068, several monitors on the owner's desktop: how many there are and which one is shown. A worker that
+    // sends these may send the message again after the viewer picks another monitor.
+    monitors: z.number().int().min(1).max(16).optional(),
+    monitor: z.number().int().min(0).max(15).optional(),
   })
   .strict();
 export type SignInReady = z.infer<typeof signinSignalReady>;

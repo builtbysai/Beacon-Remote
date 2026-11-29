@@ -56,7 +56,13 @@ pub(crate) fn set(on: bool) {
     let thread = std::thread::Builder::new()
         .name("signin-privacy".into())
         .spawn(move || {
-            let _ = run(&owned);
+            crate::signin_worker::trace("privacy: on");
+            if let Err(error) = run(&owned) {
+                crate::signin_worker::trace(&format!(
+                    "privacy: the panel could not be shown: {error}"
+                ));
+            }
+            crate::signin_worker::trace("privacy: off");
             owned.store(true, Ordering::Release);
         })
         .ok();

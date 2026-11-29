@@ -508,9 +508,21 @@ async fn input(
     let mut adapter = None::<SignInInput>;
     let mut rate = Instant::now();
     let mut messages = 0u32;
+    let mut monitors_announced = false;
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{scope.authorize_signaling()?;if adapter.is_some(){
             scope.authorize()?;
+            // On the owner's desktop with more than one monitor, tell the viewer so it can offer a switch (once).
+            if !monitors_announced && crate::signin_worker::continuing() && crate::signin_worker::locked_console()!=Some(console) {
+                monitors_announced=true;
+                let (monitors,monitor)=crate::signin_capture::monitor_summary();
+                if monitors>1 {
+                    let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
+                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors,"monitor":monitor});
+                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                }
+            }
             if let Some((sequence,outcome))=scope.attention.result(crate::signin_scope::tick()) {
                 let reply=serde_json::json!({"type":"secure-attention","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"sequence":sequence,"status":outcome});
                 checked(&scope,true,channel.send_text(&reply.to_string())).await?;
@@ -535,6 +547,14 @@ async fn input(
                 if rate.elapsed()>=Duration::from_secs(1){rate=Instant::now();messages=0;}
                 messages+=1;if messages>500{return Err(rejected());}
                 adapter.as_mut().ok_or_else(rejected)?.receive(message.data.to_vec())?;
+                // A monitor switch: send the new monitor's geometry so the viewer maps the pointer to it.
+                if adapter.as_mut().ok_or_else(rejected)?.take_geometry_change() {
+                    let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
+                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
+                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors,"monitor":monitor});
+                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                }
             },
             Some(DataChannelEvent::OnClose|DataChannelEvent::OnError)|None=>return Err(rejected()),
             _=>{},
@@ -905,8 +925,9 @@ impl SignInMedia {
     }
     pub(crate) fn stop_and_cleanup(&mut self) -> bool {
         self.scope.stop();
-        // Privacy mode never outlives the connection.
+        // Privacy mode and a monitor choice never outlive the connection.
         crate::signin_privacy::clear();
+        crate::signin_capture::reset_monitor();
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();
         };
