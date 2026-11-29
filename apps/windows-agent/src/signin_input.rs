@@ -175,6 +175,10 @@ enum Event {
 trait Sink: Send {
     fn layout(&self) -> Result<Layout, HostError>;
     fn send(&mut self, event: Event) -> Result<(), HostError>;
+    /// The keyboard layout's key for a typed character, when it has one (see `text_keys`). None types it as Unicode.
+    fn layout_key(&self, _unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
+        None
+    }
 }
 trait Gate: Send + Sync {
     fn live(&self) -> bool;
@@ -205,6 +209,9 @@ struct WindowsSink;
 impl Sink for WindowsSink {
     fn layout(&self) -> Result<Layout, HostError> {
         Layout::read()
+    }
+    fn layout_key(&self, unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
+        beacon_remote_session::text_keys::for_unit(unit)
     }
     fn send(&mut self, event: Event) -> Result<(), HostError> {
         // ADR 0068: Windows switched desktops (sign-in, the owner's desktop, UAC) since the last event. This event was
@@ -439,12 +446,33 @@ impl<S: Sink> Tracked<S> {
                     }
                 }
                 Input::TypeText { text } => {
+                    use beacon_remote_session::text_keys::{SHIFT_SCAN, UNICODE_GAP};
                     for unit in text.encode_utf16() {
+                        // A character the layout has is pressed as its key (with Shift if needed), as a person types
+                        // it; Unicode keys in a burst can all arrive as the latest character in some apps.
+                        if let Some(key) = self.sink.layout_key(unit) {
+                            let shift = (SHIFT_SCAN, false);
+                            let pressed = (key.scan, key.extended);
+                            if key.shift {
+                                self.keys.insert(shift);
+                                self.live_send(Event::Scan(SHIFT_SCAN, false, true))?;
+                            }
+                            self.keys.insert(pressed);
+                            self.live_send(Event::Scan(key.scan, key.extended, true))?;
+                            self.live_send(Event::Scan(key.scan, key.extended, false))?;
+                            self.keys.remove(&pressed);
+                            if key.shift {
+                                self.live_send(Event::Scan(SHIFT_SCAN, false, false))?;
+                                self.keys.remove(&shift);
+                            }
+                            thread::sleep(Duration::from_millis(2));
+                            continue;
+                        }
                         self.unicode.insert(unit);
                         self.live_send(Event::Unicode(unit, true))?;
                         self.live_send(Event::Unicode(unit, false))?;
                         self.unicode.remove(&unit);
-                        thread::sleep(Duration::from_millis(4));
+                        thread::sleep(UNICODE_GAP);
                     }
                 }
                 Input::ReleaseAll => {
@@ -677,10 +705,21 @@ mod tests {
         layout: Layout,
         fail_up: Arc<AtomicBool>,
         expire_after_down: Option<Arc<TestGate>>,
+        /// A one-key layout for the text tests: 'a' (scan 0x1e) and 'A' (with Shift); everything else is Unicode.
+        layout_keys: bool,
     }
     impl Sink for TestSink {
         fn layout(&self) -> Result<Layout, HostError> {
             Ok(self.layout)
+        }
+        fn layout_key(&self, unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
+            (self.layout_keys && (unit == 'a' as u16 || unit == 'A' as u16)).then_some(
+                beacon_remote_session::text_keys::LayoutKey {
+                    scan: 0x1e,
+                    extended: false,
+                    shift: unit == 'A' as u16,
+                },
+            )
         }
         fn send(&mut self, event: Event) -> Result<(), HostError> {
             self.events.lock().unwrap().push(event);
@@ -728,8 +767,37 @@ mod tests {
             layout: layout(),
             fail_up: Arc::new(AtomicBool::new(false)),
             expire_after_down: None,
+            layout_keys: false,
         };
         (Tracked::new(sink, gate.clone(), 1000).unwrap(), gate)
+    }
+    #[test]
+    fn text_the_layout_has_is_typed_as_keys_and_the_rest_as_unicode() {
+        let (mut state, _gate) = fixture();
+        state.sink.layout_keys = true;
+        state
+            .process(
+                1,
+                &Input::TypeText {
+                    text: "aA€".into()
+                },
+                1000,
+            )
+            .unwrap();
+        assert!(
+            state.sink.events.lock().unwrap().as_slice()
+                == [
+                    Event::Scan(0x1e, false, true),
+                    Event::Scan(0x1e, false, false),
+                    Event::Scan(0x2a, false, true),
+                    Event::Scan(0x1e, false, true),
+                    Event::Scan(0x1e, false, false),
+                    Event::Scan(0x2a, false, false),
+                    Event::Unicode(0x20ac, true),
+                    Event::Unicode(0x20ac, false),
+                ]
+        );
+        assert!(!state.held());
     }
     /// Something physically held on the sign-in desktop: a pressed mouse button (keys are always complete taps).
     fn down() -> Input {

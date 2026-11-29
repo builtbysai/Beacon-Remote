@@ -14,7 +14,8 @@
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { openViewer } from "../acceptance/viewer.mjs";
 
@@ -384,6 +385,171 @@ try {
       `        added from the laptop: ${(await evaluate(`(window.__added || []).join("; ")`)) || "none"}`,
     );
     await lab("close", "beacon-latency").catch(() => {});
+  }
+  if (process.argv.includes("--input")) {
+    // Input fidelity (R24) over the one connection: physical keys (US layout, with Shift) and the text path (the
+    // viewer's keyboard field: accents, symbols and other scripts) typed into an empty Notepad file, saved with Ctrl+S
+    // through the viewer, then read back from the laptop and compared.
+    const name = "beacon-input.txt";
+    const local = join(tmpdir(), name);
+    await writeFile(local, "");
+    const remote = `${process.env.LAB_REMOTE_ROOT}/${name}`;
+    await lab("put", local, remote);
+    // LAB_INPUT_TARGET=box: a plain Windows text box (scripts/lab/input-box.ps1) instead of Notepad, to tell our
+    // injection apart from an editor's own text handling.
+    const box = process.env.LAB_INPUT_TARGET === "box";
+    if (box) {
+      const script = `${process.env.LAB_REMOTE_ROOT}/input-box.ps1`;
+      await lab(
+        "put",
+        join(dirname(fileURLToPath(import.meta.url)), "input-box.ps1"),
+        script,
+      );
+      await lab(
+        "launch",
+        "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        script,
+        "-Path",
+        remote,
+      );
+    } else await lab("launch", "C:/Windows/System32/notepad.exe", remote);
+    await pause(box ? 5000 : 3000);
+    let front = "";
+    for (
+      let attempt = 0;
+      attempt < 6 && !front.includes("beacon-input");
+      attempt++
+    ) {
+      const note = JSON.parse((await lab("windows")).stdout).windows.find((w) =>
+        String(w.title).includes("beacon-input"),
+      );
+      if (note)
+        await lab(
+          "click",
+          String(note.left + Math.round(note.width / 2)),
+          String(note.top + Math.round(note.height / 2)),
+          "--window",
+          "beacon-input",
+        ).catch(() => {});
+      await pause(1000);
+      front = (await lab("foreground")).stdout;
+    }
+    if (!front.includes("beacon-input"))
+      throw new Error("The input test file is not in front on the laptop");
+    await evaluate(`document.querySelector(".live-view video").focus(), true`);
+    // US layout: each character's key and whether Shift is held.
+    const keys = {};
+    const row = (plain, shifted, codes) =>
+      [...plain].forEach((c, i) => {
+        keys[c] = { code: codes[i], shift: false };
+        keys[shifted[i]] = { code: codes[i], shift: true };
+      });
+    row("`1234567890-=", "~!@#$%^&*()_+", [
+      "Backquote",
+      "Digit1",
+      "Digit2",
+      "Digit3",
+      "Digit4",
+      "Digit5",
+      "Digit6",
+      "Digit7",
+      "Digit8",
+      "Digit9",
+      "Digit0",
+      "Minus",
+      "Equal",
+    ]);
+    row("[]\\;',./", '{}|:"<>?', [
+      "BracketLeft",
+      "BracketRight",
+      "Backslash",
+      "Semicolon",
+      "Quote",
+      "Comma",
+      "Period",
+      "Slash",
+    ]);
+    for (const c of "abcdefghijklmnopqrstuvwxyz") {
+      keys[c] = { code: `Key${c.toUpperCase()}`, shift: false };
+      keys[c.toUpperCase()] = { code: `Key${c.toUpperCase()}`, shift: true };
+    }
+    keys[" "] = { code: "Space", shift: false };
+    const press = async (code, key, modifiers = 0) => {
+      for (const type of ["rawKeyDown", "keyUp"])
+        await command("Input.dispatchKeyEvent", { type, code, key, modifiers });
+    };
+    const withShift = async (shift, run) => {
+      if (shift)
+        await command("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          code: "ShiftLeft",
+          key: "Shift",
+          modifiers: 8,
+        });
+      await run();
+      if (shift)
+        await command("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          code: "ShiftLeft",
+          key: "Shift",
+        });
+    };
+    const physical =
+      "The Quick Brown Fox 1234567890 ~!@#$%^&*()_+ `-=[]\\;',./ {}|:\"<>?";
+    for (const c of physical) {
+      const k = keys[c];
+      await withShift(k.shift, () => press(k.code, c, k.shift ? 8 : 0));
+      await pause(15);
+    }
+    await press("Enter", "Enter");
+    // The text path: the viewer's keyboard field sends committed text as text, not keys.
+    const text = process.env.LAB_INPUT_TEXT ?? "café naïve – €5 ü ß 日本語 😀";
+    await evaluate(
+      `document.querySelector(".live-view video").dispatchEvent(new Event("beacon-keyboard")), true`,
+    );
+    await pause(300);
+    await command("Input.insertText", { text });
+    await pause(800);
+    await evaluate(`document.querySelector(".live-view video").focus(), true`);
+    await pause(200);
+    // Save: Ctrl+S through the viewer (the text box saves by itself).
+    if (!box)
+      await command("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        code: "ControlLeft",
+        key: "Control",
+        modifiers: 2,
+      });
+    if (!box) await press("KeyS", "s", 2);
+    if (!box)
+      await command("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        code: "ControlLeft",
+        key: "Control",
+      });
+    await pause(2000);
+    const back = join(tmpdir(), `back-${name}`);
+    await lab("get", remote, back);
+    const saved = (await readFile(back, "utf8"))
+      .replace(/^\uFEFF/, "")
+      .split(/\r?\n/);
+    const report = (label, wanted, got) => {
+      if (got === wanted) return `${label} exact`;
+      const at = [...wanted].findIndex((c, i) => [...(got ?? "")][i] !== c);
+      return `${label} DIFFERS at ${at} (wanted ${JSON.stringify([...wanted].slice(at, at + 6).join(""))}, got ${JSON.stringify([...(got ?? "")].slice(at, at + 6).join(""))})`;
+    };
+    const physicalResult = report("physical keys", physical, saved[0]);
+    const textResult = report("text path", text, saved[1]);
+    mark(`input: ${physicalResult}; ${textResult}`);
+    if (textResult.includes("DIFFERS"))
+      console.log(`        text arrived as ${JSON.stringify(saved[1])}`);
+    await lab("close", "beacon-input").catch(() => {});
+    if (physicalResult.includes("DIFFERS") || textResult.includes("DIFFERS"))
+      throw new Error("Typed text did not arrive exactly");
   }
   if (process.argv.includes("--file")) {
     // Stage 2 (ADR 0068): a file sent over the same connection lands in the owner's Downloads\Beacon Remote.
