@@ -184,6 +184,15 @@ struct State {
     session_page: HWND,
     hidden_for_session: Vec<HWND>,
     session_height: i32,
+    // How this window was before a request or session brought it forward (hidden in the tray, minimized or shown),
+    // so it goes back there afterwards instead of staying over the person's work.
+    before_session: Placement,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Shown,
+    Hidden,
+    Minimized,
 }
 // Starting at sign-in is a visible, per-user choice made here. No service or elevation is involved.
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -1128,6 +1137,13 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
     }
     unsafe fn open_session(&mut self, view: &beacon_remote_agent::session_hub::View) {
         self.close_signin();
+        self.before_session = if IsWindowVisible(self.window) == 0 {
+            Placement::Hidden
+        } else if windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(self.window) != 0 {
+            Placement::Minimized
+        } else {
+            Placement::Shown
+        };
         restore(self.window);
         let mut shown: Vec<HWND> = Vec::new();
         unsafe extern "system" fn collect(child: HWND, list: LPARAM) -> i32 {
@@ -1199,6 +1215,20 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             ShowWindow(child, SW_SHOW);
         }
         self.controls();
+        // Back where it was: a request that brought the window up from the tray must not leave it over the person's
+        // work (or holding the keyboard) once it is answered or the session ends.
+        match std::mem::replace(&mut self.before_session, Placement::Shown) {
+            Placement::Hidden => {
+                ShowWindow(self.window, SW_HIDE);
+            }
+            Placement::Minimized => {
+                ShowWindow(
+                    self.window,
+                    windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWMINNOACTIVE,
+                );
+            }
+            Placement::Shown => {}
+        }
     }
     unsafe fn poll(&mut self, window: HWND) {
         self.follow_session(window);
@@ -2259,6 +2289,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             session_page: null_mut(),
             hidden_for_session: Vec::new(),
             session_height: 0,
+            before_session: Placement::Shown,
         };
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let mut bounds = RECT {

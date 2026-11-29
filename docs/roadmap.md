@@ -115,8 +115,15 @@ recording, drive, print), backend arbitration with generations and 30-second tim
 (`permission-requests.ts`), the Windows sharing card ("More access requested") and the Android live prompt
 (`LivePermissionRequest.kt`). Pixel results for the live prompts are recorded; web and backend unit tests pass.
 
-Left: a device run of each scope on Windows (approve, deny, expire, cancel, revoke, one controller, old input
-released), the Windows side with the new tabbed window, and refusal paths for drive and print. (device; fixtures solo)
+November 28, one console connection on the lab laptop (ADR 0068 stage 2, PRs #212–#214): the owner clicked Allow in
+the Beacon Remote window for the clipboard (set 0.5 s later), the shared folder (one prompt, then a folder pick; listed
+about 5 s after Allow) and printing (a printer pick; printed 8.6 s after Allow); a request cancelled from the viewer
+closes the owner's prompt. Found and fixed on the way: the relay had no host-window link (every request declined), the
+viewer asked a second time while the owner was still picking a folder, and the host window stayed over the owner's
+work after a request.
+
+Left: a device run of each scope on Windows (deny, expire, revoke, one controller, old input released) and refusal
+paths for drive and print. (device; fixtures solo)
 
 Exit: the permission matrix in testing-remaining recorded for Windows and Android.
 
@@ -149,7 +156,25 @@ with a graphics-card encoder the two smooth tiers encode at 60 fps (software sta
 behind makes the host skip a capture instead of ending the session (only a sender stuck for 5 s ends it), and a frame
 that could not be queued restarts the encoder so the next frame is a keyframe. The sign-in service starts the owner's
 desktop host as soon as the console is signed in (the delayed Windows startup list took about 80 s on the lab
-laptop). Next: measure glass-to-glass latency and input round trip on the laptop before and after.
+laptop).
+
+Latency, measured November 29 on the lab laptop over the one console connection (`e2e.mjs --latency`: a key pressed
+in the viewer until the shown picture changes, Notepad full of text so each key changes most of the screen; the worker
+logs its own part). Keystroke to picture went from a median of 325–560 ms to 270–295 ms (p90 about 300 ms):
+
+- The browser now holds frames for 54–96 ms instead of 113–368 ms: the console connection asks for no extra playout
+  delay (the desktop viewer already did), and RTP timestamps follow the real frame rate.
+- On the owner's desktop with a graphics-card encoder the worker runs at 60 fps (it stayed at the sign-in screen's
+  25 fps). The computer's own part is small: key to changed screen 30 ms median, encode 5–6 ms, the frame after a
+  key 13 KB median.
+- After a request the host window no longer stays over the owner's work holding the keyboard.
+- The lab path is the internet (38 ms round trip), not the cable: Chrome gathers candidates only on its default-route
+  interface, and this lab's only shared network with the laptop is a cable that is not that route. The worker does
+  offer host candidates on every network, the cable included. Two computers on one home network would pair directly.
+
+Next: about 130 ms is still unaccounted for between the viewer sending a key and the worker injecting it, or between
+Windows composing the change and the capture seeing it; time each on the laptop, and measure through the desktop
+host path for comparison.
 
 Exit: each item has its test unit in testing-remaining recorded, including refusal and revoke cases.
 

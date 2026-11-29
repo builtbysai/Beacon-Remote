@@ -278,6 +278,18 @@ export class SignInConnection {
           return;
         }
         this.track = event.track;
+        // Show each picture the moment it arrives, as the desktop viewer does: this connection now carries the whole
+        // session (ADR 0068), and the browser's default playout delay added well over 100 ms on the lab laptop.
+        const receiver = event.receiver as RTCRtpReceiver & {
+          jitterBufferTarget?: number | null;
+          playoutDelayHint?: number | null;
+        };
+        try {
+          receiver.jitterBufferTarget = 0;
+          receiver.playoutDelayHint = 0;
+        } catch {
+          // Older browsers ignore the hint.
+        }
         event.track.onended = () => this.end("unavailable");
         this.publish();
       };

@@ -365,6 +365,22 @@ test("permission steps need the feature channels first, then pass both ways", as
   connection.stop();
 });
 
+test("the picture is shown as it arrives, with no added playout delay", async () => {
+  const f = fixture();
+  const connection = await SignInConnection.start(
+    randomUUID(),
+    f.callbacks,
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  const receiver: Record<string, unknown> = {};
+  f.peer.ontrack?.({ track: { kind: "video" }, receiver });
+  assert.equal(receiver.jitterBufferTarget, 0);
+  assert.equal(receiver.playoutDelayHint, 0);
+  connection.stop();
+});
+
 test("Stop cancels a blocked SDP operation and its late success cannot emit an answer", async () => {
   const f = fixture();
   let release!: () => void;

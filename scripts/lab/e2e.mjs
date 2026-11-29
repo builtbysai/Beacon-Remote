@@ -73,10 +73,18 @@ const viewer = await openViewer({
   origin: session.origin,
   cookie: session.cookie,
   headless: !headed,
+  // --cable: let the lab browser use the direct cable, as two computers on one network would.
+  allInterfaces: process.argv.includes("--cable"),
 });
 let result = "fail";
 try {
   const { command, evaluate, goto, clickText } = viewer;
+  if (process.argv.includes("--latency")) await command("Page.enable", {});
+  if (process.argv.includes("--latency"))
+    // Keep the page's peer connections reachable for their transport statistics (this headless lab browser only).
+    await command("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(() => { const Original = window.RTCPeerConnection; window.__peers = []; window.RTCPeerConnection = function (...args) { const peer = new Original(...args); window.__peers.push(peer); return peer; }; window.RTCPeerConnection.prototype = Original.prototype; Object.setPrototypeOf(window.RTCPeerConnection, Original); window.__added = []; const add = Original.prototype.addIceCandidate; Original.prototype.addIceCandidate = function (candidate) { const text = String(candidate?.candidate ?? ""); const parts = text.split(" "); window.__added.push((parts[7] ?? "?") + " " + (parts[4] ?? "?")); return add.apply(this, arguments).catch((error) => { window.__added.push("rejected: " + error.message); throw error; }); }; })();`,
+    });
   await goto(`${session.origin}/#computers`);
   await until(
     "the computer list",
@@ -194,6 +202,189 @@ try {
   );
   if (after - before < 60 || !still)
     throw new Error("The desktop picture did not stay live");
+  if (process.argv.includes("--latency")) {
+    // Keystroke to picture: a key pressed in the viewer, through the laptop's input, capture, encoder, the network and
+    // this browser's decoder, until the shown picture changes. Notepad with a full page of text makes each keystroke
+    // change most of the screen at once (Ctrl+A highlights it all; Right clears it), so a blinking caret or the clock
+    // cannot count as the change.
+    const text = join(tmpdir(), "beacon-latency.txt");
+    await writeFile(
+      text,
+      Array.from({ length: 60 }, () => "WWWW ".repeat(30)).join("\r\n"),
+    );
+    const remote = `${process.env.LAB_REMOTE_ROOT}/beacon-latency.txt`;
+    await lab("put", text, remote);
+    await lab("launch", "C:/Windows/System32/notepad.exe", remote);
+    await pause(3000);
+    let front = "";
+    for (
+      let attempt = 0;
+      attempt < 6 && !front.includes("beacon-latency");
+      attempt++
+    ) {
+      // Windows will not hand the foreground over on request alone; the helper's focus-checked click on the middle
+      // of the named Notepad window does (it refuses a click outside that window).
+      const note = JSON.parse((await lab("windows")).stdout).windows.find((w) =>
+        String(w.title).includes("beacon-latency"),
+      );
+      if (note)
+        await lab(
+          "click",
+          String(note.left + Math.round(note.width / 2)),
+          String(note.top + Math.round(note.height / 2)),
+          "--window",
+          "beacon-latency",
+        ).catch(() => {});
+      await pause(1000);
+      front = (await lab("foreground")).stdout;
+    }
+    if (!front.includes("beacon-latency"))
+      throw new Error(
+        `Notepad is not in front on the laptop, so keystrokes would go elsewhere (front: ${front.replace(/\s+/g, " ").trim()})`,
+      );
+    await evaluate(`(() => {
+      const v = document.querySelector(".live-view video");
+      const c = document.createElement("canvas");
+      c.width = 128; c.height = 72;
+      const g = c.getContext("2d", { willReadFrequently: true });
+      const grab = () => { g.drawImage(v, 0, 0, 128, 72); return g.getImageData(0, 0, 128, 72).data; };
+      window.__latency = { result: null }; window.__threshold = ${Number(process.env.LAB_LATENCY_THRESHOLD ?? 400)};
+      window.__arm = () => {
+        window.__latency.result = null;
+        const base = grab();
+        let t0 = 0;
+        addEventListener("keydown", () => { t0 = performance.now(); }, { capture: true, once: true });
+        const step = (now) => {
+          if (!t0) { v.requestVideoFrameCallback(step); return; }
+          const d = grab();
+          let changed = 0;
+          for (let i = 0; i < d.length; i += 4)
+            if (Math.abs(d[i] - base[i]) + Math.abs(d[i + 1] - base[i + 1]) + Math.abs(d[i + 2] - base[i + 2]) > 90) changed++;
+          if (changed >= window.__threshold) window.__latency.result = { ms: now - t0, changed };
+          else if (performance.now() - t0 > 2000) window.__latency.result = { ms: -1, changed };
+          else v.requestVideoFrameCallback(step);
+        };
+        v.requestVideoFrameCallback(step);
+        return true;
+      };
+      return true;
+    })()`);
+    const key = async (keyName, code, keyCode, ctrl) => {
+      if (ctrl)
+        await command("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key: "Control",
+          code: "ControlLeft",
+          windowsVirtualKeyCode: 17,
+          modifiers: 2,
+        });
+      await command("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: keyName,
+        code,
+        windowsVirtualKeyCode: keyCode,
+        modifiers: ctrl ? 2 : 0,
+      });
+      await command("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: keyName,
+        code,
+        windowsVirtualKeyCode: keyCode,
+        modifiers: ctrl ? 2 : 0,
+      });
+      if (ctrl)
+        await command("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Control",
+          code: "ControlLeft",
+          windowsVirtualKeyCode: 17,
+        });
+    };
+    const samples = [];
+    let missed = 0;
+    let lastMiss = null;
+    for (let trial = 0; trial < 30; trial++) {
+      await evaluate(`window.__arm()`);
+      if (trial % 2 === 0) await key("a", "KeyA", 65, true);
+      else await key("ArrowRight", "ArrowRight", 39, false);
+      let outcome = null;
+      for (let wait = 0; wait < 50 && !outcome; wait++) {
+        await pause(50);
+        outcome = await evaluate(`window.__latency.result`);
+      }
+      if (outcome && outcome.ms >= 0) samples.push(outcome.ms);
+      else {
+        missed++;
+        lastMiss = outcome;
+      }
+      await pause(300 + Math.round(Math.random() * 200));
+    }
+    samples.sort((a, b) => a - b);
+    const at = (q) =>
+      samples[Math.min(samples.length - 1, Math.floor(q * samples.length))];
+    if (samples.length < 20)
+      throw new Error(
+        `Only ${samples.length} of 30 keystrokes changed the picture (last miss: ${JSON.stringify(lastMiss)}; focus: ${await evaluate(`document.activeElement?.tagName + " " + document.hasFocus()`)})`,
+      );
+    mark(
+      `latency: keystroke to picture median ${at(0.5).toFixed(0)} ms, p90 ${at(0.9).toFixed(0)} ms, min ${samples[0].toFixed(0)} ms (${samples.length} of 30, ${missed} missed)`,
+    );
+    const stats = await evaluate(`(async () => {
+      const peer = (window.__peers || []).find((p) => p.connectionState === "connected");
+      if (!peer) return null;
+      const report = await peer.getStats();
+      let rtt = null, video = null, route = null;
+      report.forEach((s) => {
+        if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") {
+          rtt = s.currentRoundTripTime;
+          const local = report.get(s.localCandidateId), remote = report.get(s.remoteCandidateId);
+          route = (local?.candidateType ?? "?") + "/" + (local?.protocol ?? "?") + " to " + (remote?.candidateType ?? "?") + " " + (remote?.address ?? "");
+        }
+        if (s.type === "inbound-rtp" && s.kind === "video") video = s;
+      });
+      const offered = [];
+      report.forEach((s) => {
+        if (s.type === "remote-candidate" || s.type === "local-candidate")
+          offered.push((s.type === "remote-candidate" ? "laptop " : "viewer ") + s.candidateType + " " + (s.address ?? "?") + ":" + s.port + "/" + s.protocol);
+      });
+      report.forEach((s) => {
+        if (s.type === "candidate-pair") {
+          const local = report.get(s.localCandidateId), remote = report.get(s.remoteCandidateId);
+          offered.push("pair " + (local?.candidateType ?? "?") + " to " + (remote?.candidateType ?? "?") + " " + (remote?.address ?? "") + " " + s.state + (s.nominated ? " nominated" : ""));
+        }
+      });
+      window.__offered = offered;
+      if (!video) return { rtt, route };
+      return {
+        rtt,
+        route,
+        fps: video.framesPerSecond,
+        jitterBufferMs: video.jitterBufferEmittedCount ? (1000 * video.jitterBufferDelay) / video.jitterBufferEmittedCount : null,
+        decodeMs: video.framesDecoded ? (1000 * video.totalDecodeTime) / video.framesDecoded : null,
+        processingMs: video.framesDecoded && video.totalProcessingDelay !== undefined ? (1000 * video.totalProcessingDelay) / video.framesDecoded : null,
+        assemblyMs: video.framesAssembledFromMultiplePackets ? (1000 * video.totalAssemblyTime) / video.framesAssembledFromMultiplePackets : null,
+        decoder: video.decoderImplementation,
+        peers: window.__peers.length,
+        dropped: video.framesDropped,
+        size: video.frameWidth + "x" + video.frameHeight,
+      };
+    })()`);
+    if (stats)
+      mark(
+        `latency: route ${stats.route ?? "?"}; network round trip ${stats.rtt === null ? "?" : (stats.rtt * 1000).toFixed(0)} ms,${stats.fps ?? "?"} fps at ${stats.size ?? "?"}, jitter buffer ${stats.jitterBufferMs?.toFixed(0) ?? "?"} ms, receive-to-decoded ${stats.processingMs?.toFixed(0) ?? "?"} ms, decode ${stats.decodeMs?.toFixed(1) ?? "?"} ms (${stats.decoder ?? "?"}), ${stats.dropped ?? 0} dropped`,
+      );
+    else
+      mark(
+        `latency: no connection statistics (${await evaluate(`String((window.__peers || []).length) + " peers"`)})`,
+      );
+    console.log(
+      `        candidates: ${(await evaluate(`(window.__offered || []).join("; ")`)) || "none"}`,
+    );
+    console.log(
+      `        added from the laptop: ${(await evaluate(`(window.__added || []).join("; ")`)) || "none"}`,
+    );
+    await lab("close", "beacon-latency").catch(() => {});
+  }
   if (process.argv.includes("--file")) {
     // Stage 2 (ADR 0068): a file sent over the same connection lands in the owner's Downloads\Beacon Remote.
     const name = `beacon-e2e-${Date.now()}.txt`;

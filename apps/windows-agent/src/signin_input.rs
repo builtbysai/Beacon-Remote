@@ -161,6 +161,9 @@ fn axis(pixel: i64, size: i32) -> Result<i32, HostError> {
     Ok(((2 * pixel + 1) * 65536 / (2 * size as i64)).min(65535) as i32)
 }
 
+/// When the most recent key or button was injected; the video thread takes it to time input to the next changed frame.
+pub(crate) static LAST_INPUT: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Event {
     Pointer(i32, i32),
@@ -341,6 +344,13 @@ impl<S: Sink> Tracked<S> {
             return Err(rejected());
         }
         self.sink.send(event)?;
+        // For the latency trace: when the last key or button reached Windows (pointer moves are too frequent to pair
+        // with a picture change).
+        if !matches!(event, Event::Pointer(..) | Event::Scroll(..)) {
+            if let Ok(mut last) = LAST_INPUT.lock() {
+                *last = Some(std::time::Instant::now());
+            }
+        }
         if !self.gate.live() {
             return Err(rejected());
         }

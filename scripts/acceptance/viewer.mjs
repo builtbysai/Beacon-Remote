@@ -35,6 +35,10 @@ export async function openViewer({
   cookie,
   port = 9555,
   headless = true,
+  // Gather WebRTC candidates on every interface, not only the default route (Chrome's default without camera
+  // permission). The lab's only shared network with the laptop is a direct cable that is not this PC's default route,
+  // so without this the lab measures an internet round trip two computers on one network would not take.
+  allInterfaces = false,
 }) {
   const profile = mkdtempSync(join(tmpdir(), "beacon-viewer-"));
   const chrome = spawn(
@@ -48,6 +52,13 @@ export async function openViewer({
       `--user-data-dir=${profile}`,
       "--autoplay-policy=no-user-gesture-required",
       "--window-size=1280,900",
+      ...(allInterfaces
+        ? [
+            "--force-webrtc-ip-handling-policy=default_public_and_private_interfaces",
+            // Real host addresses instead of random .local names, which the computer's WebRTC stack cannot resolve.
+            "--disable-features=WebRtcHideLocalIpsWithMdns",
+          ]
+        : []),
       "about:blank",
     ],
     { stdio: "ignore", windowsHide: headless },
