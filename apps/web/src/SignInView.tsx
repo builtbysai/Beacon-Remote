@@ -86,18 +86,36 @@ export function SignInView({
     (command) => connection.current?.permission(command),
     setPermissionView,
   );
+  // When each tool was last approved. Right after Allow the owner may still be choosing (a folder, a printer), and
+  // the computer answers "not yet" meanwhile; asking again then would put a second prompt in front of them.
+  const approvedAt = useRef(new Map<string, number>());
+  const askFor = (
+    scope: "clipboard" | "print" | "drive",
+    waiting: string,
+    unavailable: string,
+  ) => {
+    const approved = approvedAt.current.get(scope);
+    if (approved !== undefined && Date.now() - approved < 90_000) {
+      setClipStatus(waiting);
+      return;
+    }
+    if (!permissionView.options.includes(scope)) {
+      setClipStatus(unavailable);
+      return;
+    }
+    setClipStatus("");
+    permissions.current?.request(scope);
+  };
   const clipboardRefused = (error: unknown) => {
     if (
       error instanceof ClipboardRefused &&
       error.reason === "needs-approval"
     ) {
-      if (permissionView.options.includes("clipboard")) {
-        setClipStatus("");
-        permissions.current?.request("clipboard");
-      } else
-        setClipStatus(
-          "The computer's owner has not allowed clipboard sharing for this connection.",
-        );
+      askFor(
+        "clipboard",
+        "Approved on the computer. Try again in a moment.",
+        "The computer's owner has not allowed clipboard sharing for this connection.",
+      );
       return;
     }
     setClipStatus(
@@ -125,12 +143,11 @@ export function SignInView({
       printInput.current?.click();
     } catch (error) {
       if (error instanceof PrintRefused && error.reason === "not-permitted") {
-        if (permissionView.options.includes("print"))
-          permissions.current?.request("print");
-        else
-          setClipStatus(
-            "The computer's owner has not allowed printing for this connection.",
-          );
+        askFor(
+          "print",
+          "Approved. The computer's owner is choosing a printer; try again once they have.",
+          "The computer's owner has not allowed printing for this connection.",
+        );
         return;
       }
       setClipStatus(
@@ -168,13 +185,15 @@ export function SignInView({
       setDriveEntries(await client.list([]));
     } catch (error) {
       setDriveEntries(null);
-      if (error instanceof DriveRefused && error.reason === "not-permitted") {
-        if (permissionView.options.includes("drive"))
-          permissions.current?.request("drive");
-        else
-          setClipStatus(
-            "The computer's owner has not shared a folder for this connection.",
-          );
+      if (
+        error instanceof DriveRefused &&
+        (error.reason === "not-permitted" || error.reason === "no-folder")
+      ) {
+        askFor(
+          "drive",
+          "Approved. The computer's owner is choosing a folder; open Shared folder again once they have.",
+          "The computer's owner has not shared a folder for this connection.",
+        );
         return;
       }
       setClipStatus(
@@ -381,7 +400,10 @@ export function SignInView({
         },
         // ADR 0068 stage 2: the console connection carries the feature channels once on the owner's desktop.
         permission: (message) => {
-          if (!disposed) permissions.current?.receive(message);
+          if (disposed) return;
+          const result = permissions.current?.receive(message);
+          if (result?.outcome === "approved")
+            approvedAt.current.set(result.scope, Date.now());
         },
         feature: (channel) => {
           if (channel.label === "beacon-drive-v1" && !drive.current) {
@@ -620,6 +642,7 @@ export function SignInView({
       setDriveReady(false);
       setDriveEntries(null);
       permissions.current?.reset();
+      approvedAt.current.clear();
       setFileReady(false);
       setClipMode(null);
       clear();
