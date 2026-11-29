@@ -162,6 +162,17 @@ test("the computer's pointer is accepted only for this connection, within size, 
   const one = { width: 1, height: 1, hotX: 0, hotY: 0, rgba: pixel };
   assert.deepEqual(signInCursor(message(one), scope)?.shape, one);
   assert.equal(signInCursor(message(null), scope)?.shape, null);
+  // The computer's JSON has its keys in alphabetical order, so "type" is not first.
+  const sorted = JSON.stringify({
+    consoleSessionId: scope.consoleSessionId,
+    instanceId: scope.instanceId,
+    leaseId: scope.leaseId,
+    scope: "windows:sign-in",
+    shape: one,
+    type: "cursor",
+    version: 1,
+  });
+  assert.deepEqual(signInCursor(sorted, scope)?.shape, one);
   // Another lease, a hotspot outside the image, an oversized image or an extra field are refused.
   assert.equal(
     signInCursor(message(one, { leaseId: randomUUID() }), scope),

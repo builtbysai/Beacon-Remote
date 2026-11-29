@@ -957,7 +957,7 @@ export function attachRemoteInput(
         return;
       }
       // The pointer this page draws itself (only after the computer offered it and this page asked).
-      if (display && localCursor && event.data.startsWith('{"type":"cursor"')) {
+      if (display && localCursor && event.data.includes('"type":"cursor"')) {
         // A pointer this page cannot use (too large, unexpected) is left out, never fatal: hide ours, carry on.
         const cursor = signInCursor(event.data, signIn);
         cursorShape = cursor ? cursor.shape : null;
