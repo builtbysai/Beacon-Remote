@@ -109,8 +109,13 @@ where
         .collect();
     let control = lanes[LANE_CONTROL].clone();
     let (session, controller) = start_message(&control).await?;
-    let epoch = Instant::now();
-    let lease = Arc::new(AtomicU64::new(0));
+    // A millisecond in the past, so the lease issued at start (below) is already a moment old and so counts as live.
+    let epoch = Instant::now()
+        .checked_sub(Duration::from_millis(1))
+        .unwrap_or_else(Instant::now);
+    // The start message is the worker's first sign of life: the lanes may open before its first "alive" arrives, and
+    // a transport that opens without a live lease ends at once.
+    let lease = Arc::new(AtomicU64::new(epoch.elapsed().as_millis().max(1) as u64));
     let session_active = Arc::new(AtomicBool::new(true));
     let peer_active = Arc::new(AtomicBool::new(true));
     let connected = Arc::new(AtomicBool::new(true));
@@ -511,5 +516,48 @@ mod tests {
             assert!(!is_signin_agent(Path::new(refused), files), "{refused}");
         }
         assert_eq!(pipe_name(2), r"\\.\pipe\beacon-remote-relay-2");
+    }
+
+    /// The worker opens the files lane right after its start message, before any "alive": the files transport must
+    /// still come up and say it is ready.
+    #[tokio::test]
+    async fn a_lane_opened_straight_after_start_comes_up() {
+        use beacon_remote_session::relay_wire::{read_frame, write_frame, Kind};
+        // Transports serve only from a desktop that receives input (not a service or locked desktop).
+        if !crate::capture::desktop_receives_input() {
+            eprintln!("skipped: this thread's desktop does not receive input");
+            return;
+        }
+        let (mut worker, owner) = tokio::io::duplex(64 * 1024);
+        let served = tokio::spawn(serve(
+            owner,
+            Settings {
+                local_files: true,
+                local_recording: false,
+            },
+        ));
+        let start = json!({"type":"start","session":"0f0e0d0c-0b0a-4908-8706-050403020100","controller":"Test"});
+        write_frame(&mut worker, 0, Kind::Text, start.to_string().as_bytes())
+            .await
+            .unwrap();
+        write_frame(&mut worker, 1, Kind::Open, &[]).await.unwrap();
+        let ready = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let frame = read_frame(&mut worker).await.unwrap().expect("relay ended");
+                if frame.channel == 1 && frame.kind == Kind::Text {
+                    let body: Value = serde_json::from_slice(&frame.payload).unwrap();
+                    if body["t"] == "ready" {
+                        return body;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the files lane never said it was ready");
+        assert_eq!(ready["files"], true);
+        write_frame(&mut worker, 0, Kind::Text, br#"{"type":"stop"}"#)
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), served).await;
     }
 }

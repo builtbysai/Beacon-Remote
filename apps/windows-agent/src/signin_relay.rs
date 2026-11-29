@@ -112,6 +112,8 @@ pub(crate) async fn run(
         }
     };
     control(serde_json::json!({"type":"start","session":lease,"controller":controller})).await?;
+    // Alive before any lane opens: the owner's transports end if a lane opens without a live lease.
+    control(serde_json::json!({"type":"alive"})).await?;
     // Viewer to owner: one copy task per feature channel.
     for (index, channel) in channels.iter().enumerate() {
         let lane = (index + 1) as u8;
