@@ -3,7 +3,10 @@
 // fixture (never the person's browser) and the BeaconTest account, whose password is read from the private lab file
 // and never printed. Run `node scripts/lab/doctor.mjs` first if anything is unreachable.
 //
-//   node scripts/lab/e2e.mjs [--keep-locked] [--headed]
+//   node scripts/lab/e2e.mjs [--keep-locked] [--headed] [--file] [--clipboard] [--relock]
+//
+// --file sends a file over the one connection (needs `access files on` in BeaconTest's session); --clipboard asks for
+// the owner's clipboard approval and cancels it; --relock locks again from the desktop.
 //
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
@@ -232,6 +235,39 @@ try {
     if (!landed.stdout.includes("True"))
       throw new Error("The file did not arrive in the owner's Downloads");
     mark("file arrived in the owner's Downloads\\Beacon Remote");
+  }
+  if (process.argv.includes("--clipboard")) {
+    // Stage 2 (ADR 0068): a clipboard write over the same connection needs the owner's live approval. The run
+    // proves the whole path (viewer, server arbiter, worker, the owner's relay and its approval prompt) by reaching
+    // "waiting for approval", then cancels from the viewer; nothing is typed or clicked on the laptop.
+    const button = (label) =>
+      `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+    await until(
+      "Send clipboard",
+      () => evaluate(`Boolean(${button("Send clipboard")})`),
+      30,
+    );
+    // The browser's own clipboard needs a user gesture; a stand-in text is enough here.
+    await evaluate(
+      `(navigator.clipboard.readText = async () => "Beacon Remote lab clipboard", ${button("Send clipboard")}.click(), true)`,
+    );
+    await until(
+      "the owner's approval prompt",
+      () =>
+        evaluate(
+          `document.body.innerText.includes("Waiting for approval on the device")`,
+        ),
+      20,
+    );
+    mark("clipboard: the owner's computer is asking for approval");
+    await until("Cancel", () => evaluate(`Boolean(${button("Cancel")})`), 5);
+    await evaluate(`(${button("Cancel")}.click(), true)`);
+    await until(
+      "the request to be cancelled",
+      () => evaluate(`document.body.innerText.includes("Request cancelled.")`),
+      10,
+    );
+    mark("clipboard: request cancelled from the viewer");
   }
   if (process.argv.includes("--relock")) {
     // One connection both ways: locking from the desktop brings the same view back to the lock screen.
