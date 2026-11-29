@@ -152,7 +152,15 @@ impl PeerConnectionEventHandler for Handler {
         }
     }
     async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
-        // Only our one locally created ordered input lane is supported.
+        // The feature channels this worker opens itself once on the owner's desktop (ADR 0068 stage 2) are reported
+        // here too; they are ours, so ignore them. Any other channel was not asked for: end the scope.
+        if channel
+            .label()
+            .await
+            .is_ok_and(|label| crate::signin_relay::FEATURE_LABELS.contains(&label.as_str()))
+        {
+            return;
+        }
         self.scope.stop();
         let _ = timeout(Duration::from_millis(250), channel.close()).await;
     }
@@ -544,11 +552,39 @@ async fn peer(
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
             let mut sent=0u64;
+            // ADR 0068 stage 2: the feature relay to the owner's session program, once continuing on their desktop.
+            let mut relay_connect=None::<tokio::task::JoinHandle<Result<tokio::net::windows::named_pipe::NamedPipeClient,HostError>>>;
+            let mut relay_started=false;
             let mut tick=tokio::time::interval(Duration::from_millis(10));
             let result=async {loop {tokio::select! {biased;
                 _=tick.tick()=>{
                     if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
+                    if answered && !relay_started && relay_connect.is_none() && crate::signin_worker::continuing() {
+                        let (_,_,console)=scope.signaling_binding()?;
+                        if crate::signin_worker::owner_desktop_console(console) && crate::signin_worker::locked_console()!=Some(console) {
+                            relay_connect=Some(tokio::spawn(crate::signin_relay::prepare(console)));
+                        }
+                    }
+                    if relay_connect.as_ref().is_some_and(|task|task.is_finished()) {
+                        relay_started=true;
+                        match relay_connect.take().expect("finished relay connect").await {
+                            Ok(Ok(pipe))=>{
+                                let mut lanes=Vec::new();
+                                for label in crate::signin_relay::FEATURE_LABELS {
+                                    lanes.push(checked(&scope,false,pc.create_data_channel(label,Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?);
+                                }
+                                let relay_scope=scope.clone();
+                                tokio::spawn(async move {
+                                    if let Err(error)=crate::signin_relay::run(pipe,lanes,relay_scope).await {
+                                        crate::signin_worker::trace(&format!("relay ended: {error}"));
+                                    }
+                                });
+                            }
+                            Ok(Err(error))=>crate::signin_worker::trace(&format!("relay unavailable: {error}")),
+                            Err(_)=>crate::signin_worker::trace("relay unavailable"),
+                        }
+                    }
                     // A lease or signaling metadata alone cannot start capture.
                     if answered && video_thread.is_none() && scope.authorize().is_ok() {
                         let owned_scope=scope.clone();let owned_packets=packets.clone();let owned_completion=cleanup.clone();

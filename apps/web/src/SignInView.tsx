@@ -6,7 +6,13 @@ import {
   cancelSignInHandoff,
   signedIn,
 } from "./signin-handoff.js";
-import type { ViewGrant } from "./LiveView.js";
+import { transferLine, type ViewGrant } from "./LiveView.js";
+import {
+  DownloadResume,
+  FileSender,
+  type Offer,
+  type Transfer,
+} from "./file-transfer.js";
 import { attachRemoteInput } from "./remote-input.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
@@ -39,6 +45,20 @@ export function SignInView({
   desktopHandler.current = onDesktop;
   // ADR 0068: with one connection the same view goes on to show the owner's desktop after signing in.
   const [showingDesktop, setShowingDesktop] = useState(false);
+  // Files over the same connection (stage 2): sending, and saving what the computer offers.
+  const files = useRef<FileSender | null>(null);
+  const downloads = useRef(new DownloadResume());
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [fileReady, setFileReady] = useState(false);
+  const [transfer, setTransfer] = useState<Transfer | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const sendFiles = async (list: FileList | null) => {
+    const sender = files.current;
+    if (!sender || !list) return;
+    for (const file of Array.from(list)) {
+      if ((await sender.send(file)) !== "done") break;
+    }
+  };
   const [status, setStatus] = useState("Connecting to Windows sign-in…"),
     [ended, setEnded] = useState(false),
     [input, setInput] = useState(false),
@@ -165,6 +185,23 @@ export function SignInView({
           }
           element.srcObject = stream;
           play();
+        },
+        // ADR 0068 stage 2: the console connection carries the feature channels once on the owner's desktop.
+        feature: (channel) => {
+          if (channel.label === "beacon-files-v1" && !files.current)
+            files.current = new FileSender(
+              channel,
+              (value) => {
+                if (!disposed) setTransfer(value);
+              },
+              (ready) => {
+                if (!disposed) setFileReady(ready);
+              },
+              (value) => {
+                if (!disposed) setOffer(value);
+              },
+              { downloads: downloads.current },
+            );
         },
         input: (channel, scope) => {
           const element = video.current;
@@ -369,6 +406,26 @@ export function SignInView({
       >
         {status}
       </p>
+      {transfer && (
+        <p className="viewer-status" role="status">
+          {transferLine(transfer)}
+        </p>
+      )}
+      {offer && (
+        <p className="viewer-status" role="status">
+          The computer is offering {offer.name}.{" "}
+          <button type="button" onClick={() => files.current?.accept(offer)}>
+            Save
+          </button>{" "}
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => files.current?.decline(offer)}
+          >
+            Decline
+          </button>
+        </p>
+      )}
       <div className="v-body">
         {!ended && (
           <div
@@ -407,6 +464,28 @@ export function SignInView({
                   <ViewerIcon name="keyboard" />
                   <span>Keyboard</span>
                 </button>
+                {fileReady && (
+                  <>
+                    <button
+                      type="button"
+                      className="rail-button"
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <ViewerIcon name="file" />
+                      <span>Send file</span>
+                    </button>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      multiple
+                      hidden
+                      onChange={(event) => {
+                        void sendFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
+                  </>
+                )}
                 <span className="rail-rule" aria-hidden="true" />
               </>
             )}

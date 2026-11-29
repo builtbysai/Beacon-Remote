@@ -109,8 +109,13 @@ where
         .collect();
     let control = lanes[LANE_CONTROL].clone();
     let (session, controller) = start_message(&control).await?;
-    let epoch = Instant::now();
-    let lease = Arc::new(AtomicU64::new(0));
+    // A millisecond in the past, so the lease issued at start (below) is already a moment old and so counts as live.
+    let epoch = Instant::now()
+        .checked_sub(Duration::from_millis(1))
+        .unwrap_or_else(Instant::now);
+    // The start message is the worker's first sign of life: the lanes may open before its first "alive" arrives, and
+    // a transport that opens without a live lease ends at once.
+    let lease = Arc::new(AtomicU64::new(epoch.elapsed().as_millis().max(1) as u64));
     let session_active = Arc::new(AtomicBool::new(true));
     let peer_active = Arc::new(AtomicBool::new(true));
     let connected = Arc::new(AtomicBool::new(true));
@@ -277,6 +282,32 @@ where
     result
 }
 
+/// One line in `%LOCALAPPDATA%\Beacon Remote\feature-relay.log` (decisions and errors only, never content); the file
+/// is started afresh once it passes 64 KiB.
+fn note(text: &str) {
+    use std::io::Write;
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let folder = std::path::Path::new(&base).join("Beacon Remote");
+    let _ = std::fs::create_dir_all(&folder);
+    let path = folder.join("feature-relay.log");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 64 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{seconds} {text}");
+    }
+}
+
 /// The relay pipe for one console session: `\\.\pipe\beacon-remote-relay-<session>`.
 pub fn pipe_name(session: u32) -> String {
     format!(r"\\.\pipe\beacon-remote-relay-{session}")
@@ -291,6 +322,54 @@ pub fn is_signin_agent(image: &std::path::Path, program_files: &std::path::Path)
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.eq_ignore_ascii_case("beacon-remote-agent.exe"))
         && !image.components().any(|part| part.as_os_str() == "..")
+}
+
+/// Whether the client connected to `pipe` runs as LocalSystem. Impersonates it on this thread only long enough to read
+/// its token's user, and always reverts.
+#[cfg(windows)]
+fn client_is_local_system(pipe: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        Security::{
+            GetTokenInformation, IsWellKnownSid, RevertToSelf, TokenUser, WinLocalSystemSid,
+            TOKEN_QUERY, TOKEN_USER,
+        },
+        System::{
+            Pipes::ImpersonateNamedPipeClient,
+            Threading::{GetCurrentThread, OpenThreadToken},
+        },
+    };
+    if unsafe { ImpersonateNamedPipeClient(pipe) } == 0 {
+        return false;
+    }
+    let mut token = std::ptr::null_mut();
+    let opened = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) };
+    let reverted = unsafe { RevertToSelf() } != 0;
+    if !reverted {
+        // Never continue impersonating someone else.
+        std::process::abort();
+    }
+    if opened == 0 {
+        return false;
+    }
+    // TOKEN_USER plus its SID; u64 storage keeps it aligned.
+    let mut buffer = [0u64; 16];
+    let mut needed = 0u32;
+    let read = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut needed,
+        )
+    };
+    unsafe { CloseHandle(token) };
+    if read == 0 {
+        return false;
+    }
+    let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
+    unsafe { IsWellKnownSid(user.User.Sid, WinLocalSystemSid) != 0 }
 }
 
 /// `beacon-remote-session feature-relay [--local-files] [--local-recording]`, started by the desktop host for the
@@ -385,24 +464,33 @@ pub fn run() -> Result<(), Error> {
             if unsafe { GetNamedPipeClientProcessId(handle, &mut client) } == 0 {
                 return Err::<(), Error>("Relay client unknown".into());
             }
-            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) };
-            if process.is_null() {
-                return Err("Relay client could not be checked".into());
-            }
-            let mut path = vec![0u16; 1024];
-            let mut length = path.len() as u32;
-            let read =
-                unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) };
-            unsafe { CloseHandle(process) };
-            let image =
-                std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
-            if read == 0 || !is_signin_agent(&image, &program_files) {
+            // The client must be LocalSystem (checked on its own token at identification level, which needs no
+            // privilege). The sign-in worker's process is hardened against this user, so its image path can only be
+            // checked when it is readable; when it is, it must be the installed sign-in agent.
+            if !client_is_local_system(handle) {
+                note("refused a client that is not LocalSystem");
                 return Err("Relay client is not the sign-in agent".into());
             }
+            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) };
+            if !process.is_null() {
+                let mut path = vec![0u16; 1024];
+                let mut length = path.len() as u32;
+                let read = unsafe {
+                    QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length)
+                };
+                unsafe { CloseHandle(process) };
+                let image =
+                    std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+                if read != 0 && !is_signin_agent(&image, &program_files) {
+                    note("refused a LocalSystem client that is not the sign-in agent");
+                    return Err("Relay client is not the sign-in agent".into());
+                }
+            }
+            note("serving the sign-in agent");
             serve(pipe, settings()).await
         });
         if let Err(error) = result {
-            println!("Feature relay ended: {error}");
+            note(&format!("feature relay ended: {error}"));
         }
     }
 }
@@ -428,5 +516,48 @@ mod tests {
             assert!(!is_signin_agent(Path::new(refused), files), "{refused}");
         }
         assert_eq!(pipe_name(2), r"\\.\pipe\beacon-remote-relay-2");
+    }
+
+    /// The worker opens the files lane right after its start message, before any "alive": the files transport must
+    /// still come up and say it is ready.
+    #[tokio::test]
+    async fn a_lane_opened_straight_after_start_comes_up() {
+        use beacon_remote_session::relay_wire::{read_frame, write_frame, Kind};
+        // Transports serve only from a desktop that receives input (not a service or locked desktop).
+        if !crate::capture::desktop_receives_input() {
+            eprintln!("skipped: this thread's desktop does not receive input");
+            return;
+        }
+        let (mut worker, owner) = tokio::io::duplex(64 * 1024);
+        let served = tokio::spawn(serve(
+            owner,
+            Settings {
+                local_files: true,
+                local_recording: false,
+            },
+        ));
+        let start = json!({"type":"start","session":"0f0e0d0c-0b0a-4908-8706-050403020100","controller":"Test"});
+        write_frame(&mut worker, 0, Kind::Text, start.to_string().as_bytes())
+            .await
+            .unwrap();
+        write_frame(&mut worker, 1, Kind::Open, &[]).await.unwrap();
+        let ready = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let frame = read_frame(&mut worker).await.unwrap().expect("relay ended");
+                if frame.channel == 1 && frame.kind == Kind::Text {
+                    let body: Value = serde_json::from_slice(&frame.payload).unwrap();
+                    if body["t"] == "ready" {
+                        return body;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the files lane never said it was ready");
+        assert_eq!(ready["files"], true);
+        write_frame(&mut worker, 0, Kind::Text, br#"{"type":"stop"}"#)
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), served).await;
     }
 }

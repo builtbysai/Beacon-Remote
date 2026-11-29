@@ -235,13 +235,38 @@ pub(crate) fn on_signin_desktop(console: u32) -> bool {
 /// The owner's `DOMAIN\name` once the service allowed continuing onto their desktop (this worker process only).
 static CONTINUED_USER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-pub(crate) fn allow_continuing(user: &str) {
+pub(crate) fn allow_continuing(user: &str, controller: &str) {
     if let Ok(mut slot) = CONTINUED_USER.lock() {
         *slot = Some(user.to_owned());
     }
+    if let Ok(mut slot) = CONTINUED_CONTROLLER.lock() {
+        *slot = Some(controller.to_owned());
+    }
+}
+/// Who is connected, for the feature relay's approval dialogs (ADR 0068 stage 2).
+static CONTINUED_CONTROLLER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub(crate) fn continued_controller() -> Option<String> {
+    CONTINUED_CONTROLLER
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+/// The owner's `DOMAIN\name` this worker continues for, if any.
+pub(crate) fn continued_owner() -> Option<String> {
+    continued_user()
 }
 fn continued_user() -> Option<String> {
     CONTINUED_USER.lock().ok().and_then(|slot| slot.clone())
+}
+/// `DOMAIN\name` of the user a process runs as (from its token), for checking the feature relay's server.
+pub(crate) fn process_user(process: HANDLE) -> Option<String> {
+    let mut token = null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    let token = owned(token).ok()?;
+    let sid = unsafe { availability::sid_of_token(token.as_raw_handle()) }.ok()?;
+    account_name(&sid)
 }
 /// Whether the service allowed this worker to follow the console onto its owner's desktop.
 pub(crate) fn continuing() -> bool {
@@ -314,24 +339,36 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
     if !owner_desktop_console(console) {
         return false;
     }
-    // Media runs on pooled threads; whichever one checks moves to the current input desktop first.
-    follow_input_desktop();
     let station = unsafe { GetProcessWindowStation() };
     if !object_name(station).is_some_and(|name| name.eq_ignore_ascii_case("WinSta0")) {
         return false;
     }
-    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
-    let mut input = 0i32;
-    unsafe {
-        GetUserObjectInformationW(
-            desktop,
-            UOI_IO,
-            std::ptr::from_mut(&mut input).cast(),
-            std::mem::size_of_val(&input) as u32,
-            null_mut(),
-        ) != 0
-            && input != 0
+    // Media runs on pooled threads; whichever one checks moves to the current input desktop first. While Windows
+    // switches desktops (an unlock, a UAC prompt) there is a moment with no input desktop to move to; the console
+    // still belongs to the owner, so look again briefly (at most ~200 ms) rather than end the connection on it.
+    for attempt in 0..10 {
+        follow_input_desktop();
+        let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+        let mut input = 0i32;
+        let on_input = unsafe {
+            GetUserObjectInformationW(
+                desktop,
+                UOI_IO,
+                std::ptr::from_mut(&mut input).cast(),
+                std::mem::size_of_val(&input) as u32,
+                null_mut(),
+            ) != 0
+                && input != 0
+        };
+        if on_input {
+            return true;
+        }
+        if attempt == 9 || !owner_desktop_console(console) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    false
 }
 
 /// Moves this thread to the console's current input desktop when Windows has switched (sign-in ↔ desktop ↔ UAC).
@@ -1598,7 +1635,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                             indicator.stop_signal(),
                         )?);
                     }
-                    allow_continuing(&user);
+                    allow_continuing(&user, &controller_name);
                     note(machine, "continuing onto the owner's desktop");
                 }
                 SignInMessage::Authorization {

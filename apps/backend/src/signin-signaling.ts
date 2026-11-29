@@ -8,8 +8,10 @@ import {
   signinWorkerConnectProof,
   signinWorkerConnectMessage,
 } from "../../../packages/protocol/src/index.js";
+import { sessionPermissionSignal } from "../../../packages/protocol/src/session-permissions.js";
 import type { Config } from "./config.js";
 import { relayCredentials } from "./relay.js";
+import { SessionPermissionRequests } from "./session-permissions.js";
 import {
   signinLiveLease,
   signinLeaseJoins,
@@ -50,6 +52,8 @@ type Entry = {
   lastPong: Partial<Record<Role, number>>;
   announced: Partial<Record<Role, boolean>>;
   paired: boolean;
+  /** ADR 0068 stage 2: live permission requests on a continuing lease (created on first use). */
+  permissions?: SessionPermissionRequests;
 };
 const queryContext = `SELECT s.id,s.account_id,s.machine_id,s.browser_token_hash,s.instance_id,s.console_session_id,e.worker_public_key,
   GREATEST(0,FLOOR(EXTRACT(epoch FROM (LEAST(s.expires_at,s.deadline,b.expires_at,e.last_seen_at+interval '15 seconds')-now()))*1000))::int AS remaining,
@@ -71,7 +75,13 @@ const signals = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("stop") }).strict(),
+  // ADR 0068 stage 2: live permission requests for the features the console connection carries on the owner's
+  // desktop, arbitrated exactly as for a desktop session. Accepted only where console continuity is on.
+  ...sessionPermissionSignal.options,
 ]);
+const PERMISSION_SIGNALS = new Set<string>(
+  sessionPermissionSignal.options.map((option) => option.shape.type.value),
+);
 function workerProof(header: string | undefined) {
   const encoded = header?.match(/^Beacon-SignIn ([A-Za-z0-9_-]{1,3072})$/)?.[1];
   if (!encoded) return null;
@@ -101,6 +111,7 @@ export function registerSigninSignaling(
   owner: (request: FastifyRequest) => Promise<string | null>,
   enabled: boolean,
 ) {
+  const continuity = enabled && config.CONSOLE_CONTINUITY_ENABLED === "true";
   const entries = new Map<string, Entry>();
   const authorized = new WeakMap<
     FastifyRequest,
@@ -472,6 +483,27 @@ export function registerSigninSignaling(
             const signal = parsed.data;
             if (signal.type === "stop") {
               await finish(live.context.id);
+              return;
+            }
+            if (PERMISSION_SIGNALS.has(signal.type)) {
+              // Only on a paired, continuing lease; anything else ends it, like any unexpected signal.
+              if (!continuity || !live.paired || !live.viewer || !live.worker) {
+                await finish(live.context.id);
+                return;
+              }
+              live.permissions ??= new SessionPermissionRequests(
+                (role, message) =>
+                  send(
+                    live.context.id,
+                    role === "machine" ? live.worker : live.viewer,
+                    message,
+                  ),
+              );
+              live.permissions.receive(
+                auth.role === "worker" ? "machine" : "viewer",
+                signal as Parameters<SessionPermissionRequests["receive"]>[1],
+                true,
+              );
               return;
             }
             if (

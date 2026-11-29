@@ -26,7 +26,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 beacon-remote-session = { path = "../windows-session" }
 webrtc = "=0.21.1"
 rtc = "=0.21.1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }
 async-trait = "0.1"
 bytes = "1"
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }

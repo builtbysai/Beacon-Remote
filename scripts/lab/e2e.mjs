@@ -8,7 +8,8 @@
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { openViewer } from "../acceptance/viewer.mjs";
@@ -189,6 +190,49 @@ try {
   );
   if (after - before < 60 || !still)
     throw new Error("The desktop picture did not stay live");
+  if (process.argv.includes("--file")) {
+    // Stage 2 (ADR 0068): a file sent over the same connection lands in the owner's Downloads\Beacon Remote.
+    const name = `beacon-e2e-${Date.now()}.txt`;
+    const local = join(tmpdir(), name);
+    await writeFile(local, `Beacon Remote lab file ${name}\n`);
+    await until(
+      "Send file",
+      () =>
+        evaluate(
+          `[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Send file")`,
+        ),
+      30,
+    );
+    const { result: documentNode } = await command("DOM.getDocument", {});
+    const { result: found } = await command("DOM.querySelector", {
+      nodeId: documentNode.root.nodeId,
+      selector: '.signin-view input[type="file"]',
+    });
+    await command("DOM.setFileInputFiles", {
+      files: [local],
+      nodeId: found.nodeId,
+    });
+    await until(
+      `"Sent ${name}"`,
+      () =>
+        evaluate(
+          `document.body.innerText.includes(${JSON.stringify(`Sent ${name}`)})`,
+        ),
+      60,
+    );
+    mark(`file sent: ${name}`);
+    const landed = await exec(
+      "ssh",
+      [
+        "beacon-surfiena-link",
+        `powershell -NoProfile -Command "Test-Path 'C:\\Users\\BeaconTest\\Downloads\\Beacon Remote\\${name}'"`,
+      ],
+      { windowsHide: true },
+    ).catch(() => ({ stdout: "" }));
+    if (!landed.stdout.includes("True"))
+      throw new Error("The file did not arrive in the owner's Downloads");
+    mark("file arrived in the owner's Downloads\\Beacon Remote");
+  }
   if (process.argv.includes("--relock")) {
     // One connection both ways: locking from the desktop brings the same view back to the lock screen.
     await lab(

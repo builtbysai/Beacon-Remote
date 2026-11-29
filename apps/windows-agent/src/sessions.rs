@@ -54,6 +54,9 @@ mod console_tests {
 pub struct Helpers {
     #[cfg(windows)]
     job: Option<crate::helper_lifetime::Job>,
+    /// ADR 0068 stage 2: the feature relay for this console session, while the owner allows unattended control.
+    /// With whether it was started with local files allowed, so a change restarts it.
+    relay: Option<(Child, bool)>,
     // None: no fixed expiry. The helper ends itself on Stop, revocation or a lapsed lease.
     children: HashMap<String, HelperEntry>,
     handled: HashMap<String, u64>,
@@ -106,11 +109,65 @@ impl Helpers {
         Self {
             #[cfg(windows)]
             job: None,
+            relay: None,
             children: HashMap::new(),
             handled: HashMap::new(),
             cancel,
             watcher: Some(watcher),
             stops,
+        }
+    }
+    /// ADR 0068 stage 2: keeps `beacon-remote-session feature-relay` running for this console session while the owner
+    /// allows unattended control (and stops it when they no longer do). It serves the one console connection's files,
+    /// shared folders, printing, clipboard and screen structure as this user; only the installed sign-in agent can
+    /// connect to it. Called on every presence pass; cheap when nothing changes.
+    pub fn feature_relay(&mut self) {
+        let access = crate::local_access();
+        let wanted = access.trusted && access.allow_control;
+        if let Some((child, files)) = self.relay.as_mut() {
+            let running = matches!(child.try_wait(), Ok(None));
+            if running && wanted && *files == access.files {
+                return;
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            self.relay = None;
+        }
+        if !wanted {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            if self.job.is_none() {
+                self.job = crate::helper_lifetime::Job::new().ok();
+            }
+            let Some(helper) = std::env::current_exe().ok().and_then(|exe| {
+                exe.parent()
+                    .map(|dir| dir.join("beacon-remote-session.exe"))
+            }) else {
+                return;
+            };
+            let mut command = helper_command(helper);
+            command
+                .arg("feature-relay")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null());
+            if access.files {
+                command.arg("--local-files");
+            }
+            let Ok(mut child) = command.spawn() else {
+                return;
+            };
+            if self
+                .job
+                .as_ref()
+                .is_none_or(|job| job.assign(&child).is_err())
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            self.relay = Some((child, access.files));
         }
     }
     pub fn handled(&self, id: &str) -> bool {
