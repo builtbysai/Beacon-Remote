@@ -12,7 +12,7 @@ commit: `BeaconRemoteSetup-53a2627f.exe` (SHA-256 `04b7af62…`), its zip for th
 `BeaconRemoteHost-53a2627f.apk` (`20c9008c…`, signer `003eaaad…`, the key the Pixel's installed app uses; the October
 manifest's `9572944d…` belonged to an older key), and the current code-signing certificate (`56f2b823…`) with its trust
 script; `manifest.json` and `manifest.sig` were written last. Rollback: retag the `rollback-c0145dd` images,
-`up -d --no-deps backend web`, repoint `current` to `c0145dd`; restore the October `manifest.json` from the backup.
+`up -d --no-deps backend web`, repoint `current` to `c0145dd`; the October installers are still in `downloads/`, but the October `manifest.json` was replaced, not kept (nothing installed depended on it).
 
 November 29 (evening, web only): `c0145dd03b9a7fa6e777eb5a1dbff852364d6f71` (main after PR #217: one-time tools,
 privacy mode, monitor switching, the calm sign-in tier and the prompt Desktop title) is the current Remote production
