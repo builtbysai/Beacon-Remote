@@ -48,7 +48,7 @@ changes source; the connection does not end.
   owner's desktop (`signin_banner.rs`) before anything is shown or injected there. The worker re-checks the console's
   user by name every pass (it has no privileges); the service re-checks by account id.
 - The lab fixture turns continuity on. Production does not.
-- Known limits: the notice is a plain window. (Fixed since: the view's title follows the desktop it shows; keys are
+- Known limits: none open for the notice. (Fixed since: the notice is a DPI-aware compact card that can be dragged; the view's title follows the desktop it shows; keys are
   always complete taps and modifiers are only remembered, so no key is held across a switch, and while continuing a
   release that finds Windows has switched desktops is still delivered, since a dropped button-up would leave a stuck
   drag on the desktop now shown, while every other event aimed at the old desktop is dropped.)
@@ -79,8 +79,17 @@ worker relays their data channels to it without interpreting the contents.
   its "More access requested" question appears there and the answer returns to it. `e2e.mjs --clipboard` reaches the
   owner's prompt and cancels; with `--approve`, the owner clicked Allow once and the clipboard was set (3.6 s and
   0.5 s).
-- Next: shared folders, printing and the UI tree in the one view (the channels and approvals already reach the owner;
-  the viewer needs their controls).
+- Done (November 29, lab laptop): shared folder and printing in the one view (`e2e.mjs --drive`, `--print`), and the
+  owner's one-time setup: turning on trusted control for the first time also allows files and tools, and the relay
+  then grants files, clipboard, the shared folder (Downloads\Beacon Remote) and the default printer without asking.
+  Any other account, or a computer whose owner turned tools off, still asks.
+- Done (November 29, lab laptop, owner-checked): privacy mode. The worker draws a black overlay excluded from capture
+  on the owner's desktop and tells the relay over the control lane to block local input; the relay holds low-level
+  keyboard and mouse hooks on its own thread (the worker's restricted token is denied hooks and `BlockInput`).
+  Ctrl+Alt+Del and any desktop switch close the overlay and release input; ending the session always does.
+- Done (November 29, unit-tested; the lab laptop has one screen): monitor switching. The display message lists the
+  monitors and the one shown; the viewer's toolbar cycles them and input follows the shown monitor's geometry.
+- Next: the UI tree in the one view; privacy mode and monitors on the ordinary desktop path.
 
 ## What stays true (security invariants)
 
