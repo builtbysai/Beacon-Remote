@@ -21,5 +21,6 @@ pub mod printers;
 #[cfg(windows)]
 pub mod relay_wire;
 pub mod sessions;
+pub mod text_keys;
 pub mod ui_protocol;
 pub mod ui_tree;

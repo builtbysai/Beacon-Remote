@@ -174,15 +174,36 @@ impl InputBackend for WindowsInput {
                 Ok(())
             }
             Input::TypeText { text } => {
+                use beacon_remote_session::text_keys::{for_unit, SHIFT_SCAN, UNICODE_GAP};
                 for scan in text.encode_utf16() {
+                    // A character the layout has is pressed as its key, as a person types it, while no key is held
+                    // (a held Shift or Ctrl would change it). Some apps (the new Notepad among them) read a queued
+                    // Unicode key through shared state and show copies of a later character for a burst.
+                    if self.keys.is_empty() {
+                        if let Some(key) = for_unit(scan) {
+                            let shift = (SHIFT_SCAN, false);
+                            let pressed = (key.scan, key.extended);
+                            if key.shift {
+                                self.keys.insert(shift);
+                                Self::key(SHIFT_SCAN, false, true)?;
+                            }
+                            self.keys.insert(pressed);
+                            Self::key(key.scan, key.extended, true)?;
+                            Self::key(key.scan, key.extended, false)?;
+                            self.keys.remove(&pressed);
+                            if key.shift {
+                                Self::key(SHIFT_SCAN, false, false)?;
+                                self.keys.remove(&shift);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(2));
+                            continue;
+                        }
+                    }
                     self.unicode.insert(scan);
                     Self::unicode(scan, true)?;
                     Self::unicode(scan, false)?;
                     self.unicode.remove(&scan);
-                    // Some apps (the new Notepad among them) read a queued Unicode key through
-                    // shared state and see the latest character for all of them, so characters
-                    // must arrive one at a time rather than as a burst.
-                    std::thread::sleep(std::time::Duration::from_millis(4));
+                    std::thread::sleep(UNICODE_GAP);
                 }
                 Ok(())
             }
