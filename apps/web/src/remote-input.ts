@@ -252,6 +252,14 @@ export function attachRemoteInput(
   };
   const resizeCursor = () => showCursor();
   window.addEventListener("resize", resizeCursor);
+  let wantLocalCursor = false;
+  const askLocalCursor = () => {
+    if (!wantLocalCursor || localCursor || !element.videoWidth) return;
+    localCursor = true;
+    send({ type: "local_cursor", on: true });
+  };
+  element.addEventListener("loadeddata", askLocalCursor);
+  element.addEventListener("resize", askLocalCursor);
   let pending: Record<string, unknown> | null = null;
   let attention: {
     sequence: number;
@@ -978,11 +986,10 @@ export function attachRemoteInput(
       onPlatform("desktop");
       onState(true);
       send({ type: "keep_alive" });
-      // Draw the pointer here, at the mouse, instead of waiting for it in the picture.
-      if (next.localCursor && !localCursor) {
-        localCursor = true;
-        send({ type: "local_cursor", on: true });
-      }
+      // Draw the pointer here, at the mouse, instead of waiting for it in the picture (asked once the picture has
+      // its size: input before that is not sent).
+      wantLocalCursor = Boolean(next.localCursor);
+      askLocalCursor();
       return;
     }
     if (
@@ -1342,6 +1349,8 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-secure-attention", secureAttention);
     element.removeEventListener("beacon-privacy", privacy);
     window.removeEventListener("resize", resizeCursor);
+    element.removeEventListener("loadeddata", askLocalCursor);
+    element.removeEventListener("resize", askLocalCursor);
     if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-nav", navigate);

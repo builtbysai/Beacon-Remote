@@ -90,6 +90,46 @@ struct Shape {
 }
 /// The largest pointer the viewer draws itself (larger ones, such as accessibility sizes, stay in the picture).
 pub(crate) const LOCAL_CURSOR_MAX: usize = 128;
+/// The largest pointer image sent: larger ones are halved until they fit.
+pub(crate) const LOCAL_CURSOR_SENT: u32 = 64;
+/// Half the size, each pixel the alpha-weighted average of a 2x2 block (odd edges keep their last row or column).
+fn halve(image: &CursorImage) -> CursorImage {
+    let (width, height) = (image.width.div_ceil(2), image.height.div_ceil(2));
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0u32; 4];
+            let mut count = 0u32;
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (sx, sy) = (x * 2 + dx, y * 2 + dy);
+                if sx >= image.width || sy >= image.height {
+                    continue;
+                }
+                let at = ((sy * image.width + sx) * 4) as usize;
+                let alpha = u32::from(image.rgba[at + 3]);
+                for (total, value) in sum.iter_mut().zip(&image.rgba[at..at + 3]) {
+                    *total += u32::from(*value) * alpha;
+                }
+                sum[3] += alpha;
+                count += 1;
+            }
+            let out = ((y * width + x) * 4) as usize;
+            if let (Some(alpha_total), true) = (std::num::NonZeroU32::new(sum[3]), count > 0) {
+                for (target, total) in rgba[out..out + 3].iter_mut().zip(&sum[..3]) {
+                    *target = (*total / alpha_total) as u8;
+                }
+                rgba[out + 3] = (sum[3] / count) as u8;
+            }
+        }
+    }
+    CursorImage {
+        width,
+        height,
+        hot_x: (image.hot_x / 2).min(width - 1),
+        hot_y: (image.hot_y / 2).min(height - 1),
+        rgba,
+    }
+}
 /// A pointer image for the viewer to draw at its own mouse position: straight RGBA, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CursorImage {
@@ -159,13 +199,20 @@ impl Cursor {
                 }
             }
         }
-        Some(CursorImage {
+        let image = CursorImage {
             width: shape.width as u32,
             height: shape.height as u32,
             hot_x: shape.hot_x.min(shape.width as u32 - 1),
             hot_y: shape.hot_y.min(shape.height as u32 - 1),
             rgba,
-        })
+        };
+        // A data-channel message holds at most 64 KB, so a high-DPI pointer is halved (averaged) until it fits in
+        // 64x64 (~22 KB as text); the viewer scales it to the picture anyway, which is smaller than the screen.
+        let mut image = image;
+        while image.width > LOCAL_CURSOR_SENT || image.height > LOCAL_CURSOR_SENT {
+            image = halve(&image);
+        }
+        Some(image)
     }
     pub(crate) fn position(&mut self, timestamp: i64, x: i32, y: i32, visible: bool) {
         // Desktop-only updates do not reset the last hardware pointer state.
@@ -358,6 +405,23 @@ mod tests {
             cursor.image().unwrap().rgba,
             [3, 2, 1, 255, 0, 0, 0, 255, 0, 0, 0, 0]
         );
+        // A high-DPI pointer is halved until it fits in 64x64, hotspot with it.
+        cursor
+            .shape(
+                2,
+                100,
+                2,
+                400,
+                (99, 1),
+                Zeroizing::new([255u8, 255, 255, 255].repeat(200)),
+            )
+            .unwrap();
+        let image = cursor.image().unwrap();
+        assert_eq!(
+            (image.width, image.height, image.hot_x, image.hot_y),
+            (50, 1, 49, 0)
+        );
+        assert_eq!(&image.rgba[..4], &[255, 255, 255, 255]);
         // Too large for the viewer: it stays in the picture.
         cursor
             .shape(2, 129, 1, 516, (0, 0), Zeroizing::new(vec![0; 516]))
