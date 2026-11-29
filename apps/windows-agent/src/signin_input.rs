@@ -189,6 +189,15 @@ impl Gate for SignInScope {
         SignInScope::stop(self);
     }
 }
+/// ADR 0068: what may still be delivered on the event that finds Windows has switched desktops. Only a release: it
+/// starts nothing, and Windows keeps one button and key state for the whole session, so dropping it would leave a
+/// button pressed (a stuck drag) on the desktop now shown. Anything else was aimed at the old desktop and is dropped.
+fn delivered_across_a_switch(event: Event) -> bool {
+    matches!(
+        event,
+        Event::Button(_, false) | Event::Scan(_, _, false) | Event::Unicode(_, false)
+    )
+}
 struct WindowsSink;
 impl Sink for WindowsSink {
     fn layout(&self) -> Result<Layout, HostError> {
@@ -196,8 +205,12 @@ impl Sink for WindowsSink {
     }
     fn send(&mut self, event: Event) -> Result<(), HostError> {
         // ADR 0068: Windows switched desktops (sign-in, the owner's desktop, UAC) since the last event. This event was
-        // meant for the old one: drop it rather than deliver it somewhere the person did not aim it.
-        if crate::signin_worker::continuing() && crate::signin_worker::follow_input_desktop() {
+        // meant for the old one: drop it rather than deliver it somewhere the person did not aim it, unless it only
+        // releases something held.
+        if crate::signin_worker::continuing()
+            && crate::signin_worker::follow_input_desktop()
+            && !delivered_across_a_switch(event)
+        {
             return Ok(());
         }
         let mut input = INPUT::default();
@@ -713,6 +726,23 @@ mod tests {
         Input::Button {
             button: MouseButton::Left,
             down: true,
+        }
+    }
+    #[test]
+    fn across_a_desktop_switch_only_releases_are_delivered() {
+        use super::{delivered_across_a_switch, Event};
+        let button = beacon_remote_core::MouseButton::Left;
+        assert!(delivered_across_a_switch(Event::Button(button, false)));
+        assert!(delivered_across_a_switch(Event::Scan(0x1c, false, false)));
+        assert!(delivered_across_a_switch(Event::Unicode(0x41, false)));
+        for aimed in [
+            Event::Button(button, true),
+            Event::Scan(0x1c, false, true),
+            Event::Unicode(0x41, true),
+            Event::Pointer(10, 10),
+            Event::Scroll(120, false),
+        ] {
+            assert!(!delivered_across_a_switch(aimed));
         }
     }
     #[test]

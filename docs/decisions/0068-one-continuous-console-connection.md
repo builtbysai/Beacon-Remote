@@ -48,8 +48,10 @@ changes source; the connection does not end.
   owner's desktop (`signin_banner.rs`) before anything is shown or injected there. The worker re-checks the console's
   user by name every pass (it has no privileges); the service re-checks by account id.
 - The lab fixture turns continuity on. Production does not.
-- Known limits: keys held across a desktop switch are not released on the old desktop; the notice is a plain window;
-  the sign-in view's title still reads "Windows sign-in" after signing in.
+- Known limits: the notice is a plain window. (Fixed since: the view's title follows the desktop it shows; keys are
+  always complete taps and modifiers are only remembered, so no key is held across a switch, and while continuing a
+  release that finds Windows has switched desktops is still delivered, since a dropped button-up would leave a stuck
+  drag on the desktop now shown, while every other event aimed at the old desktop is dropped.)
 
 ## Stage 2 plan and progress
 
