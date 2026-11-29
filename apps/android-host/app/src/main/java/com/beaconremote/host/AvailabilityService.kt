@@ -107,8 +107,15 @@ class AvailabilityService : Service() {
                 apply { HostState.status = if (HostState.sharing) "Sharing your screen" else "Available" }
                 val accessRevision = AccessIntents.fence.revision()
                 val before = identity.unattended
-                val reply = Api.heartbeat(identity, wait = true, handled = delivery.handled, expected = binding)
+                val lan = runCatching { WakeNeighbour.currentLan(this) }.getOrNull()
+                val reply = Api.heartbeat(identity, wait = true, handled = delivery.handled, expected = binding, lan = lan)
                 if (!active()) return
+                // Wake-on-LAN for one of the owner's sleeping computers on this network (ADR 0042), each delivered once.
+                reply.optJSONArray("wake")?.let { wake ->
+                    for (index in 0 until minOf(wake.length(), 4)) {
+                        wake.optJSONObject(index)?.optString("mac")?.let { WakeNeighbour.send(it) }
+                    }
+                }
                 val access = reply.optJSONObject("access")
                 if (!before && access?.optString("mode") == "trusted") {
                     // A local disable wins even if its earlier request failed.

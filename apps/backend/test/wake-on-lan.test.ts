@@ -152,6 +152,33 @@ test(
         [mac],
       );
       assert.deepEqual((await neighbour.beat()).wake, []);
+
+      // A phone reports its network but no hardware addresses: it can send the wake, and is never offered as one
+      // to wake.
+      const phone = await computer(owner.id, "Phone");
+      await phone.beat({ macs: [], lan });
+      await pool.query(
+        "UPDATE machines SET last_seen_at=now()-interval '10 minutes' WHERE id=ANY($1::uuid[])",
+        [[neighbour.id, phone.id]],
+      );
+      assert.equal(
+        (await list(owner)).find((entry) => entry.id === phone.id)!.canWake,
+        false,
+      );
+      assert.equal((await wakeRequest(owner, phone.id)).statusCode, 409);
+      await phone.beat({ macs: [], lan });
+      await pool.query("DELETE FROM wake_requests WHERE target_machine_id=$1", [
+        sleeper.id,
+      ]);
+      const viaPhone = await wakeRequest(owner, sleeper.id);
+      assert.equal(viaPhone.statusCode, 200);
+      assert.equal(viaPhone.json().via, "Phone");
+      assert.deepEqual(
+        ((await phone.beat({ macs: [], lan })).wake as { mac: string }[]).map(
+          (item) => item.mac,
+        ),
+        [mac],
+      );
     } finally {
       await pool.query("DELETE FROM accounts WHERE id=ANY($1::uuid[])", [made]);
       await app.close();
