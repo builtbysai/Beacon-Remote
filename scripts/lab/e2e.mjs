@@ -6,7 +6,8 @@
 //   node scripts/lab/e2e.mjs [--keep-locked] [--headed] [--file] [--clipboard] [--relock]
 //
 // --file sends a file over the one connection (needs `access files on` in BeaconTest's session); --clipboard asks for
-// the owner's clipboard approval and cancels it; --relock locks again from the desktop.
+// the owner's clipboard approval and cancels it (with --approve it waits for a person to click Allow on the laptop and
+// then sends); --relock locks again from the desktop.
 //
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
@@ -266,14 +267,39 @@ try {
       throw new Error(`${error.message} (viewer said: ${shown || "nothing"})`);
     });
     mark("clipboard: the owner's computer is asking for approval");
-    await until("Cancel", () => evaluate(`Boolean(${button("Cancel")})`), 5);
-    await evaluate(`(${button("Cancel")}.click(), true)`);
-    await until(
-      "the request to be cancelled",
-      () => evaluate(`document.body.innerText.includes("Request cancelled.")`),
-      10,
-    );
-    mark("clipboard: request cancelled from the viewer");
+    if (process.argv.includes("--approve")) {
+      // A person at the laptop allows it in the Beacon Remote window; then the same Send goes through.
+      console.log("        waiting up to 30 s for Allow on the laptop…");
+      await until(
+        "Allow on the laptop",
+        () =>
+          evaluate(
+            `document.body.innerText.includes("Approved on the device")`,
+          ),
+        32,
+      );
+      mark("clipboard: approved on the laptop");
+      await evaluate(`(${button("Send clipboard")}.click(), true)`);
+      await until(
+        "the clipboard to be set",
+        () =>
+          evaluate(
+            `document.body.innerText.includes("Sent your clipboard to the computer.")`,
+          ),
+        10,
+      );
+      mark("clipboard: the owner's computer confirmed it was set");
+    } else {
+      await until("Cancel", () => evaluate(`Boolean(${button("Cancel")})`), 5);
+      await evaluate(`(${button("Cancel")}.click(), true)`);
+      await until(
+        "the request to be cancelled",
+        () =>
+          evaluate(`document.body.innerText.includes("Request cancelled.")`),
+        10,
+      );
+      mark("clipboard: request cancelled from the viewer");
+    }
   }
   if (process.argv.includes("--relock")) {
     // One connection both ways: locking from the desktop brings the same view back to the lock screen.
