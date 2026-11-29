@@ -49,14 +49,12 @@ pub(crate) fn notice(controller: &str) -> String {
     format!("Beacon Remote: {name} is viewing and controlling this computer. Stop ends it now.")
 }
 
-/// The notice's two lines: who is connected, then what Stop does.
-pub(crate) fn lines(controller: &str) -> (String, &'static str) {
+/// The notice's two lines: what is happening (always whole), then who (a long name ends in an ellipsis) and what Stop
+/// does.
+pub(crate) fn lines(controller: &str) -> (&'static str, String) {
     (
-        format!(
-            "{} is controlling this computer",
-            controller_name(controller)
-        ),
-        "Beacon Remote · Stop ends the connection now",
+        "This computer is being controlled remotely",
+        format!("{} · Stop ends it now", controller_name(controller)),
     )
 }
 
@@ -247,17 +245,19 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
             )
         };
         let text_width = width - s(16 + 96 + 12 + 14);
+        // SS_ENDELLIPSIS: a name too long for the line ends in "…" instead of pushing the rest out of sight.
+        let ellipsis: u32 = 0x4000; // SS_ENDELLIPSIS
         let title_window = child(
             "STATIC",
-            &title,
-            0,
+            title,
+            ellipsis,
             (s(16), s(11), text_width, s(22)),
             TITLE,
         );
         let detail_window = child(
             "STATIC",
-            detail,
-            0,
+            &detail,
+            ellipsis,
             (s(16), s(34), text_width, s(18)),
             DETAIL,
         );
@@ -313,9 +313,9 @@ mod tests {
         );
         assert!(notice(&"x".repeat(500)).len() < 200);
         assert_eq!(
-            lines("ann@example.com\n").0,
-            "ann@example.com is controlling this computer"
+            lines("ann@example.com\n").1,
+            "ann@example.com · Stop ends it now"
         );
-        assert!(lines("ann").1.contains("Stop"));
+        assert!(lines("ann").0.contains("controlled"));
     }
 }
