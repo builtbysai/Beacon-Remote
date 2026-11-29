@@ -325,6 +325,10 @@ fn frames(
     // Latency trace (timings only): injected input to the next changed frame, and encode time.
     let mut input_to_frame = Vec::<u128>::new();
     let mut encode_ms = Vec::<u128>::new();
+    // The encoded size of the frame that shows an input's effect (a big change makes a big frame, which takes longer
+    // to arrive than the round trip alone).
+    let mut answer_bytes = Vec::<usize>::new();
+    let mut answer_pending = false;
     loop {
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
@@ -381,6 +385,7 @@ fn frames(
                 .and_then(|mut last| last.take())
             {
                 input_to_frame.push(input.elapsed().as_millis());
+                answer_pending = true;
                 if input_to_frame.len() >= 20 {
                     input_to_frame.sort_unstable();
                     crate::signin_worker::trace(&format!(
@@ -425,6 +430,18 @@ fn frames(
             crate::signin_worker::trace("video: first frame encoded");
         }
         encode_ms.push(encoding.elapsed().as_millis());
+        if std::mem::take(&mut answer_pending) {
+            answer_bytes.push(encoded.iter().map(|frame| frame.bytes.len()).sum());
+            if answer_bytes.len() >= 20 {
+                answer_bytes.sort_unstable();
+                crate::signin_worker::trace(&format!(
+                    "latency: frame after input median {} KB, p90 {} KB",
+                    answer_bytes[10] / 1024,
+                    answer_bytes[18] / 1024
+                ));
+                answer_bytes.clear();
+            }
+        }
         if encode_ms.len() >= 300 {
             encode_ms.sort_unstable();
             crate::signin_worker::trace(&format!(
