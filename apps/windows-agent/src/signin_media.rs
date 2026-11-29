@@ -279,7 +279,10 @@ fn video(
     };
     scope.authorize()?;
     crate::signin_worker::trace("video: capture started, starting encoder");
-    let mut encoder = match Encoder::new(WIDTH, HEIGHT, FPS, BITRATE) {
+    // Start at the tier this connection will use: a continuing connection would otherwise open an encoder only to
+    // replace it at once, and opening one at Full HD costs the first picture a second or more.
+    let (fps, bitrate, _) = tier(crate::signin_worker::continuing());
+    let mut encoder = match Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
         Ok(encoder) => encoder,
         Err(error) => {
             crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
@@ -323,7 +326,8 @@ fn frames(
     let mut last_encoded = Instant::now();
     // Since when the network sender has had no room for another frame (None while it keeps up).
     let mut backed_up = None::<Instant>;
-    let mut smooth = false;
+    // Already at the smooth tier if the encoder was opened for it (a graphics-card encoder on a continuing connection).
+    let mut smooth = crate::signin_worker::continuing() && encoder.is_hardware();
     // Latency trace (timings only): injected input to the next changed frame, and encode time.
     let mut input_to_frame = Vec::<u128>::new();
     let mut encode_ms = Vec::<u128>::new();
