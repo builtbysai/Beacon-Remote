@@ -300,6 +300,74 @@ try {
     if (finalWords.includes("declined"))
       throw new Error(`A second request was made (viewer said: ${finalWords})`);
   }
+  if (process.argv.includes("--print")) {
+    // Stage 2 (ADR 0068): printing over the same connection. A person at the laptop clicks Allow and chooses a
+    // printer in the dialog Windows opens; the viewer then sends a small text file to it.
+    const button = (label) =>
+      `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+    const said = () =>
+      evaluate(
+        `[...document.querySelectorAll(".viewer-status")].map((p) => p.textContent.trim()).filter(Boolean).join(" | ")`,
+      ).catch(() => "");
+    await until("Print", () => evaluate(`Boolean(${button("Print")})`), 30);
+    await evaluate(`(${button("Print")}.click(), true)`);
+    await until(
+      "the owner's approval prompt",
+      () =>
+        evaluate(
+          `document.body.innerText.includes("Waiting for approval on the device")`,
+        ),
+      20,
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message} (viewer said: ${(await said()) || "nothing"})`,
+      );
+    });
+    mark("print: the owner's computer is asking for approval");
+    console.log(
+      "        waiting up to 30 s for Allow, then up to 60 s for a printer to be chosen…",
+    );
+    await until(
+      "Allow on the laptop",
+      () =>
+        evaluate(`document.body.innerText.includes("Approved on the device")`),
+      32,
+    );
+    mark("print: approved on the laptop");
+    const name = `beacon-print-${Date.now()}.txt`;
+    const local = join(tmpdir(), name);
+    await writeFile(local, `Beacon Remote lab print ${name}\n`);
+    const { result: documentNode } = await command("DOM.getDocument", {});
+    // The printer is known once the owner has chosen it: Print then opens the file picker, which this run fills.
+    await until(
+      "a printer to be chosen",
+      async () => {
+        await evaluate(`(${button("Print")}.click(), true)`);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return !(await said()).includes("choosing a printer");
+      },
+      60,
+    );
+    const { result: found } = await command("DOM.querySelectorAll", {
+      nodeId: documentNode.root.nodeId,
+      selector: '.signin-view input[type="file"]',
+    });
+    // The print picker is the last file input in the rail (the first is Send file).
+    await command("DOM.setFileInputFiles", {
+      files: [local],
+      nodeId: found.nodeIds.at(-1),
+    });
+    await until(
+      "the computer to confirm printing",
+      () => evaluate(`document.body.innerText.includes("Printed ${name}")`),
+      60,
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message} (viewer said: ${(await said()) || "nothing"})`,
+      );
+    });
+    mark(`print: the computer printed ${name}`);
+  }
   if (process.argv.includes("--clipboard")) {
     // Stage 2 (ADR 0068): a clipboard write over the same connection needs the owner's live approval. The run
     // proves the whole path (viewer, server arbiter, worker, the owner's relay and its approval prompt) by reaching
