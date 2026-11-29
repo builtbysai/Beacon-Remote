@@ -297,6 +297,11 @@ export function SignInView({
     [input, setInput] = useState(false),
     [picture, setPicture] = useState(false),
     [needsPlay, setNeedsPlay] = useState(false);
+  // Control is ready: typing goes to the computer at once (the password, then the desktop), no first click needed.
+  useEffect(() => {
+    if (input && picture && !ended)
+      video.current?.focus({ preventScroll: true });
+  }, [input, picture, ended]);
   const [fullscreen, setFullscreen] = useState(false);
   const [attentionPending, setAttentionPending] = useState(false);
   // Windows puts an idle password prompt away after a short while; the view raises it again and reconnects, as a
