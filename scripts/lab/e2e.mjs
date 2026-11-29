@@ -7,7 +7,7 @@
 //
 // --file sends a file over the one connection (needs `access files on` in BeaconTest's session); --clipboard asks for
 // the owner's clipboard approval and cancels it (with --approve it waits for a person to click Allow on the laptop and
-// then sends); --relock locks again from the desktop.
+// then sends); --relock locks again from the desktop; --shot FILE saves the viewer page as a PNG at the end.
 //
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
@@ -329,6 +329,15 @@ try {
       throw new Error(
         "The view did not follow the console back to the lock screen",
       );
+  }
+  const shotAt = process.argv.indexOf("--shot");
+  if (shotAt > 0 && process.argv[shotAt + 1]) {
+    // The viewer as the person sees it at the end of the run (the page only, never the laptop's own screen).
+    const { result: shot } = await command("Page.captureScreenshot", {
+      format: "png",
+    });
+    await writeFile(process.argv[shotAt + 1], Buffer.from(shot.data, "base64"));
+    mark(`viewer screenshot saved`);
   }
   result = "pass";
 } catch (error) {
