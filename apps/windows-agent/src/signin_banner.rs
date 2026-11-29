@@ -23,24 +23,41 @@ use windows_sys::Win32::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
         KillTimer, PeekMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage,
         BS_PUSHBUTTON, MSG, PM_REMOVE, SM_CXSCREEN, WM_COMMAND, WM_DESTROY, WM_QUIT, WM_TIMER,
-        WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        WNDCLASSW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     },
 };
 
 const STOP_BUTTON: usize = 1;
+const TITLE: usize = 2;
+const DETAIL: usize = 3;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-/// The words on the notice: who is connected, and that Stop ends it.
-pub(crate) fn notice(controller: &str) -> String {
-    let name: String = controller
+fn controller_name(controller: &str) -> String {
+    controller
         .chars()
         .filter(|c| !c.is_control())
         .take(80)
-        .collect();
+        .collect()
+}
+
+/// The whole notice in one sentence (the window's name, which screen readers announce).
+pub(crate) fn notice(controller: &str) -> String {
+    let name = controller_name(controller);
     format!("Beacon Remote: {name} is viewing and controlling this computer. Stop ends it now.")
+}
+
+/// The notice's two lines: who is connected, then what Stop does.
+pub(crate) fn lines(controller: &str) -> (String, &'static str) {
+    (
+        format!(
+            "{} is controlling this computer",
+            controller_name(controller)
+        ),
+        "Beacon Remote · Stop ends the connection now",
+    )
 }
 
 /// A running notice; dropping it closes the window.
@@ -52,12 +69,12 @@ pub(crate) struct Banner {
 impl Banner {
     pub(crate) fn show(controller: &str, stop: Arc<AtomicBool>) -> Result<Self, HostError> {
         let close = Arc::new(AtomicBool::new(false));
-        let text = notice(controller);
+        let controller = controller.to_owned();
         let owned_close = close.clone();
         let thread = std::thread::Builder::new()
             .name("signin-banner".into())
             .spawn(move || {
-                let _ = run(&text, &stop, &owned_close);
+                let _ = run(&controller, &stop, &owned_close);
                 // Losing the notice must not leave sharing invisible: end the scope.
                 if !owned_close.load(Ordering::Acquire) {
                     stop.store(true, Ordering::Release);
@@ -81,10 +98,38 @@ impl Drop for Banner {
 
 thread_local! {
     static STOP: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+    // The notice's colours, so the text controls paint on its panel.
+    static COLORS: std::cell::Cell<(u32, u32, u32)> = const { std::cell::Cell::new((0, 0, 0)) };
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    use windows_sys::Win32::{
+        Graphics::Gdi::{SetBkColor, SetTextColor, HDC},
+        UI::WindowsAndMessaging::{
+            GetDlgCtrlID, HTCAPTION, HTCLIENT, WM_CTLCOLORSTATIC, WM_NCHITTEST,
+        },
+    };
     match message {
+        // The panel moves by dragging anywhere on it except Stop (a child window that takes its own clicks).
+        WM_NCHITTEST => {
+            let hit = unsafe { DefWindowProcW(window, message, w, l) };
+            if hit == HTCLIENT as LRESULT {
+                HTCAPTION as LRESULT
+            } else {
+                hit
+            }
+        }
+        WM_CTLCOLORSTATIC => {
+            let (surface, strong, muted) = COLORS.with(|colors| colors.get());
+            let id = unsafe { GetDlgCtrlID(l as HWND) } as usize;
+            unsafe {
+                SetTextColor(w as HDC, if id == TITLE { strong } else { muted });
+                SetBkColor(w as HDC, surface);
+            }
+            let brush =
+                unsafe { crate::native_ui::surface_brush(crate::native_ui::palette().surface) };
+            brush as LRESULT
+        }
         WM_COMMAND if w & 0xffff == STOP_BUTTON => {
             STOP.with(|stop| {
                 if let Some(stop) = stop.borrow().as_ref() {
@@ -102,8 +147,17 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     }
 }
 
-fn run(text: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(), HostError> {
+fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(), HostError> {
+    use windows_sys::Win32::UI::{
+        HiDpi::{
+            GetDpiForSystem, SetThreadDpiAwarenessContext,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        },
+        WindowsAndMessaging::{SendMessageW, WM_SETFONT, WS_BORDER},
+    };
     unsafe {
+        // Sized for the screen it is on: the notice was a fixed 560 px, tiny on a high-DPI laptop.
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // This thread owns no windows yet, so it may move to the owner's desktop.
         let name = wide("Default");
         let desktop = OpenDesktopW(
@@ -128,26 +182,42 @@ fn run(text: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(), Hos
             return Err(std::io::Error::last_os_error().into());
         }
         STOP.with(|slot| *slot.borrow_mut() = Some(stop.clone()));
+        let palette = crate::native_ui::palette();
+        COLORS.with(|colors| {
+            colors.set((
+                crate::native_ui::colorref(palette.surface),
+                crate::native_ui::colorref(palette.strong),
+                crate::native_ui::colorref(palette.muted),
+            ))
+        });
+        let dpi = GetDpiForSystem().max(96) as i32;
+        let s = |value: i32| value * dpi / 96;
         let instance = GetModuleHandleW(null());
         let class = wide("BeaconRemote.OwnerDesktop.Notice");
         let definition = WNDCLASSW {
             lpfnWndProc: Some(procedure),
             hInstance: instance,
             lpszClassName: class.as_ptr(),
+            hbrBackground: crate::native_ui::surface_brush(palette.surface),
+            hCursor: windows_sys::Win32::UI::WindowsAndMessaging::LoadCursorW(
+                null_mut(),
+                windows_sys::Win32::UI::WindowsAndMessaging::IDC_SIZEALL,
+            ),
             ..std::mem::zeroed()
         };
         RegisterClassW(&definition);
-        let width = 560;
+        let (width, height) = (s(500), s(64));
         let left = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
+        // The window's name is the whole notice, which screen readers announce.
         let window = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class.as_ptr(),
-            wide("Beacon Remote").as_ptr(),
-            WS_POPUP | WS_CAPTION | WS_VISIBLE,
+            wide(&notice(controller)).as_ptr(),
+            WS_POPUP | WS_BORDER | WS_VISIBLE,
             left.max(0),
-            8,
+            s(10),
             width,
-            86,
+            height,
             null_mut(),
             null_mut(),
             instance,
@@ -156,35 +226,60 @@ fn run(text: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(), Hos
         if window.is_null() {
             return Err(std::io::Error::last_os_error().into());
         }
-        let label = wide(text);
-        CreateWindowExW(
+        let (title, detail) = lines(controller);
+        let title_font = crate::native_ui::gdi_font(s(15), 600);
+        let detail_font = crate::native_ui::gdi_font(s(12), 400);
+        let button_font = crate::native_ui::gdi_font(s(14), 600);
+        let child = |class: &str, text: &str, style: u32, rect: (i32, i32, i32, i32), id: usize| {
+            CreateWindowExW(
+                0,
+                wide(class).as_ptr(),
+                wide(text).as_ptr(),
+                WS_CHILD | WS_VISIBLE | style,
+                rect.0,
+                rect.1,
+                rect.2,
+                rect.3,
+                window,
+                id as _,
+                instance,
+                null(),
+            )
+        };
+        let text_width = width - s(16 + 96 + 12 + 14);
+        let title_window = child(
+            "STATIC",
+            &title,
             0,
-            wide("STATIC").as_ptr(),
-            label.as_ptr(),
-            WS_CHILD | WS_VISIBLE,
-            10,
-            8,
-            420,
-            40,
-            window,
-            null_mut(),
-            instance,
-            null(),
+            (s(16), s(11), text_width, s(22)),
+            TITLE,
         );
-        CreateWindowExW(
+        let detail_window = child(
+            "STATIC",
+            detail,
             0,
-            wide("BUTTON").as_ptr(),
-            wide("Stop").as_ptr(),
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
-            440,
-            10,
-            100,
-            32,
-            window,
-            STOP_BUTTON as _,
-            instance,
-            null(),
+            (s(16), s(34), text_width, s(18)),
+            DETAIL,
         );
+        let stop_window = child(
+            "BUTTON",
+            "Stop",
+            BS_PUSHBUTTON as u32 | windows_sys::Win32::UI::WindowsAndMessaging::WS_TABSTOP,
+            (width - s(96 + 14), s(14), s(96), s(34)),
+            STOP_BUTTON,
+        );
+        SendMessageW(title_window, WM_SETFONT, title_font as WPARAM, 1);
+        SendMessageW(detail_window, WM_SETFONT, detail_font as WPARAM, 1);
+        SendMessageW(stop_window, WM_SETFONT, button_font as WPARAM, 1);
+        struct Fonts([windows_sys::Win32::Graphics::Gdi::HFONT; 3]);
+        impl Drop for Fonts {
+            fn drop(&mut self) {
+                for font in self.0 {
+                    unsafe { crate::native_ui::delete_font(font) };
+                }
+            }
+        }
+        let _fonts = Fonts([title_font, detail_font, button_font]);
         SetTimer(window, 1, 200, None);
         let mut message: MSG = std::mem::zeroed();
         loop {
@@ -208,7 +303,7 @@ fn run(text: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(), Hos
 
 #[cfg(test)]
 mod tests {
-    use super::notice;
+    use super::{lines, notice};
 
     #[test]
     fn the_notice_names_the_controller_and_strips_control_characters() {
@@ -217,5 +312,10 @@ mod tests {
             "Beacon Remote: ann@example.com is viewing and controlling this computer. Stop ends it now."
         );
         assert!(notice(&"x".repeat(500)).len() < 200);
+        assert_eq!(
+            lines("ann@example.com\n").0,
+            "ann@example.com is controlling this computer"
+        );
+        assert!(lines("ann").1.contains("Stop"));
     }
 }
