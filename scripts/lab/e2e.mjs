@@ -7,7 +7,7 @@
 //
 // --file sends a file over the one connection (needs `access files on` in BeaconTest's session); --clipboard asks for
 // the owner's clipboard approval and cancels it (with --approve it waits for a person to click Allow on the laptop and
-// then sends); --relock locks again from the desktop.
+// then sends); --relock locks again from the desktop; --shot FILE saves the viewer page as a PNG at the end.
 //
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
@@ -237,6 +237,137 @@ try {
       throw new Error("The file did not arrive in the owner's Downloads");
     mark("file arrived in the owner's Downloads\\Beacon Remote");
   }
+  if (process.argv.includes("--drive")) {
+    // Stage 2 (ADR 0068): the shared folder over the same connection. A person at the laptop clicks Allow and picks a
+    // folder in the window Windows opens; the viewer then lists it.
+    const button = (label) =>
+      `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+    const said = () =>
+      evaluate(
+        `[...document.querySelectorAll(".viewer-status")].map((p) => p.textContent.trim()).filter(Boolean).join(" | ")`,
+      ).catch(() => "");
+    await until(
+      "Shared folder",
+      () => evaluate(`Boolean(${button("Shared folder")})`),
+      30,
+    );
+    await evaluate(`(${button("Shared folder")}.click(), true)`);
+    await until(
+      "the owner's approval prompt",
+      () =>
+        evaluate(
+          `document.body.innerText.includes("Waiting for approval on the device")`,
+        ),
+      20,
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message} (viewer said: ${(await said()) || "nothing"})`,
+      );
+    });
+    mark("drive: the owner's computer is asking for approval");
+    console.log(
+      "        waiting up to 30 s for Allow, then up to 60 s for a folder to be picked…",
+    );
+    await until(
+      "Allow on the laptop",
+      () =>
+        evaluate(`document.body.innerText.includes("Approved on the device")`),
+      32,
+    );
+    mark("drive: approved on the laptop");
+    // The folder picker opens after Allow; until a folder is chosen the computer answers "no-folder".
+    await until(
+      "the shared folder to be listed",
+      async () => {
+        await evaluate(
+          `(${button("Shared folder")}?.getAttribute("aria-expanded") === "true" || ${button("Shared folder")}?.click(), true)`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return evaluate(`Boolean(document.querySelector(".signin-drive"))`);
+      },
+      60,
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message} (viewer said: ${(await said()) || "nothing"})`,
+      );
+    });
+    const count = await evaluate(
+      `document.querySelectorAll(".signin-drive li").length`,
+    );
+    mark(`drive: the shared folder is listed (${count} entries)`);
+    // One Allow is enough: asking again while the owner chose the folder would have put a second prompt up.
+    const finalWords = await said();
+    if (finalWords.includes("declined"))
+      throw new Error(`A second request was made (viewer said: ${finalWords})`);
+  }
+  if (process.argv.includes("--print")) {
+    // Stage 2 (ADR 0068): printing over the same connection. A person at the laptop clicks Allow and chooses a
+    // printer in the dialog Windows opens; the viewer then sends a small text file to it.
+    const button = (label) =>
+      `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+    const said = () =>
+      evaluate(
+        `[...document.querySelectorAll(".viewer-status")].map((p) => p.textContent.trim()).filter(Boolean).join(" | ")`,
+      ).catch(() => "");
+    await until("Print", () => evaluate(`Boolean(${button("Print")})`), 30);
+    await evaluate(`(${button("Print")}.click(), true)`);
+    await until(
+      "the owner's approval prompt",
+      () =>
+        evaluate(
+          `document.body.innerText.includes("Waiting for approval on the device")`,
+        ),
+      20,
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message} (viewer said: ${(await said()) || "nothing"})`,
+      );
+    });
+    mark("print: the owner's computer is asking for approval");
+    console.log(
+      "        waiting up to 30 s for Allow, then up to 60 s for a printer to be chosen…",
+    );
+    await until(
+      "Allow on the laptop",
+      () =>
+        evaluate(`document.body.innerText.includes("Approved on the device")`),
+      32,
+    );
+    mark("print: approved on the laptop");
+    const name = `beacon-print-${Date.now()}.txt`;
+    const local = join(tmpdir(), name);
+    await writeFile(local, `Beacon Remote lab print ${name}\n`);
+    const { result: documentNode } = await command("DOM.getDocument", {});
+    // The printer is known once the owner has chosen it: Print then opens the file picker, which this run fills.
+    await until(
+      "a printer to be chosen",
+      async () => {
+        await evaluate(`(${button("Print")}.click(), true)`);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return !(await said()).includes("choosing a printer");
+      },
+      60,
+    );
+    const { result: found } = await command("DOM.querySelectorAll", {
+      nodeId: documentNode.root.nodeId,
+      selector: '.signin-view input[type="file"]',
+    });
+    // The print picker is the last file input in the rail (the first is Send file).
+    await command("DOM.setFileInputFiles", {
+      files: [local],
+      nodeId: found.nodeIds.at(-1),
+    });
+    await until(
+      "the computer to confirm printing",
+      () => evaluate(`document.body.innerText.includes("Printed ${name}")`),
+      60,
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message} (viewer said: ${(await said()) || "nothing"})`,
+      );
+    });
+    mark(`print: the computer printed ${name}`);
+  }
   if (process.argv.includes("--clipboard")) {
     // Stage 2 (ADR 0068): a clipboard write over the same connection needs the owner's live approval. The run
     // proves the whole path (viewer, server arbiter, worker, the owner's relay and its approval prompt) by reaching
@@ -329,6 +460,15 @@ try {
       throw new Error(
         "The view did not follow the console back to the lock screen",
       );
+  }
+  const shotAt = process.argv.indexOf("--shot");
+  if (shotAt > 0 && process.argv[shotAt + 1]) {
+    // The viewer as the person sees it at the end of the run (the page only, never the laptop's own screen).
+    const { result: shot } = await command("Page.captureScreenshot", {
+      format: "png",
+    });
+    await writeFile(process.argv[shotAt + 1], Buffer.from(shot.data, "base64"));
+    mark(`viewer screenshot saved`);
   }
   result = "pass";
 } catch (error) {

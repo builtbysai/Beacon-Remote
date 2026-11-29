@@ -24,6 +24,13 @@ import {
   permissionRequests,
   type PermissionRequestView,
 } from "./permission-requests.js";
+import { PrintClient, PrintRefused } from "./print-client.js";
+import {
+  DriveClient,
+  DriveRefused,
+  readFile,
+  type DriveEntry,
+} from "./drive-client.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import "./signin-view.css";
@@ -79,23 +86,141 @@ export function SignInView({
     (command) => connection.current?.permission(command),
     setPermissionView,
   );
+  // When each tool was last approved. Right after Allow the owner may still be choosing (a folder, a printer), and
+  // the computer answers "not yet" meanwhile; asking again then would put a second prompt in front of them.
+  const approvedAt = useRef(new Map<string, number>());
+  const askFor = (
+    scope: "clipboard" | "print" | "drive",
+    waiting: string,
+    unavailable: string,
+  ) => {
+    const approved = approvedAt.current.get(scope);
+    if (approved !== undefined && Date.now() - approved < 90_000) {
+      setClipStatus(waiting);
+      return;
+    }
+    if (!permissionView.options.includes(scope)) {
+      setClipStatus(unavailable);
+      return;
+    }
+    setClipStatus("");
+    permissions.current?.request(scope);
+  };
   const clipboardRefused = (error: unknown) => {
     if (
       error instanceof ClipboardRefused &&
       error.reason === "needs-approval"
     ) {
-      if (permissionView.options.includes("clipboard")) {
-        setClipStatus("");
-        permissions.current?.request("clipboard");
-      } else
-        setClipStatus(
-          "The computer's owner has not allowed clipboard sharing for this connection.",
-        );
+      askFor(
+        "clipboard",
+        "Approved on the computer. Try again in a moment.",
+        "The computer's owner has not allowed clipboard sharing for this connection.",
+      );
       return;
     }
     setClipStatus(
       error instanceof Error ? error.message : "The clipboard request failed.",
     );
+  };
+  // Printing over the same connection, to the printer the computer's owner chose when they allowed it.
+  const printer = useRef<PrintClient | null>(null);
+  const printInput = useRef<HTMLInputElement>(null);
+  const [printReady, setPrintReady] = useState(false);
+  const printTo = useRef("");
+  const startPrint = async () => {
+    const client = printer.current;
+    if (!client) return;
+    setClipStatus("");
+    try {
+      const name = (await client.printers())[0];
+      if (!name) {
+        setClipStatus(
+          "No printer was chosen on the computer. Ask for Printing access again.",
+        );
+        return;
+      }
+      printTo.current = name;
+      printInput.current?.click();
+    } catch (error) {
+      if (error instanceof PrintRefused && error.reason === "not-permitted") {
+        askFor(
+          "print",
+          "Approved. The computer's owner is choosing a printer; try again once they have.",
+          "The computer's owner has not allowed printing for this connection.",
+        );
+        return;
+      }
+      setClipStatus(
+        error instanceof Error ? error.message : "Printing failed.",
+      );
+    }
+  };
+  const printFile = async (file: File | undefined) => {
+    const client = printer.current;
+    const name = printTo.current;
+    if (!client || !file || !name) return;
+    setClipStatus(`Sending ${file.name} to ${name}…`);
+    try {
+      await client.printFile(
+        Date.now() % 4_000_000_000,
+        name,
+        new Uint8Array(await file.arrayBuffer()),
+      );
+      setClipStatus(`Printed ${file.name} on ${name}.`);
+    } catch (error) {
+      setClipStatus(
+        error instanceof Error ? error.message : "Printing failed.",
+      );
+    }
+  };
+  // The folder the computer's owner shared, over the same connection: browse it and download files.
+  const drive = useRef<DriveClient | null>(null);
+  const [driveReady, setDriveReady] = useState(false);
+  const [driveEntries, setDriveEntries] = useState<DriveEntry[] | null>(null);
+  const browseDrive = async () => {
+    const client = drive.current;
+    if (!client) return;
+    setClipStatus("");
+    try {
+      setDriveEntries(await client.list([]));
+    } catch (error) {
+      setDriveEntries(null);
+      if (
+        error instanceof DriveRefused &&
+        (error.reason === "not-permitted" || error.reason === "no-folder")
+      ) {
+        askFor(
+          "drive",
+          "Approved. The computer's owner is choosing a folder; open Shared folder again once they have.",
+          "The computer's owner has not shared a folder for this connection.",
+        );
+        return;
+      }
+      setClipStatus(
+        error instanceof Error ? error.message : "The shared folder failed.",
+      );
+    }
+  };
+  const downloadEntry = async (entry: DriveEntry) => {
+    const client = drive.current;
+    if (!client) return;
+    setClipStatus(`Downloading ${entry.name}…`);
+    try {
+      const bytes = await readFile(client, [entry.name], entry.size);
+      const url = URL.createObjectURL(
+        new Blob([bytes as Uint8Array<ArrayBuffer>]),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = entry.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setClipStatus(`Downloaded ${entry.name}.`);
+    } catch (error) {
+      setClipStatus(
+        error instanceof Error ? error.message : "The download failed.",
+      );
+    }
   };
   const sendClipboard = async () => {
     const client = clipboard.current;
@@ -275,9 +400,57 @@ export function SignInView({
         },
         // ADR 0068 stage 2: the console connection carries the feature channels once on the owner's desktop.
         permission: (message) => {
-          if (!disposed) permissions.current?.receive(message);
+          if (disposed) return;
+          const result = permissions.current?.receive(message);
+          if (result?.outcome === "approved")
+            approvedAt.current.set(result.scope, Date.now());
         },
         feature: (channel) => {
+          if (channel.label === "beacon-drive-v1" && !drive.current) {
+            const client = new DriveClient({
+              get open() {
+                return channel.readyState === "open";
+              },
+              send: (text) => channel.send(text),
+            });
+            drive.current = client;
+            channel.onmessage = (message) =>
+              client.receive(String(message.data));
+            channel.onopen = () => {
+              if (!disposed) setDriveReady(true);
+            };
+            channel.onclose = () => {
+              client.close();
+              if (drive.current === client) drive.current = null;
+              if (!disposed) {
+                setDriveReady(false);
+                setDriveEntries(null);
+              }
+            };
+            if (channel.readyState === "open") setDriveReady(true);
+            return;
+          }
+          if (channel.label === "beacon-print-v1" && !printer.current) {
+            const client = new PrintClient({
+              get open() {
+                return channel.readyState === "open";
+              },
+              send: (text) => channel.send(text),
+            });
+            printer.current = client;
+            channel.onmessage = (message) =>
+              client.receive(String(message.data));
+            channel.onopen = () => {
+              if (!disposed) setPrintReady(true);
+            };
+            channel.onclose = () => {
+              client.close();
+              if (printer.current === client) printer.current = null;
+              if (!disposed) setPrintReady(false);
+            };
+            if (channel.readyState === "open") setPrintReady(true);
+            return;
+          }
           if (channel.label === "beacon-clipboard-v1" && !clipboard.current) {
             const client = new ClipboardClient(
               {
@@ -461,7 +634,15 @@ export function SignInView({
       files.current = null;
       clipboard.current?.close();
       clipboard.current = null;
+      printer.current?.close();
+      printer.current = null;
+      setPrintReady(false);
+      drive.current?.close();
+      drive.current = null;
+      setDriveReady(false);
+      setDriveEntries(null);
       permissions.current?.reset();
+      approvedAt.current.clear();
       setFileReady(false);
       setClipMode(null);
       clear();
@@ -526,50 +707,84 @@ export function SignInView({
           {ended ? "Close" : "Stop control"}
         </button>
       </header>
-      <p
-        className="viewer-status"
-        role="status"
-        hidden={!(picture || ended) || status === "Windows sign-in"}
-      >
-        {status}
-      </p>
-      {transfer && (
-        <p className="viewer-status" role="status">
-          {transferLine(transfer)}
+      {/* The viewer layout has one notice row; every notice stacks inside it. */}
+      <div className="signin-notices">
+        <p
+          className="viewer-status"
+          role="status"
+          hidden={!(picture || ended) || status === "Windows sign-in"}
+        >
+          {status}
         </p>
-      )}
-      {(clipStatus || permissionView.status) && (
-        <p className="viewer-status" role="status">
-          {/* A request in progress speaks first; after it, the latest clipboard result. */}
-          {permissionView.busy
-            ? permissionView.status
-            : clipStatus || permissionView.status}{" "}
-          {permissionView.canCancel && (
+        {transfer && (
+          <p className="viewer-status" role="status">
+            {transferLine(transfer)}
+          </p>
+        )}
+        {(clipStatus || permissionView.status) && (
+          <p className="viewer-status" role="status">
+            {/* A request in progress speaks first; after it, the latest clipboard result. */}
+            {permissionView.busy
+              ? permissionView.status
+              : clipStatus || permissionView.status}{" "}
+            {permissionView.canCancel && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => permissions.current?.cancel()}
+              >
+                Cancel
+              </button>
+            )}
+          </p>
+        )}
+        {offer && (
+          <p className="viewer-status" role="status">
+            The computer is offering {offer.name}.{" "}
+            <button type="button" onClick={() => files.current?.accept(offer)}>
+              Save
+            </button>{" "}
             <button
               type="button"
               className="secondary"
-              onClick={() => permissions.current?.cancel()}
+              onClick={() => files.current?.decline(offer)}
             >
-              Cancel
+              Decline
             </button>
-          )}
-        </p>
-      )}
-      {offer && (
-        <p className="viewer-status" role="status">
-          The computer is offering {offer.name}.{" "}
-          <button type="button" onClick={() => files.current?.accept(offer)}>
-            Save
-          </button>{" "}
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => files.current?.decline(offer)}
+          </p>
+        )}
+        {driveEntries && (
+          <div
+            className="viewer-status signin-drive"
+            role="region"
+            aria-label="Shared folder"
           >
-            Decline
-          </button>
-        </p>
-      )}
+            {driveEntries.length === 0 ? (
+              <p>The shared folder is empty.</p>
+            ) : (
+              <ul>
+                {driveEntries.map((entry) => (
+                  <li key={entry.name}>
+                    <span>
+                      {entry.name}
+                      {entry.isDir ? "/" : ""}
+                    </span>
+                    {!entry.isDir && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void downloadEntry(entry)}
+                      >
+                        Download
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
       <div className="v-body">
         {!ended && (
           <div
@@ -625,6 +840,42 @@ export function SignInView({
                       hidden
                       onChange={(event) => {
                         void sendFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
+                  </>
+                )}
+                {driveReady && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    aria-expanded={driveEntries !== null}
+                    disabled={permissionView.busy}
+                    onClick={() =>
+                      driveEntries ? setDriveEntries(null) : void browseDrive()
+                    }
+                  >
+                    <ViewerIcon name="panel" />
+                    <span>Shared folder</span>
+                  </button>
+                )}
+                {printReady && (
+                  <>
+                    <button
+                      type="button"
+                      className="rail-button"
+                      disabled={permissionView.busy}
+                      onClick={() => void startPrint()}
+                    >
+                      <ViewerIcon name="print" />
+                      <span>Print</span>
+                    </button>
+                    <input
+                      ref={printInput}
+                      type="file"
+                      hidden
+                      onChange={(event) => {
+                        void printFile(event.target.files?.[0]);
                         event.target.value = "";
                       }}
                     />
