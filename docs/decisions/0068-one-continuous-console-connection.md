@@ -60,11 +60,20 @@ worker relays their data channels to it without interpreting the contents.
   because WebRTC's `DataChannel` trait is sealed); `relay_wire` frames several channels over one stream (channel,
   kind, bounded length; refuses unknown kinds, out-of-range lanes and oversized frames); `channel::relayed` turns one
   stream into those lanes. Unit-tested over an in-memory stream.
-- Next: the worker creates the feature data channels on the console connection and copies each to its lane; the
-  user's session process listens on a named pipe whose ACL admits only SYSTEM, and accepts a client only if it is the
-  installed sign-in agent (process path and signature checked, as the service already does for itself); the host
-  starts that listener for the owner's console session; the viewer shows the feature tools in the one view. The same
-  local approvals and permission scopes apply; the relay adds no permission of its own.
+- Done (November 28, lab laptop): files over the one connection. Once on the owner's desktop the worker opens the
+  five feature data channels and copies each to its lane over `\\.\pipe\beacon-remote-relay-<session>`; the owner's
+  `beacon-remote-session feature-relay` (started by the desktop host while trusted control is allowed, restarted when
+  local files are allowed or withdrawn) serves the same transports as a live session. Pipe identity both ways: its ACL
+  admits only SYSTEM and the owner's side checks the client's token is LocalSystem (the worker's hardened process
+  cannot be opened by the owner, so its image path is checked only when readable); the worker connects only to the
+  owner's installed session program running as the owner. The worker's own feature channels never end its scope.
+  The owner's side counts the start message as the first sign of life, so a lane opened before the first "alive"
+  still comes up. `e2e.mjs --file` passes: lock → password → desktop on one connection, then a file sent from the
+  viewer lands in the owner's Downloads\Beacon Remote.
+- Next: the worker forwards permission prompts and decisions between the viewer's signaling and the relay's control
+  lane (drive, print, clipboard and UI tree need a live approval; files allowed locally need none); the viewer shows
+  those tools in the one view. The same local approvals and permission scopes apply; the relay adds no permission of
+  its own.
 
 ## What stays true (security invariants)
 
