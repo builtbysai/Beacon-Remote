@@ -70,10 +70,15 @@ worker relays their data channels to it without interpreting the contents.
   The owner's side counts the start message as the first sign of life, so a lane opened before the first "alive"
   still comes up. `e2e.mjs --file` passes: lock → password → desktop on one connection, then a file sent from the
   viewer lands in the owner's Downloads\Beacon Remote.
-- Next: the worker forwards permission prompts and decisions between the viewer's signaling and the relay's control
-  lane (drive, print, clipboard and UI tree need a live approval; files allowed locally need none); the viewer shows
-  those tools in the one view. The same local approvals and permission scopes apply; the relay adds no permission of
-  its own.
+- Done (November 28, lab laptop): live permissions and the clipboard over the one connection. The worker passes the
+  server arbiter's prompt, dismiss and commit to the relay's control lane, and the relay's options and decisions back,
+  strictly (only once answered, only the relay's scopes, never control or recording). The viewer says hello once the
+  feature channels arrive and shows Send/Get clipboard. The relay is a second helper of the owner's host window, so
+  its "More access requested" question appears there and the answer returns to it. `e2e.mjs --clipboard` reaches the
+  owner's prompt and cancels; with `--approve`, the owner clicked Allow once and the clipboard was set (3.6 s and
+  0.5 s).
+- Next: shared folders, printing and the UI tree in the one view (the channels and approvals already reach the owner;
+  the viewer needs their controls).
 
 ## What stays true (security invariants)
 
