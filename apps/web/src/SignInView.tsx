@@ -275,6 +275,32 @@ export function SignInView({
       clipboardRefused(error);
     }
   };
+  // Automatic clipboard (the owner's own trusted computer): copy something anywhere on this device, come back to the
+  // view, paste there. The computer pushes its own copies here; this sends ours whenever the page gets focus again.
+  const lastPushed = useRef<string | null>(null);
+  useEffect(() => {
+    if (clipMode !== "auto") return;
+    const push = () => {
+      const client = clipboard.current;
+      if (!client || document.hidden || !navigator.clipboard?.readText) return;
+      void navigator.clipboard
+        .readText()
+        .then((text) => {
+          if (
+            !text ||
+            text === lastPushed.current ||
+            [...text].length > MAX_WRITE_CHARS
+          )
+            return;
+          lastPushed.current = text;
+          return client.write(text);
+        })
+        .catch(() => {});
+    };
+    push();
+    window.addEventListener("focus", push);
+    return () => window.removeEventListener("focus", push);
+  }, [clipMode]);
   const getClipboard = async () => {
     const client = clipboard.current;
     if (!client) return;
@@ -498,6 +524,8 @@ export function SignInView({
                 },
                 // Automatic copies need the page focused; a failed copy is simply skipped.
                 pushed: (text) => {
+                  // Remember it, so coming back to the page does not send the same text straight back.
+                  lastPushed.current = text;
                   void navigator.clipboard?.writeText(text).catch(() => {});
                 },
               },
@@ -951,7 +979,8 @@ export function SignInView({
                     />
                   </>
                 )}
-                {clipMode && clipMode !== "off" && (
+                {/* Automatic clipboard needs no buttons: copy on one side, paste on the other. */}
+                {clipMode === "button" && (
                   <>
                     <button
                       type="button"
