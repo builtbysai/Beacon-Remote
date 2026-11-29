@@ -248,7 +248,7 @@ try {
       c.width = 128; c.height = 72;
       const g = c.getContext("2d", { willReadFrequently: true });
       const grab = () => { g.drawImage(v, 0, 0, 128, 72); return g.getImageData(0, 0, 128, 72).data; };
-      window.__latency = { result: null };
+      window.__latency = { result: null }; window.__threshold = ${Number(process.env.LAB_LATENCY_THRESHOLD ?? 400)};
       window.__arm = () => {
         window.__latency.result = null;
         const base = grab();
@@ -260,7 +260,7 @@ try {
           let changed = 0;
           for (let i = 0; i < d.length; i += 4)
             if (Math.abs(d[i] - base[i]) + Math.abs(d[i + 1] - base[i + 1]) + Math.abs(d[i + 2] - base[i + 2]) > 90) changed++;
-          if (changed >= 400) window.__latency.result = { ms: now - t0, changed };
+          if (changed >= window.__threshold) window.__latency.result = { ms: now - t0, changed };
           else if (performance.now() - t0 > 2000) window.__latency.result = { ms: -1, changed };
           else v.requestVideoFrameCallback(step);
         };
