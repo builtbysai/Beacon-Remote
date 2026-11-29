@@ -527,18 +527,23 @@ async fn input(
     let mut rate = Instant::now();
     let mut messages = 0u32;
     let mut monitors_announced = false;
+    let mut desktop_checked = Instant::now();
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{scope.authorize_signaling()?;if adapter.is_some(){
             scope.authorize()?;
-            // On the owner's desktop with more than one monitor, tell the viewer so it can offer a switch (once).
-            if !monitors_announced && crate::signin_worker::continuing() && crate::signin_worker::locked_console()!=Some(console) {
-                monitors_announced=true;
-                let (monitors,monitor)=crate::signin_capture::monitor_summary();
-                if monitors>1 {
+            // Reaching the owner's desktop: tell the viewer at once (its title says Desktop without waiting for the
+            // server's view of the console) along with the monitors it can switch between. Again after a relock.
+            if desktop_checked.elapsed()>=Duration::from_millis(100) && crate::signin_worker::continuing() {
+                desktop_checked=Instant::now();
+                if !monitors_announced && on_owner_desktop(&scope) {
+                    monitors_announced=true;
+                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors,"monitor":monitor});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors.max(1),"monitor":monitor});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
+                    monitors_announced=false;
                 }
             }
             if let Some((sequence,outcome))=scope.attention.result(crate::signin_scope::tick()) {

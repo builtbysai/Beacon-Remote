@@ -62,6 +62,8 @@ export function SignInView({
   desktopHandler.current = onDesktop;
   // ADR 0068: with one connection the same view goes on to show the owner's desktop after signing in.
   const [showingDesktop, setShowingDesktop] = useState(false);
+  // When the computer itself last said it shows the desktop; the server's view lags it by a few seconds.
+  const desktopSaidAt = useRef(0);
   // Privacy mode on the owner's desktop: the computer's own monitor is blanked while you work. Windows ends it on any
   // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
   const [privacy, setPrivacy] = useState(false);
@@ -76,6 +78,9 @@ export function SignInView({
         index: number;
       };
       setMonitors({ count: detail.count, index: detail.index });
+      // The computer sends its monitors only once it shows the owner's desktop: say so now, not at the next poll.
+      desktopSaidAt.current = Date.now();
+      setShowingDesktop(true);
     };
     element.addEventListener("beacon-monitors", update);
     return () => element.removeEventListener("beacon-monitors", update);
@@ -331,7 +336,9 @@ export function SignInView({
     let current = true;
     const look = () =>
       void signedIn(machineId).then((value) => {
-        if (current) setShowingDesktop(value);
+        // A "not signed in" that may predate the computer's own word is ignored for a short while.
+        if (current && (value || Date.now() - desktopSaidAt.current > 12_000))
+          setShowingDesktop(value);
       });
     look();
     const timer = setInterval(look, 3000);
