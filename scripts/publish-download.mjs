@@ -1,6 +1,6 @@
 // Writes the downloads manifest for a built development package, and signs it for host updates
 // (ADR 0028) when a private key is given. Usage:
-//   node scripts/publish-download.mjs dist/BeaconRemoteDevelopment-<commit>.zip <out-dir> [key.pem] [dist/BeaconRemoteSetup-<commit>.exe] [dist/BeaconRemoteDevelopment-<commit>-trust]
+//   node scripts/publish-download.mjs dist/BeaconRemoteDevelopment-<commit>[-signin-media].zip <out-dir> [key.pem] [dist/BeaconRemoteSetup-<commit>[-signin-media].exe] [dist/BeaconRemoteDevelopment-<commit>[-signin-media]-trust]
 // The last argument is the folder `scripts/Beacon-Signing.ps1 -Action Package` wrote (ADR 0035): its public certificate
 // and Trust-BeaconRemote.ps1 are published beside the installer and described in the manifest.
 // An optional seventh argument is the signed Android host APK (BeaconRemoteHost-<8 hex>.apk from scripts/Beacon-Android.ps1) and an
@@ -26,18 +26,26 @@ const [zip, out, keyPath, installerPath, trustDir, androidApk, androidSigner] =
   process.argv.slice(2);
 if (!zip || !out)
   throw new Error("usage: publish-download.mjs <zip> <out-dir>");
-const file = basename(zip);
-const match = /^BeaconRemoteDevelopment-([a-f0-9]{8,40})\.zip$/.exec(file);
+// The sign-in build (`-signin-media`, ADR 0068's one connection) is published under the plain names that hosts' updater
+// and the downloads page accept; the version says which build it is, and the SHA-256 pins the exact bytes.
+const match =
+  /^BeaconRemoteDevelopment-([a-f0-9]{8,40})(-signin-media)?\.zip$/.exec(
+    basename(zip),
+  );
 if (!match) throw new Error("unexpected package name");
+const variant = match[2] ?? "";
+const file = `BeaconRemoteDevelopment-${match[1]}.zip`;
 const bytes = readFileSync(zip);
 mkdirSync(out, { recursive: true });
 copyFileSync(zip, join(out, file));
 // The double-click installer (ADR 0030) carries the same programs as the zip, so it must be the same commit.
 let installer;
 if (installerPath) {
-  const name = basename(installerPath);
-  if (name !== `BeaconRemoteSetup-${match[1]}.exe`)
-    throw new Error("installer must be BeaconRemoteSetup-<same commit>.exe");
+  if (basename(installerPath) !== `BeaconRemoteSetup-${match[1]}${variant}.exe`)
+    throw new Error(
+      "installer must be BeaconRemoteSetup-<same commit and build>.exe",
+    );
+  const name = `BeaconRemoteSetup-${match[1]}.exe`;
   const exe = readFileSync(installerPath);
   copyFileSync(installerPath, join(out, name));
   installer = {
@@ -91,7 +99,7 @@ if (androidApk) {
 const manifest =
   JSON.stringify(
     {
-      version: `development-${match[1]}`,
+      version: `development-${match[1]}${variant}`,
       commit: match[1],
       file,
       bytes: statSync(zip).size,
