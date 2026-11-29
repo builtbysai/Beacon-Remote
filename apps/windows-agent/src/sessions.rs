@@ -55,7 +55,8 @@ pub struct Helpers {
     #[cfg(windows)]
     job: Option<crate::helper_lifetime::Job>,
     /// ADR 0068 stage 2: the feature relay for this console session, while the owner allows unattended control.
-    relay: Option<Child>,
+    /// With whether it was started with local files allowed, so a change restarts it.
+    relay: Option<(Child, bool)>,
     // None: no fixed expiry. The helper ends itself on Stop, revocation or a lapsed lease.
     children: HashMap<String, HelperEntry>,
     handled: HashMap<String, u64>,
@@ -123,9 +124,9 @@ impl Helpers {
     pub fn feature_relay(&mut self) {
         let access = crate::local_access();
         let wanted = access.trusted && access.allow_control;
-        if let Some(child) = self.relay.as_mut() {
+        if let Some((child, files)) = self.relay.as_mut() {
             let running = matches!(child.try_wait(), Ok(None));
-            if running && wanted {
+            if running && wanted && *files == access.files {
                 return;
             }
             let _ = child.kill();
@@ -166,7 +167,7 @@ impl Helpers {
                 let _ = child.wait();
                 return;
             }
-            self.relay = Some(child);
+            self.relay = Some((child, access.files));
         }
     }
     pub fn handled(&self, id: &str) -> bool {
