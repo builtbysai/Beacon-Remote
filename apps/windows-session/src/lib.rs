@@ -9,6 +9,7 @@ pub mod drive_map;
 pub mod drive_wire;
 #[cfg(windows)]
 pub mod encoder;
+pub mod local_addrs;
 pub mod peripheral_forward;
 pub mod peripheral_policy;
 pub mod pixels;

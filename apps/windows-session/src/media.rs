@@ -1270,7 +1270,8 @@ async fn media_cycle(
             started: setup_started,
             generation,
         }))
-        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
+        // Each local address, so the viewer can reach this computer directly on the same network.
+        .with_udp_addrs(beacon_remote_session::local_addrs::udp_bind_addrs())
         .build()
         .await?;
     let track = Arc::new(TrackLocalStaticSample::new(

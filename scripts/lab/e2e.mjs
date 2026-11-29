@@ -77,6 +77,7 @@ const viewer = await openViewer({
 let result = "fail";
 try {
   const { command, evaluate, goto, clickText } = viewer;
+  if (process.argv.includes("--latency")) await command("Page.enable", {});
   if (process.argv.includes("--latency"))
     // Keep the page's peer connections reachable for their transport statistics (this headless lab browser only).
     await command("Page.addScriptToEvaluateOnNewDocument", {
@@ -213,9 +214,28 @@ try {
     await lab("put", text, remote);
     await lab("launch", "C:/Windows/System32/notepad.exe", remote);
     await pause(3000);
-    await lab("raise", "beacon-latency");
-    await pause(1000);
-    const { stdout: front } = await lab("foreground");
+    let front = "";
+    for (
+      let attempt = 0;
+      attempt < 6 && !front.includes("beacon-latency");
+      attempt++
+    ) {
+      // Windows will not hand the foreground over on request alone; the helper's focus-checked click on the middle
+      // of the named Notepad window does (it refuses a click outside that window).
+      const note = JSON.parse((await lab("windows")).stdout).windows.find((w) =>
+        String(w.title).includes("beacon-latency"),
+      );
+      if (note)
+        await lab(
+          "click",
+          String(note.left + Math.round(note.width / 2)),
+          String(note.top + Math.round(note.height / 2)),
+          "--window",
+          "beacon-latency",
+        ).catch(() => {});
+      await pause(1000);
+      front = (await lab("foreground")).stdout;
+    }
     if (!front.includes("beacon-latency"))
       throw new Error(
         `Notepad is not in front on the laptop, so keystrokes would go elsewhere (front: ${front.replace(/\s+/g, " ").trim()})`,
@@ -311,26 +331,48 @@ try {
       const peer = (window.__peers || []).find((p) => p.connectionState === "connected");
       if (!peer) return null;
       const report = await peer.getStats();
-      let rtt = null, video = null;
+      let rtt = null, video = null, route = null;
       report.forEach((s) => {
-        if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") rtt = s.currentRoundTripTime;
+        if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") {
+          rtt = s.currentRoundTripTime;
+          const local = report.get(s.localCandidateId), remote = report.get(s.remoteCandidateId);
+          route = (local?.candidateType ?? "?") + "/" + (local?.protocol ?? "?") + " to " + (remote?.candidateType ?? "?") + " " + (remote?.address ?? "");
+        }
         if (s.type === "inbound-rtp" && s.kind === "video") video = s;
       });
-      if (!video) return { rtt };
+      const offered = [];
+      report.forEach((s) => {
+        if (s.type === "remote-candidate" || s.type === "local-candidate")
+          offered.push((s.type === "remote-candidate" ? "laptop " : "viewer ") + s.candidateType + " " + (s.address ?? "?") + ":" + s.port + "/" + s.protocol);
+      });
+      window.__offered = offered;
+      if (!video) return { rtt, route };
       return {
         rtt,
+        route,
         fps: video.framesPerSecond,
         jitterBufferMs: video.jitterBufferEmittedCount ? (1000 * video.jitterBufferDelay) / video.jitterBufferEmittedCount : null,
         decodeMs: video.framesDecoded ? (1000 * video.totalDecodeTime) / video.framesDecoded : null,
+        processingMs: video.framesDecoded && video.totalProcessingDelay !== undefined ? (1000 * video.totalProcessingDelay) / video.framesDecoded : null,
+        assemblyMs: video.framesAssembledFromMultiplePackets ? (1000 * video.totalAssemblyTime) / video.framesAssembledFromMultiplePackets : null,
+        decoder: video.decoderImplementation,
+        peers: window.__peers.length,
         dropped: video.framesDropped,
         size: video.frameWidth + "x" + video.frameHeight,
       };
     })()`);
     if (stats)
       mark(
-        `latency: network round trip ${stats.rtt === null ? "?" : (stats.rtt * 1000).toFixed(0)} ms, ${stats.fps ?? "?"} fps at ${stats.size ?? "?"}, jitter buffer ${stats.jitterBufferMs?.toFixed(0) ?? "?"} ms, decode ${stats.decodeMs?.toFixed(1) ?? "?"} ms, ${stats.dropped ?? 0} dropped`,
+        `latency: route ${stats.route ?? "?"}; network round trip ${stats.rtt === null ? "?" : (stats.rtt * 1000).toFixed(0)} ms,${stats.fps ?? "?"} fps at ${stats.size ?? "?"}, jitter buffer ${stats.jitterBufferMs?.toFixed(0) ?? "?"} ms, receive-to-decoded ${stats.processingMs?.toFixed(0) ?? "?"} ms, decode ${stats.decodeMs?.toFixed(1) ?? "?"} ms (${stats.decoder ?? "?"}), ${stats.dropped ?? 0} dropped`,
       );
-    await lab("close", "beacon-latency");
+    else
+      mark(
+        `latency: no connection statistics (${await evaluate(`String((window.__peers || []).length) + " peers"`)})`,
+      );
+    console.log(
+      `        candidates: ${(await evaluate(`(window.__offered || []).join("; ")`)) || "none"}`,
+    );
+    await lab("close", "beacon-latency").catch(() => {});
   }
   if (process.argv.includes("--file")) {
     // Stage 2 (ADR 0068): a file sent over the same connection lands in the owner's Downloads\Beacon Remote.

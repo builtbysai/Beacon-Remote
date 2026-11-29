@@ -497,7 +497,9 @@ fn configured_peer(
         .with_data_channel_send_buffer_limit(8192)
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(handler)
-        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()]);
+        // Each local address, so the viewer can reach this computer directly on the same network (one wildcard
+        // socket offered only the public address: every frame went out to the internet and back).
+        .with_udp_addrs(beacon_remote_session::local_addrs::udp_bind_addrs());
     Ok((codec, builder))
 }
 fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostError> {

@@ -115,8 +115,15 @@ recording, drive, print), backend arbitration with generations and 30-second tim
 (`permission-requests.ts`), the Windows sharing card ("More access requested") and the Android live prompt
 (`LivePermissionRequest.kt`). Pixel results for the live prompts are recorded; web and backend unit tests pass.
 
-Left: a device run of each scope on Windows (approve, deny, expire, cancel, revoke, one controller, old input
-released), the Windows side with the new tabbed window, and refusal paths for drive and print. (device; fixtures solo)
+November 28, one console connection on the lab laptop (ADR 0068 stage 2, PRs #212–#214): the owner clicked Allow in
+the Beacon Remote window for the clipboard (set 0.5 s later), the shared folder (one prompt, then a folder pick; listed
+about 5 s after Allow) and printing (a printer pick; printed 8.6 s after Allow); a request cancelled from the viewer
+closes the owner's prompt. Found and fixed on the way: the relay had no host-window link (every request declined), the
+viewer asked a second time while the owner was still picking a folder, and the host window stayed over the owner's
+work after a request.
+
+Left: a device run of each scope on Windows (deny, expire, revoke, one controller, old input released) and refusal
+paths for drive and print. (device; fixtures solo)
 
 Exit: the permission matrix in testing-remaining recorded for Windows and Android.
 
