@@ -300,6 +300,9 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
                     DispatchMessageW(&message);
                 }
                 KillTimer(null_mut(), timer);
+                if blocked_by_call {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::BlockInput(0);
+                }
                 if !keyboard_hook.is_null() {
                     UnhookWindowsHookEx(keyboard_hook);
                 }
