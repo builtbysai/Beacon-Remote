@@ -1553,6 +1553,8 @@ fn run_service() -> Result<(), HostError> {
         let mut ever_acknowledged = false;
         let mut worker: Option<crate::signin_worker::Worker> = None;
         let mut observed_epoch = session_epoch.load(Ordering::Acquire);
+        // Since when a continuing worker's console has been mid-sign-in (see `console_settling`).
+        let mut settling_since: Option<Instant> = None;
         let mut next_launch = Instant::now();
         let mut last_launch_error = String::new();
         let mut next_wake_poll = Instant::now();
@@ -1649,6 +1651,15 @@ fn run_service() -> Result<(), HostError> {
                         }
                     }
                     if active.continuing() && active.console_ok() {
+                        observed_epoch = epoch;
+                        settling_since = None;
+                    } else if active.continuing()
+                        && active.console_settling()
+                        && settling_since.get_or_insert_with(Instant::now).elapsed()
+                            < Duration::from_secs(5)
+                    {
+                        // A fresh sign-in (after a restart) takes Windows a few seconds; keep the same connection
+                        // while the console is still becoming the owner's, never while someone else is on it.
                         observed_epoch = epoch;
                     }
                 }
@@ -1771,9 +1782,14 @@ fn run_service() -> Result<(), HostError> {
                 if let Some((console, mut state)) = console() {
                     // A console switch/unlock can happen during the previous
                     // probe. Never publish that worker under another console.
+                    let settling = |active: &crate::signin_worker::Worker| {
+                        active.console_settling()
+                            && settling_since
+                                .is_some_and(|since| since.elapsed() < Duration::from_secs(5))
+                    };
                     if worker.as_ref().is_some_and(|active| {
                         active.console != console
-                            || !active.console_ok()
+                            || !(active.console_ok() || settling(active))
                             || session_epoch.load(Ordering::Acquire) != observed_epoch
                     }) {
                         // Signing in unlocks the console between probes: hand the viewer over to the desktop here

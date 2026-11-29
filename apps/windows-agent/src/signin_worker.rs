@@ -185,7 +185,8 @@ fn object_name(handle: HANDLE) -> Option<String> {
 /// A locked console plus this thread's actual input desktop. UAC on an unlocked
 /// user session is deliberately ineligible even if its desktop is also Winlogon.
 /// Which part of `on_signin_desktop` last said no (0 when it has not): 1 session, 2 locked console,
-/// 3 window station, 4 desktop, 5 input. A failing worker reports it in its exit status.
+/// 3 window station, 4 desktop, 5 input; and of `on_console_desktop` (continuing): 6 not the owner's console,
+/// 7 window station, 8 no input desktop to move to. A failing worker reports it in its exit status and errors.
 pub(crate) static DESKTOP_CHECK: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
@@ -337,16 +338,19 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
         return true;
     }
     if !owner_desktop_console(console) {
+        DESKTOP_CHECK.store(6, std::sync::atomic::Ordering::Relaxed);
         return false;
     }
     let station = unsafe { GetProcessWindowStation() };
     if !object_name(station).is_some_and(|name| name.eq_ignore_ascii_case("WinSta0")) {
+        DESKTOP_CHECK.store(7, std::sync::atomic::Ordering::Relaxed);
         return false;
     }
     // Media runs on pooled threads; whichever one checks moves to the current input desktop first. While Windows
-    // switches desktops (an unlock, a UAC prompt) there is a moment with no input desktop to move to; the console
-    // still belongs to the owner, so look again briefly (at most ~200 ms) rather than end the connection on it.
-    for attempt in 0..10 {
+    // switches desktops (an unlock, a UAC prompt) there is a moment with no input desktop to move to; a fresh sign-in
+    // (Windows building the user's desktop after a restart) takes longer. The console still belongs to the owner, so
+    // keep looking for up to ~3 s rather than end the connection on it.
+    for attempt in 0..150 {
         follow_input_desktop();
         let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
         let mut input = 0i32;
@@ -363,11 +367,12 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
         if on_input {
             return true;
         }
-        if attempt == 9 || !owner_desktop_console(console) {
+        if attempt == 149 || !owner_desktop_console(console) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    DESKTOP_CHECK.store(8, std::sync::atomic::Ordering::Relaxed);
     false
 }
 
@@ -791,6 +796,14 @@ impl Worker {
     }
     pub(crate) fn continuing(&self) -> bool {
         self.continued.is_some()
+    }
+    /// A continuing worker's console in the middle of signing in: no user yet, or the owner's name while Windows is
+    /// still preparing the token. Never true when someone else is on the console.
+    pub(crate) fn console_settling(&self) -> bool {
+        self.continued.as_ref().is_some_and(|(_, user)| {
+            console_owner_session(self.console)
+                .is_none_or(|current| current.eq_ignore_ascii_case(user))
+        })
     }
     /// ADR 0068: tell the worker, as soon as its lease is authorized, whose desktop it may follow onto: the owner's
     /// (`DOMAIN\name` resolved from the owner's account id). Sending it then, rather than once Windows has unlocked,

@@ -63,8 +63,11 @@ const lab = (...args) =>
 
 // --boot: the laptop has just started and nobody is signed in, so there is nothing to lock.
 const boot = process.argv.includes("--boot");
+// --from-signin: the laptop is already at the sign-in screen (after a restart, with the test account shown); sign in
+// from there without locking first. Check the screen with --boot --shot before using it.
+const fromSignin = process.argv.includes("--from-signin");
 // 1. Lock the test account's session, as a person walking away would.
-if (!boot) {
+if (!boot && !fromSignin) {
   await lab(
     "launch",
     "C:/Windows/System32/rundll32.exe",
@@ -143,6 +146,20 @@ try {
   await click();
   await pause(1000);
   mark("prompt raised");
+  // --prompt-shot FILE: save the password prompt and stop, typing nothing (to see whose prompt it is first).
+  const promptShot = process.argv.indexOf("--prompt-shot");
+  if (promptShot > 0) {
+    await pause(1500);
+    const { result: shot } = await command("Page.captureScreenshot", {
+      format: "png",
+    });
+    await writeFile(
+      process.argv[promptShot + 1],
+      Buffer.from(shot.data, "base64"),
+    );
+    result = "pass";
+    throw new Error("boot check complete");
+  }
   for (const character of password) {
     const upper = /[A-Z]/.test(character);
     const code = /[a-z]/i.test(character)
