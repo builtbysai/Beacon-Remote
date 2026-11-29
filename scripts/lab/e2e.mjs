@@ -258,7 +258,13 @@ try {
           `document.body.innerText.includes("Waiting for approval on the device")`,
         ),
       20,
-    );
+    ).catch(async (error) => {
+      // What the viewer was telling the person instead (status lines only).
+      const shown = await evaluate(
+        `[...document.querySelectorAll(".viewer-status")].map((p) => p.textContent.trim()).filter(Boolean).join(" | ")`,
+      ).catch(() => "");
+      throw new Error(`${error.message} (viewer said: ${shown || "nothing"})`);
+    });
     mark("clipboard: the owner's computer is asking for approval");
     await until("Cancel", () => evaluate(`Boolean(${button("Cancel")})`), 5);
     await evaluate(`(${button("Cancel")}.click(), true)`);
@@ -294,6 +300,7 @@ try {
   result = "pass";
 } catch (error) {
   console.log(`${at().padStart(6)} s  FAILED: ${error.message}`);
+  // What the viewer was telling the person at that moment (status lines and tool buttons only).
 } finally {
   await viewer.close().catch(() => {});
 }

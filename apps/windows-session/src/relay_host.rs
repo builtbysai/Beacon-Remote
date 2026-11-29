@@ -413,6 +413,15 @@ pub fn run() -> Result<(), Error> {
             .or_else(|| std::env::var_os("ProgramFiles"))
             .ok_or("Program Files unknown")?,
     );
+    // Live permission questions go to the owner's host window on stdin/stdout, as a desktop session's do (ADR 0059);
+    // started any other way, every question is declined.
+    let link = Arc::new(AtomicBool::new(true));
+    if crate::ui_bridge::connect_host(std::io::BufReader::new(std::io::stdin()), link.clone())
+        .is_err()
+    {
+        crate::ui_bridge::connect_none(link);
+        note("no host window: live permission requests will be declined");
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
