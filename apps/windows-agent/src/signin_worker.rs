@@ -338,8 +338,13 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
         return true;
     }
     if !owner_desktop_console(console) {
-        DESKTOP_CHECK.store(6, std::sync::atomic::Ordering::Relaxed);
-        return false;
+        if !owner_arrives(console) {
+            DESKTOP_CHECK.store(6, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
+        if on_signin_desktop(console) {
+            return true;
+        }
     }
     let station = unsafe { GetProcessWindowStation() };
     if !object_name(station).is_some_and(|name| name.eq_ignore_ascii_case("WinSta0")) {
@@ -373,6 +378,26 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     DESKTOP_CHECK.store(8, std::sync::atomic::Ordering::Relaxed);
+    false
+}
+
+/// A fresh sign-in (after a restart or sign-out): for a few seconds Windows reports the console with no user while it
+/// prepares the session. A continuing worker waits for it to become the owner's (up to ~5 s) instead of ending.
+/// Never waits when someone else is on the console; a real sign-in desktop again is fine too.
+fn owner_arrives(console: u32) -> bool {
+    if continued_user().is_none() {
+        return false;
+    }
+    for _ in 0..250 {
+        if owner_desktop_console(console) || on_signin_desktop(console) {
+            return true;
+        }
+        // Someone else signed in: end now.
+        if console_owner_session(console).is_some() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     false
 }
 

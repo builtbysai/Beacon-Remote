@@ -240,7 +240,20 @@ try {
   );
   if (after - before < 60 || !still)
     throw new Error("The desktop picture did not stay live");
-  // The pointer drawn by the viewer itself (no round trip): its CSS cursor is the computer's pointer image.
+  // The pointer drawn by the viewer itself (no round trip): its CSS cursor is the computer's pointer image. Windows
+  // hides the pointer until the mouse moves (touch laptops), so move it over the picture first.
+  const middle = await evaluate(
+    `(() => { const r = document.querySelector(".live-view video").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  );
+  for (let step = 0; step < 8; step++) {
+    await command("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: middle.x + step * 6,
+      y: middle.y + step * 4,
+    });
+    await pause(80);
+  }
+  await pause(1500);
   const pointer = await evaluate(
     `(() => { const c = document.querySelector(".live-view video")?.style.cursor ?? ""; return c.startsWith("url(") ? "drawn here" : c || "not set"; })()`,
   );
