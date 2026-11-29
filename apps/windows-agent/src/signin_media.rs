@@ -50,16 +50,18 @@ use webrtc::{
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 use zeroize::Zeroizing;
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 720;
+// Full HD, the most the sign-in display protocol allows: text on the owner's desktop was soft at 1280x720. Frames
+// keep their aspect ratio (letterboxed), and the viewer maps input from the display message.
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
 const FPS: u32 = 25;
-const BITRATE: u32 = 2_500_000;
+const BITRATE: u32 = 3_000_000;
 const SSRC: u32 = 7_230_003;
 const INTERVAL: Duration = Duration::from_millis(40);
 /// ADR 0068: once continuing on the owner's desktop with a graphics-card encoder, the picture runs like the desktop
 /// host's smooth tier instead of the sign-in screen's 25 fps.
 const SMOOTH_FPS: u32 = 60;
-const SMOOTH_BITRATE: u32 = 5_000_000;
+const SMOOTH_BITRATE: u32 = 8_000_000;
 const SMOOTH_INTERVAL: Duration = Duration::from_millis(16);
 /// The time since the previous sample, within one fast frame and one second (the first is one sign-in interval).
 fn sample_duration(last: &mut Option<Instant>) -> Duration {
