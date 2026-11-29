@@ -280,6 +280,91 @@ test("wrong lease, widened capabilities, duplicate readiness and unrelated chann
   }
 });
 
+test("permission steps need the feature channels first, then pass both ways", async () => {
+  // Before the connection carries the feature tools, a permission message ends it.
+  const early = fixture();
+  const first = await SignInConnection.start(
+    randomUUID(),
+    { ...early.callbacks, feature: () => {}, permission: () => {} },
+    new AbortController().signal,
+    early.ports,
+  );
+  await pair(early);
+  early.peer.ondatachannel?.({ channel: inputChannel() });
+  early.socket.receive({
+    type: "permission-options",
+    generation: 0,
+    scopes: ["clipboard"],
+  });
+  await flush();
+  assert.deepEqual(early.ended, ["unavailable"]);
+  first.stop();
+
+  const f = fixture();
+  const steps: unknown[] = [],
+    features: string[] = [];
+  const connection = await SignInConnection.start(
+    randomUUID(),
+    {
+      ...f.callbacks,
+      feature: (channel) => features.push(channel.label),
+      permission: (message) => steps.push(message),
+    },
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  f.peer.state("connected");
+  f.peer.ondatachannel?.({ channel: inputChannel() });
+  // Sending before the tools arrive is a no-op.
+  connection.permission({
+    type: "permission-request",
+    generation: 0,
+    attempt: randomUUID(),
+    scope: "clipboard",
+  });
+  assert.deepEqual(f.socket.sent, [
+    { type: "answer", sdp: "synthetic-answer" },
+  ]);
+  f.peer.ondatachannel?.({ channel: inputChannel("beacon-files-v1") });
+  f.peer.ondatachannel?.({ channel: inputChannel("beacon-clipboard-v1") });
+  assert.deepEqual(features, ["beacon-files-v1", "beacon-clipboard-v1"]);
+  // One hello, on the first tool channel.
+  assert.deepEqual(f.socket.sent.slice(1), [
+    { type: "permission-hello", generation: 0 },
+  ]);
+  const options = {
+    type: "permission-options",
+    generation: 0,
+    scopes: ["clipboard"],
+  };
+  f.socket.receive(options);
+  await flush();
+  assert.deepEqual(steps, [options]);
+  const attempt = randomUUID();
+  connection.permission({
+    type: "permission-request",
+    generation: 0,
+    attempt,
+    scope: "clipboard",
+  });
+  assert.deepEqual(f.socket.sent.at(-1), {
+    type: "permission-request",
+    generation: 0,
+    attempt,
+    scope: "clipboard",
+  });
+  // A malformed permission message still ends the connection.
+  f.socket.receive({
+    type: "permission-options",
+    generation: 0,
+    scopes: ["root"],
+  });
+  await flush();
+  assert.deepEqual(f.ended, ["unavailable"]);
+  connection.stop();
+});
+
 test("Stop cancels a blocked SDP operation and its late success cannot emit an answer", async () => {
   const f = fixture();
   let release!: () => void;

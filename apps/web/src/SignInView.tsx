@@ -14,6 +14,16 @@ import {
   type Transfer,
 } from "./file-transfer.js";
 import { attachRemoteInput } from "./remote-input.js";
+import {
+  ClipboardClient,
+  ClipboardRefused,
+  MAX_WRITE_CHARS,
+  type ClipboardMode,
+} from "./clipboard-client.js";
+import {
+  permissionRequests,
+  type PermissionRequestView,
+} from "./permission-requests.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import "./signin-view.css";
@@ -52,6 +62,83 @@ export function SignInView({
   const [fileReady, setFileReady] = useState(false);
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
+  // The clipboard over the same connection, with the live permission the computer asks its owner for.
+  const clipboard = useRef<ClipboardClient | null>(null);
+  const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
+  const [clipStatus, setClipStatus] = useState("");
+  const [permissionView, setPermissionView] = useState<PermissionRequestView>({
+    options: [],
+    status: "",
+    busy: false,
+    canCancel: false,
+  });
+  const permissions = useRef<ReturnType<typeof permissionRequests> | null>(
+    null,
+  );
+  permissions.current ??= permissionRequests(
+    (command) => connection.current?.permission(command),
+    setPermissionView,
+  );
+  const clipboardRefused = (error: unknown) => {
+    if (
+      error instanceof ClipboardRefused &&
+      error.reason === "needs-approval"
+    ) {
+      if (permissionView.options.includes("clipboard")) {
+        setClipStatus("");
+        permissions.current?.request("clipboard");
+      } else
+        setClipStatus(
+          "The computer's owner has not allowed clipboard sharing for this connection.",
+        );
+      return;
+    }
+    setClipStatus(
+      error instanceof Error ? error.message : "The clipboard request failed.",
+    );
+  };
+  const sendClipboard = async () => {
+    const client = clipboard.current;
+    if (!client) return;
+    let text: string;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      setClipStatus(
+        "Allow clipboard access in your browser to send your clipboard.",
+      );
+      return;
+    }
+    if (!text) {
+      setClipStatus("Your clipboard has no text to send.");
+      return;
+    }
+    if ([...text].length > MAX_WRITE_CHARS) {
+      setClipStatus(new ClipboardRefused("too-long").message);
+      return;
+    }
+    try {
+      await client.write(text);
+      setClipStatus("Sent your clipboard to the computer.");
+    } catch (error) {
+      clipboardRefused(error);
+    }
+  };
+  const getClipboard = async () => {
+    const client = clipboard.current;
+    if (!client) return;
+    try {
+      const { text, truncated } = await client.read();
+      await navigator.clipboard.writeText(text);
+      setClipStatus(
+        truncated
+          ? "Copied the start of the computer's clipboard (it was too long to copy in full)."
+          : "Copied the computer's clipboard.",
+      );
+    } catch (error) {
+      clipboardRefused(error);
+    }
+  };
   const sendFiles = async (list: FileList | null) => {
     const sender = files.current;
     if (!sender || !list) return;
@@ -187,7 +274,40 @@ export function SignInView({
           play();
         },
         // ADR 0068 stage 2: the console connection carries the feature channels once on the owner's desktop.
+        permission: (message) => {
+          if (!disposed) permissions.current?.receive(message);
+        },
         feature: (channel) => {
+          if (channel.label === "beacon-clipboard-v1" && !clipboard.current) {
+            const client = new ClipboardClient(
+              {
+                get open() {
+                  return channel.readyState === "open";
+                },
+                send: (text) => channel.send(text),
+              },
+              {
+                mode: (mode) => {
+                  if (!disposed) setClipMode(mode);
+                },
+                // Automatic copies need the page focused; a failed copy is simply skipped.
+                pushed: (text) => {
+                  void navigator.clipboard?.writeText(text).catch(() => {});
+                },
+              },
+            );
+            clipboard.current = client;
+            channel.onmessage = (message) =>
+              client.receive(String(message.data));
+            channel.onopen = () => client.hello();
+            channel.onclose = () => {
+              client.close();
+              if (clipboard.current === client) clipboard.current = null;
+              if (!disposed) setClipMode(null);
+            };
+            if (channel.readyState === "open") client.hello();
+            return;
+          }
           if (channel.label === "beacon-files-v1" && !files.current)
             files.current = new FileSender(
               channel,
@@ -337,6 +457,13 @@ export function SignInView({
       abort.abort();
       connection.current?.stop();
       connection.current = null;
+      // The next attempt's connection brings its own tool channels.
+      files.current = null;
+      clipboard.current?.close();
+      clipboard.current = null;
+      permissions.current?.reset();
+      setFileReady(false);
+      setClipMode(null);
       clear();
       window.removeEventListener("pagehide", pagehide);
       document.removeEventListener("fullscreenchange", fullscreenChange);
@@ -409,6 +536,20 @@ export function SignInView({
       {transfer && (
         <p className="viewer-status" role="status">
           {transferLine(transfer)}
+        </p>
+      )}
+      {(clipStatus || permissionView.status) && (
+        <p className="viewer-status" role="status">
+          {permissionView.status || clipStatus}{" "}
+          {permissionView.canCancel && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => permissions.current?.cancel()}
+            >
+              Cancel
+            </button>
+          )}
         </p>
       )}
       {offer && (
@@ -484,6 +625,28 @@ export function SignInView({
                         event.target.value = "";
                       }}
                     />
+                  </>
+                )}
+                {clipMode && clipMode !== "off" && (
+                  <>
+                    <button
+                      type="button"
+                      className="rail-button"
+                      disabled={permissionView.busy}
+                      onClick={() => void sendClipboard()}
+                    >
+                      <ViewerIcon name="sendTo" />
+                      <span>Send clipboard</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="rail-button"
+                      disabled={permissionView.busy}
+                      onClick={() => void getClipboard()}
+                    >
+                      <ViewerIcon name="copyFrom" />
+                      <span>Get clipboard</span>
+                    </button>
                   </>
                 )}
                 <span className="rail-rule" aria-hidden="true" />
