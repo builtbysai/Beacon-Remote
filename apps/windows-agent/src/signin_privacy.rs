@@ -238,25 +238,78 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
             }
             unsafe { CallNextHookEx(null_mut(), code, w, l) }
         }
-        let keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), instance, 0);
-        let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), instance, 0);
-        struct Hooks(
-            windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
-            windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
-        );
-        impl Drop for Hooks {
+        // The hooks get a thread of their own that does nothing but answer them: Windows removes a low-level hook that
+        // is slow to answer, and this panel's loop also checks the desktop, which let the touchpad through on the lab
+        // laptop.
+        let stop_hooks = Arc::new(AtomicBool::new(false));
+        struct StopHooks(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
+        impl Drop for StopHooks {
             fn drop(&mut self) {
-                unsafe {
-                    if !self.0.is_null() {
-                        UnhookWindowsHookEx(self.0);
-                    }
-                    if !self.1.is_null() {
-                        UnhookWindowsHookEx(self.1);
-                    }
+                self.0.store(true, Ordering::Release);
+                if let Some(thread) = self.1.take() {
+                    let _ = thread.join();
                 }
             }
         }
-        let _hooks = Hooks(keyboard_hook, mouse_hook);
+        let hook_stop = stop_hooks.clone();
+        let hook_thread = std::thread::Builder::new()
+            .name("signin-privacy-input".into())
+            .spawn(move || {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    GetMessageW, KillTimer, SetTimer, TranslateMessage,
+                };
+                let name = wide("Default");
+                let desktop = OpenDesktopW(
+                    name.as_ptr(),
+                    0,
+                    0,
+                    DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS,
+                );
+                if desktop.is_null() || SetThreadDesktop(desktop) == 0 {
+                    crate::signin_worker::trace(
+                        "privacy: local input could not be blocked (desktop)",
+                    );
+                    if !desktop.is_null() {
+                        CloseDesktop(desktop);
+                    }
+                    return;
+                }
+                let module = GetModuleHandleW(null());
+                let keyboard_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), module, 0);
+                let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), module, 0);
+                crate::signin_worker::trace(&format!(
+                    "privacy: local keyboard {}, mouse {}",
+                    if keyboard_hook.is_null() {
+                        "NOT blocked"
+                    } else {
+                        "blocked"
+                    },
+                    if mouse_hook.is_null() {
+                        "NOT blocked"
+                    } else {
+                        "blocked"
+                    }
+                ));
+                // A thread timer wakes the loop to notice the stop signal; otherwise it only answers the hooks.
+                let timer = SetTimer(null_mut(), 0, 100, None);
+                let mut message: MSG = std::mem::zeroed();
+                while !hook_stop.load(Ordering::Acquire)
+                    && GetMessageW(&mut message, null_mut(), 0, 0) > 0
+                {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+                KillTimer(null_mut(), timer);
+                if !keyboard_hook.is_null() {
+                    UnhookWindowsHookEx(keyboard_hook);
+                }
+                if !mouse_hook.is_null() {
+                    UnhookWindowsHookEx(mouse_hook);
+                }
+                CloseDesktop(desktop);
+            })
+            .ok();
+        let _hooks = StopHooks(stop_hooks, hook_thread);
         let mut message: MSG = std::mem::zeroed();
         loop {
             // Close on request, or as soon as the desktop receiving input is no longer this one (Ctrl+Alt+Del, lock,

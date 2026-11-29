@@ -726,6 +726,12 @@ try {
         "--out",
         process.argv[shotAt + 1],
       ).catch(() => {});
+    // LAB_PRIVACY_HOLD=seconds keeps it on so a person at the laptop can look and try the keyboard and mouse.
+    const hold = Number(process.env.LAB_PRIVACY_HOLD ?? 0);
+    if (hold > 0) {
+      console.log(`        privacy stays on for ${hold} s…`);
+      await pause(hold * 1000);
+    }
     await evaluate(`(${button("Privacy on")}.click(), true)`);
     await until(
       "the privacy panel to close",
