@@ -84,7 +84,20 @@ struct Shape {
     width: usize,
     height: usize,
     pitch: usize,
+    hot_x: u32,
+    hot_y: u32,
     bytes: Zeroizing<Vec<u8>>,
+}
+/// The largest pointer the viewer draws itself (larger ones, such as accessibility sizes, stay in the picture).
+pub(crate) const LOCAL_CURSOR_MAX: usize = 64;
+/// A pointer image for the viewer to draw at its own mouse position: straight RGBA, top row first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CursorImage {
+    pub width: u32,
+    pub height: u32,
+    pub hot_x: u32,
+    pub hot_y: u32,
+    pub rgba: Vec<u8>,
 }
 #[derive(Default)]
 pub(crate) struct Cursor {
@@ -92,8 +105,67 @@ pub(crate) struct Cursor {
     x: i32,
     y: i32,
     shape: Option<Shape>,
+    /// Counts shape changes, so a change can be sent once.
+    generation: u64,
 }
 impl Cursor {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub(crate) fn visible(&self) -> bool {
+        self.visible
+    }
+    /// The current shape as RGBA for the viewer, or None when there is none or it is too large to send. Inverting
+    /// pixels (a text cursor) cannot be drawn by a browser, so they become black, which shows on most backgrounds.
+    pub(crate) fn image(&self) -> Option<CursorImage> {
+        let shape = self.shape.as_ref()?;
+        if shape.width > LOCAL_CURSOR_MAX || shape.height > LOCAL_CURSOR_MAX {
+            return None;
+        }
+        let mut rgba = vec![0u8; shape.width * shape.height * 4];
+        for y in 0..shape.height {
+            for x in 0..shape.width {
+                let out = &mut rgba[(y * shape.width + x) * 4..(y * shape.width + x) * 4 + 4];
+                match shape.kind {
+                    1 => {
+                        let bit = 0x80 >> (x % 8);
+                        let and = shape.bytes[y * shape.pitch + x / 8] & bit != 0;
+                        let xor = shape.bytes[(y + shape.height) * shape.pitch + x / 8] & bit != 0;
+                        let value = match (and, xor) {
+                            (true, false) => None,                // transparent
+                            (false, false) => Some(0u8),          // black
+                            (false, true) => Some(255u8),         // white
+                            (true, true) => Some(0u8),            // inverted: black
+                        };
+                        if let Some(value) = value {
+                            out.copy_from_slice(&[value, value, value, 255]);
+                        }
+                    }
+                    2 | 4 => {
+                        let input = &shape.bytes[y * shape.pitch + x * 4..y * shape.pitch + x * 4 + 4];
+                        let (b, g, r, a) = (input[0], input[1], input[2], input[3]);
+                        if shape.kind == 2 {
+                            out.copy_from_slice(&[r, g, b, a]);
+                        } else if a == 0 {
+                            // Masked colour: alpha 0 replaces the screen with this colour.
+                            out.copy_from_slice(&[r, g, b, 255]);
+                        } else if (r, g, b) != (0, 0, 0) {
+                            // XOR with the screen; a browser cannot, so draw it black.
+                            out.copy_from_slice(&[0, 0, 0, 255]);
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        Some(CursorImage {
+            width: shape.width as u32,
+            height: shape.height as u32,
+            hot_x: shape.hot_x.min(shape.width as u32 - 1),
+            hot_y: shape.hot_y.min(shape.height as u32 - 1),
+            rgba,
+        })
+    }
     pub(crate) fn position(&mut self, timestamp: i64, x: i32, y: i32, visible: bool) {
         // Desktop-only updates do not reset the last hardware pointer state.
         if timestamp != 0 {
@@ -114,6 +186,7 @@ impl Cursor {
         width: u32,
         height: u32,
         pitch: u32,
+        hot: (u32, u32),
         bytes: Zeroizing<Vec<u8>>,
     ) -> Result<(), HostError> {
         let (width, full_height, pitch) = (width as usize, height as usize, pitch as usize);
@@ -156,8 +229,11 @@ impl Cursor {
                 full_height
             },
             pitch,
+            hot_x: hot.0,
+            hot_y: hot.1,
             bytes,
         });
+        self.generation += 1;
         Ok(())
     }
     pub(crate) fn compose(
@@ -290,7 +366,7 @@ mod tests {
     fn mono_masks_cover_black_white_unchanged_and_inverted_pixels_with_clipping() {
         let mut cursor = Cursor::default();
         cursor
-            .shape(1, 4, 2, 2, Zeroizing::new(vec![0x30, 99, 0x50, 99]))
+            .shape(1, 4, 2, 2, (0, 0), Zeroizing::new(vec![0x30, 99, 0x50, 99]))
             .unwrap();
         cursor.position(1, 0, 0, true);
         let mut pixels = [0x12, 0x34, 0x56, 255].repeat(4);
@@ -318,7 +394,7 @@ mod tests {
                 2,
                 3,
                 1,
-                16,
+                16, (0, 0),
                 Zeroizing::new(vec![
                     200, 100, 0, 0, 200, 100, 0, 128, 200, 100, 0, 255, 99, 99, 99, 99,
                 ]),
@@ -332,7 +408,7 @@ mod tests {
             [20, 40, 60, 255, 110, 70, 30, 255, 200, 100, 0, 255]
         );
         cursor
-            .shape(4, 2, 1, 8, Zeroizing::new(vec![1, 2, 3, 0, 1, 2, 3, 255]))
+            .shape(4, 2, 1, 8, (0, 0), Zeroizing::new(vec![1, 2, 3, 0, 1, 2, 3, 255]))
             .unwrap();
         let mut masked = [20, 40, 60, 255].repeat(2);
         cursor.compose(&mut masked, 2, 1).unwrap();
@@ -342,16 +418,16 @@ mod tests {
         cursor.compose(&mut masked, 2, 1).unwrap();
         assert_eq!(masked, previous);
         assert!(cursor
-            .shape(4, 1, 1, 4, Zeroizing::new(vec![1, 2, 3, 128]))
+            .shape(4, 1, 1, 4, (0, 0), Zeroizing::new(vec![1, 2, 3, 128]))
             .is_err());
         assert!(cursor
-            .shape(1, 1, 3, 1, Zeroizing::new(vec![0; 3]))
+            .shape(1, 1, 3, 1, (0, 0), Zeroizing::new(vec![0; 3]))
             .is_err());
         assert!(cursor
-            .shape(2, 2, 1, 4, Zeroizing::new(vec![0; 4]))
+            .shape(2, 2, 1, 4, (0, 0), Zeroizing::new(vec![0; 4]))
             .is_err());
         assert!(cursor
-            .shape(2, 4096, 4096, 16384, Zeroizing::new(vec![]))
+            .shape(2, 4096, 4096, 16384, (0, 0), Zeroizing::new(vec![]))
             .is_err());
     }
 }

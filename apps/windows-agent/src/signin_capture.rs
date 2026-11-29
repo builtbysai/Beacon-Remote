@@ -607,7 +607,14 @@ fn update_cursor(
         return Err("Invalid sign-in pointer buffer result".into());
     }
     bytes.truncate(required as usize);
-    cursor.shape(info.Type, info.Width, info.Height, info.Pitch, bytes)
+    cursor.shape(
+        info.Type,
+        info.Width,
+        info.Height,
+        info.Pitch,
+        (info.HotSpot.x.max(0) as u32, info.HotSpot.y.max(0) as u32),
+        bytes,
+    )
 }
 #[cfg(test)]
 mod tests {
