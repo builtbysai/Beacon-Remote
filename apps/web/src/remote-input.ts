@@ -949,13 +949,12 @@ export function attachRemoteInput(
         return;
       }
       // The pointer this page draws itself (only after the computer offered it and this page asked).
-      if (display && localCursor) {
+      if (display && localCursor && event.data.startsWith('{"type":"cursor"')) {
+        // A pointer this page cannot use (too large, unexpected) is left out, never fatal: hide ours, carry on.
         const cursor = signInCursor(event.data, signIn);
-        if (cursor) {
-          cursorShape = cursor.shape;
-          showCursor();
-          return;
-        }
+        cursorShape = cursor ? cursor.shape : null;
+        showCursor();
+        return;
       }
       const next = signInDisplay(event.data, signIn);
       // Only one display message, unless the computer reports several monitors: then it repeats it after a switch.
