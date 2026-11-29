@@ -555,6 +555,9 @@ async fn peer(
             // ADR 0068 stage 2: the feature relay to the owner's session program, once continuing on their desktop.
             let mut relay_connect=None::<tokio::task::JoinHandle<Result<tokio::net::windows::named_pipe::NamedPipeClient,HostError>>>;
             let mut relay_started=false;
+            // Permission steps to the relay, and its options and decisions back to signaling.
+            let mut relay_steps=None::<mpsc::Sender<serde_json::Value>>;
+            let mut relay_replies=None::<mpsc::Receiver<Command>>;
             let mut tick=tokio::time::interval(Duration::from_millis(10));
             let result=async {loop {tokio::select! {biased;
                 _=tick.tick()=>{
@@ -575,8 +578,10 @@ async fn peer(
                                     lanes.push(checked(&scope,false,pc.create_data_channel(label,Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?);
                                 }
                                 let relay_scope=scope.clone();
+                                let (steps,to_owner)=mpsc::channel(8);let (from_owner,replies)=mpsc::channel(8);
+                                relay_steps=Some(steps);relay_replies=Some(replies);
                                 tokio::spawn(async move {
-                                    if let Err(error)=crate::signin_relay::run(pipe,lanes,relay_scope).await {
+                                    if let Err(error)=crate::signin_relay::run(pipe,lanes,relay_scope,to_owner,from_owner).await {
                                         crate::signin_worker::trace(&format!("relay ended: {error}"));
                                     }
                                 });
@@ -592,6 +597,13 @@ async fn peer(
                         video_thread=Some(thread::Builder::new().name("signin-video".into()).spawn(move||{let _done=VideoDone(owned_completion.clone());if let Err(error)=video(owned_scope,owned_packets,owned_completion){crate::signin_worker::trace(&format!("video thread ended with an error: {error}"));}})?);
                     }
                     if video_thread.as_ref().is_some_and(|thread|thread.is_finished()){crate::signin_worker::trace("peer loop: the video thread finished");return Err(rejected());}
+                    if let Some(replies)=relay_replies.as_mut() {
+                        for _ in 0..8 {match replies.try_recv() {
+                            Ok(command)=>signaling.send(command)?,
+                            Err(mpsc::error::TryRecvError::Empty)=>break,
+                            Err(mpsc::error::TryRecvError::Disconnected)=>{relay_replies=None;relay_steps=None;break;},
+                        }}
+                    }
                     // Bound each poll batch; queue overflow independently ends signaling.
                     for _ in 0..16 {let Some(event)=signaling.try_event()? else {break;};match event {
                         Event::Answer(sdp)=>{
@@ -605,6 +617,10 @@ async fn peer(
                             let candidate=RTCIceCandidateInit{candidate:candidate.candidate,sdp_mid:candidate.sdp_mid,sdp_mline_index:candidate.sdp_m_line_index,..Default::default()};
                             if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
                             else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
+                        },
+                        // Only a prompt for what the relay offered can arrive; without a relay it expires unanswered.
+                        Event::Permission(step)=>{
+                            if let Some(steps)=relay_steps.as_ref() {let _=steps.try_send(step);}
                         },
                         other=>{crate::signin_worker::trace(&format!("peer loop: unexpected signaling event ({})",match other {Event::Ready(_)=>"ready",Event::PeerReady=>"peer-ready",_=>"other"}));return Err(rejected());},
                     }}
