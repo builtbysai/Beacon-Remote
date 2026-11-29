@@ -61,14 +61,18 @@ async function until(what, test, seconds) {
 const lab = (...args) =>
   exec("node", ["scripts/lab/lab.mjs", ...args], { windowsHide: true });
 
+// --boot: the laptop has just started and nobody is signed in, so there is nothing to lock.
+const boot = process.argv.includes("--boot");
 // 1. Lock the test account's session, as a person walking away would.
-await lab(
-  "launch",
-  "C:/Windows/System32/rundll32.exe",
-  "user32.dll,LockWorkStation",
-);
-mark("locked");
-await pause(8000);
+if (!boot) {
+  await lab(
+    "launch",
+    "C:/Windows/System32/rundll32.exe",
+    "user32.dll,LockWorkStation",
+  );
+  mark("locked");
+  await pause(8000);
+}
 
 const viewer = await openViewer({
   origin: session.origin,
@@ -104,6 +108,22 @@ try {
     45,
   );
   mark("first picture");
+  if (boot) {
+    // After a cold boot: the sign-in screen is reachable with nobody signed in. Nothing is typed, because the screen
+    // may be showing another account than the test one.
+    const shotAt = process.argv.indexOf("--shot");
+    if (shotAt > 0) {
+      const { result: shot } = await command("Page.captureScreenshot", {
+        format: "png",
+      });
+      await writeFile(
+        process.argv[shotAt + 1],
+        Buffer.from(shot.data, "base64"),
+      );
+    }
+    result = "pass";
+    throw new Error("boot check complete");
+  }
   const centre = await evaluate(
     `(() => { const r = ${video}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
   );
@@ -741,6 +761,96 @@ try {
     );
     mark("privacy: turned off; the laptop's screen is back");
   }
+  if (process.argv.includes("--uac")) {
+    // UAC over the one connection: a program asks to run as administrator, the secure desktop with the prompt shows
+    // in the view, and Esc from the viewer declines it. (The test account is not an administrator, so its prompt asks
+    // for an administrator's password, which this test never types.)
+    const thumbnail = () =>
+      evaluate(`(() => {
+        const v = document.querySelector(".live-view video");
+        const c = document.createElement("canvas");
+        c.width = 32; c.height = 18;
+        const g = c.getContext("2d");
+        g.drawImage(v, 0, 0, 32, 18);
+        return [...g.getImageData(0, 0, 32, 18).data];
+      })()`);
+    const difference = (a, b) =>
+      a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
+    const desktop = await thumbnail();
+    await lab(
+      "launch",
+      "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+      "-NoProfile",
+      "-WindowStyle",
+      "Hidden",
+      "-Command",
+      "Start-Process cmd.exe -ArgumentList '/k title BeaconUAC' -Verb RunAs",
+    );
+    let changed = 0;
+    await until(
+      "the UAC prompt in the view",
+      async () => {
+        changed = difference(desktop, await thumbnail());
+        return changed > 8;
+      },
+      20,
+    );
+    await pause(1500);
+    mark(
+      `uac: the prompt shows in the view (picture changed by ${changed.toFixed(1)})`,
+    );
+    const shotAt = process.argv.indexOf("--uac-shot");
+    if (shotAt > 0) {
+      const { result } = await command("Page.captureScreenshot", {
+        format: "png",
+      });
+      await writeFile(
+        process.argv[shotAt + 1],
+        Buffer.from(result.data, "base64"),
+      );
+    }
+    await evaluate(`document.querySelector(".live-view video")?.focus(), true`);
+    for (const type of ["rawKeyDown", "keyUp"])
+      await command("Input.dispatchKeyEvent", {
+        type,
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+      });
+    await until(
+      "the desktop after declining",
+      async () => difference(desktop, await thumbnail()) < 8,
+      20,
+    );
+    const windows = (await lab("windows")).stdout;
+    if (windows.includes("BeaconUAC"))
+      throw new Error(
+        "The elevated program started although the prompt was declined",
+      );
+    mark(
+      "uac: declined from the viewer; back on the desktop, nothing elevated started",
+    );
+  }
+  if (process.argv.includes("--wait-end")) {
+    // Stays on the owner's desktop until something at the laptop ends the connection (another user signing in,
+    // Stop, Disable, sign out); a person does that while this waits. LAB_WAIT_END=seconds (default 300).
+    const limit = Number(process.env.LAB_WAIT_END ?? 300);
+    console.log(
+      `        connected; waiting up to ${limit} s for the laptop to end it…`,
+    );
+    const started = Date.now();
+    await until(
+      "the connection to end",
+      () =>
+        evaluate(
+          `[...document.querySelectorAll(".signin-view button")].some((b) => b.textContent.trim() === "Close")`,
+        ),
+      limit,
+    );
+    mark(
+      `ended from the laptop after ${((Date.now() - started) / 1000).toFixed(1)} s of waiting`,
+    );
+  }
   if (process.argv.includes("--monitors")) {
     // Several monitors (ADR 0068): the toolbar names the shown monitor; each click shows the next. Checked by the
     // button's words and by the picture changing, then back to the first. Needs a second monitor on the laptop.
@@ -987,7 +1097,8 @@ try {
   }
   result = "pass";
 } catch (error) {
-  console.log(`${at().padStart(6)} s  FAILED: ${error.message}`);
+  if (error.message !== "boot check complete")
+    console.log(`${at().padStart(6)} s  FAILED: ${error.message}`);
   // What the viewer was telling the person at that moment (status lines and tool buttons only).
 } finally {
   await viewer.close().catch(() => {});
