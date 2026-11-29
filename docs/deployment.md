@@ -1,5 +1,13 @@
 # Deployment gates
 
+November 29 (evening, web only): `c0145dd03b9a7fa6e777eb5a1dbff852364d6f71` (main after PR #217: one-time tools,
+privacy mode, monitor switching, the calm sign-in tier and the prompt Desktop title) is the current Remote production
+release. Only the web container changed (the protocol change is viewer-to-computer only; the backend does not use it);
+the backend and backup images are the unchanged `93c00ac` build re-tagged to this release. Backup service run first
+(success), rollback tag `beacon-remote-web:rollback-93c00ac`, public `/health` and `/ready` 200, `current` and
+`DEPLOYED_RELEASE` repointed, all nine health dry-run checks passed. One connection and Windows sign-in access stay off
+in production.
+
 November 29 (web only): `93c00ac065257dae888d0b4a0698aad8d2ee9643` (main after PR #215, latency work) is the current
 Remote production release. Only the web container changed; the backend and backup images are the unchanged `1440e65`
 build re-tagged to this release. Backup service run first, rollback tag `beacon-remote-web:rollback-1440e65`, public
