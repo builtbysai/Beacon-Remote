@@ -1031,7 +1031,19 @@ export function SignInView({
             </button>
           </div>
         )}
-        <div className="viewer-stage fit">
+        <div
+          className="viewer-stage fit"
+          // Drop files on the picture to send them, as in the desktop view.
+          onDragOver={(event) => {
+            if (files.current && showingDesktop) event.preventDefault();
+          }}
+          onDrop={(event) => {
+            if (!files.current || !showingDesktop) return;
+            event.preventDefault();
+            if (event.dataTransfer.files.length)
+              void sendFiles(event.dataTransfer.files);
+          }}
+        >
           <video
             ref={video}
             autoPlay
