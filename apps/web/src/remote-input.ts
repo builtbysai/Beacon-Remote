@@ -7,9 +7,53 @@ import { inputLatency } from "./input-latency.js";
 import {
   signInInput,
   signInDisplay,
+  signInCursor,
   signInAttentionReply,
   type SignInInputScope,
 } from "./signin-input.js";
+
+type CursorShape = {
+  width: number;
+  height: number;
+  hotX: number;
+  hotY: number;
+  rgba: string;
+};
+/**
+ * Draws the computer's pointer as this page's own cursor over the picture, so it follows the mouse with no network
+ * round trip. Scaled to the picture's size on screen; null hides it (hidden on the computer, or in the picture).
+ */
+export function localCursorStyle(
+  shape: CursorShape | null,
+  pictureWidth: number,
+  desktopWidth: number,
+): string {
+  if (!shape) return "none";
+  const bytes = Uint8ClampedArray.from(atob(shape.rgba), (c) =>
+    c.charCodeAt(0),
+  );
+  if (bytes.length !== shape.width * shape.height * 4) return "none";
+  const scale = Math.min(
+    2,
+    Math.max(0.35, desktopWidth > 0 ? pictureWidth / desktopWidth : 1),
+  );
+  const source = document.createElement("canvas");
+  source.width = shape.width;
+  source.height = shape.height;
+  source
+    .getContext("2d")
+    ?.putImageData(new ImageData(bytes, shape.width, shape.height), 0, 0);
+  const target = document.createElement("canvas");
+  target.width = Math.max(1, Math.round(shape.width * scale));
+  target.height = Math.max(1, Math.round(shape.height * scale));
+  const context = target.getContext("2d");
+  if (!context) return "none";
+  context.imageSmoothingEnabled = scale < 1;
+  context.drawImage(source, 0, 0, target.width, target.height);
+  const hotX = Math.min(target.width - 1, Math.round(shape.hotX * scale));
+  const hotY = Math.min(target.height - 1, Math.round(shape.hotY * scale));
+  return `url(${target.toDataURL("image/png")}) ${hotX} ${hotY}, default`;
+}
 const scans: Record<string, number> = {
   Escape: 0x01,
   Backspace: 0x0e,
@@ -193,6 +237,21 @@ export function attachRemoteInput(
     disposed = false,
     frame = 0;
   let encoded: { width: number; height: number } | null = null;
+  // The pointer drawn here (one connection): whether the computer agreed to send it, and its latest shape.
+  let localCursor = false;
+  let cursorShape: CursorShape | null = null;
+  const showCursor = () => {
+    if (!localCursor || !display || !element.style) return;
+    const box = element.getBoundingClientRect();
+    const aspect = display.width / Math.max(1, display.height);
+    element.style.cursor = localCursorStyle(
+      cursorShape,
+      Math.min(box.width, box.height * aspect),
+      display.width,
+    );
+  };
+  const resizeCursor = () => showCursor();
+  window.addEventListener("resize", resizeCursor);
   let pending: Record<string, unknown> | null = null;
   let attention: {
     sequence: number;
@@ -889,6 +948,15 @@ export function attachRemoteInput(
         onFailure();
         return;
       }
+      // The pointer this page draws itself (only after the computer offered it and this page asked).
+      if (display && localCursor) {
+        const cursor = signInCursor(event.data, signIn);
+        if (cursor) {
+          cursorShape = cursor.shape;
+          showCursor();
+          return;
+        }
+      }
       const next = signInDisplay(event.data, signIn);
       // Only one display message, unless the computer reports several monitors: then it repeats it after a switch.
       if (!next || (display && next.monitors === undefined)) {
@@ -904,10 +972,18 @@ export function attachRemoteInput(
             detail: { count: next.monitors, index: next.monitor ?? 0 },
           }),
         );
-      if (switched) return;
+      if (switched) {
+        showCursor();
+        return;
+      }
       onPlatform("desktop");
       onState(true);
       send({ type: "keep_alive" });
+      // Draw the pointer here, at the mouse, instead of waiting for it in the picture.
+      if (next.localCursor && !localCursor) {
+        localCursor = true;
+        send({ type: "local_cursor", on: true });
+      }
       return;
     }
     if (
@@ -1266,6 +1342,8 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-keyboard", openKeyboard);
     element.removeEventListener("beacon-secure-attention", secureAttention);
     element.removeEventListener("beacon-privacy", privacy);
+    window.removeEventListener("resize", resizeCursor);
+    if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);

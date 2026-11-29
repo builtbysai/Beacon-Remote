@@ -535,6 +535,10 @@ enum AttentionInput {
     SelectMonitor {
         index: u8,
     },
+    /// The viewer draws the pointer at its own mouse position (no round trip); the worker sends its shape instead.
+    LocalCursor {
+        on: bool,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -673,6 +677,12 @@ impl SignInInput {
                     }
                     state.layout = state.sink.layout()?;
                     self.geometry_changed = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::LocalCursor { on }) => {
+                    // The viewer draws the pointer itself; the picture stops including it. Nothing is injected.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_capture::set_local_cursor(*on);
                     Ok(())
                 }
             }

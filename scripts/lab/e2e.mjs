@@ -223,6 +223,11 @@ try {
   );
   if (after - before < 60 || !still)
     throw new Error("The desktop picture did not stay live");
+  // The pointer drawn by the viewer itself (no round trip): its CSS cursor is the computer's pointer image.
+  const pointer = await evaluate(
+    `(() => { const c = document.querySelector(".live-view video")?.style.cursor ?? ""; return c.startsWith("url(") ? "drawn here" : c || "not set"; })()`,
+  );
+  mark(`pointer: ${pointer}`);
   if (process.argv.includes("--latency")) {
     // Keystroke to picture: a key pressed in the viewer, through the laptop's input, capture, encoder, the network and
     // this browser's decoder, until the shown picture changes. Notepad with a full page of text makes each keystroke

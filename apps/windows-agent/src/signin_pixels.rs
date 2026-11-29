@@ -132,17 +132,18 @@ impl Cursor {
                         let and = shape.bytes[y * shape.pitch + x / 8] & bit != 0;
                         let xor = shape.bytes[(y + shape.height) * shape.pitch + x / 8] & bit != 0;
                         let value = match (and, xor) {
-                            (true, false) => None,                // transparent
-                            (false, false) => Some(0u8),          // black
-                            (false, true) => Some(255u8),         // white
-                            (true, true) => Some(0u8),            // inverted: black
+                            (true, false) => None,        // transparent
+                            (false, false) => Some(0u8),  // black
+                            (false, true) => Some(255u8), // white
+                            (true, true) => Some(0u8),    // inverted: black
                         };
                         if let Some(value) = value {
                             out.copy_from_slice(&[value, value, value, 255]);
                         }
                     }
                     2 | 4 => {
-                        let input = &shape.bytes[y * shape.pitch + x * 4..y * shape.pitch + x * 4 + 4];
+                        let input =
+                            &shape.bytes[y * shape.pitch + x * 4..y * shape.pitch + x * 4 + 4];
                         let (b, g, r, a) = (input[0], input[1], input[2], input[3]);
                         if shape.kind == 2 {
                             out.copy_from_slice(&[r, g, b, a]);
@@ -312,6 +313,58 @@ impl Cursor {
 mod tests {
     use super::*;
     #[test]
+    fn the_viewer_gets_the_pointer_as_rgba_with_its_hotspot() {
+        let mut cursor = Cursor::default();
+        assert!(cursor.image().is_none());
+        // Monochrome 2x1 (AND row, then XOR row): transparent, then white.
+        cursor
+            .shape(
+                1,
+                2,
+                2,
+                1,
+                (1, 0),
+                Zeroizing::new(vec![0b1000_0000, 0b0100_0000]),
+            )
+            .unwrap();
+        let image = cursor.image().unwrap();
+        assert_eq!(
+            (image.width, image.height, image.hot_x, image.hot_y),
+            (2, 1, 1, 0)
+        );
+        assert_eq!(image.rgba, [0, 0, 0, 0, 255, 255, 255, 255]);
+        let first = cursor.generation();
+        // Colour BGRA becomes RGBA, alpha kept; a new shape is a new generation.
+        cursor
+            .shape(2, 1, 1, 4, (5, 5), Zeroizing::new(vec![10, 20, 30, 128]))
+            .unwrap();
+        assert!(cursor.generation() > first);
+        let image = cursor.image().unwrap();
+        assert_eq!(image.rgba, [30, 20, 10, 128]);
+        // The hotspot stays inside the image.
+        assert_eq!((image.hot_x, image.hot_y), (0, 0));
+        // Masked colour: alpha 0 draws the colour, an XOR pixel becomes black, XOR with black is transparent.
+        cursor
+            .shape(
+                4,
+                3,
+                1,
+                12,
+                (0, 0),
+                Zeroizing::new(vec![1, 2, 3, 0, 9, 9, 9, 255, 0, 0, 0, 255]),
+            )
+            .unwrap();
+        assert_eq!(
+            cursor.image().unwrap().rgba,
+            [3, 2, 1, 255, 0, 0, 0, 255, 0, 0, 0, 0]
+        );
+        // Too large for the viewer: it stays in the picture.
+        cursor
+            .shape(2, 65, 1, 260, (0, 0), Zeroizing::new(vec![0; 260]))
+            .unwrap();
+        assert!(cursor.image().is_none());
+    }
+    #[test]
     fn gpu_readback_rejects_unbounded_and_truncated_rows() {
         assert_eq!(dimensions(2, 3, 16).unwrap(), (8, 48));
         for (width, height, pitch) in [
@@ -394,7 +447,8 @@ mod tests {
                 2,
                 3,
                 1,
-                16, (0, 0),
+                16,
+                (0, 0),
                 Zeroizing::new(vec![
                     200, 100, 0, 0, 200, 100, 0, 128, 200, 100, 0, 255, 99, 99, 99, 99,
                 ]),
@@ -408,7 +462,14 @@ mod tests {
             [20, 40, 60, 255, 110, 70, 30, 255, 200, 100, 0, 255]
         );
         cursor
-            .shape(4, 2, 1, 8, (0, 0), Zeroizing::new(vec![1, 2, 3, 0, 1, 2, 3, 255]))
+            .shape(
+                4,
+                2,
+                1,
+                8,
+                (0, 0),
+                Zeroizing::new(vec![1, 2, 3, 0, 1, 2, 3, 255]),
+            )
             .unwrap();
         let mut masked = [20, 40, 60, 255].repeat(2);
         cursor.compose(&mut masked, 2, 1).unwrap();

@@ -12,6 +12,8 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
       index: z.number().int().min(0).max(15),
     })
     .strict(),
+  // The viewer draws the pointer at its own mouse position (no round trip); the computer sends the shape instead.
+  z.object({ type: z.literal("local_cursor"), on: z.boolean() }).strict(),
 ]);
 
 // Deliberately distinct from boot presence and ordinary desktop authorization.
@@ -296,10 +298,31 @@ export const signinDisplay = z
       .max(1080)
       .refine((v) => v % 2 === 0),
     cursorComposited: z.literal(true),
+    // The computer can leave the pointer out of the picture and send its shape (`local_cursor`).
+    localCursor: z.literal(true).optional(),
     // ADR 0068, several monitors on the owner's desktop: how many there are and which one is shown. A worker that
     // sends these may send the message again after the viewer picks another monitor.
     monitors: z.number().int().min(1).max(16).optional(),
     monitor: z.number().int().min(0).max(15).optional(),
+  })
+  .strict();
+// The pointer for a viewer that draws it itself: its image and hotspot whenever it changes, or null to hide the
+// viewer's own pointer (hidden on the computer, or too large and left in the picture). At most 64x64, straight RGBA.
+export const signinCursor = z
+  .object({
+    type: z.literal("cursor"),
+    version: z.literal(1),
+    ...signinContext,
+    shape: z
+      .object({
+        width: z.number().int().min(1).max(64),
+        height: z.number().int().min(1).max(64),
+        hotX: z.number().int().min(0).max(63),
+        hotY: z.number().int().min(0).max(63),
+        rgba: z.base64().max(21848),
+      })
+      .strict()
+      .nullable(),
   })
   .strict();
 export type SignInReady = z.infer<typeof signinSignalReady>;

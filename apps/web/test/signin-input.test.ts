@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
+  signInCursor,
   signInDisplay,
   signInInput,
   signInAttentionReply,
@@ -140,4 +141,42 @@ test("display geometry is bound to the exact worker and preserves encoded letter
       signInDisplay(JSON.stringify({ ...display, ...changed }), scope),
       null,
     );
+});
+
+test("the computer's pointer is accepted only for this connection, within size, with its hotspot inside it", () => {
+  const scope = {
+    leaseId: randomUUID(),
+    instanceId: randomUUID(),
+    consoleSessionId: 3,
+  };
+  const message = (shape: unknown, overrides: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      type: "cursor",
+      version: 1,
+      scope: "windows:sign-in",
+      ...scope,
+      shape,
+      ...overrides,
+    });
+  const pixel = Buffer.from([255, 255, 255, 255]).toString("base64");
+  const one = { width: 1, height: 1, hotX: 0, hotY: 0, rgba: pixel };
+  assert.deepEqual(signInCursor(message(one), scope)?.shape, one);
+  assert.equal(signInCursor(message(null), scope)?.shape, null);
+  // Another lease, a hotspot outside the image, an oversized image or an extra field are refused.
+  assert.equal(
+    signInCursor(message(one, { leaseId: randomUUID() }), scope),
+    null,
+  );
+  assert.equal(signInCursor(message({ ...one, hotX: 1 }), scope), null);
+  assert.equal(signInCursor(message({ ...one, width: 65 }), scope), null);
+  assert.equal(signInCursor(message(one, { extra: 1 }), scope), null);
+  assert.equal(signInCursor("not json", scope), null);
+  // Viewers ask for it with the strict attention message.
+  const body = JSON.parse(
+    signInInput({ ...scope, live: () => true }, 4, {
+      type: "local_cursor",
+      on: true,
+    }),
+  );
+  assert.deepEqual(body.input, { type: "local_cursor", on: true });
 });

@@ -26,6 +26,25 @@ pub(crate) const DISPLAY: &str = "signin-primary";
 /// ADR 0068, several monitors on the owner's desktop: the monitor shown (its handle; 0 is the main monitor) and a count
 /// of changes, so capture reopens on the new output and input maps to it. `DISPLAY` stays the name of "the monitor
 /// being shown".
+/// The viewer draws the pointer itself (it asked with `local_cursor`): the picture leaves it out while its shape fits,
+/// and each shape or visibility change is handed to the input loop to send, so the pointer moves with no round trip.
+pub(crate) static LOCAL_CURSOR: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// The latest pointer change not yet sent: Some(image) to draw it, None for the viewer to hide its own (hidden, or
+/// left in the picture because it is too large).
+static CURSOR_UPDATE: std::sync::Mutex<Option<Option<signin_pixels::CursorImage>>> =
+    std::sync::Mutex::new(None);
+/// What was last published (visible, shape generation, local), so a change is sent once.
+static CURSOR_PUBLISHED: std::sync::Mutex<Option<(bool, u64, bool)>> = std::sync::Mutex::new(None);
+pub(crate) fn set_local_cursor(on: bool) {
+    LOCAL_CURSOR.store(on, std::sync::atomic::Ordering::Release);
+    if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
+        *published = None;
+    }
+}
+pub(crate) fn take_cursor_update() -> Option<Option<signin_pixels::CursorImage>> {
+    CURSOR_UPDATE.lock().ok()?.take()
+}
 pub(crate) static SHOWN_MONITOR: std::sync::atomic::AtomicIsize =
     std::sync::atomic::AtomicIsize::new(0);
 pub(crate) static MONITOR_CHANGES: std::sync::atomic::AtomicU64 =
@@ -213,6 +232,8 @@ struct Device {
     raw_width: u32,
     raw_height: u32,
     cursor: Cursor,
+    /// The viewer draws the current pointer (so the picture leaves it out).
+    viewer_cursor: bool,
     staging: Option<ID3D11Texture2D>,
     pending: Option<Acquired>,
 }
@@ -339,8 +360,15 @@ impl SignInCapture {
             raw_width,
             raw_height,
             cursor: Cursor::default(),
+            viewer_cursor: false,
             staging: None,
             pending: None,
+        })
+        .inspect(|_| {
+            // A fresh capture starts its pointer over: publish it again.
+            if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
+                *published = None;
+            }
         })
     }
     pub fn display(&self) -> Result<Display, HostError> {
@@ -516,7 +544,28 @@ impl SignInCapture {
                 .take()
                 .ok_or("Missing acquired sign-in frame")?;
             update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
-            inner.cursor.compose(&mut pixels, width, height)?;
+            // The viewer draws the pointer when it asked to and the shape fits; otherwise it is in the picture.
+            let local = LOCAL_CURSOR.load(std::sync::atomic::Ordering::Acquire);
+            let key = (inner.cursor.visible(), inner.cursor.generation(), local);
+            let mut drawn_by_viewer = false;
+            if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
+                if *published != Some(key) {
+                    let image = (local && key.0).then(|| inner.cursor.image()).flatten();
+                    drawn_by_viewer = image.is_some();
+                    if local {
+                        if let Ok(mut update) = CURSOR_UPDATE.lock() {
+                            *update = Some(image);
+                        }
+                    }
+                    *published = Some(key);
+                    inner.viewer_cursor = drawn_by_viewer;
+                } else {
+                    drawn_by_viewer = inner.viewer_cursor;
+                }
+            }
+            if !drawn_by_viewer {
+                inner.cursor.compose(&mut pixels, width, height)?;
+            }
             let (cursor_visible, cursor_x, cursor_y) = inner.cursor.state();
             let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
             acquired.finish()?;
