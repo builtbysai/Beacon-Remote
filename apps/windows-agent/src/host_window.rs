@@ -365,15 +365,15 @@ unsafe fn place(window: HWND) {
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
     );
 }
-/// Puts the window in the bottom-right corner of the usable screen area, clear of the taskbar.
+/// Puts the window in the top-right corner of the usable screen area: clear of the taskbar, and of Windows's own
+/// notifications (bottom right), which would otherwise cover Stop.
 unsafe fn place_corner(window: HWND) {
     let mut work = RECT::default();
     SystemParametersInfoW(SPI_GETWORKAREA, 0, std::ptr::addr_of_mut!(work).cast(), 0);
     let mut area = RECT::default();
     GetWindowRect(window, &mut area);
-    let (width, height) = (area.right - area.left, area.bottom - area.top);
-    let x = (work.right - width - 16).max(work.left);
-    let y = (work.bottom - height - 16).max(work.top);
+    let x = (work.right - (area.right - area.left) - 16).max(work.left);
+    let y = work.top + 16;
     SetWindowPos(
         window,
         null_mut(),
@@ -1171,7 +1171,7 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             Placement::Shown
         };
         // A question needs the person here, so it comes to the front in the middle. A session that asked nothing (the
-        // owner's own trusted computer) shows its notice with Stop in a corner, on top but without taking the
+        // owner's own trusted computer) shows its notice with Stop in the top-right corner, on top but without taking the
         // keyboard from whatever the person working remotely is typing into.
         let asking = view.prompt.is_some();
         if asking {
