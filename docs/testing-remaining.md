@@ -4,6 +4,16 @@ Checkpoint: November 17, 2026. Use with the [parity roadmap](rdp-vnc-parity-road
 and [next-agent handoff](history/next-agent-handoff.md). This ledger prevents repetition
 of completed tests and prevents source-only checks being called acceptance.
 
+November 30 Windows lab checkpoint (one connection, [ADR 0068](decisions/0068-one-continuous-console-connection.md)):
+the handoff to a second desktop connection is retired for trusted computers, so the handoff timings below are history.
+On the lab laptop, all on one connection: a fresh sign-in from the sign-in screen (first picture 3.1 s), lock →
+password → desktop (desktop 0.6 s after the password), an unlocked Connect with a file (arrived in under 1 s), and
+Switch user with the owner present (the viewer followed to the sign-in screen, then said "Someone else signed in").
+The owner approved a UAC prompt from the viewer with their own PIN. Still open here: a cold boot with automatic
+sign-in and lock, the Pixel waking the laptop from sleep, and timing an unlocked Connect with the wake long poll.
+`e2e.mjs` refuses to type the test password unless Windows has the test account's tile selected (an idle sign-in
+screen falls back to the last signed-in account).
+
 November 28 Windows lab checkpoint. Three locked-console runs reached live desktop control. The two repeats
 recorded `signin.handoff.connected` and took 19 and 13 seconds from password submission to live desktop. A real
 restart with the tunnel keeper reached sign-in and then the desktop in the same viewer. The startup wait took 80

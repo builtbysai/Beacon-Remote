@@ -53,7 +53,8 @@ shipped.
 6. **Stage 4, privilege split**: move the network-facing WebRTC code out of the SYSTEM worker into a low-privilege
    broker ([ADR 0063](decisions/0063-system-session-attach-threat-model.md)).
 7. **Android**: the lab app's accessibility check, then the lifecycle units (lock, network flaps, background, upgrade).
-8. **Docs**: ADR 0068 stages 3 and 4, the pointer and the fresh sign-in in the decision record; testing-remaining.
+8. **Docs**: ADR 0068 is current through one process and the wake long poll (Nov 30), with the testing ledger; stage 4
+   gets its own section when it starts.
 
 ## Needs the owner
 
