@@ -1266,18 +1266,19 @@ fn send_local_disable(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HeartbeatAck {
     ok: bool,
+    /// Absent when the reply says nothing about media (no ready worker): the last known answer stands.
     #[serde(default)]
-    media_enabled: bool,
+    media_enabled: Option<bool>,
     /// ADR 0068: the backend lets a worker continue onto the owner's desktop.
     #[serde(default)]
     console_continuity: bool,
 }
 #[cfg(test)]
 fn heartbeat_ack(bytes: &[u8]) -> Option<bool> {
-    heartbeat_reply(bytes).map(|(media, _)| media)
+    heartbeat_reply(bytes).map(|(media, _)| media.unwrap_or(false))
 }
 /// The acknowledged reply: (media allowed, console continuity allowed).
-fn heartbeat_reply(bytes: &[u8]) -> Option<(bool, bool)> {
+fn heartbeat_reply(bytes: &[u8]) -> Option<(Option<bool>, Option<bool>)> {
     if bytes.len() > 4096 {
         return None;
     }
@@ -1287,7 +1288,10 @@ fn heartbeat_reply(bytes: &[u8]) -> Option<(bool, bool)> {
         .map(|ack| {
             (
                 ack.media_enabled,
-                ack.media_enabled && ack.console_continuity,
+                // Said only with media (or, from a continuity backend, always): otherwise unknown.
+                ack.media_enabled
+                    .map(|media| media && ack.console_continuity)
+                    .or(ack.console_continuity.then_some(true)),
             )
         })
 }
@@ -1922,8 +1926,11 @@ fn run_service() -> Result<(), HostError> {
                             {
                                 if let Some((allowed, continues)) = heartbeat_reply(&body) {
                                     acknowledged = true;
-                                    media_allowed = allowed;
-                                    continuity = continues;
+                                    media_allowed = allowed.unwrap_or(false);
+                                    // A reply without a worker says nothing about continuity: keep what we knew.
+                                    if let Some(continues) = continues {
+                                        continuity = continues;
+                                    }
                                 }
                             }
                         }
@@ -2249,15 +2256,24 @@ mod tests {
         // ADR 0068: continuity only with media, and only when the backend says so.
         assert_eq!(
             super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":true,"consoleContinuity":true}"#),
-            Some((true, true))
+            Some((Some(true), Some(true)))
         );
         assert_eq!(
             super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":false,"consoleContinuity":true}"#),
-            Some((false, false))
+            Some((Some(false), Some(false)))
         );
         assert_eq!(
             super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":true}"#),
-            Some((true, false))
+            Some((Some(true), Some(false)))
+        );
+        // Without a worker (stage 3): a continuity backend still says so; a bare reply leaves it unknown.
+        assert_eq!(
+            super::heartbeat_reply(br#"{"ok":true,"consoleContinuity":true}"#),
+            Some((None, Some(true)))
+        );
+        assert_eq!(
+            super::heartbeat_reply(br#"{"ok":true}"#),
+            Some((None, None))
         );
     }
     #[test]

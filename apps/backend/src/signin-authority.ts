@@ -376,7 +376,8 @@ export function registerSigninAuthority(
             mediaEnabled,
             ...(continuity ? { consoleContinuity: true } : {}),
           }
-        : { ok: true };
+        : // Continuity is also what lets a signed-in owner's computer start a worker for a viewer (stage 3).
+          { ok: true, ...(continuity ? { consoleContinuity: true } : {}) };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
