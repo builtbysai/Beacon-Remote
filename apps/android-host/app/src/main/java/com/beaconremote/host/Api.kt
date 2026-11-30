@@ -133,11 +133,25 @@ object Api {
         }
         if (identity.accessBinding() != expected) throw java.io.IOException("Pairing changed")
         val request = Request.Builder().url("${expected.server}/api/agent/heartbeat$query").post(body.toString().toRequestBody(json)).build()
-        http.newCall(request).execute().use { response ->
-            if (response.code == 401 || response.code == 409) throw Rejected()
-            if (!response.isSuccessful) throw java.io.IOException("Presence failed (${response.code})")
-            return JSONObject(response.body?.string() ?: "{}")
+        val call = http.newCall(request)
+        presence = call
+        try {
+            call.execute().use { response ->
+                if (response.code == 401 || response.code == 409) throw Rejected()
+                if (!response.isSuccessful) throw java.io.IOException("Presence failed (${response.code})")
+                return JSONObject(response.body?.string() ?: "{}")
+            }
+        } finally {
+            if (presence === call) presence = null
         }
+    }
+
+    /** The presence call being held open, if any: a change of network ends it (it is stuck on the old network). */
+    @Volatile private var presence: okhttp3.Call? = null
+
+    /** Ends the held presence call at once (it fails, and the caller asks again on the new network). */
+    fun cancelPresence() {
+        presence?.cancel()
     }
 
     class Rejected : Exception("The server no longer accepts this phone")
