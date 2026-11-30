@@ -114,6 +114,10 @@ export const signinWakeProof = z
   .object({
     ...signed,
     consoleSessionId: z.number().int().min(1).max(0xfffffffe),
+    // How long the server may hold the answer waiting for a viewer's request (a long poll), so a Connect reaches the
+    // computer at once instead of on its next poll. Not signed: it changes only when the answer comes, never what
+    // it says. Absent (older computers): answered at once.
+    waitMillis: z.number().int().min(0).max(20_000).optional(),
   })
   .strict();
 export function signinWakeProofMessage(

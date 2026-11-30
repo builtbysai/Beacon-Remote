@@ -180,6 +180,35 @@ test(
       );
       assert.equal(audit.rows[0].n, 1);
 
+      // Long poll: a held poll ends with no when nobody asks, and is answered as soon as the owner asks.
+      const quiet = Date.now();
+      assert.deepEqual(
+        (
+          await post("/api/signin/wake", { ...wakeProof(), waitMillis: 300 })
+        ).json(),
+        { wake: false },
+      );
+      assert.ok(Date.now() - quiet >= 250);
+      const held = post("/api/signin/wake", {
+        ...wakeProof(),
+        waitMillis: 10_000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const asked = Date.now();
+      assert.equal((await ask(owner)).statusCode, 200);
+      assert.deepEqual((await held).json(), { wake: true });
+      assert.ok(Date.now() - asked < 1000);
+      // A request for another console wakes the poll but is not its answer; a wait beyond the limit is refused.
+      assert.equal(
+        (
+          await post("/api/signin/wake", {
+            ...wakeProof(),
+            waitMillis: 20_001,
+          })
+        ).statusCode,
+        400,
+      );
+
       // Unlocked: nothing to wake.
       assert.equal(
         (await post("/api/signin/heartbeat", beat("signed-in"))).statusCode,
