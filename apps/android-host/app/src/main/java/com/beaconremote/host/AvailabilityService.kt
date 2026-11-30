@@ -38,6 +38,45 @@ class AvailabilityService : Service() {
     private var worker: Thread? = null
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0L
+    private val retry = PresenceRetry()
+    private var networkWatch: android.net.ConnectivityManager.NetworkCallback? = null
+
+    /**
+     * A change of network (Wi-Fi to mobile data, back in range): the held presence call is stuck on the old one, so end
+     * it and ask again at once instead of waiting out a timeout and the backoff. The first report, the network the phone
+     * is already on, changes nothing.
+     */
+    private fun watchNetwork() {
+        if (networkWatch != null) return
+        val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val callback =
+            object : android.net.ConnectivityManager.NetworkCallback() {
+                private var current: android.net.Network? = null
+
+                override fun onAvailable(network: android.net.Network) {
+                    val previous = current
+                    current = network
+                    if (previous != null && previous != network) changed()
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    if (network == current) current = null
+                    changed()
+                }
+
+                private fun changed() {
+                    retry.networkChanged()
+                    Api.cancelPresence()
+                }
+            }
+        if (runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess) networkWatch = callback
+    }
+
+    private fun unwatchNetwork() {
+        val callback = networkWatch ?: return
+        networkWatch = null
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -49,6 +88,7 @@ class AvailabilityService : Service() {
             running = false
             generation++
             worker?.interrupt()
+            unwatchNetwork()
             HostState.status = "Not available"
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -75,6 +115,7 @@ class AvailabilityService : Service() {
         ServiceCompat.startForeground(this, 1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (running) return START_STICKY
         running = true
+        watchNetwork()
         val run = ++generation
         val binding = identity.accessBinding()
         worker = thread(name = "presence") { loop(identity, run, binding) }
@@ -101,7 +142,6 @@ class AvailabilityService : Service() {
             }
         }
         val delivery = ConsentRequestDelivery()
-        var delay = 2000L
         while (active()) {
             try {
                 apply { HostState.status = if (HostState.sharing) "Sharing your screen" else "Available" }
@@ -121,7 +161,7 @@ class AvailabilityService : Service() {
                     // A local disable wins even if its earlier request failed.
                     Api.setAccess(identity, false, expected = binding, onlyIfLocallyDisabled = true)
                 }
-                delay = 2000L
+                retry.succeeded()
                 val sessions = reply.optJSONArray("sessions")
                 val grant = if (sessions != null && sessions.length() > 0) sessions.getJSONObject(0) else null
                 apply {
@@ -159,8 +199,8 @@ class AvailabilityService : Service() {
             } catch (error: Exception) {
                 if (!active()) return
                 apply { HostState.status = "Offline, retrying" }
-                runCatching { Thread.sleep(delay) }
-                delay = minOf(delay * 2, 30_000L)
+                // Interrupted (the service stopping): end quietly, as the sleep it replaces did.
+                if (runCatching { retry.pause(retry.afterFailure()) }.isFailure) return
             }
         }
     }
@@ -198,6 +238,7 @@ class AvailabilityService : Service() {
         running = false
         generation++
         worker?.interrupt()
+        unwatchNetwork()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
