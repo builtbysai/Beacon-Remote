@@ -1,5 +1,19 @@
 # Deployment gates
 
+November 29 (late night, backend, web and downloads): `1c46f3a9ba922293be539f8f93c3470891743e79` (main after PR #228,
+ADR 0068 stage 3: one path for every trusted connection) is the current Remote production release, with the one
+connection still on. Backup service run first (success); rollback tags `rollback-6d9a7bd` for backend, web and backup;
+old backend stopped, migrate ran clean (no new migration), schema and role verification passed, backend and web up,
+public `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, all nine health
+dry-run checks passed. Downloads: the sign-in build `BeaconRemoteSetup-1c46f3a9.exe` (SHA-256 `dafb5421…`, with its
+zip for the signed update feed) and the Android host `BeaconRemoteHost-1c46f3a9.apk` (byte-identical to `53a2627f`'s,
+the Android code being unchanged; signer `003eaaad…`); the previous manifest and signature are kept beside them as
+`manifest.json.53a2627f` / `manifest.sig.53a2627f`.
+
+November 29 (night, web only): `6d9a7bdcdd1356b196fef2a517e0ab9a9c16a074` (main after PR #221: the viewer-drawn
+pointer, automatic clipboard, drop to send, Wake & connect) — web container only on the `53a2627` backend; backup first,
+rollback tag `beacon-remote-web:rollback-53a2627`, health 200, nine checks passed.
+
 November 29 (night, backend, web and downloads; owner approved "deploy to production and do whatever is needed" and
 "turn on the continuous connection and everything"): `53a2627f07bbb2d095320df005e3d2a154f823e8` (main after PR #220)
 is the current Remote production release, **with the new system on**: `SIGNIN_AUTHORITY_ENABLED`,

@@ -15,19 +15,19 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 ## Where it stands
 
-| Area                       | State                                                                                                                                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production                 | `6d9a7bd` (web) on the `53a2627` backend, with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `53a2627` and the Android app |
-| One connection (ADR 0068)  | Lock screen → password → desktop on one connection: password to desktop 0.5–1 s, connect to picture ~5 s. A fresh sign-in after restart or sign-out stays on it (checked)           |
-| Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view and can be declined (approve needs the owner's PIN)                       |
-| Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                                 |
-| Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                                        |
-| Monitors                   | Switch between monitors, including portrait (3 monitors checked)                                                                                                                    |
-| Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                             |
-| Latency                    | Keystroke to picture 270–300 ms on the lab's internet path; the computer's own part ~36 ms; 60 fps on the desktop                                                                   |
-| Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                                       |
-| Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                             |
-| Security                   | Another user signing in ends the connection and nothing reaches their desktop (checked); visible notice with Stop on every desktop; leases renewed every 15 s                       |
+| Area                       | State                                                                                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Production                 | `1c46f3a` (stage 3), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `1c46f3a` and the Android app            |
+| One connection (ADR 0068)  | Lock screen → password → desktop on one connection: password to desktop 0.5–1 s, connect to picture ~5 s. A fresh sign-in after restart or sign-out stays on it (checked) |
+| Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view and can be declined (approve needs the owner's PIN)             |
+| Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                       |
+| Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                              |
+| Monitors                   | Switch between monitors, including portrait (3 monitors checked)                                                                                                          |
+| Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                   |
+| Latency                    | Keystroke to picture 270–300 ms on the lab's internet path; the computer's own part ~36 ms; 60 fps on the desktop                                                         |
+| Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                             |
+| Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                   |
+| Security                   | Another user signing in ends the connection and nothing reaches their desktop (checked); visible notice with Stop on every desktop; leases renewed every 15 s             |
 
 ## In progress
 
@@ -40,8 +40,6 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 In order. Each ends with a lab run or tests, then a PR, merge, and a production rollout where it changes something
 shipped.
 
-1. **Publish a new production installer** with the merged worker fixes (fresh sign-in, pointer, portrait monitors) and
-   stage 3.
 2. **Clear ending when another account signs in**: the viewer says so at once instead of waiting on "Opening your
    desktop…".
 3. **Real wake test**: the laptop asleep, woken by the Pixel (needs the new phone build on the Pixel).
