@@ -928,6 +928,14 @@ mod tests {
             .control(br#"{"t":"cancel","id":1}"#, false)
             .unwrap();
         assert!(!receiver.active());
+        // Windows can list a file for a moment after deleting it (a scanner or indexer still holds it open): the
+        // partial file must be gone, so allow it that moment (CI failed on this once).
+        let started = std::time::Instant::now();
+        while std::fs::read_dir(&dir).unwrap().count() != 0
+            && started.elapsed() < std::time::Duration::from_secs(2)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }

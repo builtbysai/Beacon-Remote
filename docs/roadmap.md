@@ -49,10 +49,18 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **Lab:** `scripts/lab/` (tunnel keeper, `lab-development.ts` test server, `Invoke-LabCycle.ps1`, `e2e.mjs` and its
   flags). The test account is BeaconTest; `e2e.mjs` types its password only when Windows has its tile selected. The
   owner's own account is on the same laptop: never type the owner's PIN or password, and never act in their session.
-- **In flight:** nothing half-done in code. All monitors at once, the first-picture keyframe fix and native resolution passed on
-  the lab laptop, which has three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`).
+- **In flight:** nothing half-done. Live in production: `ff5372a` (native resolution, all monitors, first-picture
+  keyframe, wake long poll) with its installer. Merged but not released to devices: stage 4a (`broker_wire.rs`, unused)
+  and the Android update/network change (needs a Pixel run, then a new APK; see the testing queue). The lab laptop has
+  three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`).
 - **Lab measurements:** `e2e.mjs --timeline` (Connect to picture, step by step), `--latency` (keystroke to picture),
   `--sharpness` (crispness of a still screen over 8 s), `--monitors` (each monitor, then all).
+- **Android builds:** `apps/android-host`, run `sh ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug` through
+  Git Bash with `JAVA_HOME` = Android Studio's `jbr` folder (not its `bin`) and `ANDROID_HOME` = the user's
+  `AppData\Local\Android\Sdk`.
+- **CI:** `files_transport::pause_oversize_garbage_and_cancel_leave_nothing` failed once on a Windows runner (a deleted
+  file still listed); it now allows Windows a moment. If a native check fails on code a PR did not touch, read the log
+  and re-run the failed job (`gh run rerun <id> --failed`) before changing anything.
 - **Next to build:** the items under "Next (solo)" below, in order.
 
 ## Testing queue
