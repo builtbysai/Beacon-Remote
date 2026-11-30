@@ -68,6 +68,8 @@ export function SignInView({
   const desktopSaidAt = useRef(0);
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
+  // One connection throughout (ADR 0068): no handoff to a second connection; a drop reconnects the same way.
+  const oneConnection = useRef(false);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -399,8 +401,9 @@ export function SignInView({
       )
         .then((raw) => signinAuthorityState.safeParse(raw))
         .catch(() => null);
-      if (!current || !state?.success || state.data.state !== "other-user")
-        return;
+      if (!current || !state?.success) return;
+      oneConnection.current = state.data.continuity === true;
+      if (state.data.state !== "other-user") return;
       endedReason.current = "another-user";
       connection.current?.stop();
       setInput(false);
@@ -410,6 +413,7 @@ export function SignInView({
         "Someone else signed in on this computer, so the connection ended.",
       );
     };
+    void look();
     const timer = setInterval(() => void look(), 2000);
     return () => {
       current = false;
@@ -641,6 +645,7 @@ export function SignInView({
               context = active?.handoffContext();
             if (
               reason === "unavailable" &&
+              !oneConnection.current &&
               active &&
               context &&
               !handingOff &&

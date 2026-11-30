@@ -1348,7 +1348,19 @@ fn attempt_handoff(
     active: &mut crate::signin_worker::Worker,
     pending: &mut Option<(crate::signin_worker::RetiredLease, Instant)>,
     machine: &str,
+    continuity: bool,
 ) {
+    // One connection (ADR 0068): nothing is handed to a second connection; the worker is only retired cleanly, and
+    // the viewer reconnects the same way (wake or attach).
+    if continuity {
+        if !active.retire() {
+            diag(
+                machine,
+                &format!("worker retired: {}", active.retire_detail),
+            );
+        }
+        return;
+    }
     match active.retire_for_handoff() {
         Some(retired) => *pending = Some((retired, Instant::now())),
         None => diag(
@@ -1675,7 +1687,7 @@ fn run_service() -> Result<(), HostError> {
                     || (console() == Some((active.console, "signed-in")) && !active.continuing())
             }) {
                 if let Some(active) = worker.as_mut() {
-                    attempt_handoff(active, &mut pending_handoff, machine);
+                    attempt_handoff(active, &mut pending_handoff, machine, continuity);
                 }
                 worker.take();
                 next_heartbeat = Instant::now();
@@ -1721,7 +1733,7 @@ fn run_service() -> Result<(), HostError> {
                     );
                 }
                 if let Some(active) = worker.as_mut() {
-                    attempt_handoff(active, &mut pending_handoff, machine);
+                    attempt_handoff(active, &mut pending_handoff, machine, continuity);
                 }
                 worker.take();
                 next_launch = Instant::now() + Duration::from_secs(5);
@@ -1859,7 +1871,7 @@ fn run_service() -> Result<(), HostError> {
                         // Signing in unlocks the console between probes: hand the viewer over to the desktop here
                         // too, or it is left with an ended sign-in view (only a signed-in, same console qualifies).
                         if let Some(active) = worker.as_mut() {
-                            attempt_handoff(active, &mut pending_handoff, machine);
+                            attempt_handoff(active, &mut pending_handoff, machine, continuity);
                         }
                         worker.take();
                         if pending_handoff.is_some() {

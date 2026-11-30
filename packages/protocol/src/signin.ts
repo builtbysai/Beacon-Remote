@@ -355,5 +355,7 @@ export const signinAuthorityState = z
     connectable: z.boolean(),
     // Locked, showing the lock-screen picture: a viewer may ask for the password prompt.
     wakeable: z.boolean().optional(),
+    // ADR 0068: one connection from the lock screen to the desktop (no handoff to a second connection).
+    continuity: z.boolean().optional(),
   })
   .strict();

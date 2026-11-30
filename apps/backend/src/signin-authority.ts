@@ -108,7 +108,14 @@ export function registerSigninAuthority(
     owner,
     mediaEnabled,
   );
-  registerSigninHandoff(app, pool, owner, mediaEnabled, signaling.stopLease);
+  // The handoff to a second (desktop helper) connection is retired with continuity: one connection throughout.
+  registerSigninHandoff(
+    app,
+    pool,
+    owner,
+    mediaEnabled && !continuity,
+    signaling.stopLease,
+  );
   // A viewer's request to raise the password prompt on a locked console. One
   // backend owns each database (deployment.md), so a short in-memory entry is
   // enough; it is a yes/no for the endpoint and never a lease or grant.
@@ -417,6 +424,7 @@ export function registerSigninAuthority(
       endpointReady: enabled && result.rows[0].endpointReady,
       connectable: mediaEnabled && result.rows[0].endpointReady,
       wakeable: mediaEnabled && Boolean(result.rows[0].wakeable),
+      ...(continuity ? { continuity: true } : {}),
     };
   });
 
