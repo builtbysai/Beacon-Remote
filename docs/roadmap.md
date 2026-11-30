@@ -17,7 +17,7 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 | Area                       | State                                                                                                                                                                                                                            |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production                 | `4d82355` (one process, handoff retired), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `4d82355` and the Android app                                              |
+| Production                 | `0ff334b` (one process, wake by long poll), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `0ff334b` and the Android app                                            |
 | One connection (ADR 0068)  | One process for everything: lock screen → password → desktop, unlocked Connect, fresh sign-in and Switch user all stay on one connection (password to desktop 0.6 s; checked Nov 30). No handoff to a second connection          |
 | Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view, can be declined, and approved with the owner's own PIN typed in the viewer (owner-checked)                            |
 | Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                                                                              |
@@ -31,11 +31,12 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 ## In progress
 
-1. **Faster unlocked Connect**: Connect to the unlocked desktop took 6–9 s to the first picture, partly because the
-   service asked the server about wake requests once a second. Wake requests are now a long poll (PR #234): the server
-   side is live (`0ff334b`); the computer side is built and installed on the lab laptop but not yet published, until a
-   Connect is timed there with the test account on the console. Next: time it, publish the installer, then look at the
-   worker's own start-up.
+1. **Faster Connect to picture**: wake requests are a long poll (PR #234, live with its installer `0ff334b`): a Connect
+   reaches the computer in ~5 ms and the worker is ready ~0.5 s later; unlocked Connect to picture went from ~6.3 s
+   to 5.2–5.8 s. What remains (~4.5 s, on every path) is the peer connection and the first frame: the worker starts
+   capture only after signaling is ready, and the lab browser reaches it over the internet path. Next: log ICE and DTLS
+   times in milliseconds, start capture while the connection is being set up, and send the first frame as soon as the
+   media path is up.
 
 ## Next (solo)
 
