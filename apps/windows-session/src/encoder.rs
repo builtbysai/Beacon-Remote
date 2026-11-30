@@ -213,6 +213,22 @@ impl Encoder {
         self.keyframe_next = true;
     }
 
+    /// Changes the target bitrate from the next frame on. Best effort: false when this encoder does not take a change
+    /// while running.
+    pub fn set_bitrate(&mut self, bitrate: u32) -> bool {
+        if bitrate == 0 {
+            return false;
+        }
+        let Ok(codec) = self.transform.cast::<ICodecAPI>() else {
+            return false;
+        };
+        unsafe {
+            codec
+                .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate))
+                .is_ok()
+        }
+    }
+
     /// Handles whatever the hardware encoder has announced: it wants input, or has output to collect.
     fn pump_events(&mut self, frames: &mut Vec<EncodedFrame>) -> Result<(), Error> {
         let Some(events) = self.events.clone() else {

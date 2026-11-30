@@ -251,6 +251,42 @@ impl Drop for VideoDone {
     }
 }
 
+/// How long the picture must stay unchanged before the sharp refresh, the least time between two refreshes (a mouse
+/// that keeps stopping and starting must not flood the link), and the refresh's bitrate as a multiple of the tier's.
+const STILL_AFTER: Duration = Duration::from_millis(500);
+const REFRESH_GAP: Duration = Duration::from_secs(3);
+const REFRESH_FACTOR: u32 = 4;
+/// When to send the sharp refresh of a still picture: once per stillness, after `STILL_AFTER`, at most every
+/// `REFRESH_GAP`, and only once something has been shown.
+#[derive(Default)]
+struct StillRefresh {
+    changed_at: Option<Instant>,
+    pending: bool,
+    last: Option<Instant>,
+}
+impl StillRefresh {
+    fn next(&mut self, changed: bool, started: bool, now: Instant) -> bool {
+        if changed {
+            self.changed_at = Some(now);
+            self.pending = true;
+            return false;
+        }
+        let due = started
+            && self.pending
+            && self
+                .changed_at
+                .is_some_and(|at| now.duration_since(at) >= STILL_AFTER)
+            && self
+                .last
+                .is_none_or(|at| now.duration_since(at) >= REFRESH_GAP);
+        if due {
+            self.pending = false;
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
 // This thread owns COM/encoder/DXGI resources. It never starts them until the
 // actual peer-connected callback has opened the separate native media gate.
 /// What the video loop does with this pass: encode, or wait for the next one.
@@ -348,6 +384,9 @@ fn frames(
     // to arrive than the round trip alone).
     let mut answer_bytes = Vec::<usize>::new();
     let mut answer_pending = false;
+    // Sharp text on a still screen: the encoder does not refine a still picture by itself (measured), so once the
+    // picture has stopped changing it is sent once more as a keyframe at a much higher bitrate.
+    let mut still = StillRefresh::default();
     loop {
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
@@ -398,6 +437,7 @@ fn frames(
             thread::sleep(Duration::from_millis(5));
             continue;
         }
+        let changed = captured.is_some();
         if let Some(frame) = captured {
             if index == 0 {
                 crate::signin_worker::trace("video: first frame captured");
@@ -429,8 +469,18 @@ fn frames(
         }
         last_encoded = Instant::now();
         scope.authorize()?;
+        let normal_bitrate = tier(smooth).1;
+        let refresh = still.next(changed, index > 0, Instant::now());
+        if refresh {
+            encoder.set_bitrate(normal_bitrate.saturating_mul(REFRESH_FACTOR));
+            encoder.force_keyframe();
+        }
         let encoding = Instant::now();
-        let encoded = match encoder.encode(&nv12, index) {
+        let encoded = encoder.encode(&nv12, index);
+        if refresh {
+            encoder.set_bitrate(normal_bitrate);
+        }
+        let encoded = match encoded {
             Ok(encoded) => encoded,
             Err(error) if encoder.is_hardware() => {
                 crate::signin_worker::trace(&format!(
@@ -1024,6 +1074,24 @@ impl Drop for SignInMedia {
 mod tests {
     use super::*;
     use std::io;
+    #[test]
+    fn a_still_picture_gets_one_sharp_refresh_and_a_restless_mouse_cannot_flood_the_link() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut still = StillRefresh::default();
+        // Nothing shown yet: never.
+        assert!(!still.next(false, false, at(0)));
+        // A change, then stillness: one refresh after half a second, not before, not twice.
+        assert!(!still.next(true, true, at(100)));
+        assert!(!still.next(false, true, at(400)));
+        assert!(still.next(false, true, at(600)));
+        assert!(!still.next(false, true, at(900)));
+        // Changing again within 3 s: its refresh waits for the gap, then comes once.
+        assert!(!still.next(true, true, at(1000)));
+        assert!(!still.next(false, true, at(2000)));
+        assert!(still.next(false, true, at(3600)));
+        assert!(!still.next(false, true, at(5000)));
+    }
     #[test]
     fn a_still_screen_repeats_the_last_image_at_the_frame_rate_but_never_before_the_first() {
         let late = INTERVAL + Duration::from_millis(1);
