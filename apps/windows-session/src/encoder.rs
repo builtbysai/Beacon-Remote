@@ -49,6 +49,9 @@ pub struct Encoder {
     width: u32,
     height: u32,
     fps: u32,
+    /// The next frame must be a keyframe: a hardware encoder's own first keyframe went out with its proof-of-life
+    /// frames, which nobody receives, and a viewer can show nothing until a keyframe arrives.
+    keyframe_next: bool,
     // COM objects above are dropped before shutting down the runtime.
     _runtime: Runtime,
 }
@@ -112,6 +115,7 @@ impl Encoder {
             width,
             height,
             fps,
+            keyframe_next: false,
             _runtime: runtime,
         })
     }
@@ -183,6 +187,7 @@ impl Encoder {
             width,
             height,
             fps,
+            keyframe_next: false,
             _runtime: runtime,
         };
         // Proof of life: a few blank frames must come back as H.264 promptly, or this device is not used.
@@ -194,11 +199,18 @@ impl Encoder {
         if produced == 0 {
             return Err("hardware encoder produced no output".into());
         }
+        // Its keyframe went out with the blank frames: the first real frame starts the picture instead.
+        encoder.keyframe_next = true;
         Ok(encoder)
     }
 
     pub fn is_hardware(&self) -> bool {
         self.events.is_some()
+    }
+
+    /// Makes the next frame a keyframe, which a viewer can start showing from (a fresh picture, a lost frame).
+    pub fn force_keyframe(&mut self) {
+        self.keyframe_next = true;
     }
 
     /// Handles whatever the hardware encoder has announced: it wants input, or has output to collect.
@@ -270,6 +282,12 @@ impl Encoder {
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(index as i64 * 10_000_000 / i64::from(self.fps))?;
             sample.SetSampleDuration(10_000_000 / i64::from(self.fps))?;
+            if std::mem::take(&mut self.keyframe_next) {
+                // Best effort: an encoder that ignores it still sends its periodic keyframes.
+                if let Ok(codec) = self.transform.cast::<ICodecAPI>() {
+                    let _ = codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32));
+                }
+            }
             if self.events.is_some() {
                 return self.encode_hardware(&sample);
             }
