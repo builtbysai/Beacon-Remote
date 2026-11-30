@@ -35,6 +35,11 @@ import {
 } from "./drive-client.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
+import {
+  monitorLabel,
+  nextMonitor,
+  type MonitorState,
+} from "./monitor-choice.js";
 import "./signin-view.css";
 
 export function SignInView({
@@ -83,16 +88,17 @@ export function SignInView({
   // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
   const [privacy, setPrivacy] = useState(false);
   // The owner's monitors, when the computer has more than one: which is shown, and a button to show the next.
-  const [monitors, setMonitors] = useState({ count: 1, index: 0 });
+  const [monitors, setMonitors] = useState<MonitorState>({
+    count: 1,
+    index: 0,
+    all: false,
+    canShowAll: false,
+  });
   useEffect(() => {
     const element = video.current;
     if (!element) return;
     const update = (event: Event) => {
-      const detail = (event as CustomEvent).detail as {
-        count: number;
-        index: number;
-      };
-      setMonitors({ count: detail.count, index: detail.index });
+      setMonitors((event as CustomEvent).detail as MonitorState);
       // The computer sends its monitors only once it shows the owner's desktop: say so now, not at the next poll.
       desktopSaidAt.current = Date.now();
       setShowingDesktop(true);
@@ -991,19 +997,17 @@ export function SignInView({
                   <button
                     type="button"
                     className="rail-button"
-                    title="Show the computer's next monitor"
+                    title="Show the computer's next monitor, or all of them at once"
                     onClick={() =>
                       video.current?.dispatchEvent(
                         new CustomEvent("beacon-monitor", {
-                          detail: (monitors.index + 1) % monitors.count,
+                          detail: nextMonitor(monitors),
                         }),
                       )
                     }
                   >
                     <ViewerIcon name="recents" />
-                    <span>
-                      Monitor {monitors.index + 1} of {monitors.count}
-                    </span>
+                    <span>{monitorLabel(monitors)}</span>
                   </button>
                 )}
                 {showingDesktop && (

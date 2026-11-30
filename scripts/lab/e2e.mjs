@@ -1033,7 +1033,7 @@ try {
   if (process.argv.includes("--monitors")) {
     // Several monitors (ADR 0068): the toolbar names the shown monitor; each click shows the next. Checked by the
     // button's words and by the picture changing, then back to the first. Needs a second monitor on the laptop.
-    const monitorButton = `[...document.querySelectorAll(".signin-view button")].find((b) => /^Monitor \\d+ of \\d+$/.test(b.textContent.trim()))`;
+    const monitorButton = `[...document.querySelectorAll(".signin-view button")].find((b) => /^(Monitor \\d+ of \\d+|All \\d+ monitors)$/.test(b.textContent.trim()))`;
     const words = () => evaluate(`${monitorButton}?.textContent.trim() ?? ""`);
     const thumbnail = () =>
       evaluate(`(() => {
@@ -1058,14 +1058,34 @@ try {
       `monitors: the laptop has ${count}; the viewer shows "${await words()}"`,
     );
     let before = await thumbnail();
-    for (let next = 2; next <= count + 1; next++) {
-      const index = next > count ? 1 : next;
+    // Each monitor in turn, then (a computer that offers it) every monitor at once, then back to the first.
+    let sawAll = false;
+    for (let next = 2; next <= count + 2; next++) {
+      const index =
+        next > count ? (sawAll || next > count + 1 ? 1 : "all") : next;
+      if (next === count + 2 && !sawAll) break;
       await evaluate(`(${monitorButton}.click(), true)`);
-      await until(
-        `monitor ${index}`,
-        async () => (await words()) === `Monitor ${index} of ${count}`,
-        15,
-      );
+      if (index === "all") {
+        // An older computer goes straight back to the first monitor.
+        await until(
+          "all monitors or the first",
+          async () =>
+            [`All ${count} monitors`, `Monitor 1 of ${count}`].includes(
+              await words(),
+            ),
+          15,
+        );
+        if ((await words()) === `Monitor 1 of ${count}`) {
+          mark("monitors: this computer does not offer all at once");
+          break;
+        }
+        sawAll = true;
+      } else
+        await until(
+          `monitor ${index}`,
+          async () => (await words()) === `Monitor ${index} of ${count}`,
+          15,
+        );
       await pause(1500);
       const after = await thumbnail();
       const changed = difference(before, after);

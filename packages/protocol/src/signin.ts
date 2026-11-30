@@ -12,6 +12,8 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
       index: z.number().int().min(0).max(15),
     })
     .strict(),
+  // Show every monitor at once, laid out as Windows arranges them (only when the display message has `canShowAll`).
+  z.object({ type: z.literal("all_monitors") }).strict(),
   // The viewer draws the pointer at its own mouse position (no round trip); the computer sends the shape instead.
   z.object({ type: z.literal("local_cursor"), on: z.boolean() }).strict(),
 ]);
@@ -310,11 +312,16 @@ export const signinDisplay = z
       .refine((v) => v % 2 === 0),
     cursorComposited: z.literal(true),
     // The computer can leave the pointer out of the picture and send its shape (`local_cursor`).
-    localCursor: z.literal(true).optional(),
+    // False while every monitor is shown at once: the pointer is then in the picture.
+    localCursor: z.boolean().optional(),
     // ADR 0068, several monitors on the owner's desktop: how many there are and which one is shown. A worker that
-    // sends these may send the message again after the viewer picks another monitor.
+    // sends these may send the message again after the viewer picks another monitor. While every monitor is shown at
+    // once, `monitor` is the count (one past the last) and `allMonitors` is true.
     monitors: z.number().int().min(1).max(16).optional(),
-    monitor: z.number().int().min(0).max(15).optional(),
+    monitor: z.number().int().min(0).max(16).optional(),
+    allMonitors: z.boolean().optional(),
+    // This computer understands `all_monitors` (older ones end the connection on a message they do not know).
+    canShowAll: z.literal(true).optional(),
   })
   .strict();
 // Why the computer is ending this connection, sent just before it does (so the viewer explains instead of waiting).
