@@ -392,6 +392,21 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
     false
 }
 
+/// Where the sign-in notice (Disable) may be created: the sign-in desktop as ever, or, for a worker attached to the
+/// owner's unlocked desktop (stage 3), on the Winlogon desktop of that console, where it waits unseen until the owner
+/// locks and is there with Disable at once.
+pub(crate) fn may_show_signin_controls(console: u32) -> bool {
+    if on_signin_desktop(console) {
+        return true;
+    }
+    let station = unsafe { GetProcessWindowStation() };
+    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    continued_user().is_some()
+        && owner_desktop_console(console)
+        && object_name(station).is_some_and(|name| name.eq_ignore_ascii_case("WinSta0"))
+        && object_name(desktop).is_some_and(|name| name.eq_ignore_ascii_case("Winlogon"))
+}
+
 /// A fresh sign-in (after a restart or sign-out): for a few seconds Windows reports the console with no user while it
 /// prepares the session. A continuing worker waits for it to become the owner's (up to ~5 s) instead of ending.
 /// Never waits when someone else is on the console; a real sign-in desktop again is fine too.
