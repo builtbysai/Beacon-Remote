@@ -31,10 +31,9 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 ## In progress
 
-1. **One path for every trusted connection (ADR 0068 stage 3).** Connect to an already-unlocked computer uses the same
-   connection: the service starts a worker attached to the owner's desktop on a viewer's request. Server side checked
-   (the lab server offers it); the laptop's service does not yet ask the server while signed in, diagnosis in
-   progress. Then: the `--unlocked` lab run, the fresh sign-in run, a PR and a new production installer.
+1. **One path for every trusted connection (ADR 0068 stage 3)**: built and checked on the laptop November 29 (Connect to
+   the unlocked desktop opens the one view, first picture 8.7 s). Left: shorten that start (the service asks the server
+   once a second while signed in), then a PR, merge and a new production installer.
 
 ## Next (solo)
 

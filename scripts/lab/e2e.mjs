@@ -120,7 +120,7 @@ try {
   mark("first picture");
   if (unlocked) {
     const path = await evaluate(`(() => {
-      if (document.querySelector(".live-view:not(.signin-view)[data-state=\"viewing\"]")) return "desktop view (second connection)";
+      if (document.querySelector(".live-view:not(.signin-view)[data-state='viewing']")) return "desktop view (second connection)";
       return document.querySelector(".signin-view") ? "one connection" : "unknown";
     })()`);
     mark(`unlocked desktop: ${path}`);
