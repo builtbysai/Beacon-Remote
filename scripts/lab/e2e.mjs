@@ -833,6 +833,45 @@ try {
     );
     mark("privacy: turned off; the laptop's screen is back");
   }
+  // Closes this test's elevated windows ("BeaconUAC") through the view: the lab helper cannot touch an elevated
+  // window, but the view's keyboard (the SYSTEM worker) can. Each is brought forward, then `exit` is typed into it.
+  const closeElevated = async () => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (!(await lab("windows")).stdout.includes("BeaconUAC")) return true;
+      await lab("raise", "BeaconUAC").catch(() => {});
+      await pause(600);
+      await evaluate(
+        `document.querySelector(".live-view video")?.focus(), true`,
+      );
+      for (const letter of "exit") {
+        const upper = letter.toUpperCase();
+        for (const type of ["keyDown", "keyUp"])
+          await command("Input.dispatchKeyEvent", {
+            type,
+            key: letter,
+            code: `Key${upper}`,
+            windowsVirtualKeyCode: upper.charCodeAt(0),
+            ...(type === "keyDown" ? { text: letter } : {}),
+          });
+      }
+      for (const type of ["keyDown", "keyUp"])
+        await command("Input.dispatchKeyEvent", {
+          type,
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          ...(type === "keyDown" ? { text: "\r" } : {}),
+        });
+      await pause(1200);
+    }
+    return !(await lab("windows")).stdout.includes("BeaconUAC");
+  };
+  if (process.argv.includes("--close-uac"))
+    mark(
+      (await closeElevated())
+        ? "cleanup: no elevated test windows left"
+        : "cleanup: elevated test windows still open",
+    );
   if (process.argv.includes("--uac")) {
     // UAC over the one connection: a program asks to run as administrator, the secure desktop with the prompt shows
     // in the view, and Esc from the viewer declines it. (The test account is not an administrator, so its prompt asks
@@ -898,21 +937,10 @@ try {
       );
       mark("uac: approved from the viewer; the elevated program is running");
       await pause(1500);
-      // Close it the same way: through the view, into the elevated window that has the keyboard.
-      await command("Input.insertText", { text: "exit" });
-      for (const type of ["keyDown", "keyUp"])
-        await command("Input.dispatchKeyEvent", {
-          type,
-          key: "Enter",
-          code: "Enter",
-          windowsVirtualKeyCode: 13,
-          ...(type === "keyDown" ? { text: "\r" } : {}),
-        });
-      await pause(2000);
       mark(
-        (await lab("windows")).stdout.includes("BeaconUAC")
-          ? "uac: the elevated window is still open (close it at the laptop)"
-          : "uac: closed the elevated window through the view",
+        (await closeElevated())
+          ? "uac: closed the elevated window through the view"
+          : "uac: an elevated window is still open",
       );
     } else {
       for (const type of ["rawKeyDown", "keyUp"])
