@@ -40,10 +40,11 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 In order. Each ends with a lab run or tests, then a PR, merge, and a production rollout where it changes something
 shipped.
 
-2. **Clear ending when another account signs in**: the viewer says so at once instead of waiting on "Opening your
-   desktop…".
+2. **Clear ending when another account signs in**: built (the computer tells the viewer why it ends); a device check needs
+   a second Windows account signing in at the laptop.
 3. **Real wake test**: the laptop asleep, woken by the Pixel (needs the new phone build on the Pixel).
-4. **Sharp text when the picture is still**: a high-quality refresh after motion stops, as RDP keeps text crisp.
+4. **Sharp text when the picture is still**: the last image is already re-sent at the frame rate when nothing changes;
+   measure at the pixel level whether the graphics-card encoder sharpens it before changing rate control.
 5. **Latency**: use the direct path when both ends share a network (the lab's browser only uses its default route);
    time the remaining ~130 ms between key and picture; consider showing typed input immediately.
 6. **All monitors at once** (today one at a time with a switch).
