@@ -1045,6 +1045,79 @@ try {
         `Expected the viewer to say "${process.env.LAB_END_SAYS}"`,
       );
   }
+  if (process.argv.includes("--sharpness")) {
+    // Sharp text on a still screen: how crisp the shown picture is (mean absolute Laplacian of its luminance, higher
+    // is sharper) at intervals while nothing changes. A rising value means the encoder refines a still picture by
+    // itself; a flat one means it needs a high-quality refresh.
+    const sharpness = () =>
+      evaluate(`(() => {
+        const v = document.querySelector(".signin-view video, .live-view video");
+        const c = document.createElement("canvas");
+        c.width = v.videoWidth; c.height = v.videoHeight;
+        const g = c.getContext("2d", { willReadFrequently: true });
+        g.drawImage(v, 0, 0);
+        const { data, width, height } = g.getImageData(0, 0, c.width, c.height);
+        const y = (i) => 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        let sum = 0, n = 0;
+        for (let row = 1; row < height - 1; row += 2)
+          for (let col = 1; col < width - 1; col += 2) {
+            const i = (row * width + col) * 4;
+            sum += Math.abs(4 * y(i) - y(i - 4) - y(i + 4) - y(i - width * 4) - y(i + width * 4));
+            n++;
+          }
+        return sum / n;
+      })()`);
+    // A big change first: open Start (Ctrl+Esc) through the viewer, then close it, and measure the screen settling.
+    const centre = await evaluate(
+      `(() => { const r = document.querySelector(".signin-view video, .live-view video").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    for (const type of ["mousePressed", "mouseReleased"])
+      await command("Input.dispatchMouseEvent", {
+        type,
+        x: centre.x,
+        y: centre.y,
+        button: "left",
+        clickCount: 1,
+      });
+    const escape = async (ctrl) => {
+      if (ctrl)
+        await command("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key: "Control",
+          code: "ControlLeft",
+          windowsVirtualKeyCode: 17,
+          modifiers: 2,
+        });
+      for (const type of ["rawKeyDown", "keyUp"])
+        await command("Input.dispatchKeyEvent", {
+          type,
+          key: "Escape",
+          code: "Escape",
+          windowsVirtualKeyCode: 27,
+          modifiers: ctrl ? 2 : 0,
+        });
+      if (ctrl)
+        await command("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Control",
+          code: "ControlLeft",
+          windowsVirtualKeyCode: 17,
+        });
+    };
+    await escape(true);
+    await pause(1500);
+    await escape(false);
+    const samples = [];
+    for (const at of [0.2, 0.5, 1, 2, 4, 8]) {
+      await pause(
+        (at - (samples.length ? samples[samples.length - 1][0] : 0)) * 1000,
+      );
+      samples.push([at, await sharpness()]);
+    }
+    mark(
+      `sharpness while still: ${samples.map(([at, value]) => `${at} s ${value.toFixed(2)}`).join(", ")}`,
+    );
+  }
   if (process.argv.includes("--monitors")) {
     // Several monitors (ADR 0068): the toolbar names the shown monitor; each click shows the next. Checked by the
     // button's words and by the picture changing, then back to the first. Needs a second monitor on the laptop.
