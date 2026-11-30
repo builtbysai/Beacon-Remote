@@ -235,8 +235,12 @@ export function attachRemoteInput(
     disposed = false,
     frame = 0;
   let encoded: { width: number; height: number } | null = null;
-  // When the announced picture size last changed.
-  let encodedAt = 0;
+  // When the announced picture size, and the picture's own size, last changed.
+  let encodedAt = 0,
+    resizedAt = 0;
+  element.addEventListener("resize", () => {
+    resizedAt = performance.now();
+  });
   // The pointer drawn here (one connection): whether the computer agreed to send it, and its latest shape.
   let localCursor = false;
   let cursorShape: CursorShape | null = null;
@@ -299,7 +303,12 @@ export function attachRemoteInput(
       ) {
         // Just after the computer announced a new picture size (its own resolution, another monitor), the picture
         // takes a moment to follow: drop this input rather than aim it with the old size. A lasting mismatch ends it.
-        if (encoded && performance.now() - encodedAt < 3000) return;
+        // (The picture may also change size just before the announcement arrives.)
+        if (
+          encoded &&
+          performance.now() - Math.max(encodedAt, resizedAt) < 3000
+        )
+          return;
         onFailure();
         return;
       }
