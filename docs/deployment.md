@@ -1,5 +1,14 @@
 # Deployment gates
 
+November 30 (early, backend, web and downloads): `7d4d96e9e93aeab6291496321865335334d0ac72` (main after PR #230:
+dependable unlocked Connect, own stale session replaced, clear ending when someone else signs in) is the current Remote
+production release, one connection on. Backup first (success); rollback tags `rollback-1c46f3a`; migrate clean (no new
+migration), verify passed, backend and web up, `/health` and `/ready` 200, no backend errors, `current` and
+`DEPLOYED_RELEASE` repointed, nine health checks passed. Downloads: `BeaconRemoteSetup-7d4d96e9.exe` (SHA-256
+`28896618…`) with its update zip; the Android host is the unchanged build (`20c9008c…`, published as
+`BeaconRemoteHost-7d4d96e9.apk`, Android sources unchanged since `53a2627`); previous manifest kept as
+`manifest.json.1c46f3a9`.
+
 November 29 (late night, backend, web and downloads): `1c46f3a9ba922293be539f8f93c3470891743e79` (main after PR #228,
 ADR 0068 stage 3: one path for every trusted connection) is the current Remote production release, with the one
 connection still on. Backup service run first (success); rollback tags `rollback-6d9a7bd` for backend, web and backup;

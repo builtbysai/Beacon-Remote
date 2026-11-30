@@ -15,19 +15,19 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 ## Where it stands
 
-| Area                       | State                                                                                                                                                                     |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production                 | `1c46f3a` (stage 3), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `1c46f3a` and the Android app            |
-| One connection (ADR 0068)  | Lock screen → password → desktop on one connection: password to desktop 0.5–1 s, connect to picture ~5 s. A fresh sign-in after restart or sign-out stays on it (checked) |
-| Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view and can be declined (approve needs the owner's PIN)             |
-| Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                       |
-| Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                              |
-| Monitors                   | Switch between monitors, including portrait (3 monitors checked)                                                                                                          |
-| Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                   |
-| Latency                    | Keystroke to picture 270–300 ms on the lab's internet path; the computer's own part ~36 ms; 60 fps on the desktop                                                         |
-| Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                             |
-| Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                   |
-| Security                   | Another user signing in ends the connection and nothing reaches their desktop (checked); visible notice with Stop on every desktop; leases renewed every 15 s             |
+| Area                       | State                                                                                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Production                 | `7d4d96e` (stage 3, dependable unlocked Connect), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `7d4d96e` and the Android app |
+| One connection (ADR 0068)  | Lock screen → password → desktop on one connection: password to desktop 0.5–1 s, connect to picture ~5 s. A fresh sign-in after restart or sign-out stays on it (checked)                   |
+| Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view and can be declined (approve needs the owner's PIN)                               |
+| Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                                         |
+| Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                                                |
+| Monitors                   | Switch between monitors, including portrait (3 monitors checked)                                                                                                                            |
+| Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                                     |
+| Latency                    | Keystroke to picture 270–300 ms on the lab's internet path; the computer's own part ~36 ms; 60 fps on the desktop                                                                           |
+| Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                                               |
+| Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                                     |
+| Security                   | Another user signing in ends the connection and nothing reaches their desktop (checked); visible notice with Stop on every desktop; leases renewed every 15 s                               |
 
 ## In progress
 
@@ -45,7 +45,9 @@ shipped.
 3. **Real wake test**: the laptop asleep, woken by the Pixel (needs the new phone build on the Pixel).
 4. **Sharp text when the picture is still**: the last image is already re-sent at the frame rate when nothing changes;
    measure at the pixel level whether the graphics-card encoder sharpens it before changing rate control.
-5. **Latency**: use the direct path when both ends share a network (the lab's browser only uses its default route);
+5. **Latency**: Nov 30 over the internet path on an unlocked Connect: 372 ms median keystroke to picture (47 ms round
+   trip, browser jitter buffer 126 ms). The lab browser gathers only its default-route addresses even with --cable, so
+   the direct path cannot be shown here; two computers on one home network share that route and pair directly. Next:
    time the remaining ~130 ms between key and picture; consider showing typed input immediately.
 6. **All monitors at once** (today one at a time with a switch).
 7. **Stage 4, privilege split**: move the network-facing WebRTC code out of the SYSTEM worker into a low-privilege
