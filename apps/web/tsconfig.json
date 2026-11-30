@@ -5,7 +5,10 @@
     "lib": ["ES2022", "DOM"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@beacon-remote/protocol": ["../../packages/protocol/src/index.ts"]
+    }
   },
   "include": ["src", "test", "vite.config.ts"]
 }

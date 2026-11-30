@@ -79,6 +79,63 @@ pub(crate) fn normalize(
     Ok(pixels)
 }
 
+/// All monitors at once (ADR 0068): draws one monitor's upright BGRA picture (`source`, `width` x `height`) into the
+/// rectangle at (`left`, `top`) of size `target_width` x `target_height` on a canvas `canvas_width` pixels wide. Each
+/// canvas pixel is the average of the source pixels it covers (text stays legible when shrunk); parts outside the
+/// canvas are left out.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place_scaled(
+    source: &[u8],
+    width: u32,
+    height: u32,
+    canvas: &mut [u8],
+    canvas_width: u32,
+    left: u32,
+    top: u32,
+    target_width: u32,
+    target_height: u32,
+) -> Result<(), HostError> {
+    let (_, length) = dimensions(width, height, width.checked_mul(4).ok_or("Invalid width")?)?;
+    if source.len() != length
+        || canvas_width == 0
+        || !canvas.len().is_multiple_of(canvas_width as usize * 4)
+    {
+        return Err("Invalid monitor picture".into());
+    }
+    if target_width == 0 || target_height == 0 {
+        return Ok(());
+    }
+    let canvas_height = (canvas.len() / (canvas_width as usize * 4)) as u32;
+    let (sw, sh) = (width as u64, height as u64);
+    let (tw, th) = (target_width as u64, target_height as u64);
+    for ty in 0..target_height.min(canvas_height.saturating_sub(top)) {
+        // The source rows this canvas row covers: [y0, y1), at least one.
+        let y0 = (ty as u64 * sh / th) as usize;
+        let y1 = (((ty as u64 + 1) * sh).div_ceil(th) as usize).clamp(y0 + 1, height as usize);
+        let row = (top + ty) as usize * canvas_width as usize * 4;
+        for tx in 0..target_width.min(canvas_width.saturating_sub(left)) {
+            let x0 = (tx as u64 * sw / tw) as usize;
+            let x1 = (((tx as u64 + 1) * sw).div_ceil(tw) as usize).clamp(x0 + 1, width as usize);
+            let mut sum = [0u32; 4];
+            for sy in y0..y1 {
+                let line = sy * width as usize * 4;
+                for sx in x0..x1 {
+                    let pixel = &source[line + sx * 4..line + sx * 4 + 4];
+                    for channel in 0..4 {
+                        sum[channel] += u32::from(pixel[channel]);
+                    }
+                }
+            }
+            let count = ((y1 - y0) * (x1 - x0)) as u32;
+            let at = row + (left + tx) as usize * 4;
+            for channel in 0..4 {
+                canvas[at + channel] = (sum[channel] / count) as u8;
+            }
+        }
+    }
+    Ok(())
+}
+
 struct Shape {
     kind: u32,
     width: usize,
@@ -384,6 +441,33 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_monitor_lands_in_its_place_on_the_canvas_averaged_when_shrunk() {
+        // A 4x2 picture: left half white, right half black.
+        let mut source = vec![0u8; 4 * 2 * 4];
+        for y in 0..2 {
+            for x in 0..2 {
+                source[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].copy_from_slice(&[255; 4]);
+            }
+        }
+        // Shrunk to 2x1 at (1, 1) on a 4x3 canvas: one white and one black pixel, nothing else touched.
+        let mut canvas = vec![7u8; 4 * 3 * 4];
+        place_scaled(&source, 4, 2, &mut canvas, 4, 1, 1, 2, 1).unwrap();
+        let at = |x: usize, y: usize| canvas[(y * 4 + x) * 4];
+        assert_eq!((at(1, 1), at(2, 1)), (255, 0));
+        assert_eq!((at(0, 1), at(3, 1), at(1, 0), at(1, 2)), (7, 7, 7, 7));
+        // Two source pixels into one: their average.
+        let mut half = vec![0u8; 4];
+        place_scaled(&source[..7 * 4], 4, 2, &mut half, 1, 0, 0, 1, 1)
+            .expect_err("a source of the wrong length is refused");
+        let mut one = vec![0u8; 4];
+        place_scaled(&source, 4, 2, &mut one, 1, 0, 0, 1, 1).unwrap();
+        assert_eq!(one[0], 127);
+        // Running off the canvas edge is clipped, never a panic.
+        let mut small = vec![0u8; 2 * 2 * 4];
+        place_scaled(&source, 4, 2, &mut small, 2, 1, 1, 4, 2).unwrap();
+        assert_eq!(small[(2 + 1) * 4], 255);
+    }
     #[test]
     fn the_viewer_gets_the_pointer_as_rgba_with_its_hotspot() {
         let mut cursor = Cursor::default();

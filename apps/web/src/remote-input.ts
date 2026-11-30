@@ -239,7 +239,15 @@ export function attachRemoteInput(
   let localCursor = false;
   let cursorShape: CursorShape | null = null;
   let cursorGeneration = 0;
+  // Every monitor at once (ADR 0068): the computer draws the pointer into the picture, so none is drawn here.
+  let pictureCursor = false;
+  let canShowAll = false;
   const showCursor = () => {
+    if (pictureCursor && element.style) {
+      ++cursorGeneration;
+      element.style.cursor = "crosshair";
+      return;
+    }
     if (!localCursor || !display || !element.style) return;
     const box = element.getBoundingClientRect();
     const aspect = display.width / Math.max(1, display.height);
@@ -996,10 +1004,18 @@ export function attachRemoteInput(
       const switched = display !== null;
       encoded = { width: next.encodedWidth, height: next.encodedHeight };
       display = next;
+      canShowAll = next.canShowAll === true;
+      // Every monitor at once: the pointer is in the picture; this page marks the mouse with a small crosshair.
+      pictureCursor = next.allMonitors === true;
       if (next.monitors !== undefined)
         element.dispatchEvent(
           new CustomEvent("beacon-monitors", {
-            detail: { count: next.monitors, index: next.monitor ?? 0 },
+            detail: {
+              count: next.monitors,
+              index: next.monitor ?? 0,
+              all: next.allMonitors === true,
+              canShowAll,
+            },
           }),
         );
       if (switched) {
@@ -1269,8 +1285,17 @@ export function attachRemoteInput(
   element.addEventListener("beacon-privacy", privacy);
   // Show another of the owner's monitors; the computer answers with the new display.
   const selectMonitor = (event: Event) => {
-    const index = Number((event as CustomEvent).detail);
-    if (!signIn || !Number.isInteger(index) || index < 0 || index > 15) return;
+    const detail = (event as CustomEvent).detail;
+    if (!signIn) return;
+    // Every monitor at once, only when the computer said it can (an older one ends on a message it does not know).
+    if (detail === "all") {
+      if (!canShowAll) return;
+      release();
+      send({ type: "all_monitors" });
+      return;
+    }
+    const index = Number(detail);
+    if (!Number.isInteger(index) || index < 0 || index > 15) return;
     release();
     send({ type: "select_monitor", index });
   };

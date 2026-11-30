@@ -105,6 +105,29 @@ pub(crate) fn show_monitor(index: usize) -> bool {
     true
 }
 
+/// `SHOWN_MONITOR` for every monitor at once: one picture laid out as Windows arranges the monitors, with the pointer
+/// spanning them (ADR 0068).
+pub(crate) const ALL_MONITORS: isize = -1;
+/// The combined picture is at most this size; larger desktops are shrunk to fit (the viewer can still show one
+/// monitor at full detail).
+const ALL_MAX_WIDTH: u32 = 3840;
+const ALL_MAX_HEIGHT: u32 = 2160;
+
+/// Shows every monitor at once. False with fewer than two monitors.
+pub(crate) fn show_all_monitors() -> bool {
+    if monitors().len() < 2 {
+        return false;
+    }
+    SHOWN_MONITOR.store(ALL_MONITORS, std::sync::atomic::Ordering::Release);
+    MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    true
+}
+
+/// Whether every monitor is shown at once.
+pub(crate) fn showing_all() -> bool {
+    SHOWN_MONITOR.load(std::sync::atomic::Ordering::Acquire) == ALL_MONITORS
+}
+
 /// Back to the main monitor (the connection ended).
 pub(crate) fn reset_monitor() {
     if SHOWN_MONITOR.swap(0, std::sync::atomic::Ordering::AcqRel) != 0 {
@@ -112,11 +135,14 @@ pub(crate) fn reset_monitor() {
     }
 }
 
-/// How many monitors there are and which one is shown, for the display message.
+/// How many monitors there are and which one is shown, for the display message. While every monitor is shown at once
+/// the index is the count (one past the last monitor).
 pub(crate) fn monitor_summary() -> (usize, usize) {
     let list = monitors();
     let shown = SHOWN_MONITOR.load(std::sync::atomic::Ordering::Acquire);
-    let index = if shown == 0 {
+    let index = if shown == ALL_MONITORS {
+        list.len()
+    } else if shown == 0 {
         0
     } else {
         list.iter().position(|&handle| handle == shown).unwrap_or(0)
@@ -134,7 +160,7 @@ struct Primary {
 // to SignInCapture::start after the authenticated peer opens the media gate.
 fn primary() -> Result<Primary, HostError> {
     let shown = SHOWN_MONITOR.load(std::sync::atomic::Ordering::Acquire);
-    if shown != 0 {
+    if shown != 0 && shown != ALL_MONITORS {
         if let Ok(chosen) = output_for(shown) {
             return Ok(chosen);
         }
@@ -179,6 +205,80 @@ fn output_for(wanted: isize) -> Result<Primary, HostError> {
         }
     }
     Err("No supported primary sign-in display is available".into())
+}
+/// Every attached output with its monitor's rectangle in physical pixels (the frames' own scale; this thread is made
+/// DPI-aware just for the question, since the worker itself is not).
+fn all_outputs() -> Result<Vec<(Primary, windows_sys::Win32::Foundation::RECT)>, HostError> {
+    use windows_sys::Win32::UI::HiDpi::{
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let result = (|| {
+        let mut found = Vec::new();
+        for handle in monitors() {
+            let chosen = output_for(handle)?;
+            let mut monitor = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if unsafe { GetMonitorInfoW(chosen.desc.Monitor.0, &mut monitor) } == 0 {
+                return Err::<_, HostError>("A monitor went away".into());
+            }
+            found.push((chosen, monitor.rcMonitor));
+        }
+        Ok(found)
+    })();
+    if !previous.is_null() {
+        unsafe {
+            SetThreadDpiAwarenessContext(previous);
+        }
+    }
+    result
+}
+/// A monitor's place on the combined picture: left, top, width, height.
+type Place = (u32, u32, u32, u32);
+/// A monitor's upright picture, its width and height, and whether protected content was masked out.
+type Grabbed = (Zeroizing<Vec<u8>>, u32, u32, bool);
+/// Where each monitor goes on the combined picture: its rectangle relative to the virtual screen, shrunk by one scale
+/// so the whole fits `ALL_MAX_WIDTH` x `ALL_MAX_HEIGHT`. Returns the canvas size and each placement.
+pub(crate) fn combined_layout(rects: &[(i32, i32, i32, i32)]) -> Option<((u32, u32), Vec<Place>)> {
+    let left = rects.iter().map(|r| r.0).min()?;
+    let top = rects.iter().map(|r| r.1).min()?;
+    let right = rects.iter().map(|r| r.2).max()?;
+    let bottom = rects.iter().map(|r| r.3).max()?;
+    let (width, height) = (
+        u64::try_from(right.checked_sub(left)?).ok()?,
+        u64::try_from(bottom.checked_sub(top)?).ok()?,
+    );
+    if width == 0 || height == 0 {
+        return None;
+    }
+    // One scale for all, as a fraction (num/den), never enlarging.
+    let (num, den) = [
+        (1u64, 1u64),
+        (ALL_MAX_WIDTH as u64, width),
+        (ALL_MAX_HEIGHT as u64, height),
+    ]
+    .into_iter()
+    .min_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)))?;
+    let scale = |value: u64| u32::try_from(value * num / den).ok();
+    // Even sizes, which every encoder accepts.
+    let canvas = (scale(width)? & !1, scale(height)? & !1);
+    if canvas.0 == 0 || canvas.1 == 0 {
+        return None;
+    }
+    let places = rects
+        .iter()
+        .map(|r| {
+            let x = scale(u64::try_from(r.0 - left).ok()?)?;
+            let y = scale(u64::try_from(r.1 - top).ok()?)?;
+            let w = scale(u64::try_from(r.2 - left).ok()?)?.checked_sub(x)?;
+            let h = scale(u64::try_from(r.3 - top).ok()?)?.checked_sub(y)?;
+            Some((x, y, w, h))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((canvas, places))
 }
 pub(crate) fn preflight(console: u32) -> Result<(), HostError> {
     // The sign-in desktop, or (an attached worker) the owner's desktop it follows.
@@ -257,9 +357,32 @@ impl Drop for SignInFrame {
         self.image.bgra.zeroize();
     }
 }
+/// One monitor of the combined picture: its capture, where it goes, and its latest upright picture (pointer not drawn).
+struct Part {
+    device: Device,
+    place: (u32, u32, u32, u32),
+    picture: Option<(Zeroizing<Vec<u8>>, u32, u32)>,
+    /// The pointer as last drawn on this monitor (visible, x, y, shape generation).
+    pointer: Option<(bool, i32, i32, u64)>,
+    masked: bool,
+    /// Its picture or pointer changed since it was last drawn on the canvas.
+    dirty: bool,
+}
+/// Every monitor at once (ADR 0068): one capture per monitor drawn onto one canvas; a monitor is redrawn only when its
+/// picture or pointer changed.
+struct Combined {
+    parts: Vec<Part>,
+    canvas: Zeroizing<Vec<u8>>,
+    width: u32,
+    height: u32,
+    /// The virtual screen in physical pixels (what the viewer's pointer maps to).
+    desktop: (i32, i32, u32, u32),
+}
 pub struct SignInCapture {
     scope: Arc<SignInScope>,
     inner: Option<Device>,
+    /// Every monitor at once, instead of `inner`.
+    all: Option<Combined>,
     /// Re-opens in a row after a desktop change (ADR 0068); a real fault keeps failing and ends the scope.
     reopened: u32,
     /// The monitor choice this capture was opened for (`MONITOR_CHANGES`).
@@ -267,6 +390,66 @@ pub struct SignInCapture {
 }
 const MAX_REOPENS: u32 = 5;
 impl SignInCapture {
+    /// Opens what is shown now: one monitor, or every monitor at once.
+    fn open_current(&mut self) -> Result<(), HostError> {
+        self.inner = None;
+        self.all = None;
+        if showing_all() {
+            self.all = Some(Self::open_all(&self.scope)?);
+            // The pointer is part of the combined picture: the viewer stops drawing its own.
+            if let Ok(mut update) = CURSOR_UPDATE.lock() {
+                *update = Some(None);
+            }
+        } else {
+            self.inner = Some(Self::open(&self.scope)?);
+        }
+        Ok(())
+    }
+    fn open_all(scope: &Arc<SignInScope>) -> Result<Combined, HostError> {
+        scope.authorize()?;
+        let outputs = all_outputs()?;
+        let rects: Vec<_> = outputs
+            .iter()
+            .map(|(_, r)| (r.left, r.top, r.right, r.bottom))
+            .collect();
+        let ((width, height), places) =
+            combined_layout(&rects).ok_or("The monitors' layout is not usable")?;
+        let desktop = (
+            rects.iter().map(|r| r.0).min().unwrap_or(0),
+            rects.iter().map(|r| r.1).min().unwrap_or(0),
+            rects
+                .iter()
+                .map(|r| r.2)
+                .max()
+                .unwrap_or(0)
+                .abs_diff(rects.iter().map(|r| r.0).min().unwrap_or(0)),
+            rects
+                .iter()
+                .map(|r| r.3)
+                .max()
+                .unwrap_or(0)
+                .abs_diff(rects.iter().map(|r| r.1).min().unwrap_or(0)),
+        );
+        let (_, length) = signin_pixels::dimensions(width, height, width * 4)?;
+        let mut parts = Vec::with_capacity(outputs.len());
+        for ((output, _), place) in outputs.into_iter().zip(places) {
+            parts.push(Part {
+                device: Self::open_output(scope, output)?,
+                place,
+                picture: None,
+                pointer: None,
+                masked: false,
+                dirty: false,
+            });
+        }
+        Ok(Combined {
+            parts,
+            canvas: Zeroizing::new(vec![0u8; length]),
+            width,
+            height,
+            desktop,
+        })
+    }
     pub fn start(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let result = Self::start_inner(scope.clone());
         if result.is_err() {
@@ -276,13 +459,15 @@ impl SignInCapture {
     }
     fn start_inner(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let monitor_changes = MONITOR_CHANGES.load(std::sync::atomic::Ordering::Acquire);
-        let inner = Some(Self::open(&scope)?);
-        Ok(Self {
+        let mut capture = Self {
             scope,
-            inner,
+            inner: None,
+            all: None,
             reopened: 0,
             monitor_changes,
-        })
+        };
+        capture.open_current()?;
+        Ok(capture)
     }
     /// A continuing worker's capture failed, most likely because Windows switched desktops and another check had
     /// already moved this thread (so `follow` saw no switch): open the screen again on the current desktop.
@@ -294,14 +479,7 @@ impl SignInCapture {
             return false;
         }
         self.reopened += 1;
-        self.inner = None;
-        match Self::open(&self.scope) {
-            Ok(device) => {
-                self.inner = Some(device);
-                true
-            }
-            Err(_) => false,
-        }
+        self.open_current().is_ok()
     }
     /// ADR 0068: Windows switched the console's desktop (sign-in, the owner's desktop, UAC). Duplication is bound to
     /// the desktop it was made on, so a continuing worker moves this thread to the new input desktop and opens the
@@ -310,20 +488,23 @@ impl SignInCapture {
         if !crate::signin_worker::continuing() || !crate::signin_worker::follow_input_desktop() {
             return Ok(false);
         }
-        self.inner = None;
-        self.inner = Some(Self::open(&self.scope)?);
+        self.open_current()?;
         Ok(true)
     }
     fn open(scope: &Arc<SignInScope>) -> Result<Device, HostError> {
         // Reject before any graphics enumeration/device/capture is attempted.
         scope.authorize()?;
+        let chosen = primary()?;
+        Self::open_output(scope, chosen)
+    }
+    fn open_output(scope: &Arc<SignInScope>, chosen: Primary) -> Result<Device, HostError> {
         let Primary {
             adapter,
             output,
             desc,
             rotation,
             ..
-        } = primary()?;
+        } = chosen;
         scope.authorize()?;
         let mut device = None;
         let mut context = None;
@@ -377,6 +558,17 @@ impl SignInCapture {
     }
     pub fn display(&self) -> Result<Display, HostError> {
         self.scope.authorize()?;
+        if let Some(all) = &self.all {
+            let (left, top, width, height) = all.desktop;
+            return Ok(Display {
+                id: DISPLAY.into(),
+                width,
+                height,
+                origin_x: left,
+                origin_y: top,
+                scale: 1.0,
+            });
+        }
         let rect = self
             .inner
             .as_ref()
@@ -400,17 +592,13 @@ impl SignInCapture {
         let changes = MONITOR_CHANGES.load(std::sync::atomic::Ordering::Acquire);
         if changes != self.monitor_changes {
             self.monitor_changes = changes;
-            self.inner = None;
-            match Self::open(&self.scope) {
-                Ok(device) => {
-                    self.inner = Some(device);
-                    return Ok(None);
-                }
+            return match self.open_current() {
+                Ok(()) => Ok(None),
                 Err(error) => {
                     self.scope.stop();
-                    return Err(error);
+                    Err(error)
                 }
-            }
+            };
         }
         match self.follow() {
             Ok(true) => return Ok(None),
@@ -418,136 +606,116 @@ impl SignInCapture {
             Err(error) => {
                 self.scope.stop();
                 self.inner.take();
+                self.all.take();
                 return Err(error);
             }
         }
-        let result = (|| {
+        let result = if self.all.is_some() {
+            self.next_combined()
+        } else {
+            self.next_single()
+        };
+        if result.is_err() {
+            // A desktop switch between the check above and this frame: open the screen on the new desktop.
+            if let Ok(true) = self.follow() {
+                return Ok(None);
+            }
+            if self.reopen() {
+                return Ok(None);
+            }
+            self.scope.stop();
+            self.inner.take();
+            self.all.take();
+        } else if matches!(result, Ok(Some(_))) {
+            self.reopened = 0;
+        }
+        result
+    }
+    /// Every monitor at once: take each monitor's new picture, redraw the ones that changed (picture or pointer) onto
+    /// the canvas, and hand out the canvas when anything did.
+    fn next_combined(&mut self) -> Result<Option<SignInFrame>, HostError> {
+        let scope = self.scope.clone();
+        let all = self.all.as_mut().ok_or("Sign-in capture ended")?;
+        for part in &mut all.parts {
+            scope.authorize()?;
+            if let Some((pixels, width, height, masked)) = grab(&mut part.device, &scope)? {
+                part.picture = Some((pixels, width, height));
+                part.masked = masked;
+                part.dirty = true;
+            }
+            let (visible, x, y) = part.device.cursor.state();
+            let pointer = Some((visible, x, y, part.device.cursor.generation()));
+            if pointer != part.pointer {
+                part.pointer = pointer;
+                part.dirty = true;
+            }
+        }
+        let mut changed = false;
+        for part in &mut all.parts {
+            let Some((pixels, width, height)) = part.picture.as_ref().filter(|_| part.dirty) else {
+                continue;
+            };
+            let mut shown = Zeroizing::new(pixels.to_vec());
+            part.device.cursor.compose(&mut shown, *width, *height)?;
+            let (left, top, place_width, place_height) = part.place;
+            signin_pixels::place_scaled(
+                &shown,
+                *width,
+                *height,
+                &mut all.canvas,
+                all.width,
+                left,
+                top,
+                place_width,
+                place_height,
+            )?;
+            part.dirty = false;
+            changed = true;
+        }
+        if !changed {
+            return Ok(None);
+        }
+        scope.authorize()?;
+        // The pointer, in canvas pixels, from the monitor it is on.
+        let (cursor_visible, cursor_x, cursor_y) = all
+            .parts
+            .iter()
+            .find_map(|part| {
+                let (visible, x, y) = part.device.cursor.state();
+                let (_, width, height) = part.picture.as_ref()?;
+                let (left, top, place_width, place_height) = part.place;
+                visible.then(|| {
+                    (
+                        true,
+                        left as i32
+                            + (x as i64 * place_width as i64 / (*width).max(1) as i64) as i32,
+                        top as i32
+                            + (y as i64 * place_height as i64 / (*height).max(1) as i64) as i32,
+                    )
+                })
+            })
+            .unwrap_or((false, 0, 0));
+        Ok(Some(SignInFrame {
+            image: Snapshot {
+                display_id: DISPLAY.into(),
+                width: all.width,
+                height: all.height,
+                bgra: all.canvas.to_vec(),
+            },
+            cursor_visible,
+            cursor_x,
+            cursor_y,
+            protected_content_masked: all.parts.iter().any(|part| part.masked),
+        }))
+    }
+    /// One monitor: its next picture with the pointer published to the viewer or drawn into it.
+    fn next_single(&mut self) -> Result<Option<SignInFrame>, HostError> {
+        {
             self.scope.authorize()?;
             let inner = self.inner.as_mut().ok_or("Sign-in capture ended")?;
-            let current = unsafe { inner.output.GetDesc()? };
-            if !same_output(&inner.desc, &current) {
-                return Err("Sign-in display changed".into());
-            }
-            if inner.pending.is_none() {
-                let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
-                let mut resource = None;
-                match unsafe {
-                    inner
-                        .duplication
-                        .AcquireNextFrame(0, &mut info, &mut resource)
-                } {
-                    Ok(()) => (),
-                    Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
-                    Err(error) => return Err(error.into()),
-                }
-                // Own frame cleanup immediately, including every later error.
-                let acquired = Acquired {
-                    duplication: Some(inner.duplication.clone()),
-                    info,
-                };
-                let texture: ID3D11Texture2D =
-                    resource.ok_or("Missing sign-in frame resource")?.cast()?;
-                let mut desc = D3D11_TEXTURE2D_DESC::default();
-                unsafe {
-                    texture.GetDesc(&mut desc);
-                }
-                // A monitor turned a quarter (portrait) reports its mode upright but delivers frames in the panel's
-                // own orientation, which the rotation step turns upright. Taken once, from the first frame.
-                if inner.staging.is_none()
-                    && matches!(
-                        inner.rotation,
-                        Rotation::Clockwise90 | Rotation::Clockwise270
-                    )
-                    && desc.Width == inner.raw_height
-                    && desc.Height == inner.raw_width
-                    && desc.Width != desc.Height
-                {
-                    std::mem::swap(&mut inner.raw_width, &mut inner.raw_height);
-                }
-                if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
-                    || desc.Width != inner.raw_width
-                    || desc.Height != inner.raw_height
-                    || desc.MipLevels != 1
-                    || desc.ArraySize != 1
-                    || desc.SampleDesc.Count != 1
-                {
-                    return Err(format!(
-                        "Sign-in frame geometry changed ({}x{} format {} for a {}x{} mode)",
-                        desc.Width, desc.Height, desc.Format.0, inner.raw_width, inner.raw_height
-                    )
-                    .into());
-                }
-                signin_pixels::dimensions(
-                    desc.Width,
-                    desc.Height,
-                    desc.Width.checked_mul(4).ok_or("Invalid sign-in width")?,
-                )?;
-                if inner.staging.is_none() {
-                    desc.Usage = D3D11_USAGE_STAGING;
-                    desc.BindFlags = 0;
-                    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-                    desc.MiscFlags = 0;
-                    unsafe {
-                        inner
-                            .device
-                            .CreateTexture2D(&desc, None, Some(&mut inner.staging))?;
-                    }
-                }
-                let staging = inner
-                    .staging
-                    .as_ref()
-                    .ok_or("Missing sign-in staging resource")?;
-                self.scope.authorize()?;
-                unsafe {
-                    inner.context.CopyResource(staging, &texture);
-                    inner.context.Flush();
-                }
-                inner.pending = Some(acquired);
-            }
-            self.scope.authorize()?;
-            let staging = inner
-                .staging
-                .as_ref()
-                .ok_or("Missing sign-in staging resource")?;
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            match unsafe {
-                inner.context.Map(
-                    staging,
-                    0,
-                    D3D11_MAP_READ,
-                    D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
-                    Some(&mut mapped),
-                )
-            } {
-                Ok(()) => (),
-                Err(error) if error.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(None),
-                Err(error) => return Err(error.into()),
-            }
-            let unmap = Mapped {
-                context: &inner.context,
-                texture: staging,
+            let Some((mut pixels, width, height, masked)) = grab(inner, &self.scope)? else {
+                return Ok(None);
             };
-            // The upright frame size, from the real surface (not the DPI-scaled desktop rectangle).
-            let (width, height) = inner.rotation.size(inner.raw_width, inner.raw_height);
-            let (_, length) =
-                signin_pixels::dimensions(inner.raw_width, inner.raw_height, mapped.RowPitch)?;
-            if mapped.pData.is_null() {
-                return Err("Missing mapped sign-in frame".into());
-            }
-            let source = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), length) };
-            let mut pixels = signin_pixels::normalize(
-                source,
-                inner.raw_width,
-                inner.raw_height,
-                mapped.RowPitch,
-                inner.rotation,
-            )?;
-            drop(unmap);
-            let acquired = inner
-                .pending
-                .take()
-                .ok_or("Missing acquired sign-in frame")?;
-            update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
             // The viewer draws the pointer when it asked to and the shape fits; otherwise it is in the picture.
             let local = LOCAL_CURSOR.load(std::sync::atomic::Ordering::Acquire);
             let key = (inner.cursor.visible(), inner.cursor.generation(), local);
@@ -603,8 +771,6 @@ impl SignInCapture {
                 inner.cursor.compose(&mut pixels, width, height)?;
             }
             let (cursor_visible, cursor_x, cursor_y) = inner.cursor.state();
-            let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
-            acquired.finish()?;
             self.scope.authorize()?;
             Ok(Some(SignInFrame {
                 image: Snapshot {
@@ -618,22 +784,138 @@ impl SignInCapture {
                 cursor_y,
                 protected_content_masked: masked,
             }))
-        })();
-        if result.is_err() {
-            // A desktop switch between the check above and this frame: open the screen on the new desktop.
-            if let Ok(true) = self.follow() {
-                return Ok(None);
-            }
-            if self.reopen() {
-                return Ok(None);
-            }
-            self.scope.stop();
-            self.inner.take();
-        } else if matches!(result, Ok(Some(_))) {
-            self.reopened = 0;
         }
-        result
     }
+}
+/// One monitor's next upright picture, if Windows has one: acquired, copied, mapped and released, with its pointer
+/// state updated. None while nothing changed or the copy is still in flight. The pointer is not drawn.
+fn grab(inner: &mut Device, scope: &SignInScope) -> Result<Option<Grabbed>, HostError> {
+    let current = unsafe { inner.output.GetDesc()? };
+    if !same_output(&inner.desc, &current) {
+        return Err("Sign-in display changed".into());
+    }
+    if inner.pending.is_none() {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource = None;
+        match unsafe {
+            inner
+                .duplication
+                .AcquireNextFrame(0, &mut info, &mut resource)
+        } {
+            Ok(()) => (),
+            Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+        // Own frame cleanup immediately, including every later error.
+        let acquired = Acquired {
+            duplication: Some(inner.duplication.clone()),
+            info,
+        };
+        let texture: ID3D11Texture2D = resource.ok_or("Missing sign-in frame resource")?.cast()?;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe {
+            texture.GetDesc(&mut desc);
+        }
+        // A monitor turned a quarter (portrait) reports its mode upright but delivers frames in the panel's
+        // own orientation, which the rotation step turns upright. Taken once, from the first frame.
+        if inner.staging.is_none()
+            && matches!(
+                inner.rotation,
+                Rotation::Clockwise90 | Rotation::Clockwise270
+            )
+            && desc.Width == inner.raw_height
+            && desc.Height == inner.raw_width
+            && desc.Width != desc.Height
+        {
+            std::mem::swap(&mut inner.raw_width, &mut inner.raw_height);
+        }
+        if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+            || desc.Width != inner.raw_width
+            || desc.Height != inner.raw_height
+            || desc.MipLevels != 1
+            || desc.ArraySize != 1
+            || desc.SampleDesc.Count != 1
+        {
+            return Err(format!(
+                "Sign-in frame geometry changed ({}x{} format {} for a {}x{} mode)",
+                desc.Width, desc.Height, desc.Format.0, inner.raw_width, inner.raw_height
+            )
+            .into());
+        }
+        signin_pixels::dimensions(
+            desc.Width,
+            desc.Height,
+            desc.Width.checked_mul(4).ok_or("Invalid sign-in width")?,
+        )?;
+        if inner.staging.is_none() {
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            desc.MiscFlags = 0;
+            unsafe {
+                inner
+                    .device
+                    .CreateTexture2D(&desc, None, Some(&mut inner.staging))?;
+            }
+        }
+        let staging = inner
+            .staging
+            .as_ref()
+            .ok_or("Missing sign-in staging resource")?;
+        scope.authorize()?;
+        unsafe {
+            inner.context.CopyResource(staging, &texture);
+            inner.context.Flush();
+        }
+        inner.pending = Some(acquired);
+    }
+    scope.authorize()?;
+    let staging = inner
+        .staging
+        .as_ref()
+        .ok_or("Missing sign-in staging resource")?;
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    match unsafe {
+        inner.context.Map(
+            staging,
+            0,
+            D3D11_MAP_READ,
+            D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
+            Some(&mut mapped),
+        )
+    } {
+        Ok(()) => (),
+        Err(error) if error.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let unmap = Mapped {
+        context: &inner.context,
+        texture: staging,
+    };
+    // The upright frame size, from the real surface (not the DPI-scaled desktop rectangle).
+    let (width, height) = inner.rotation.size(inner.raw_width, inner.raw_height);
+    let (_, length) =
+        signin_pixels::dimensions(inner.raw_width, inner.raw_height, mapped.RowPitch)?;
+    if mapped.pData.is_null() {
+        return Err("Missing mapped sign-in frame".into());
+    }
+    let source = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), length) };
+    let pixels = signin_pixels::normalize(
+        source,
+        inner.raw_width,
+        inner.raw_height,
+        mapped.RowPitch,
+        inner.rotation,
+    )?;
+    drop(unmap);
+    let acquired = inner
+        .pending
+        .take()
+        .ok_or("Missing acquired sign-in frame")?;
+    update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
+    let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
+    acquired.finish()?;
+    Ok(Some((pixels, width, height, masked)))
 }
 impl Drop for SignInCapture {
     fn drop(&mut self) {
@@ -704,6 +986,31 @@ fn update_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn all_monitors_are_laid_out_as_windows_arranges_them_and_shrunk_to_fit() {
+        // Two 1920x1080 monitors side by side: one 3840x1080 picture, nothing shrunk.
+        let (canvas, places) =
+            combined_layout(&[(0, 0, 1920, 1080), (1920, 0, 3840, 1080)]).unwrap();
+        assert_eq!(canvas, (3840, 1080));
+        assert_eq!(places, vec![(0, 0, 1920, 1080), (1920, 0, 1920, 1080)]);
+        // A monitor to the left of the main one (negative coordinates) and a taller portrait one: the whole is
+        // shrunk by one scale to fit 3840 wide, and each keeps its place.
+        let (canvas, places) = combined_layout(&[
+            (0, 0, 2736, 1824),
+            (-1080, -200, 0, 1720),
+            (2736, 0, 5472, 1824),
+        ])
+        .unwrap();
+        assert!(canvas.0 <= ALL_MAX_WIDTH && canvas.1 <= ALL_MAX_HEIGHT);
+        assert_eq!(canvas.0 % 2, 0);
+        assert_eq!(places[1].0, 0);
+        assert!(places[0].0 > places[1].0 && places[2].0 > places[0].0);
+        assert_eq!(places[1].1, 0);
+        assert!(places[0].1 > 0);
+        // Nothing to lay out, or a monitor with no size, is refused.
+        assert!(combined_layout(&[]).is_none());
+        assert!(combined_layout(&[(0, 0, 0, 0)]).is_none());
+    }
     #[test]
     fn preflight_rejects_noninteractive_console_ids_before_graphics_enumeration() {
         assert!(preflight(0).is_err());

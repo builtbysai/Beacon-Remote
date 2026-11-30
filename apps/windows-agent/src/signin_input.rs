@@ -76,6 +76,9 @@ impl Layout {
         let _dpi = Dpi::physical()?;
         // The monitor shown to the viewer (ADR 0068, several monitors), else the main one.
         let shown = crate::signin_capture::SHOWN_MONITOR.load(Ordering::Acquire);
+        if shown == crate::signin_capture::ALL_MONITORS {
+            return Self::spanning();
+        }
         let monitor = if shown != 0 {
             shown as _
         } else {
@@ -127,6 +130,33 @@ impl Layout {
             || mode.dmPelsWidth != layout.width
             || mode.dmPelsHeight != layout.height
         {
+            return Err(rejected());
+        }
+        layout.pointer(0, 0)?;
+        layout.pointer(layout.width - 1, layout.height - 1)?;
+        Ok(layout)
+    }
+    /// Every monitor at once: the whole virtual screen, in physical pixels (the caller made this thread DPI-aware), the
+    /// same rectangle the combined picture shows.
+    fn spanning() -> Result<Self, HostError> {
+        let virtual_left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+        let virtual_top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+        let virtual_width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+        let virtual_height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+        let layout = Self {
+            device: [0; 32],
+            monitor: 0,
+            left: virtual_left,
+            top: virtual_top,
+            width: u32::try_from(virtual_width).map_err(|_| rejected())?,
+            height: u32::try_from(virtual_height).map_err(|_| rejected())?,
+            virtual_left,
+            virtual_top,
+            virtual_width,
+            virtual_height,
+            rotation: 0,
+        };
+        if layout.width == 0 || layout.height == 0 {
             return Err(rejected());
         }
         layout.pointer(0, 0)?;
@@ -535,6 +565,8 @@ enum AttentionInput {
     SelectMonitor {
         index: u8,
     },
+    /// Show every monitor at once, laid out as Windows arranges them (ADR 0068).
+    AllMonitors {},
     /// The viewer draws the pointer at its own mouse position (no round trip); the worker sends its shape instead.
     LocalCursor {
         on: bool,
@@ -672,6 +704,18 @@ impl SignInInput {
                     state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
                     if !crate::signin_worker::continuing()
                         || !crate::signin_capture::show_monitor(usize::from(*index))
+                    {
+                        return Err(rejected());
+                    }
+                    state.layout = state.sink.layout()?;
+                    self.geometry_changed = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::AllMonitors {}) => {
+                    // As a switch: nothing held crosses over; then the picture and the pointer span every monitor.
+                    state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
+                    if !crate::signin_worker::continuing()
+                        || !crate::signin_capture::show_all_monitors()
                     {
                         return Err(rejected());
                     }
