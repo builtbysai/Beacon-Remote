@@ -16,7 +16,7 @@ export function SignInAccess({
 }) {
   const [state, setState] = useState<{
     enabled: boolean;
-    state: "unavailable" | "sign-in" | "signed-in";
+    state: "unavailable" | "sign-in" | "signed-in" | "other-user";
     endpointReady: boolean;
     connectable: boolean;
     wakeable?: boolean;
@@ -86,6 +86,13 @@ export function SignInAccess({
   // Someone is signed in: the desktop is the way in (Remote), so a sign-in row would only read as a fault.
   if (state.state === "signed-in" && waking === null && !wakeFailed)
     return null;
+  // Another account is signed in at the computer: say that plainly instead of offering the sign-in screen.
+  if (state.state === "other-user")
+    return (
+      <div className="signin-access">
+        <p>Windows sign-in · Someone else is signed in</p>
+      </div>
+    );
   const wakeable = !available && Boolean(state.wakeable);
   const wake = async () => {
     setWakeFailed(false);

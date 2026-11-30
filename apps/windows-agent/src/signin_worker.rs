@@ -328,6 +328,15 @@ pub(crate) fn owner_console(owner: &str) -> Option<u32> {
     .then_some(console)
 }
 
+/// The console shows a named user who is not the owner (another account signed in). False while it is unknown, so the
+/// owner's own sign-in, before Windows has the session ready, never reads as someone else.
+pub(crate) fn someone_else_on_console(console: u32, owner: &str) -> bool {
+    let Some(owner_name) = account_name(owner) else {
+        return false;
+    };
+    console_owner_session(console).is_some_and(|current| !current.eq_ignore_ascii_case(&owner_name))
+}
+
 /// The console is signed in, unlocked, by the user the service allowed this worker to continue for.
 pub(crate) fn owner_desktop_console(console: u32) -> bool {
     let Some(user) = continued_user() else {

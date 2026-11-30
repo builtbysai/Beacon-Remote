@@ -108,6 +108,20 @@ try {
   );
   if (!(await clickText("Connect"))) throw new Error("No Connect button");
   mark("Connect clicked");
+  // --expect-other-user: another account is signed in at the laptop; Connect must say so at once.
+  if (process.argv.includes("--expect-other-user")) {
+    await until(
+      "the someone-else message",
+      () =>
+        evaluate(
+          `document.body.innerText.includes("Someone else is signed in")`,
+        ),
+      10,
+    );
+    mark("Connect says someone else is signed in");
+    result = "pass";
+    throw new Error("boot check complete");
+  }
   const video = `document.querySelector(".signin-view video, .live-view video")`;
   await until(
     "a live picture",
@@ -188,6 +202,28 @@ try {
       );
       result = "pass";
       throw new Error("boot check complete");
+    }
+    // Type only into the test account's prompt. An idle sign-in screen falls back to the last signed-in account,
+    // which may be the owner's, so ask Windows which account the screen has selected and refuse anything else.
+    // (--prompt-checked: a person picked the Beacon Test tile and a --prompt-shot confirmed it.)
+    if (!process.argv.includes("--prompt-checked")) {
+      const script =
+        "$s=(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI').SelectedUserSID;" +
+        "(New-Object System.Security.Principal.SecurityIdentifier $s).Translate([System.Security.Principal.NTAccount]).Value";
+      const { stdout: selected } = await exec(
+        "ssh",
+        [
+          "beacon-surfiena-link",
+          `powershell -NoProfile -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`,
+        ],
+        { windowsHide: true },
+      ).catch(() => ({ stdout: "" }));
+      // (PowerShell may add progress records around the name, so look for the account on a line of its own.)
+      if (!/^[^\\\s]+\\BeaconTest\s*$/im.test(selected))
+        throw new Error(
+          `The sign-in screen has another account selected (${selected.match(/^[^\\\s<#]+\\\S+$/m)?.[0] ?? "unknown"}); typed nothing`,
+        );
+      mark("prompt is the test account's");
     }
     for (const character of password) {
       const upper = /[A-Z]/.test(character);
@@ -833,6 +869,45 @@ try {
     );
     mark("privacy: turned off; the laptop's screen is back");
   }
+  // Closes this test's elevated windows ("BeaconUAC") through the view: the lab helper cannot touch an elevated
+  // window, but the view's keyboard (the SYSTEM worker) can. Each is brought forward, then `exit` is typed into it.
+  const closeElevated = async () => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (!(await lab("windows")).stdout.includes("BeaconUAC")) return true;
+      await lab("raise", "BeaconUAC").catch(() => {});
+      await pause(600);
+      await evaluate(
+        `document.querySelector(".live-view video")?.focus(), true`,
+      );
+      for (const letter of "exit") {
+        const upper = letter.toUpperCase();
+        for (const type of ["keyDown", "keyUp"])
+          await command("Input.dispatchKeyEvent", {
+            type,
+            key: letter,
+            code: `Key${upper}`,
+            windowsVirtualKeyCode: upper.charCodeAt(0),
+            ...(type === "keyDown" ? { text: letter } : {}),
+          });
+      }
+      for (const type of ["keyDown", "keyUp"])
+        await command("Input.dispatchKeyEvent", {
+          type,
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          ...(type === "keyDown" ? { text: "\r" } : {}),
+        });
+      await pause(1200);
+    }
+    return !(await lab("windows")).stdout.includes("BeaconUAC");
+  };
+  if (process.argv.includes("--close-uac"))
+    mark(
+      (await closeElevated())
+        ? "cleanup: no elevated test windows left"
+        : "cleanup: elevated test windows still open",
+    );
   if (process.argv.includes("--uac")) {
     // UAC over the one connection: a program asks to run as administrator, the secure desktop with the prompt shows
     // in the view, and Esc from the viewer declines it. (The test account is not an administrator, so its prompt asks
@@ -882,26 +957,49 @@ try {
       );
     }
     await evaluate(`document.querySelector(".live-view video")?.focus(), true`);
-    for (const type of ["rawKeyDown", "keyUp"])
-      await command("Input.dispatchKeyEvent", {
-        type,
-        key: "Escape",
-        code: "Escape",
-        windowsVirtualKeyCode: 27,
-      });
-    await until(
-      "the desktop after declining",
-      async () => difference(desktop, await thumbnail()) < 8,
-      20,
-    );
-    const windows = (await lab("windows")).stdout;
-    if (windows.includes("BeaconUAC"))
-      throw new Error(
-        "The elevated program started although the prompt was declined",
+    if (process.argv.includes("--uac-approve")) {
+      // A person approves it in this (headed) viewer with their own PIN or password; nothing is typed for them.
+      console.log(
+        "        >>> Type your PIN in the viewer window's UAC prompt now (waiting up to 3 minutes)…",
       );
-    mark(
-      "uac: declined from the viewer; back on the desktop, nothing elevated started",
-    );
+      // Only a new elevated window counts (an earlier run's may still be open).
+      const count = async () =>
+        ((await lab("windows")).stdout.match(/BeaconUAC/g) ?? []).length;
+      const before = await count();
+      await until(
+        "the elevated program after approving",
+        async () => (await count()) > before,
+        180,
+      );
+      mark("uac: approved from the viewer; the elevated program is running");
+      await pause(1500);
+      mark(
+        (await closeElevated())
+          ? "uac: closed the elevated window through the view"
+          : "uac: an elevated window is still open",
+      );
+    } else {
+      for (const type of ["rawKeyDown", "keyUp"])
+        await command("Input.dispatchKeyEvent", {
+          type,
+          key: "Escape",
+          code: "Escape",
+          windowsVirtualKeyCode: 27,
+        });
+      await until(
+        "the desktop after declining",
+        async () => difference(desktop, await thumbnail()) < 8,
+        20,
+      );
+      const windows = (await lab("windows")).stdout;
+      if (windows.includes("BeaconUAC"))
+        throw new Error(
+          "The elevated program started although the prompt was declined",
+        );
+      mark(
+        "uac: declined from the viewer; back on the desktop, nothing elevated started",
+      );
+    }
   }
   if (process.argv.includes("--wait-end")) {
     // Stays on the owner's desktop until something at the laptop ends the connection (another user signing in,
@@ -922,6 +1020,15 @@ try {
     mark(
       `ended from the laptop after ${((Date.now() - started) / 1000).toFixed(1)} s of waiting`,
     );
+    // What the person was told (the reason matters as much as the ending). LAB_END_SAYS=text makes it a check.
+    const said = await evaluate(
+      `document.querySelector(".signin-view")?.innerText.split("\\n").map((l) => l.trim()).filter((l) => /ended|Someone|stopped|expired|unavailable/i.test(l)).join(" | ") ?? ""`,
+    );
+    mark(`the viewer said: ${said || "(nothing)"}`);
+    if (process.env.LAB_END_SAYS && !said.includes(process.env.LAB_END_SAYS))
+      throw new Error(
+        `Expected the viewer to say "${process.env.LAB_END_SAYS}"`,
+      );
   }
   if (process.argv.includes("--monitors")) {
     // Several monitors (ADR 0068): the toolbar names the shown monitor; each click shows the next. Checked by the
@@ -1177,6 +1284,12 @@ try {
   if (pageErrors) console.log(`        page errors: ${pageErrors}`);
   const labEnd = await viewer.evaluate(`window.__labEnd ?? ""`).catch(() => "");
   if (labEnd) console.log(`        sign-in connection ended: ${labEnd}`);
+  const shown = await viewer
+    .evaluate(
+      `[...document.querySelectorAll(".error, [role=alert], .viewer-status, .signin-status, .live-view [aria-live]")].map((e) => e.textContent.trim()).filter(Boolean).join(" | ").slice(0, 300)`,
+    )
+    .catch(() => "");
+  if (shown) console.log(`        the page said: ${shown}`);
   // What the viewer was telling the person at that moment (status lines and tool buttons only).
 } finally {
   await viewer.close().catch(() => {});

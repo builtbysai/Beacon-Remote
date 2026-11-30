@@ -46,7 +46,14 @@ export const signinHeartbeat = z
     instanceId: z.uuid(),
     consoleSessionId: z.number().int().min(1).max(0xfffffffe),
     // "owner-desktop" (ADR 0068): the same ready worker continues on a console its owner has signed in to.
-    state: z.enum(["unavailable", "sign-in", "signed-in", "owner-desktop"]),
+    // "other-user": the console is signed in by someone other than the owner (never with a worker).
+    state: z.enum([
+      "unavailable",
+      "sign-in",
+      "signed-in",
+      "owner-desktop",
+      "other-user",
+    ]),
     // The native endpoint must establish its worker/desktop boundary before reporting ready.
     workerReady: z.boolean(),
     // Present only in canonical domain v2. The private key remains in the
@@ -342,10 +349,13 @@ export type SignInContext = Pick<
 export const signinAuthorityState = z
   .object({
     enabled: z.boolean(),
-    state: z.enum(["unavailable", "sign-in", "signed-in"]),
+    // "other-user": someone other than the owner is signed in, so there is nothing to connect to now.
+    state: z.enum(["unavailable", "sign-in", "signed-in", "other-user"]),
     endpointReady: z.boolean(),
     connectable: z.boolean(),
     // Locked, showing the lock-screen picture: a viewer may ask for the password prompt.
     wakeable: z.boolean().optional(),
+    // ADR 0068: one connection from the lock screen to the desktop (no handoff to a second connection).
+    continuity: z.boolean().optional(),
   })
   .strict();

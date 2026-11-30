@@ -513,7 +513,14 @@ function App() {
         .catch(() => null);
       if (attempt.signal.aborted) return;
       // One path (ADR 0068): the lock screen, the password prompt and an unlocked desktop all use the same connection
-      // when the computer offers it; a signed-in computer that does not answer falls back to its desktop helper.
+      // when the computer offers it (continuity on). Without continuity a signed-in computer uses its desktop helper.
+      // Someone other than the owner is signed in at the computer: nothing of the owner's to connect to now.
+      if (state?.success && state.data.state === "other-user") {
+        setError(
+          `Someone else is signed in on ${machine.name}. Connect again once they have signed out or locked it.`,
+        );
+        return;
+      }
       const signedIn = state?.success && state.data.state === "signed-in";
       const signIn =
         state?.success &&
@@ -541,10 +548,24 @@ function App() {
             openSignIn(machine);
             return;
           }
+          // One connection throughout: no second (desktop helper) connection to fall back to; say what happened.
+          if (state?.data?.continuity) {
+            setError(
+              `${machine.name} did not answer in time. Check that Beacon Remote is running there, then try Connect again.`,
+            );
+            return;
+          }
         } else {
           openSignIn(machine);
           return;
         }
+      }
+      // One connection throughout: a trusted computer is reached only through it.
+      if (state?.success && state.data.continuity && state.data.enabled) {
+        setError(
+          `${machine.name} is not reachable right now. Check that it is on and online, then try Connect again.`,
+        );
+        return;
       }
     }
     await testVideo(

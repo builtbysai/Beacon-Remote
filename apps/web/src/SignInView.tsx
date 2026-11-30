@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
+import { api } from "./api.js";
+import { signinAuthorityState } from "@beacon-remote/protocol";
 import {
   handoffDesktop,
   cancelSignInHandoff,
@@ -66,6 +68,8 @@ export function SignInView({
   const desktopSaidAt = useRef(0);
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
+  // One connection throughout (ADR 0068): no handoff to a second connection; a drop reconnects the same way.
+  const oneConnection = useRef(false);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -384,6 +388,38 @@ export function SignInView({
       clearInterval(timer);
     };
   }, [picture, machineId]);
+  // Someone other than the owner signed in at the computer (its own report): stop here and say so, whatever the
+  // connection was doing (handing over, reconnecting, opening the desktop).
+  useEffect(() => {
+    if (ended) return;
+    let current = true;
+    const look = async () => {
+      const state = await api<unknown>(
+        `machines/${machineId}/signin-authority`,
+        undefined,
+        AbortSignal.timeout(3000),
+      )
+        .then((raw) => signinAuthorityState.safeParse(raw))
+        .catch(() => null);
+      if (!current || !state?.success) return;
+      oneConnection.current = state.data.continuity === true;
+      if (state.data.state !== "other-user") return;
+      endedReason.current = "another-user";
+      connection.current?.stop();
+      setInput(false);
+      setPicture(false);
+      setEnded(true);
+      setStatus(
+        "Someone else signed in on this computer, so the connection ended.",
+      );
+    };
+    void look();
+    const timer = setInterval(() => void look(), 2000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [ended, machineId]);
   const reconnects = useRef(0);
   useEffect(() => {
     const abort = new AbortController();
@@ -429,7 +465,7 @@ export function SignInView({
       setStatus("Sign-in connection ended. Return to Computers to reconnect.");
     };
     const rewake = () => {
-      if (disposed) return;
+      if (disposed || endedReason.current === "another-user") return;
       if (reconnects.current >= 5) {
         endForGood();
         return;
@@ -437,13 +473,37 @@ export function SignInView({
       reconnects.current += 1;
       setEnded(false);
       setStatus("Reopening Windows sign-in…");
-      void wakeSignIn(machineId, AbortSignal.any([signal, abort.signal])).then(
-        (ready) => {
-          if (disposed) return;
-          if (ready) setAttempt((value) => value + 1);
-          else endForGood();
-        },
-      );
+      // The screen this connection showed went away (locked, Switch user, signed out): follow to the sign-in screen
+      // that replaces it, allowing a few seconds for the computer's report to catch up.
+      void wakeSignIn(
+        machineId,
+        AbortSignal.any([signal, abort.signal]),
+        20_000,
+        8000,
+      ).then(async (ready) => {
+        if (disposed) return;
+        if (ready) {
+          setAttempt((value) => value + 1);
+          return;
+        }
+        const now = await api<unknown>(
+          `machines/${machineId}/signin-authority`,
+          undefined,
+          AbortSignal.timeout(3000),
+        )
+          .then((raw) => signinAuthorityState.safeParse(raw))
+          .catch(() => null);
+        if (disposed) return;
+        if (now?.success && now.data.state === "other-user") {
+          endedReason.current = "another-user";
+          setEnded(true);
+          setStatus(
+            "Someone else signed in on this computer, so the connection ended.",
+          );
+          return;
+        }
+        endForGood();
+      });
     };
     void SignInConnection.start(
       machineId,
@@ -609,6 +669,7 @@ export function SignInView({
               context = active?.handoffContext();
             if (
               reason === "unavailable" &&
+              !oneConnection.current &&
               active &&
               context &&
               !handingOff &&

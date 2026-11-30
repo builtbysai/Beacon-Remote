@@ -108,7 +108,14 @@ export function registerSigninAuthority(
     owner,
     mediaEnabled,
   );
-  registerSigninHandoff(app, pool, owner, mediaEnabled, signaling.stopLease);
+  // The handoff to a second (desktop helper) connection is retired with continuity: one connection throughout.
+  registerSigninHandoff(
+    app,
+    pool,
+    owner,
+    mediaEnabled && !continuity,
+    signaling.stopLease,
+  );
   // A viewer's request to raise the password prompt on a locked console. One
   // backend owns each database (deployment.md), so a short in-memory entry is
   // enough; it is a yes/no for the endpoint and never a lease or grant.
@@ -307,6 +314,9 @@ export function registerSigninAuthority(
         void signaling.stopLeases(stoppedLeases);
         return reply.code(409).send({ error: "Console continuity disabled" });
       }
+      // Someone other than the owner signed in: kept only with continuity (the viewer ends at once on it).
+      const state =
+        b.state === "other-user" && !continuity ? "signed-in" : b.state;
       const workerKey = b.workerPublicKey
         ? Buffer.from(b.workerPublicKey, "base64")
         : null;
@@ -357,7 +367,7 @@ export function registerSigninAuthority(
           b.machineId,
           b.instanceId,
           b.consoleSessionId,
-          b.state,
+          state,
           b.workerReady && workerKey !== null,
           workerKey,
         ],
@@ -414,6 +424,7 @@ export function registerSigninAuthority(
       endpointReady: enabled && result.rows[0].endpointReady,
       connectable: mediaEnabled && result.rows[0].endpointReady,
       wakeable: mediaEnabled && Boolean(result.rows[0].wakeable),
+      ...(continuity ? { continuity: true } : {}),
     };
   });
 
