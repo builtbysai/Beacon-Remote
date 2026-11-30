@@ -556,6 +556,19 @@ impl SignInCapture {
             }
         })
     }
+    /// Opens the screen again so the next picture is a whole one, even if nothing on it changes (the encoder was
+    /// replaced at another size and has nothing to start from).
+    pub fn refresh(&mut self) -> Result<(), HostError> {
+        self.open_current().inspect_err(|_| self.scope.stop())
+    }
+    /// The size of the pictures this capture hands out (upright), before the first one arrives.
+    pub fn frame_size(&self) -> Option<(u32, u32)> {
+        if let Some(all) = &self.all {
+            return Some((all.width, all.height));
+        }
+        let device = self.inner.as_ref()?;
+        Some(device.rotation.size(device.raw_width, device.raw_height))
+    }
     pub fn display(&self) -> Result<Display, HostError> {
         self.scope.authorize()?;
         if let Some(all) = &self.all {

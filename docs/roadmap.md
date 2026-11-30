@@ -17,14 +17,15 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 | Area                       | State                                                                                                                                                                                                                            |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production                 | `0ff334b` (one process, wake by long poll), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `0ff334b` and the Android app                                            |
+| Production                 | `9649620` (all monitors, first-picture keyframe), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `9649620` and the Android app                                      |
 | One connection (ADR 0068)  | One process for everything: lock screen → password → desktop, unlocked Connect, fresh sign-in and Switch user all stay on one connection (password to desktop 0.6 s; checked Nov 30). No handoff to a second connection          |
 | Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view, can be declined, and approved with the owner's own PIN typed in the viewer (owner-checked)                            |
 | Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                                                                              |
 | Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                                                                                     |
 | Monitors                   | Switch between monitors, including portrait, and all monitors at once in one picture laid out as Windows arranges them (3 monitors, checked Nov 30)                                                                              |
 | Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                                                                          |
-| Latency                    | Keystroke to picture 270–300 ms on the lab's internet path; the computer's own part ~36 ms; 60 fps on the desktop                                                                                                                |
+| Picture                    | The owner's desktop at its own resolution (up to 4K) with a graphics-card encoder, the sign-in screen Full HD; small text no longer shrunk away (Nov 30, checked)                                                                |
+| Latency                    | Keystroke to picture 270 ms median on the lab's internet path (native size, Nov 30); Connect to picture 3.1 s; the computer's own part ~36 ms; 60 fps on the desktop                                                             |
 | Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                                                                                    |
 | Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                                                                          |
 | Security                   | Another user signing in (including Switch user) ends the connection with "Someone else signed in" and nothing reaches their desktop (owner-checked Nov 30); visible notice with Stop on every desktop; leases renewed every 15 s |
@@ -48,7 +49,7 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **Lab:** `scripts/lab/` (tunnel keeper, `lab-development.ts` test server, `Invoke-LabCycle.ps1`, `e2e.mjs` and its
   flags). The test account is BeaconTest; `e2e.mjs` types its password only when Windows has its tile selected. The
   owner's own account is on the same laptop: never type the owner's PIN or password, and never act in their session.
-- **In flight:** nothing half-done in code. All monitors at once (`0dc7048`) and the first-picture keyframe fix passed on
+- **In flight:** nothing half-done in code. All monitors at once, the first-picture keyframe fix and native resolution passed on
   the lab laptop, which has three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`).
 - **Lab measurements:** `e2e.mjs --timeline` (Connect to picture, step by step), `--latency` (keystroke to picture),
   `--sharpness` (crispness of a still screen over 8 s), `--monitors` (each monitor, then all).
@@ -59,35 +60,29 @@ Kept current as work lands, so a new session can continue without the chat histo
 Built and unit-tested, waiting for a device run. Each line says what to run and what passing looks like; record the
 result in [testing-remaining.md](testing-remaining.md) and move the item up into "Where it stands".
 
-| What                         | Needs                                      | Run and expect                                                                                      |
-| ---------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| Cold boot, automatic sign-in | The owner's OK to restart the laptop       | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection              |
-| Pixel wakes the laptop       | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                      |
-| Sharp still text             | BeaconTest on the console                  | After the quality refresh is built: `e2e.mjs --unlocked --sharpness` rises once the screen is still |
-| Physical checks              | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                          |
+| What                         | Needs                                      | Run and expect                                                                         |
+| ---------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Cold boot, automatic sign-in | The owner's OK to restart the laptop       | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection |
+| Pixel wakes the laptop       | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                         |
+| Physical checks              | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                             |
 
 ## Next (solo, coding first)
 
 In order. Each ends with tests (and a lab run when the lab is free; otherwise it joins the testing queue), then a PR,
 merge, and a production rollout where it changes something shipped.
 
-1. **Faster Connect to picture**: wake requests are a long poll (PR #234), and a fresh hardware encoder now starts
-   with a keyframe (its own first keyframe went out with its proof-of-life frames, so the browser waited ~2.4 s for the
-   next one). Lab laptop, `e2e.mjs --timeline`: unlocked Connect to picture 3.2 s (from ~6.3 s), locked 4.7 s. Of the
-   3.2 s: ~1.1 s until the browser's peer exists (lease, worker start), ~1.1–1.3 s ICE and DTLS over the internet
-   path, ~0.6 s capture and encoder start (capture deliberately waits for the authenticated peer), ~0.1 s decode. Next
-   candidates: start the encoder (not capture) before the peer connects, and send the lease with the wake.
-2. **Latency**: keystroke to picture over the lab's internet path, unlocked Connect: 304 ms median, p90 337 ms (Nov 30,
-   with the keyframe fix; was 372 ms), 49 ms round trip, browser jitter buffer 86 ms although the page asks for zero
-   playout delay. The lab browser gathers only its default-route addresses, so the direct path cannot be shown here.
-   Next: pace large frames instead of sending them in one burst (bursts inflate the jitter buffer), and add RTCP
-   feedback (NACK, PLI) so a lost packet is recovered instead of waiting for the next keyframe.
-3. **Sharp text when the picture is still**: measured Nov 30 (`--sharpness`): after a change, the shown picture's
-   crispness stays flat (10.2–11.0) for 8 s, so the encoder does not refine a still screen by itself. Next: after ~0.5 s
-   of stillness, encode one refresh at a much higher bitrate (a keyframe), then return to the normal rate.
-4. **Stage 4, privilege split**: move the network-facing WebRTC code out of the SYSTEM worker into a low-privilege
+1. **Latency**: keystroke to picture over the lab's internet path, unlocked Connect: 270 ms median, p90 402 ms (Nov 30,
+   at native size; 304 ms before, 372 ms before the keyframe fix), browser jitter buffer 55 ms although the page asks
+   for zero playout delay. The lab browser gathers only its default-route addresses, so the direct path cannot be shown
+   here. Next: add RTCP feedback (NACK, PLI) so a lost packet is recovered and a lost keyframe asked for, instead of
+   waiting for the next periodic keyframe; then pace large frames instead of sending each in one burst.
+2. **Faster Connect to picture**: unlocked Connect to picture 3.1–3.2 s (from ~6.3 s): ~1.1 s until the browser's peer
+   exists (lease, worker start), ~1.1–1.3 s ICE and DTLS over the internet path, ~0.6 s capture and encoder start
+   (capture deliberately waits for the authenticated peer), ~0.1 s decode. Next candidates: start the encoder (not
+   capture) before the peer connects, and send the lease with the wake.
+3. **Stage 4, privilege split**: move the network-facing WebRTC code out of the SYSTEM worker into a low-privilege
    broker ([ADR 0063](decisions/0063-system-session-attach-threat-model.md)); write its decision record first.
-5. **Android**: the lifecycle units (lock, network flaps, background, upgrade); the lab app's accessibility check is in
+4. **Android**: the lifecycle units (lock, network flaps, background, upgrade); the lab app's accessibility check is in
    the testing queue.
 
 ## After that
