@@ -1026,7 +1026,9 @@ try {
     );
     mark(`the viewer said: ${said || "(nothing)"}`);
     if (process.env.LAB_END_SAYS && !said.includes(process.env.LAB_END_SAYS))
-      throw new Error(`Expected the viewer to say "${process.env.LAB_END_SAYS}"`);
+      throw new Error(
+        `Expected the viewer to say "${process.env.LAB_END_SAYS}"`,
+      );
   }
   if (process.argv.includes("--monitors")) {
     // Several monitors (ADR 0068): the toolbar names the shown monitor; each click shows the next. Checked by the

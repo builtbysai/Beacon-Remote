@@ -480,32 +480,30 @@ export function SignInView({
         AbortSignal.any([signal, abort.signal]),
         20_000,
         8000,
-      ).then(
-        async (ready) => {
-          if (disposed) return;
-          if (ready) {
-            setAttempt((value) => value + 1);
-            return;
-          }
-          const now = await api<unknown>(
-            `machines/${machineId}/signin-authority`,
-            undefined,
-            AbortSignal.timeout(3000),
-          )
-            .then((raw) => signinAuthorityState.safeParse(raw))
-            .catch(() => null);
-          if (disposed) return;
-          if (now?.success && now.data.state === "other-user") {
-            endedReason.current = "another-user";
-            setEnded(true);
-            setStatus(
-              "Someone else signed in on this computer, so the connection ended.",
-            );
-            return;
-          }
-          endForGood();
-        },
-      );
+      ).then(async (ready) => {
+        if (disposed) return;
+        if (ready) {
+          setAttempt((value) => value + 1);
+          return;
+        }
+        const now = await api<unknown>(
+          `machines/${machineId}/signin-authority`,
+          undefined,
+          AbortSignal.timeout(3000),
+        )
+          .then((raw) => signinAuthorityState.safeParse(raw))
+          .catch(() => null);
+        if (disposed) return;
+        if (now?.success && now.data.state === "other-user") {
+          endedReason.current = "another-user";
+          setEnded(true);
+          setStatus(
+            "Someone else signed in on this computer, so the connection ended.",
+          );
+          return;
+        }
+        endForGood();
+      });
     };
     void SignInConnection.start(
       machineId,
