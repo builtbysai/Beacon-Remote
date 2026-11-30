@@ -1555,6 +1555,8 @@ fn run_service() -> Result<(), HostError> {
         let mut observed_epoch = session_epoch.load(Ordering::Acquire);
         // Since when a continuing worker's console has been mid-sign-in (see `console_settling`).
         let mut settling_since: Option<Instant> = None;
+        // The last (continuity, owner on the console, acknowledged) seen for attaching, for the diagnostic log.
+        let mut attach_seen: Option<(bool, bool, bool)> = None;
         let mut next_launch = Instant::now();
         let mut last_launch_error = String::new();
         let mut next_wake_poll = Instant::now();
@@ -1734,6 +1736,24 @@ fn run_service() -> Result<(), HostError> {
             }
             // While the lock-screen picture hides the password prompt no worker can start; ask whether a viewer is
             // waiting, and if so raise the prompt so the next launch finds it.
+            // Whether a viewer could attach to the owner's desktop now (stage 3), logged when it changes.
+            if worker.is_none() && console().is_some_and(|(_, state)| state == "signed-in") {
+                let now_attachable = (
+                    continuity,
+                    crate::signin_worker::owner_console(&identity.owner_sid).is_some(),
+                    acknowledged,
+                );
+                if attach_seen != Some(now_attachable) {
+                    attach_seen = Some(now_attachable);
+                    diag(
+                        machine,
+                        &format!(
+                            "owner's desktop: continuity {}, owner on the console {}, acknowledged {}",
+                            now_attachable.0, now_attachable.1, now_attachable.2
+                        ),
+                    );
+                }
+            }
             if acknowledged && worker.is_none() && Instant::now() >= next_wake_poll {
                 if let Some(console) = crate::signin_worker::locked_console() {
                     // Half a second: this is the first step after a viewer's Connect.
