@@ -125,7 +125,9 @@ try {
     })()`);
     mark(`unlocked desktop: ${path}`);
     if (path !== "one connection")
-      throw new Error("Connect to an unlocked computer did not use the one connection");
+      throw new Error(
+        "Connect to an unlocked computer did not use the one connection",
+      );
     await until(
       "the Desktop label",
       () =>
