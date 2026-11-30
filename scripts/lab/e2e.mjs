@@ -882,26 +882,60 @@ try {
       );
     }
     await evaluate(`document.querySelector(".live-view video")?.focus(), true`);
-    for (const type of ["rawKeyDown", "keyUp"])
-      await command("Input.dispatchKeyEvent", {
-        type,
-        key: "Escape",
-        code: "Escape",
-        windowsVirtualKeyCode: 27,
-      });
-    await until(
-      "the desktop after declining",
-      async () => difference(desktop, await thumbnail()) < 8,
-      20,
-    );
-    const windows = (await lab("windows")).stdout;
-    if (windows.includes("BeaconUAC"))
-      throw new Error(
-        "The elevated program started although the prompt was declined",
+    if (process.argv.includes("--uac-approve")) {
+      // A person approves it in this (headed) viewer with their own PIN or password; nothing is typed for them.
+      console.log(
+        "        >>> Type your PIN in the viewer window's UAC prompt now (waiting up to 3 minutes)…",
       );
-    mark(
-      "uac: declined from the viewer; back on the desktop, nothing elevated started",
-    );
+      // Only a new elevated window counts (an earlier run's may still be open).
+      const count = async () =>
+        ((await lab("windows")).stdout.match(/BeaconUAC/g) ?? []).length;
+      const before = await count();
+      await until(
+        "the elevated program after approving",
+        async () => (await count()) > before,
+        180,
+      );
+      mark("uac: approved from the viewer; the elevated program is running");
+      await pause(1500);
+      // Close it the same way: through the view, into the elevated window that has the keyboard.
+      await command("Input.insertText", { text: "exit" });
+      for (const type of ["keyDown", "keyUp"])
+        await command("Input.dispatchKeyEvent", {
+          type,
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          ...(type === "keyDown" ? { text: "\r" } : {}),
+        });
+      await pause(2000);
+      mark(
+        (await lab("windows")).stdout.includes("BeaconUAC")
+          ? "uac: the elevated window is still open (close it at the laptop)"
+          : "uac: closed the elevated window through the view",
+      );
+    } else {
+      for (const type of ["rawKeyDown", "keyUp"])
+        await command("Input.dispatchKeyEvent", {
+          type,
+          key: "Escape",
+          code: "Escape",
+          windowsVirtualKeyCode: 27,
+        });
+      await until(
+        "the desktop after declining",
+        async () => difference(desktop, await thumbnail()) < 8,
+        20,
+      );
+      const windows = (await lab("windows")).stdout;
+      if (windows.includes("BeaconUAC"))
+        throw new Error(
+          "The elevated program started although the prompt was declined",
+        );
+      mark(
+        "uac: declined from the viewer; back on the desktop, nothing elevated started",
+      );
+    }
   }
   if (process.argv.includes("--wait-end")) {
     // Stays on the owner's desktop until something at the laptop ends the connection (another user signing in,
