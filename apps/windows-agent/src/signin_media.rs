@@ -140,6 +140,75 @@ fn tier(smooth: bool) -> (u32, u32, Duration) {
     }
 }
 const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
+/// The viewer lost a keyframe and asked for a new one (PLI or FIR): the video loop sends one, at most every
+/// `KEYFRAME_GAP`, instead of leaving the picture frozen until the next periodic keyframe.
+static KEYFRAME_WANTED: AtomicBool = AtomicBool::new(false);
+const KEYFRAME_GAP: Duration = Duration::from_millis(500);
+/// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
+/// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
+#[derive(Default)]
+struct KeyframeRequests {
+    read: std::collections::VecDeque<rtc::interceptor::TaggedPacket>,
+    write: std::collections::VecDeque<rtc::interceptor::TaggedPacket>,
+}
+fn is_keyframe_request(packet: &dyn rtc::rtcp::Packet) -> bool {
+    let payload = packet.as_any();
+    payload.is::<rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication>()
+        || payload.is::<rtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest>()
+}
+impl rtc::sansio::Protocol<rtc::interceptor::TaggedPacket, rtc::interceptor::TaggedPacket, ()>
+    for KeyframeRequests
+{
+    type Rout = rtc::interceptor::TaggedPacket;
+    type Wout = rtc::interceptor::TaggedPacket;
+    type Eout = ();
+    type Error = rtc::shared::error::Error;
+    type Time = Instant;
+    fn handle_read(
+        &mut self,
+        mut message: rtc::interceptor::TaggedPacket,
+    ) -> Result<(), Self::Error> {
+        if let rtc::interceptor::Packet::Rtcp(packets) = &message.message.packet {
+            let requests: Vec<Box<dyn rtc::rtcp::Packet>> = packets
+                .iter()
+                .filter(|packet| is_keyframe_request(packet.as_ref()))
+                .cloned()
+                .collect();
+            if requests.is_empty() {
+                return Ok(());
+            }
+            message.message.packet = rtc::interceptor::Packet::Rtcp(requests);
+            message
+                .message
+                .add(rtc::interceptor::Attribute::DeliverToApplication);
+        }
+        self.read.push_back(message);
+        Ok(())
+    }
+    fn poll_read(&mut self) -> Option<Self::Rout> {
+        self.read.pop_front()
+    }
+    fn handle_write(&mut self, message: rtc::interceptor::TaggedPacket) -> Result<(), Self::Error> {
+        self.write.push_back(message);
+        Ok(())
+    }
+    fn poll_write(&mut self) -> Option<Self::Wout> {
+        self.write.pop_front()
+    }
+}
+/// Ends a background task when the connection it serves ends.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+impl rtc::interceptor::Interceptor for KeyframeRequests {
+    fn bind_local_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
+    fn unbind_local_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
+    fn bind_remote_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
+    fn unbind_remote_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
+}
 /// The input channel is open and its display message sent: the viewer has taken the input channel, so feature
 /// channels may follow (the viewer refuses a feature channel that arrives before it).
 static INPUT_ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -424,6 +493,8 @@ fn frames(
     // to arrive than the round trip alone).
     let mut answer_bytes = Vec::<usize>::new();
     let mut answer_pending = false;
+    let mut keyframe_sent = None::<Instant>;
+    let mut keyframes_asked = 0u32;
     loop {
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
@@ -523,6 +594,20 @@ fn frames(
         }
         last_encoded = Instant::now();
         scope.authorize()?;
+        // The viewer lost a keyframe: send one now rather than leave the picture frozen until the next periodic one.
+        if KEYFRAME_WANTED.load(Ordering::Acquire)
+            && keyframe_sent.is_none_or(|at: Instant| at.elapsed() >= KEYFRAME_GAP)
+        {
+            KEYFRAME_WANTED.store(false, Ordering::Release);
+            keyframe_sent = Some(Instant::now());
+            encoder.force_keyframe();
+            keyframes_asked += 1;
+            if keyframes_asked.is_power_of_two() {
+                crate::signin_worker::trace(&format!(
+                    "video: keyframe sent on the viewer's request ({keyframes_asked} so far)"
+                ));
+            }
+        }
         let encoding = Instant::now();
         let encoded = match encoder.encode(&nv12, index) {
             Ok(encoded) => encoded,
@@ -751,7 +836,10 @@ fn configured_peer(
         payload_type: 102,
     };
     engine.register_codec(codec.clone(), RtpCodecKind::Video)?;
-    let registry = register_default_interceptors(Registry::new(), &mut engine)?;
+    let registry = register_default_interceptors(Registry::new(), &mut engine)?.with(
+        rtc::interceptor::Slot::from(14_000),
+        KeyframeRequests::default(),
+    );
     let ice: Vec<_> = ready
         .ice_servers
         .iter()
@@ -834,6 +922,17 @@ async fn peer(
     let result=async {
         let track=video_track(codec.rtp_codec)?;
         let sender=checked(&scope,false,pc.add_track(track.clone() as Arc<dyn TrackLocal>)).await?;
+        // The viewer's keyframe requests (a lost keyframe): the video loop answers them.
+        KEYFRAME_WANTED.store(false,Ordering::Release);
+        let requests=track.clone();
+        let keyframe_task=tokio::spawn(async move {
+            while let Some(event)=requests.poll().await {
+                if let webrtc::media_stream::track_local::TrackLocalEvent::OnRtcpPacket(packets)=event {
+                    if packets.iter().any(|packet| is_keyframe_request(packet.as_ref())) {KEYFRAME_WANTED.store(true,Ordering::Release);}
+                }
+            }
+        });
+        let _keyframe_task=AbortOnDrop(keyframe_task);
         let transceivers=checked(&scope,false,async {Ok::<_,std::io::Error>(pc.get_transceivers().await)}).await?;
         for transceiver in transceivers {checked(&scope,false,transceiver.set_direction(RTCRtpTransceiverDirection::Sendonly)).await?;}
         let channel=checked(&scope,false,pc.create_data_channel(INPUT_CHANNEL,Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?;
