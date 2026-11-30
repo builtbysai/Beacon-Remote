@@ -137,8 +137,6 @@ try {
       15,
     );
     mark("desktop shown: same view (one connection)");
-    result = "pass";
-    throw new Error("boot check complete");
   }
   if (boot) {
     // After a cold boot: the sign-in screen is reachable with nobody signed in. Nothing is typed, because the screen
@@ -156,103 +154,106 @@ try {
     result = "pass";
     throw new Error("boot check complete");
   }
-  const centre = await evaluate(
-    `(() => { const r = ${video}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-  );
-  const click = async () => {
-    for (const type of ["mousePressed", "mouseReleased"])
-      await command("Input.dispatchMouseEvent", {
-        type,
-        x: centre.x,
-        y: centre.y,
-        button: "left",
-        clickCount: 1,
-      });
-  };
-  // A click raises the password prompt from the lock picture and focuses the viewer.
-  await click();
-  await pause(3000);
-  await click();
-  await pause(1000);
-  mark("prompt raised");
-  // --prompt-shot FILE: save the password prompt and stop, typing nothing (to see whose prompt it is first).
-  const promptShot = process.argv.indexOf("--prompt-shot");
-  if (promptShot > 0) {
-    await pause(1500);
-    const { result: shot } = await command("Page.captureScreenshot", {
-      format: "png",
-    });
-    await writeFile(
-      process.argv[promptShot + 1],
-      Buffer.from(shot.data, "base64"),
+  // Locked: wake the prompt, type the password, wait for the desktop (skipped when it is already unlocked).
+  if (!unlocked) {
+    const centre = await evaluate(
+      `(() => { const r = ${video}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
     );
-    result = "pass";
-    throw new Error("boot check complete");
-  }
-  for (const character of password) {
-    const upper = /[A-Z]/.test(character);
-    const code = /[a-z]/i.test(character)
-      ? `Key${character.toUpperCase()}`
-      : /\d/.test(character)
-        ? `Digit${character}`
-        : "";
-    if (!code)
-      throw new Error(
-        "The lab password has a character this runner does not type",
-      );
-    const base = {
-      key: character,
-      code,
-      windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
-      modifiers: upper ? 8 : 0,
+    const click = async () => {
+      for (const type of ["mousePressed", "mouseReleased"])
+        await command("Input.dispatchMouseEvent", {
+          type,
+          x: centre.x,
+          y: centre.y,
+          button: "left",
+          clickCount: 1,
+        });
     };
-    if (upper)
-      await command("Input.dispatchKeyEvent", {
-        type: "rawKeyDown",
-        key: "Shift",
-        code: "ShiftLeft",
-        windowsVirtualKeyCode: 16,
-        modifiers: 8,
+    // A click raises the password prompt from the lock picture and focuses the viewer.
+    await click();
+    await pause(3000);
+    await click();
+    await pause(1000);
+    mark("prompt raised");
+    // --prompt-shot FILE: save the password prompt and stop, typing nothing (to see whose prompt it is first).
+    const promptShot = process.argv.indexOf("--prompt-shot");
+    if (promptShot > 0) {
+      await pause(1500);
+      const { result: shot } = await command("Page.captureScreenshot", {
+        format: "png",
       });
-    await command("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      text: character,
-      ...base,
-    });
-    await command("Input.dispatchKeyEvent", { type: "keyUp", ...base });
-    if (upper)
+      await writeFile(
+        process.argv[promptShot + 1],
+        Buffer.from(shot.data, "base64"),
+      );
+      result = "pass";
+      throw new Error("boot check complete");
+    }
+    for (const character of password) {
+      const upper = /[A-Z]/.test(character);
+      const code = /[a-z]/i.test(character)
+        ? `Key${character.toUpperCase()}`
+        : /\d/.test(character)
+          ? `Digit${character}`
+          : "";
+      if (!code)
+        throw new Error(
+          "The lab password has a character this runner does not type",
+        );
+      const base = {
+        key: character,
+        code,
+        windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
+        modifiers: upper ? 8 : 0,
+      };
+      if (upper)
+        await command("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key: "Shift",
+          code: "ShiftLeft",
+          windowsVirtualKeyCode: 16,
+          modifiers: 8,
+        });
       await command("Input.dispatchKeyEvent", {
-        type: "keyUp",
-        key: "Shift",
-        code: "ShiftLeft",
-        windowsVirtualKeyCode: 16,
+        type: "keyDown",
+        text: character,
+        ...base,
       });
-  }
-  for (const type of ["keyDown", "keyUp"])
-    await command("Input.dispatchKeyEvent", {
-      type,
-      key: "Enter",
-      code: "Enter",
-      windowsVirtualKeyCode: 13,
-      ...(type === "keyDown" ? { text: "\r" } : {}),
-    });
-  mark("password submitted");
-  // The desktop: either the same view now labelled Desktop (one connection, ADR 0068) or the desktop view.
-  let path = "";
-  await until(
-    "the desktop",
-    async () => {
-      path = await evaluate(`(() => {
+      await command("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+      if (upper)
+        await command("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Shift",
+          code: "ShiftLeft",
+          windowsVirtualKeyCode: 16,
+        });
+    }
+    for (const type of ["keyDown", "keyUp"])
+      await command("Input.dispatchKeyEvent", {
+        type,
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode: 13,
+        ...(type === "keyDown" ? { text: "\r" } : {}),
+      });
+    mark("password submitted");
+    // The desktop: either the same view now labelled Desktop (one connection, ADR 0068) or the desktop view.
+    let path = "";
+    await until(
+      "the desktop",
+      async () => {
+        path = await evaluate(`(() => {
         const live = document.querySelector('.live-view:not(.signin-view)[data-state="viewing"]');
         if (live) return "desktop view (second connection)";
         const label = document.querySelector('.signin-view .viewer-identity-text span');
         return label && label.textContent === "Desktop" ? "same view (one connection)" : "";
       })()`);
-      return Boolean(path);
-    },
-    150,
-  );
-  mark(`desktop shown: ${path}`);
+        return Boolean(path);
+      },
+      150,
+    );
+    mark(`desktop shown: ${path}`);
+  }
   // Reaching the desktop is not enough: the picture must keep coming. Hold the session and count decoded frames.
   const frames = () =>
     evaluate(
