@@ -395,6 +395,11 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
 /// Where the sign-in notice (Disable) may be created: the sign-in desktop as ever, or, for a worker attached to the
 /// owner's unlocked desktop (stage 3), on the Winlogon desktop of that console, where it waits unseen until the owner
 /// locks and is there with Disable at once.
+/// An attached worker (stage 3) continuing for the owner, whose console is the owner's unlocked desktop. The notice's
+/// own thread then still has to be on the sign-in desktop (`may_show_signin_controls`).
+pub(crate) fn attached_to_owner(console: u32) -> bool {
+    continued_user().is_some() && owner_desktop_console(console)
+}
 pub(crate) fn may_show_signin_controls(console: u32) -> bool {
     if on_signin_desktop(console) {
         return true;
