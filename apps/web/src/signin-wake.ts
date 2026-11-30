@@ -20,13 +20,19 @@ const REASK_MS = 6000;
  * Brings a locked computer's password prompt up (asking while the endpoint is on the lock-screen picture, again every few seconds if it stays) and
  * resolves true when the sign-in screen can be opened. False when the computer is signed in, unreachable or the
  * prompt did not come up in time.
+ *
+ * settleMs: right after the console changes (Switch user, a sign-out) the computer still reports the desktop that
+ * just went away for a few seconds; a reconnect passes a settle time so "signed in, nothing to open" is believed
+ * only once it has lasted that long.
  */
 export async function wakeSignIn(
   machineId: string,
   signal: AbortSignal,
   timeoutMs = 20_000,
+  settleMs = 0,
 ): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
+  const started = Date.now();
+  const deadline = started + timeoutMs;
   // When the next ask may go: at once, then again every few seconds while the picture is still up (a press can be
   // spent waking a dimmed screen).
   let nextAsk = 0;
@@ -44,11 +50,14 @@ export async function wakeSignIn(
     const state = signinAuthorityState.safeParse(raw);
     if (state.success) {
       // Signed in: only the one path (a worker on the owner's desktop, stage 3) can still answer here.
+      // Another account on the console: nothing here to open.
+      if (!state.data.enabled || state.data.state === "other-user")
+        return false;
       if (
-        !state.data.enabled ||
-        (state.data.state === "signed-in" &&
-          !state.data.wakeable &&
-          !state.data.connectable)
+        state.data.state === "signed-in" &&
+        !state.data.wakeable &&
+        !state.data.connectable &&
+        Date.now() - started >= settleMs
       )
         return false;
       if (state.data.endpointReady && state.data.connectable) return true;

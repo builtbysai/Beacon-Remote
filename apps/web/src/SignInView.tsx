@@ -473,11 +473,37 @@ export function SignInView({
       reconnects.current += 1;
       setEnded(false);
       setStatus("Reopening Windows sign-in…");
-      void wakeSignIn(machineId, AbortSignal.any([signal, abort.signal])).then(
-        (ready) => {
+      // The screen this connection showed went away (locked, Switch user, signed out): follow to the sign-in screen
+      // that replaces it, allowing a few seconds for the computer's report to catch up.
+      void wakeSignIn(
+        machineId,
+        AbortSignal.any([signal, abort.signal]),
+        20_000,
+        8000,
+      ).then(
+        async (ready) => {
           if (disposed) return;
-          if (ready) setAttempt((value) => value + 1);
-          else endForGood();
+          if (ready) {
+            setAttempt((value) => value + 1);
+            return;
+          }
+          const now = await api<unknown>(
+            `machines/${machineId}/signin-authority`,
+            undefined,
+            AbortSignal.timeout(3000),
+          )
+            .then((raw) => signinAuthorityState.safeParse(raw))
+            .catch(() => null);
+          if (disposed) return;
+          if (now?.success && now.data.state === "other-user") {
+            endedReason.current = "another-user";
+            setEnded(true);
+            setStatus(
+              "Someone else signed in on this computer, so the connection ended.",
+            );
+            return;
+          }
+          endForGood();
         },
       );
     };

@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { wakeSignIn } from "../src/signin-wake.js";
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+// Answers the authority reads in turn (the last one repeats); wake asks are counted.
+function computer(...states: Record<string, unknown>[]) {
+  const seen = { reads: 0, wakes: 0 };
+  globalThis.fetch = (async (url: string) => {
+    if (String(url).endsWith("/signin-wake")) {
+      seen.wakes += 1;
+      return new Response("{}", { status: 200 });
+    }
+    const state = states[Math.min(seen.reads, states.length - 1)];
+    seen.reads += 1;
+    return new Response(JSON.stringify(state), { status: 200 });
+  }) as typeof fetch;
+  return seen;
+}
+
+const signedIn = {
+  enabled: true,
+  state: "signed-in",
+  endpointReady: false,
+  connectable: false,
+  wakeable: false,
+  continuity: true,
+};
+const signIn = {
+  enabled: true,
+  state: "sign-in",
+  endpointReady: true,
+  connectable: true,
+  wakeable: false,
+  continuity: true,
+};
+
+test("a signed-in computer with nothing to open is believed at once without a settle time", async () => {
+  const seen = computer(signedIn);
+  const started = Date.now();
+  assert.equal(await wakeSignIn("m", new AbortController().signal), false);
+  assert.ok(Date.now() - started < 400);
+  assert.equal(seen.reads, 1);
+});
+
+test("after Switch user, the stale signed-in report gives way to the sign-in screen", async () => {
+  // The old desktop is still reported twice, then the sign-in screen that replaced it.
+  computer(signedIn, signedIn, signIn);
+  assert.equal(
+    await wakeSignIn("m", new AbortController().signal, 10_000, 5000),
+    true,
+  );
+});
+
+test("another account on the console ends the wait at once, settle time or not", async () => {
+  computer({ ...signedIn, state: "other-user" });
+  const started = Date.now();
+  assert.equal(
+    await wakeSignIn("m", new AbortController().signal, 10_000, 5000),
+    false,
+  );
+  assert.ok(Date.now() - started < 400);
+});
