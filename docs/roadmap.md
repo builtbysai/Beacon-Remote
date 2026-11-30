@@ -31,8 +31,11 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 ## In progress
 
-1. **Faster unlocked Connect**: one path for every trusted connection is live (`4d82355`); Connect to the unlocked desktop
-   still takes 6–9 s to the first picture (the service asks the server once a second while signed in). Shorten it.
+1. **Faster unlocked Connect**: Connect to the unlocked desktop took 6–9 s to the first picture, partly because the
+   service asked the server about wake requests once a second. Wake requests are now a long poll (PR #234): the server
+   side is live (`0ff334b`); the computer side is built and installed on the lab laptop but not yet published, until a
+   Connect is timed there with the test account on the console. Next: time it, publish the installer, then look at the
+   worker's own start-up.
 
 ## Next (solo)
 
