@@ -68,12 +68,13 @@ Kept current as work lands, so a new session can continue without the chat histo
 Built and unit-tested, waiting for a device run. Each line says what to run and what passing looks like; record the
 result in [testing-remaining.md](testing-remaining.md) and move the item up into "Where it stands".
 
-| What                         | Needs                                      | Run and expect                                                                                                                    |
-| ---------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Cold boot, automatic sign-in | The owner's OK to restart the laptop       | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                            |
-| Pixel wakes the laptop       | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                    |
-| Android update and network   | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds |
-| Physical checks              | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                        |
+| What                         | Needs                                      | Run and expect                                                                                                                            |
+| ---------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold boot, automatic sign-in | The owner's OK to restart the laptop       | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                    |
+| Pixel wakes the laptop       | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                            |
+| Android update and network   | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds         |
+| Keyframe on request          | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once |
+| Physical checks              | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                |
 
 ## Next (solo, coding first)
 
@@ -83,8 +84,7 @@ merge, and a production rollout where it changes something shipped.
 1. **Latency**: keystroke to picture over the lab's internet path, unlocked Connect: 270 ms median, p90 402 ms (Nov 30,
    at native size; 304 ms before, 372 ms before the keyframe fix), browser jitter buffer 55 ms although the page asks
    for zero playout delay. The lab browser gathers only its default-route addresses, so the direct path cannot be shown
-   here. NACK and PLI are already advertised (the default interceptors add them) and lost packets are re-sent; a PLI is
-   not yet answered with a keyframe (needs an interceptor that hands PLI to the worker; up to 1 s of frozen picture after a lost keyframe). Next: that, then pace large frames instead of sending each in one burst.
+   here. NACK and PLI are already advertised (the default interceptors add them) and lost packets are re-sent; a PLI or FIR is now answered with a keyframe at once (Nov 30), instead of up to 1 s of frozen picture after a lost keyframe. Next: pace large frames instead of sending each in one burst.
 2. **Faster Connect to picture**: unlocked Connect to picture 3.1–3.2 s (from ~6.3 s): ~1.1 s until the browser's peer
    exists (lease, worker start), ~1.1–1.3 s ICE and DTLS over the internet path, ~0.6 s capture and encoder start
    (capture deliberately waits for the authenticated peer), ~0.1 s decode. Next candidates: start the encoder (not
