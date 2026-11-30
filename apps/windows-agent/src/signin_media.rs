@@ -82,6 +82,55 @@ fn on_owner_desktop(scope: &Arc<SignInScope>) -> bool {
                 && crate::signin_worker::locked_console() != Some(console)
         })
 }
+/// Sharp text on the owner's desktop: with a graphics-card encoder the picture is encoded at the screen's own
+/// resolution (up to 4K) instead of shrunk into Full HD, which is what made small text soft (measured: a still screen
+/// does not sharpen at Full HD however long it stays). The sign-in screen stays Full HD so its first picture is quick.
+const NATIVE_MAX: (u32, u32) = (3840, 2160);
+const NATIVE_BITRATE_MAX: u64 = 16_000_000;
+/// The encoded size now (width << 32 | height), for the display message; it changes with the tier and the monitor.
+static ENCODED_SIZE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(((WIDTH as u64) << 32) | HEIGHT as u64);
+fn encoded_size() -> (u32, u32) {
+    let packed = ENCODED_SIZE.load(Ordering::Acquire);
+    ((packed >> 32) as u32, packed as u32)
+}
+fn publish_size(size: (u32, u32)) {
+    ENCODED_SIZE.store(
+        (u64::from(size.0) << 32) | u64::from(size.1),
+        Ordering::Release,
+    );
+}
+/// The size to encode a `source`-sized picture at: Full HD (letterboxed) unless `native`, else the source's own size
+/// shrunk to fit `NATIVE_MAX`, never enlarged, even on both sides.
+fn encode_size(source: Option<(u32, u32)>, native: bool) -> (u32, u32) {
+    let Some((width, height)) = source.filter(|&(w, h)| native && w >= 2 && h >= 2) else {
+        return (WIDTH, HEIGHT);
+    };
+    let (num, den) = [
+        (1u64, 1u64),
+        (u64::from(NATIVE_MAX.0), u64::from(width)),
+        (u64::from(NATIVE_MAX.1), u64::from(height)),
+    ]
+    .into_iter()
+    .min_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)))
+    .unwrap_or((1, 1));
+    let fit = |value: u32| ((u64::from(value) * num / den) as u32) & !1;
+    let size = (fit(width), fit(height));
+    if size.0 < 2 || size.1 < 2 {
+        (WIDTH, HEIGHT)
+    } else {
+        size
+    }
+}
+/// The tier's bitrate for an encoded size: in proportion to its pixels against Full HD, within 1 and 16 Mbit/s.
+fn bitrate_for(bitrate: u32, size: (u32, u32)) -> u32 {
+    if size == (WIDTH, HEIGHT) {
+        return bitrate;
+    }
+    let pixels = u64::from(size.0) * u64::from(size.1);
+    (u64::from(bitrate) * pixels / (u64::from(WIDTH) * u64::from(HEIGHT)))
+        .clamp(1_000_000, NATIVE_BITRATE_MAX) as u32
+}
 /// The frame rate, bitrate and pacing for what is on screen now.
 fn tier(smooth: bool) -> (u32, u32, Duration) {
     if smooth {
@@ -251,6 +300,20 @@ impl Drop for VideoDone {
     }
 }
 
+/// Swaps in a fresh encoder (which starts with a keyframe); the old one is released after capture teardown, like a
+/// failed graphics encoder, so a slow driver cannot hold the connection's end.
+fn replace_encoder(encoder: &mut Encoder, retired: &mut Option<Encoder>, fresh: Encoder) {
+    let old = std::mem::replace(encoder, fresh);
+    if retired.is_none() {
+        *retired = Some(old);
+    }
+}
+/// A new encoded size: the frame buffer follows it, and the display message announces it.
+fn resize(nv12: &mut Zeroizing<Vec<u8>>, size: &mut (u32, u32), next: (u32, u32)) {
+    *size = next;
+    *nv12 = Zeroizing::new(vec![0u8; (next.0 * next.1 * 3 / 2) as usize]);
+    publish_size(next);
+}
 // This thread owns COM/encoder/DXGI resources. It never starts them until the
 // actual peer-connected callback has opened the separate native media gate.
 /// What the video loop does with this pass: encode, or wait for the next one.
@@ -293,15 +356,23 @@ fn video(
     crate::signin_worker::trace("video: capture started, starting encoder");
     // Start at the tier for what is on screen: the sign-in screen gets the calm tier (its first picture arrives
     // sooner); a connection that is already on the owner's desktop starts smooth rather than reopening at once.
-    let (fps, bitrate, _) = tier(on_owner_desktop(&scope));
-    let mut encoder = match Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
-        Ok(encoder) => encoder,
+    let desktop = on_owner_desktop(&scope);
+    let (fps, bitrate, _) = tier(desktop);
+    let mut size = encode_size(capture.frame_size(), desktop);
+    let mut encoder = match Encoder::new(size.0, size.1, fps, bitrate_for(bitrate, size)) {
+        Ok(encoder) if encoder.is_hardware() || size == (WIDTH, HEIGHT) => encoder,
+        // The screen's own size is for a graphics-card encoder; software keeps Full HD.
+        Ok(_) => {
+            size = (WIDTH, HEIGHT);
+            Encoder::new(WIDTH, HEIGHT, fps, bitrate)?
+        }
         Err(error) => {
             crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
             return Err(error);
         }
     };
-    crate::signin_worker::trace("video: encoder started");
+    publish_size(size);
+    crate::signin_worker::trace(&format!("video: encoder started at {}x{}", size.0, size.1));
     let mut retired_encoder = None;
     let result = frames(
         &scope,
@@ -309,7 +380,9 @@ fn video(
         &mut capture,
         &mut encoder,
         &mut retired_encoder,
+        size,
     );
+    publish_size((WIDTH, HEIGHT));
     // Stop first, then release what can see or send the screen, then say so; the slow codec release comes last.
     scope.stop();
     drop(capture);
@@ -332,8 +405,11 @@ fn frames(
     capture: &mut SignInCapture,
     encoder: &mut Encoder,
     retired_encoder: &mut Option<Encoder>,
+    mut size: (u32, u32),
 ) -> Result<(), HostError> {
-    let mut nv12 = Zeroizing::new(vec![0u8; (WIDTH * HEIGHT * 3 / 2) as usize]);
+    let mut nv12 = Zeroizing::new(vec![0u8; (size.0 * size.1 * 3 / 2) as usize]);
+    // The latest picture's own size (the encoded size follows it on the owner's desktop).
+    let mut source = capture.frame_size();
     let mut index = 0u64;
     let mut last_encoded = Instant::now();
     // Since when the network sender has had no room for another frame (None while it keeps up).
@@ -361,15 +437,21 @@ fn frames(
         };
         if wanted != smooth {
             let (fps, bitrate, _) = tier(wanted);
-            if let Ok(fresh) = Encoder::new(WIDTH, HEIGHT, fps, bitrate) {
+            let next = encode_size(source, wanted);
+            if let Ok(fresh) = Encoder::new(next.0, next.1, fps, bitrate_for(bitrate, next)) {
                 if !wanted || fresh.is_hardware() {
-                    let old = std::mem::replace(encoder, fresh);
-                    if retired_encoder.is_none() {
-                        *retired_encoder = Some(old);
+                    replace_encoder(encoder, retired_encoder, fresh);
+                    if next != size {
+                        // A still screen sends no new picture by itself: take a whole one at the new size.
+                        resize(&mut nv12, &mut size, next);
+                        capture.refresh()?;
                     }
                     index = 0;
                     smooth = wanted;
-                    crate::signin_worker::trace(&format!("video: {fps} fps tier"));
+                    crate::signin_worker::trace(&format!(
+                        "video: {fps} fps tier at {}x{}",
+                        next.0, next.1
+                    ));
                 }
             }
         }
@@ -399,6 +481,18 @@ fn frames(
             continue;
         }
         if let Some(frame) = captured {
+            // A monitor switch (or every monitor at once) changes the picture's size: at the screen's own resolution
+            // the encoder follows it. The fresh encoder starts with a keyframe.
+            source = Some((frame.image.width, frame.image.height));
+            let next = encode_size(source, smooth);
+            if next != size {
+                let (fps, bitrate, _) = tier(smooth);
+                let fresh = Encoder::new(next.0, next.1, fps, bitrate_for(bitrate, next))?;
+                replace_encoder(encoder, retired_encoder, fresh);
+                resize(&mut nv12, &mut size, next);
+                index = 0;
+                crate::signin_worker::trace(&format!("video: now {}x{}", next.0, next.1));
+            }
             if index == 0 {
                 crate::signin_worker::trace("video: first frame captured");
             }
@@ -423,8 +517,8 @@ fn frames(
                 frame.image.width,
                 frame.image.height,
                 &mut nv12,
-                WIDTH,
-                HEIGHT,
+                size.0,
+                size.1,
             )?;
         }
         last_encoded = Instant::now();
@@ -441,8 +535,17 @@ fn frames(
                 // Release the failed transform after capture teardown so a slow
                 // driver cannot block acknowledgement of the desktop handoff.
                 *retired_encoder = Some(std::mem::replace(encoder, software));
-                scope.authorize()?;
-                encoder.encode(&nv12, index)?
+                // Software encodes Full HD; this frame was sized for the graphics card, so the next one starts over.
+                smooth = false;
+                if size == (WIDTH, HEIGHT) {
+                    scope.authorize()?;
+                    encoder.encode(&nv12, index)?
+                } else {
+                    resize(&mut nv12, &mut size, (WIDTH, HEIGHT));
+                    capture.refresh()?;
+                    index = 0;
+                    continue;
+                }
             }
             Err(error) => {
                 crate::signin_worker::trace(&format!("video: encoding failed: {error}"));
@@ -503,11 +606,8 @@ fn frames(
             // Part of a frame could not be queued. A fresh encoder starts with a keyframe, so the picture recovers on
             // the next frame. The old one is released after capture teardown, like a failed graphics encoder.
             let (fps, bitrate, _) = tier(smooth);
-            let fresh = Encoder::new(WIDTH, HEIGHT, fps, bitrate)?;
-            let old = std::mem::replace(encoder, fresh);
-            if retired_encoder.is_none() {
-                *retired_encoder = Some(old);
-            }
+            let fresh = Encoder::new(size.0, size.1, fps, bitrate_for(bitrate, size))?;
+            replace_encoder(encoder, retired_encoder, fresh);
             index = 0;
             continue;
         }
@@ -531,6 +631,8 @@ async fn input(
     let mut messages = 0u32;
     let mut monitors_announced = false;
     let mut desktop_checked = Instant::now();
+    // The encoded size the viewer was last told: it checks every picture against it.
+    let mut sent_size = encoded_size();
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{
             // Another account signed in on this console: say so before ending, so the viewer does not wait for a
@@ -551,11 +653,19 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
+                } else if monitors_announced && encoded_size()!=sent_size {
+                    // The picture's size changed (the screen's own resolution, another monitor): say so again.
+                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
+                    let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
+                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
+                sent_size=encoded_size();
             }
             // The pointer the viewer draws itself: its shape when it changes, or none to hide the viewer's own.
             if let Some(update)=crate::signin_capture::take_cursor_update() {
@@ -579,7 +689,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"localCursor":true});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true});
                 checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -594,7 +704,7 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
             },
@@ -1024,6 +1134,24 @@ impl Drop for SignInMedia {
 mod tests {
     use super::*;
     use std::io;
+    #[test]
+    fn the_owners_desktop_is_encoded_at_its_own_resolution_and_the_sign_in_screen_at_full_hd() {
+        // The sign-in screen (not native): Full HD, letterboxed, whatever the screen.
+        assert_eq!(encode_size(Some((2736, 1824)), false), (1920, 1080));
+        assert_eq!(encode_size(None, true), (1920, 1080));
+        // The owner's desktop: its own size, even.
+        assert_eq!(encode_size(Some((2736, 1824)), true), (2736, 1824));
+        assert_eq!(encode_size(Some((1366, 767)), true), (1366, 766));
+        // Larger than 4K (every monitor at once, a 5K screen): shrunk to fit, keeping its shape.
+        let (width, height) = encode_size(Some((5120, 2880)), true);
+        assert!(width <= 3840 && height <= 2160 && width % 2 == 0 && height % 2 == 0);
+        assert!((width as f64 / height as f64 - 5120.0 / 2880.0).abs() < 0.01);
+        // Bitrate follows the pixels within bounds.
+        assert_eq!(bitrate_for(8_000_000, (1920, 1080)), 8_000_000);
+        assert!(bitrate_for(8_000_000, (2736, 1824)) > 8_000_000);
+        assert_eq!(bitrate_for(8_000_000, (3840, 2160)), 16_000_000);
+        assert_eq!(bitrate_for(3_000_000, (640, 360)), 1_000_000);
+    }
     #[test]
     fn a_still_screen_repeats_the_last_image_at_the_frame_rate_but_never_before_the_first() {
         let late = INTERVAL + Duration::from_millis(1);

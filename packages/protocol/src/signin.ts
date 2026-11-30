@@ -298,17 +298,18 @@ export const signinDisplay = z
     id: z.literal("signin-primary"),
     width: z.number().int().min(1).max(32768),
     height: z.number().int().min(1).max(32768),
+    // Full HD on the sign-in screen; the owner's desktop may be encoded at its own resolution, up to 4K.
     encodedWidth: z
       .number()
       .int()
       .min(2)
-      .max(1920)
+      .max(3840)
       .refine((v) => v % 2 === 0),
     encodedHeight: z
       .number()
       .int()
       .min(2)
-      .max(1080)
+      .max(2160)
       .refine((v) => v % 2 === 0),
     cursorComposited: z.literal(true),
     // The computer can leave the pointer out of the picture and send its shape (`local_cursor`).

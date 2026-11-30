@@ -1115,7 +1115,7 @@ try {
       samples.push([at, await sharpness()]);
     }
     mark(
-      `sharpness while still: ${samples.map(([at, value]) => `${at} s ${value.toFixed(2)}`).join(", ")}`,
+      `sharpness while still at ${await evaluate(`(() => { const v = document.querySelector(".signin-view video, .live-view video"); return v.videoWidth + "x" + v.videoHeight; })()`)}: ${samples.map(([at, value]) => `${at} s ${value.toFixed(2)}`).join(", ")}`,
     );
   }
   if (process.argv.includes("--monitors")) {
