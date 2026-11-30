@@ -108,6 +108,20 @@ try {
   );
   if (!(await clickText("Connect"))) throw new Error("No Connect button");
   mark("Connect clicked");
+  // --expect-other-user: another account is signed in at the laptop; Connect must say so at once.
+  if (process.argv.includes("--expect-other-user")) {
+    await until(
+      "the someone-else message",
+      () =>
+        evaluate(
+          `document.body.innerText.includes("Someone else is signed in")`,
+        ),
+      10,
+    );
+    mark("Connect says someone else is signed in");
+    result = "pass";
+    throw new Error("boot check complete");
+  }
   const video = `document.querySelector(".signin-view video, .live-view video")`;
   await until(
     "a live picture",
