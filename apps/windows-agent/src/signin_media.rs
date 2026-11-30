@@ -743,7 +743,9 @@ async fn peer(
                     // Once the worker knows who is connected (an attached worker follows the desktop before that), so the
                     // relay starts with the controller's name and is not refused.
                     if answered && !relay_started && relay_connect.is_none() && crate::signin_worker::continuing()
-                        && crate::signin_worker::continued_controller().is_some_and(|name| !name.is_empty()) {
+                        && crate::signin_worker::continued_controller().is_some_and(|name| !name.is_empty())
+                        // ...and once the viewer is connected (an attached worker is on the desktop from the start).
+                        && scope.authorize().is_ok() {
                         let (_,_,console)=scope.signaling_binding()?;
                         if crate::signin_worker::owner_desktop_console(console) && crate::signin_worker::locked_console()!=Some(console) {
                             relay_connect=Some(tokio::spawn(crate::signin_relay::prepare(console)));
