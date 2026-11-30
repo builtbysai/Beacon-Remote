@@ -120,6 +120,24 @@ export function registerSigninAuthority(
   // backend owns each database (deployment.md), so a short in-memory entry is
   // enough; it is a yes/no for the endpoint and never a lease or grant.
   const wakeRequests = new Map<string, { console: number; expires: number }>();
+  // Computers holding a long poll on /api/signin/wake, woken when a viewer asks (one process holds this map).
+  const wakeWaiters = new Map<string, Set<() => void>>();
+  // Shutting down (a deploy): answer every held poll now rather than hold the close for up to the wait.
+  app.addHook("preClose", async () => {
+    for (const waiters of [...wakeWaiters.values()])
+      for (const wakeUp of [...waiters]) wakeUp();
+  });
+  const takeWake = (machineId: string, console: number) => {
+    const pending = wakeRequests.get(machineId);
+    if (pending && pending.expires <= Date.now())
+      wakeRequests.delete(machineId);
+    const wake =
+      pending !== undefined &&
+      pending.expires > Date.now() &&
+      pending.console === console;
+    if (wake) wakeRequests.delete(machineId);
+    return wake;
+  };
   // Local Disable must still lower backend authority when rollout is off or
   // the worker has already exited. Only the separately registered service key
   // can sign this purpose; no request here can enable access or launch a worker.
@@ -457,6 +475,7 @@ export function registerSigninAuthority(
       console: Number(endpoint.console_session_id),
       expires,
     });
+    for (const wakeUp of wakeWaiters.get(parsed.data.id) ?? []) wakeUp();
     await pool.query(
       "INSERT INTO audit_events(account_id,machine_id,action) VALUES ($1,$2,'signin.wake.requested')",
       [account, parsed.data.id],
@@ -499,22 +518,41 @@ export function registerSigninAuthority(
         return reply.code(409).send({ error: "Wake rejected" });
       }
       await client.query("COMMIT");
-      const pending = wakeRequests.get(proof.machineId);
-      if (pending && pending.expires <= Date.now())
-        wakeRequests.delete(proof.machineId);
-      const wake =
-        pending !== undefined &&
-        pending.expires > Date.now() &&
-        pending.console === proof.consoleSessionId;
-      if (wake) wakeRequests.delete(proof.machineId);
-      reply.header("Cache-Control", "no-store");
-      return { wake };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
     } finally {
       client.release();
     }
+    reply.header("Cache-Control", "no-store");
+    const wait = proof.waitMillis ?? 0;
+    const pending = wakeRequests.get(proof.machineId);
+    const waiting =
+      pending !== undefined &&
+      pending.expires > Date.now() &&
+      pending.console === proof.consoleSessionId;
+    if (wait > 0 && !waiting) {
+      // Long poll: hold the answer (no database connection held) until a viewer asks, the wait ends or the computer
+      // goes away.
+      await new Promise<void>((resolve) => {
+        const waiters = wakeWaiters.get(proof.machineId) ?? new Set();
+        wakeWaiters.set(proof.machineId, waiters);
+        const done = () => {
+          clearTimeout(timer);
+          reply.raw.off("close", done);
+          waiters.delete(done);
+          if (!waiters.size && wakeWaiters.get(proof.machineId) === waiters)
+            wakeWaiters.delete(proof.machineId);
+          resolve();
+        };
+        const timer = setTimeout(done, wait);
+        waiters.add(done);
+        reply.raw.once("close", done);
+      });
+      // Gone while waiting: leave the request for its next poll.
+      if (reply.raw.destroyed) return reply;
+    }
+    return { wake: takeWake(proof.machineId, proof.consoleSessionId) };
   });
 
   app.post(

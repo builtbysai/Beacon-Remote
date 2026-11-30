@@ -1118,12 +1118,62 @@ enum Wake {
     /// An older server without the route: ask again much later.
     NoRoute,
 }
+/// The console the wake listener should ask about (0: none), set by the service loop on every pass.
+static WAKE_LISTEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The console a viewer's wake request was heard for (0: none), taken by the service loop.
+static WAKE_HEARD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// How long the server may hold one wake poll (a long poll): a viewer's Connect reaches this computer at once, with
+/// one request every few seconds instead of one or two a second.
+const WAKE_HOLD_MS: u64 = 15_000;
+
+/// Listens for viewers' wake requests on its own thread, so the service loop never waits on the network for them.
+/// Detached: a held poll must not delay the service stopping (the process ends with it).
+fn start_wake_listener(
+    server: reqwest::Url,
+    machine: String,
+    key: SigningKey,
+    stop: Arc<AtomicBool>,
+) -> Result<(), HostError> {
+    let http = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(WAKE_HOLD_MS + 5000))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    std::thread::Builder::new()
+        .name("wake-listener".into())
+        .spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                let console = WAKE_LISTEN.load(Ordering::Acquire);
+                if console == 0 {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+                let asked = Instant::now();
+                match wake_requested(&http, &server, &machine, &key, console, WAKE_HOLD_MS) {
+                    Wake::Requested => WAKE_HEARD.store(console, Ordering::Release),
+                    Wake::NoRoute => std::thread::sleep(Duration::from_secs(60)),
+                    // A restarting server or a network blip must not hold a viewer's Connect for long.
+                    Wake::Unreachable => std::thread::sleep(Duration::from_secs(2)),
+                    // An answer that came at once (a server without long polls, or a request for another console):
+                    // pace the next ask as the old once-a-second poll did.
+                    Wake::No => {
+                        if let Some(rest) = Duration::from_millis(500).checked_sub(asked.elapsed())
+                        {
+                            std::thread::sleep(rest);
+                        }
+                    }
+                }
+            }
+        })?;
+    Ok(())
+}
+
 fn wake_requested(
     http: &reqwest::blocking::Client,
     server: &reqwest::Url,
     machine: &str,
     key: &SigningKey,
     console: u32,
+    wait_millis: u64,
 ) -> Wake {
     let Ok(timestamp) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return Wake::No;
@@ -1138,6 +1188,7 @@ fn wake_requested(
         .post(url)
         .json(&serde_json::json!({
             "version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,"consoleSessionId":console,
+            "waitMillis":wait_millis,
             "signature": STANDARD.encode(key.sign(message.as_bytes()).to_bytes())
         }))
         .send()
@@ -1564,6 +1615,22 @@ fn run_service() -> Result<(), HostError> {
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let key = SigningKey::from_bytes(&identity.secret);
+        // Stops the wake listener when this loop ends (it also ends with the process).
+        let listener_stop = Arc::new(AtomicBool::new(false));
+        struct StopListener(Arc<AtomicBool>);
+        impl Drop for StopListener {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+                WAKE_LISTEN.store(0, Ordering::Release);
+            }
+        }
+        let _stop_listener = StopListener(listener_stop.clone());
+        start_wake_listener(
+            server.clone(),
+            machine.to_owned(),
+            key.clone(),
+            listener_stop,
+        )?;
         let instance = uuid::Uuid::new_v4().to_string();
         let mut acknowledged = false;
         let mut ever_acknowledged = false;
@@ -1575,7 +1642,6 @@ fn run_service() -> Result<(), HostError> {
         let mut attach_seen: Option<(bool, bool, bool)> = None;
         let mut next_launch = Instant::now();
         let mut last_launch_error = String::new();
-        let mut next_wake_poll = Instant::now();
         let mut pending_handoff: Option<(crate::signin_worker::RetiredLease, Instant)> = None;
         let mut last_ack_note = String::new();
         let mut next_heartbeat = Instant::now();
@@ -1770,61 +1836,55 @@ fn run_service() -> Result<(), HostError> {
                     );
                 }
             }
-            if acknowledged && worker.is_none() && Instant::now() >= next_wake_poll {
+            // What a viewer's Connect can wake here now: the locked console's password prompt, or (ADR 0068 stage 3,
+            // one path) a worker on the owner's own unlocked desktop. The wake listener asks the server about it.
+            let mut owner_attach = false;
+            let listen = if acknowledged && worker.is_none() {
                 if let Some(console) = crate::signin_worker::locked_console() {
-                    // Half a second: this is the first step after a viewer's Connect.
-                    next_wake_poll = Instant::now() + Duration::from_millis(500);
-                    match wake_requested(&http, &server, machine, &key, console) {
-                        Wake::Requested => {
-                            match crate::signin_worker::wake_prompt(machine, console) {
-                                Ok(()) => diag(machine, "raised the password prompt for a viewer"),
-                                Err(error) => diag(
-                                    machine,
-                                    &format!("could not raise the password prompt: {error}"),
-                                ),
-                            }
-                            // The helper returns once the prompt is up, so the worker can start almost at once.
-                            next_launch = Instant::now() + Duration::from_millis(200);
-                        }
-                        // A backend without this route: look again much later.
-                        Wake::NoRoute => next_wake_poll = Instant::now() + Duration::from_secs(60),
-                        // A restarting server or a network blip must not hold a viewer's Connect for a minute.
-                        Wake::Unreachable => {
-                            next_wake_poll = Instant::now() + Duration::from_secs(2)
-                        }
-                        Wake::No => {}
-                    }
+                    Some(console)
                 } else if let Some(console) = continuity
                     .then(|| crate::signin_worker::owner_console(&identity.owner_sid))
                     .flatten()
                 {
-                    // ADR 0068 stage 3 (one path): the owner is signed in and nothing is running. A viewer's Connect
-                    // starts a worker on the owner's own desktop, so every trusted connection is the same one.
-                    next_wake_poll = Instant::now() + Duration::from_secs(1);
-                    match wake_requested(&http, &server, machine, &key, console) {
-                        Wake::Requested => {
-                            match crate::signin_worker::Worker::start_attached(
-                                machine,
-                                revoke.clone(),
-                                &identity.owner_sid,
-                            ) {
-                                Ok(active) if !cancel.load(Ordering::Acquire) => {
-                                    diag(machine, "attached to the owner's desktop for a viewer");
-                                    worker = Some(active);
-                                    next_heartbeat = Instant::now();
-                                }
-                                Ok(_) => break,
-                                Err(error) => diag(
-                                    machine,
-                                    &format!("could not attach to the owner's desktop: {error}"),
-                                ),
-                            }
+                    owner_attach = true;
+                    Some(console)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            WAKE_LISTEN.store(listen.unwrap_or(0), Ordering::Release);
+            let heard = WAKE_HEARD.swap(0, Ordering::AcqRel);
+            if let Some(console) = listen.filter(|&console| heard == console) {
+                if !owner_attach {
+                    match crate::signin_worker::wake_prompt(machine, console) {
+                        Ok(()) => diag(machine, "raised the password prompt for a viewer"),
+                        Err(error) => diag(
+                            machine,
+                            &format!("could not raise the password prompt: {error}"),
+                        ),
+                    }
+                    // The helper returns once the prompt is up, so the worker can start almost at once.
+                    next_launch = Instant::now() + Duration::from_millis(200);
+                } else {
+                    // The owner is signed in and nothing is running: start a worker on their own desktop, so every
+                    // trusted connection is the same one.
+                    match crate::signin_worker::Worker::start_attached(
+                        machine,
+                        revoke.clone(),
+                        &identity.owner_sid,
+                    ) {
+                        Ok(active) if !cancel.load(Ordering::Acquire) => {
+                            diag(machine, "attached to the owner's desktop for a viewer");
+                            worker = Some(active);
+                            next_heartbeat = Instant::now();
                         }
-                        Wake::NoRoute => next_wake_poll = Instant::now() + Duration::from_secs(60),
-                        Wake::Unreachable => {
-                            next_wake_poll = Instant::now() + Duration::from_secs(2)
-                        }
-                        Wake::No => {}
+                        Ok(_) => break,
+                        Err(error) => diag(
+                            machine,
+                            &format!("could not attach to the owner's desktop: {error}"),
+                        ),
                     }
                 }
             }
@@ -1997,8 +2057,8 @@ fn run_service() -> Result<(), HostError> {
             }
             // Quicker passes only while a viewer may be waiting for the first picture: a worker without its lease
             // yet, or a locked console with no worker (a wake request may arrive).
-            let waiting = worker.as_ref().is_some_and(|active| !active.has_lease())
-                || (worker.is_none() && crate::signin_worker::locked_console().is_some());
+            let waiting =
+                worker.as_ref().is_some_and(|active| !active.has_lease()) || listen.is_some();
             crate::pause(
                 &cancel,
                 Duration::from_millis(if waiting { 250 } else { 500 }),
@@ -2168,7 +2228,7 @@ mod tests {
         drop(closed);
         let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
         assert_eq!(
-            super::wake_requested(&http, &url, "m", &key, 1),
+            super::wake_requested(&http, &url, "m", &key, 1, 0),
             super::Wake::Unreachable
         );
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2176,17 +2236,29 @@ mod tests {
             reqwest::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 4096];
-            let _ = stream.read(&mut request);
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Read until the JSON body has arrived (headers and body may come in separate reads).
+            while !request.ends_with(b"}") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&chunk[..n]),
+                }
+            }
             let _ = stream.write_all(
                 b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
             );
+            String::from_utf8_lossy(&request).into_owned()
         });
         assert_eq!(
-            super::wake_requested(&http, &url, "m", &key, 1),
+            super::wake_requested(&http, &url, "m", &key, 1, super::WAKE_HOLD_MS),
             super::Wake::NoRoute
         );
-        server.join().unwrap();
+        // The long poll asks the server to hold the answer.
+        assert!(server
+            .join()
+            .unwrap()
+            .contains(&format!("\"waitMillis\":{}", super::WAKE_HOLD_MS)));
     }
 
     #[test]
