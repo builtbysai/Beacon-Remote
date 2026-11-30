@@ -254,21 +254,28 @@ pub(crate) async fn run(
     // Keep the owner's side alive only while this worker's authority holds.
     let mut alive = tokio::time::interval(Duration::from_secs(1));
     alive.tick().await;
-    while scope.authorize().is_ok() && !reader.is_finished() {
+    // Why the relay ended, for the diagnostic log (no content).
+    let reason = loop {
+        if let Err(error) = scope.authorize() {
+            break format!("authority: {error}");
+        }
+        if reader.is_finished() {
+            break "the owner's side closed the pipe".to_owned();
+        }
         tokio::select! {
             _ = alive.tick() => {
                 if control(serde_json::json!({"type":"alive"})).await.is_err() {
-                    break;
+                    break "could not write to the owner's side".to_owned();
                 }
             }
             step = to_owner.recv() => {
-                let Some(step) = step else { break };
+                let Some(step) = step else { break "no permission steps any more".to_owned() };
                 if control(step).await.is_err() {
-                    break;
+                    break "could not write to the owner's side".to_owned();
                 }
             }
         }
-    }
+    };
     let _ = control(serde_json::json!({"type":"stop"})).await;
     // The tools are gone with the relay: the viewer stops offering them.
     let _ = from_owner.try_send(Command::permission_options(Vec::new()));
@@ -278,7 +285,7 @@ pub(crate) async fn run(
     }
     reader.abort();
     set_control(None);
-    crate::signin_worker::trace("relay: ended");
+    crate::signin_worker::trace(&format!("relay: ended ({reason})"));
     Ok(())
 }
 

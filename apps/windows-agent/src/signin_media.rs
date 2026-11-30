@@ -740,7 +740,12 @@ async fn peer(
                 _=tick.tick()=>{
                     if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
-                    if answered && !relay_started && relay_connect.is_none() && crate::signin_worker::continuing() {
+                    // Once the worker knows who is connected (an attached worker follows the desktop before that), so the
+                    // relay starts with the controller's name and is not refused.
+                    if answered && !relay_started && relay_connect.is_none() && crate::signin_worker::continuing()
+                        && crate::signin_worker::continued_controller().is_some_and(|name| !name.is_empty())
+                        // ...and once the viewer is connected (an attached worker is on the desktop from the start).
+                        && scope.authorize().is_ok() {
                         let (_,_,console)=scope.signaling_binding()?;
                         if crate::signin_worker::owner_desktop_console(console) && crate::signin_worker::locked_console()!=Some(console) {
                             relay_connect=Some(tokio::spawn(crate::signin_relay::prepare(console)));
