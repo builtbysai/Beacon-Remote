@@ -103,11 +103,35 @@ nothing running can be asked like a locked one: the backend counts it as wakeabl
 request, checks by account id that the console's user is the owner and starts a worker attached to the owner's
 desktop (the owner's name passed to it hex-encoded; it follows that desktop from the start, and its Disable notice
 waits unseen on the console's sign-in desktop for a lock). A ready worker on the owner's desktop is connectable and
-gets the lease. The web app opens the one view for it and falls back to the desktop helper if no worker answers in
-12 s; an attached worker that never gets a lease stops after a minute. A continuity backend states continuity in every
-heartbeat reply, and the service keeps its last known value when a reply says nothing. Lab laptop: Connect to the
-unlocked desktop opens the one view on the desktop (first picture 8.7 s), and lock → password → desktop still passes.
-Attended ("ask each time") computers keep the desktop helper and its local approval.
+gets the lease. The web app opens the one view for it; an attached worker that never gets a lease stops after a
+minute. A continuity backend states continuity in every heartbeat reply, and the service keeps its last known value
+when a reply says nothing. Lab laptop: Connect to the unlocked desktop opens the one view on the desktop (first picture
+8.7 s), and lock → password → desktop still passes. Attended ("ask each time") computers keep the desktop helper and
+its local approval.
+
+## One process (November 30)
+
+With continuity on, the one connection is the only path for a trusted computer; nothing hands over to a second one.
+
+- **Handoff retired.** The sign-in service no longer offers a desktop handoff when its worker's console signs in; it
+  only retires a worker that can no longer follow. The backend does not register the handoff routes with continuity,
+  and the web app neither attempts one nor falls back to the desktop helper: if no worker answers in time it says so
+  ("did not answer in time"), and Connect is tried again.
+- **Another account.** A signed-in console whose user is not the owner is a state of its own, `other-user` (migration
+  031). The heartbeat reports it, the worker sends `ended: another-user` when it ends for that reason, and the viewer
+  watches the computer's state every 2 s; every path ends with "Someone else signed in on this computer". Connect while
+  another account is on the console says so at once instead of waking anything.
+- **Switch user.** The worker on the owner's desktop ends when the console moves to another session (it never follows
+  a session other than the owner's). The viewer then follows to the sign-in screen that replaces it, allowing 8 s for
+  the computer's report to catch up, and ends with the message above if another account signs in there.
+- **Wake by long poll.** The sign-in service asks about wake requests on its own thread, and the server holds that poll
+  for up to 15 s (`waitMillis`, not signed: it changes only when the answer comes), answering the moment the owner's
+  Connect arrives. It asks only while there is something to wake: a locked console, or the owner's unlocked desktop
+  with nothing running.
+
+Lab laptop (owner present for the switch): fresh sign-in, lock → password → desktop (0.6 s), unlocked Connect with a
+file, and Switch user to the owner's own account (followed to the sign-in screen, then "Someone else signed in"; the
+worker's capture check refused the other account's desktop throughout) all on one connection.
 
 ## What stays true (security invariants)
 
@@ -126,7 +150,8 @@ Attended ("ask each time") computers keep the desktop helper and its local appro
 
 - The SYSTEM worker now handles the owner's desktop as well as the sign-in screen, so a bug in its network code has a
   larger reach. Mitigation: stage 4 splits the network code out; until then the worker's media and input code paths
-  are the ones already reviewed for the sign-in screen, and the feature stays default-off.
+  are the ones already reviewed for the sign-in screen. The flag stays default-off in code; production has it on at the
+  owner's request (November 29).
 - Desktop switching races (a switch between capture and inject). Mitigation: input is dropped, never redirected,
   while the input desktop is changing; held keys are released on the old desktop first.
 
@@ -135,3 +160,8 @@ Attended ("ask each time") computers keep the desktop helper and its local appro
 Locked → password → desktop with no second connection; desktop → lock → password → desktop; UAC prompt approve and
 deny; another user signing in ends it; Stop, Disable, revoke and logout each end it; restart and cold boot; the
 indicator visible on each desktop; glass-to-glass latency recorded before and after.
+
+Status (November 30): all of these passed on the lab laptop except a cold boot with Windows' automatic sign-in and lock
+(restart and sign-out pass). UAC approval was checked by the owner with their own PIN; another account signing in was
+checked both on the console and through Switch user. Latency: keystroke to picture 270–372 ms on the lab's internet
+path.
