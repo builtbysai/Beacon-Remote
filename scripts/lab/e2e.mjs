@@ -94,11 +94,18 @@ try {
   await command("Page.addScriptToEvaluateOnNewDocument", {
     source: `window.__labErrors = []; addEventListener("error", (e) => __labErrors.push(String(e.message))); addEventListener("unhandledrejection", (e) => __labErrors.push(String(e.reason))); const original = console.error; console.error = (...a) => { __labErrors.push(a.map(String).join(" ")); original(...a); };`,
   });
-  if (process.argv.includes("--latency")) await command("Page.enable", {});
+  if (process.argv.includes("--latency") || process.argv.includes("--timeline"))
+    await command("Page.enable", {});
   if (process.argv.includes("--latency"))
     // Keep the page's peer connections reachable for their transport statistics (this headless lab browser only).
     await command("Page.addScriptToEvaluateOnNewDocument", {
       source: `(() => { const Original = window.RTCPeerConnection; window.__peers = []; window.RTCPeerConnection = function (...args) { const peer = new Original(...args); window.__peers.push(peer); return peer; }; window.RTCPeerConnection.prototype = Original.prototype; Object.setPrototypeOf(window.RTCPeerConnection, Original); window.__added = []; const add = Original.prototype.addIceCandidate; Original.prototype.addIceCandidate = function (candidate) { const text = String(candidate?.candidate ?? ""); const parts = text.split(" "); window.__added.push((parts[7] ?? "?") + " " + (parts[4] ?? "?")); return add.apply(this, arguments).catch((error) => { window.__added.push("rejected: " + error.message); throw error; }); }; })();`,
+    });
+  // --timeline: where the time from Connect to the first picture goes, in milliseconds, as this page sees it (peer
+  // created, ICE checking and connected, first video bytes, first decoded frame).
+  if (process.argv.includes("--timeline"))
+    await command("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(() => { window.__timeline = {}; const at = (name) => { if (!(name in __timeline)) __timeline[name] = performance.now(); }; const Original = window.RTCPeerConnection; window.RTCPeerConnection = function (...args) { const peer = new Original(...args); at("peer created"); peer.addEventListener("signalingstatechange", () => at("signaling " + peer.signalingState)); peer.addEventListener("icegatheringstatechange", () => at("gathering " + peer.iceGatheringState)); peer.addEventListener("iceconnectionstatechange", () => at("ice " + peer.iceConnectionState)); peer.addEventListener("connectionstatechange", () => at("peer " + peer.connectionState)); peer.addEventListener("track", () => at("track")); const poll = setInterval(async () => { if (peer.connectionState === "closed") return clearInterval(poll); try { const stats = await peer.getStats(); stats.forEach((s) => { if (s.type === "inbound-rtp" && s.kind === "video") { if (s.bytesReceived > 0) at("first video bytes"); if (s.keyFramesDecoded > 0) at("first keyframe decoded"); if (s.framesDecoded > 0) at("first frame decoded"); } if (s.type === "candidate-pair" && s.state === "succeeded" && s.nominated) at("pair nominated"); }); } catch {} }, 25); return peer; }; window.RTCPeerConnection.prototype = Original.prototype; Object.setPrototypeOf(window.RTCPeerConnection, Original); })();`,
     });
   await goto(`${session.origin}/#computers`);
   await until(
@@ -108,6 +115,8 @@ try {
   );
   if (!(await clickText("Connect"))) throw new Error("No Connect button");
   mark("Connect clicked");
+  if (process.argv.includes("--timeline"))
+    await evaluate(`(window.__connectAt = performance.now(), true)`);
   // --expect-other-user: another account is signed in at the laptop; Connect must say so at once.
   if (process.argv.includes("--expect-other-user")) {
     await until(
@@ -132,6 +141,12 @@ try {
     45,
   );
   mark("first picture");
+  if (process.argv.includes("--timeline")) {
+    const line = await evaluate(
+      `(() => { const t = window.__timeline ?? {}; const start = window.__connectAt ?? 0; return Object.entries(t).sort((a, b) => a[1] - b[1]).map(([k, v]) => (v - start).toFixed(0).padStart(6) + " ms  " + k).join("\\n"); })()`,
+    );
+    console.log(`        timeline from Connect:\n${line}`);
+  }
   if (unlocked) {
     const path = await evaluate(`(() => {
       if (document.querySelector(".live-view:not(.signin-view)[data-state='viewing']")) return "desktop view (second connection)";
