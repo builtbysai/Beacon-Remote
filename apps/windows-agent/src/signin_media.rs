@@ -529,7 +529,15 @@ async fn input(
     let mut monitors_announced = false;
     let mut desktop_checked = Instant::now();
     let result=async {loop {tokio::select! {biased;
-        _=tick.tick()=>{scope.authorize_signaling()?;if adapter.is_some(){
+        _=tick.tick()=>{
+            // Another account signed in on this console: say so before ending, so the viewer does not wait for a
+            // desktop that is not the owner's (best effort; the connection ends either way).
+            if crate::signin_worker::ANOTHER_USER.swap(false,Ordering::AcqRel) {
+                let ended=serde_json::json!({"type":"ended","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"reason":"another-user"});
+                let _=tokio::time::timeout(Duration::from_millis(500),channel.send_text(&ended.to_string())).await;
+                return Err(rejected());
+            }
+            scope.authorize_signaling()?;if adapter.is_some(){
             scope.authorize()?;
             // Reaching the owner's desktop: tell the viewer at once (its title says Desktop without waiting for the
             // server's view of the console) along with the monitors it can switch between. Again after a relock.

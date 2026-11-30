@@ -5,6 +5,7 @@ import {
   signinAttentionInput,
   signinAttentionResult,
   signinCursor,
+  signinEnded,
   type SignInContext,
 } from "@beacon-remote/protocol";
 
@@ -45,6 +46,21 @@ export function signInDisplay(raw: string, scope: SignInContext) {
     )
       return null;
     return display;
+  } catch {
+    return null;
+  }
+}
+/** Why the computer is ending this connection, or null when the message is not one for this scope. */
+export function signInEnded(raw: string, scope: SignInContext) {
+  try {
+    if (raw.length > 1024 || !raw.includes('"type":"ended"')) return null;
+    const parsed = signinEnded.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    return parsed.data.leaseId === scope.leaseId &&
+      parsed.data.instanceId === scope.instanceId &&
+      parsed.data.consoleSessionId === scope.consoleSessionId
+      ? parsed.data.reason
+      : null;
   } catch {
     return null;
   }
