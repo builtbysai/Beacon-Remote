@@ -45,7 +45,9 @@ shipped.
 3. **Real wake test**: the laptop asleep, woken by the Pixel (needs the new phone build on the Pixel).
 4. **Sharp text when the picture is still**: the last image is already re-sent at the frame rate when nothing changes;
    measure at the pixel level whether the graphics-card encoder sharpens it before changing rate control.
-5. **Latency**: use the direct path when both ends share a network (the lab's browser only uses its default route);
+5. **Latency**: Nov 30 over the internet path on an unlocked Connect: 372 ms median keystroke to picture (47 ms round
+   trip, browser jitter buffer 126 ms). The lab browser gathers only its default-route addresses even with --cable, so
+   the direct path cannot be shown here; two computers on one home network share that route and pair directly. Next:
    time the remaining ~130 ms between key and picture; consider showing typed input immediately.
 6. **All monitors at once** (today one at a time with a switch).
 7. **Stage 4, privilege split**: move the network-facing WebRTC code out of the SYSTEM worker into a low-privilege
