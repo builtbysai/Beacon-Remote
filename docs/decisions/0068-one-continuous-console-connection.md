@@ -145,6 +145,19 @@ Unit-tested (layout, placement, the button's order); the single-monitor path, wh
 passed lock → desktop and an unlocked Connect with a file on the lab laptop. The combined view needs a second monitor
 to check.
 
+## The picture: first frame, resolution (November 30)
+
+A hardware encoder is proven with a few blank frames before use; its own first keyframe went out with them, so the
+browser waited up to a keyframe interval (2.4 s measured) for a picture. A fresh encoder's first real frame is now
+forced to a keyframe. On the owner's desktop with a graphics-card encoder the picture is encoded at the screen's own
+resolution (up to 3840x2160, bitrate in proportion, at most 16 Mbit/s); the sign-in screen stays Full HD. The encoder
+follows monitor switches and all monitors at once; after a size change the capture reopens so a whole picture is sent
+at once, the display message is sent again with the new size, and the viewer drops input (never aims it with the old
+size) for up to 3 s while the picture follows. Lab laptop: unlocked Connect to picture 3.1 s (from ~6.3 s), keystroke
+to picture 270 ms median, monitors of 1440x900, 1920x1080 and 1080x1920 each at their own size, then all at once. A
+high-bitrate refresh of a still picture was tried and measured no sharper, so it was dropped: the softness came from
+shrinking the screen into Full HD.
+
 ## What stays true (security invariants)
 
 - **Who:** only the paired owner's browser login, only with standing trusted policy and control allowed, only while
