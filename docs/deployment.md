@@ -1,5 +1,13 @@
 # Deployment gates
 
+November 30 (backend, web and downloads): `926104746a8aa1994dce486d0d9dcd2b482a6424` (main after PR #245: keyframe
+requests answered; also stage 4a's unused wire module and the Android update/network change, not yet in an APK) is the
+current Remote production release, one connection on. Backup first (success); rollback tags `rollback-ff5372a`;
+migrate clean (no new migration), verify passed, backend and web up, `/health` and `/ready` 200, no backend errors,
+`current` and `DEPLOYED_RELEASE` repointed, nine health checks passed. Downloads: `BeaconRemoteSetup-92610474.exe`
+(SHA-256 `819e4b40…`, lab-checked as `8e11303f`: lock to desktop, latency, all monitors) with its update zip; the Android
+host unchanged (`20c9008c…`); previous manifest kept as `manifest.json.ff5372a2`.
+
 November 30 (backend, web and downloads): `ff5372a2c196d410ebb75f467be2604439d7e315` (main after PR #240: the owner's
 desktop at its own resolution, up to 4K) is the current Remote production release, one connection on. Backup first
 (success); rollback tags `rollback-9649620`; migrate clean (no new migration), verify passed, backend and web up,

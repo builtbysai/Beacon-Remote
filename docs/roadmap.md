@@ -15,20 +15,20 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 
 ## Where it stands
 
-| Area                       | State                                                                                                                                                                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production                 | `ff5372a` (native resolution, all monitors, first-picture keyframe), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `ff5372a` and the Android app                   |
-| One connection (ADR 0068)  | One process for everything: lock screen → password → desktop, unlocked Connect, fresh sign-in and Switch user all stay on one connection (password to desktop 0.6 s; checked Nov 30). No handoff to a second connection          |
-| Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view, can be declined, and approved with the owner's own PIN typed in the viewer (owner-checked)                            |
-| Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                                                                              |
-| Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                                                                                     |
-| Monitors                   | Switch between monitors, including portrait, and all monitors at once in one picture laid out as Windows arranges them (3 monitors, checked Nov 30)                                                                              |
-| Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                                                                          |
-| Picture                    | The owner's desktop at its own resolution (up to 4K) with a graphics-card encoder, the sign-in screen Full HD; small text no longer shrunk away (Nov 30, checked)                                                                |
-| Latency                    | Keystroke to picture 270 ms median on the lab's internet path (native size, Nov 30); Connect to picture 3.1 s; the computer's own part ~36 ms; 60 fps on the desktop                                                             |
-| Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                                                                                    |
-| Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                                                                          |
-| Security                   | Another user signing in (including Switch user) ends the connection with "Someone else signed in" and nothing reaches their desktop (owner-checked Nov 30); visible notice with Stop on every desktop; leases renewed every 15 s |
+| Area                       | State                                                                                                                                                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Production                 | `9261047` (keyframe on request, native resolution, all monitors, first-picture keyframe), with sign-in access and the one connection **on** (owner approved, Nov 29). Downloads: the sign-in build of `9261047` and the Android app |
+| One connection (ADR 0068)  | One process for everything: lock screen → password → desktop, unlocked Connect, fresh sign-in and Switch user all stay on one connection (password to desktop 0.6 s; checked Nov 30). No handoff to a second connection             |
+| Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view, can be declined, and approved with the owner's own PIN typed in the viewer (owner-checked)                               |
+| Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                                                                                 |
+| Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                                                                                        |
+| Monitors                   | Switch between monitors, including portrait, and all monitors at once in one picture laid out as Windows arranges them (3 monitors, checked Nov 30)                                                                                 |
+| Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                                                                             |
+| Picture                    | The owner's desktop at its own resolution (up to 4K) with a graphics-card encoder, the sign-in screen Full HD; small text no longer shrunk away (Nov 30, checked)                                                                   |
+| Latency                    | Keystroke to picture 270 ms median on the lab's internet path (native size, Nov 30); Connect to picture 3.1 s; the computer's own part ~36 ms; 60 fps on the desktop                                                                |
+| Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                                                                                       |
+| Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                                                                             |
+| Security                   | Another user signing in (including Switch user) ends the connection with "Someone else signed in" and nothing reaches their desktop (owner-checked Nov 30); visible notice with Stop on every desktop; leases renewed every 15 s    |
 
 ## Handoff for the next agent
 
@@ -49,7 +49,7 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **Lab:** `scripts/lab/` (tunnel keeper, `lab-development.ts` test server, `Invoke-LabCycle.ps1`, `e2e.mjs` and its
   flags). The test account is BeaconTest; `e2e.mjs` types its password only when Windows has its tile selected. The
   owner's own account is on the same laptop: never type the owner's PIN or password, and never act in their session.
-- **In flight:** nothing half-done. Live in production: `ff5372a` (native resolution, all monitors, first-picture
+- **In flight:** nothing half-done. Live in production: `9261047` (keyframe on request, native resolution, all monitors, first-picture
   keyframe, wake long poll) with its installer. Merged but not released to devices: stage 4a (`broker_wire.rs`, unused)
   and the Android update/network change (needs a Pixel run, then a new APK; see the testing queue). The lab laptop has
   three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`).
