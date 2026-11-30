@@ -43,7 +43,14 @@ export async function wakeSignIn(
     }
     const state = signinAuthorityState.safeParse(raw);
     if (state.success) {
-      if (!state.data.enabled || state.data.state === "signed-in") return false;
+      // Signed in: only the one path (a worker on the owner's desktop, stage 3) can still answer here.
+      if (
+        !state.data.enabled ||
+        (state.data.state === "signed-in" &&
+          !state.data.wakeable &&
+          !state.data.connectable)
+      )
+        return false;
       if (state.data.endpointReady && state.data.connectable) return true;
       if (Date.now() >= nextAsk && state.data.wakeable) {
         try {

@@ -317,6 +317,17 @@ fn console_owner_session(console: u32) -> Option<String> {
     user
 }
 
+/// The active console when the owner (by account id) is signed in there and it is unlocked: where a viewer's
+/// request may start an attached worker (ADR 0068 stage 3).
+pub(crate) fn owner_console(owner: &str) -> Option<u32> {
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    (console != 0
+        && console != u32::MAX
+        && locked_console() != Some(console)
+        && console_owner_is(console, owner))
+    .then_some(console)
+}
+
 /// The console is signed in, unlocked, by the user the service allowed this worker to continue for.
 pub(crate) fn owner_desktop_console(console: u32) -> bool {
     let Some(user) = continued_user() else {
@@ -694,6 +705,10 @@ pub(crate) struct Worker {
     pub(crate) retire_detail: String,
     /// ADR 0068: the owner (account id, `DOMAIN\name`) this worker continues for on their desktop.
     continued: Option<(String, String)>,
+    /// The Continue message (with the lease and the controller) has gone to the worker.
+    continue_sent: bool,
+    /// Started for the owner's unlocked desktop on a viewer's request (stage 3), and when.
+    attached_at: Option<Instant>,
 }
 /// `DOMAIN\name` for an account id (service side), so a worker can be told whom it may continue for before the
 /// owner signs in.
@@ -836,7 +851,7 @@ impl Worker {
     /// allowed by this alone: the worker follows only while the console's user is that name, and the service keeps
     /// checking the console's user by account id (`console_ok`).
     pub(crate) fn continue_onto(&mut self, owner: &str) -> Result<(), HostError> {
-        if self.continued.is_some() {
+        if self.continue_sent {
             return Ok(());
         }
         let lease = self.lease.clone().ok_or("No sign-in lease to continue")?;
@@ -853,7 +868,20 @@ impl Worker {
                 Duration::from_millis(500),
             )?;
         self.continued = Some((owner.to_owned(), user));
+        self.continue_sent = true;
         Ok(())
+    }
+    /// An attached worker whose viewer never arrived: no lease a minute after it started. The service retires it, so
+    /// nothing runs on the owner's desktop without a connection.
+    pub(crate) fn attached_unused(&self) -> bool {
+        self.lease.is_none()
+            && self
+                .attached_at
+                .is_some_and(|at| at.elapsed() >= Duration::from_secs(60))
+    }
+    /// Whether the worker has been told, with its lease, whose desktop it follows (and who is connected).
+    pub(crate) fn continue_sent(&self) -> bool {
+        self.continue_sent
     }
     pub(crate) fn attention_pending(&self) -> bool {
         self.attention.is_some()
@@ -874,11 +902,31 @@ impl Worker {
         machine: &str,
         revoke: Arc<crate::signin_revoke::LocalRevoke>,
     ) -> Result<Self, HostError> {
+        let console = locked_console().ok_or("No locked active console is available")?;
+        Self::launch(machine, revoke, console, None)
+    }
+    /// ADR 0068 stage 3 (one path): a worker for the owner's own unlocked desktop, started on a viewer's request.
+    /// Only for the console the owner is signed in on, verified by account id here; the worker follows that desktop
+    /// from the start and the service keeps checking the console's user (`console_ok`).
+    pub fn start_attached(
+        machine: &str,
+        revoke: Arc<crate::signin_revoke::LocalRevoke>,
+        owner: &str,
+    ) -> Result<Self, HostError> {
+        let console = owner_console(owner).ok_or("The owner is not signed in on the console")?;
+        let user = account_name(owner).ok_or("The owner's account name is unavailable")?;
+        Self::launch(machine, revoke, console, Some((owner.to_owned(), user)))
+    }
+    fn launch(
+        machine: &str,
+        revoke: Arc<crate::signin_revoke::LocalRevoke>,
+        console: u32,
+        attached: Option<(String, String)>,
+    ) -> Result<Self, HostError> {
         system()?;
         if session_id()? != 0 {
             return Err("Only the Session 0 sign-in supervisor may launch this worker".into());
         }
-        let console = locked_console().ok_or("No locked active console is available")?;
         let executable = std::env::current_exe()?;
         signin_endpoint::validate_binary(machine, &executable)?;
         let listener = SignInListener::create()?;
@@ -887,8 +935,17 @@ impl Worker {
         let mut attributes = Attributes::new(&job)?;
         let instance = uuid::Uuid::new_v4().to_string();
         let executable_wide = wide(&executable.to_string_lossy());
+        // Attached: the owner's `DOMAIN\name` as hex (names may contain spaces), so the worker may follow that desktop.
+        let attach = attached.as_ref().map_or_else(String::new, |(_, user)| {
+            format!(
+                " {}",
+                user.bytes()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            )
+        });
         let mut command = wide(&format!(
-            "\"{}\" signin-worker {machine} {console} {} {instance} {}",
+            "\"{}\" signin-worker {machine} {console} {} {instance} {}{attach}",
             executable.to_string_lossy(),
             std::process::id(),
             listener.name()
@@ -964,7 +1021,9 @@ impl Worker {
             retirement_confirmed: false,
             last_ready: None,
             retire_detail: String::new(),
-            continued: None,
+            attached_at: attached.as_ref().map(|_| Instant::now()),
+            continued: attached.clone(),
+            continue_sent: false,
         };
         if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
             return Err(std::io::Error::last_os_error().into());
@@ -1439,9 +1498,25 @@ fn step(machine: &str, name: &str) {
 }
 
 fn run_worker(arguments: &[String]) -> Result<(), HostError> {
-    if arguments.len() != 7 {
+    if !matches!(arguments.len(), 7 | 8) {
         return Err("Invalid sign-in worker invocation".into());
     }
+    // Attached (ADR 0068 stage 3): started for the owner's unlocked desktop, whose `DOMAIN\name` comes hex-encoded.
+    let attached = match arguments.get(7) {
+        None => None,
+        Some(hex) => {
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|at| {
+                    hex.get(at..at + 2)
+                        .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                })
+                .collect::<Option<Vec<u8>>>()
+                .filter(|bytes| !bytes.is_empty() && bytes.len() <= 512)
+                .ok_or("Invalid attached owner")?;
+            Some(String::from_utf8(bytes).map_err(|_| "Invalid attached owner")?)
+        }
+    };
     system()?;
     step(&arguments[2], "started as SYSTEM");
     let machine = &arguments[2];
@@ -1461,10 +1536,19 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
     mark();
     signin_endpoint::validate_binary(machine, &executable)?;
     step(machine, "binary validated");
-    if !on_signin_desktop(console) {
-        return Err("The worker is not on the active Windows sign-in desktop".into());
+    if let Some(user) = &attached {
+        // Who is connected arrives with the lease (Continue); until then only whose desktop it may follow.
+        allow_continuing(user, "");
+        if !on_console_desktop(console) {
+            return Err("The worker is not on the owner's desktop".into());
+        }
+        step(machine, "on the owner's desktop");
+    } else {
+        if !on_signin_desktop(console) {
+            return Err("The worker is not on the active Windows sign-in desktop".into());
+        }
+        step(machine, "on the sign-in desktop");
     }
-    step(machine, "on the sign-in desktop");
     let service = owned(unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
@@ -2255,6 +2339,8 @@ mod tests {
             last_ready: None,
             retire_detail: String::new(),
             continued: None,
+            continue_sent: false,
+            attached_at: None,
         }
     }
     #[test]

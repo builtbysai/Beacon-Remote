@@ -35,6 +35,11 @@ const pathSchema = z.object({ id: z.uuid() });
 const wakeableEndpoint = `(e.enabled AND e.state='unavailable' AND e.worker_ready=false
   AND e.console_session_id BETWEEN 1 AND 4294967294 AND e.last_seen_at>now()-interval '15 seconds'
   AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control))`;
+// ADR 0068 stage 3 (one path, with continuity on): a signed-in console with nothing running may also be asked; the
+// computer starts a worker on its owner's own desktop (it alone can tell that the console's user is the owner).
+const attachableEndpoint = `(e.enabled AND e.state='signed-in' AND e.worker_ready=false
+  AND e.console_session_id BETWEEN 1 AND 4294967294 AND e.last_seen_at>now()-interval '15 seconds'
+  AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control))`;
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 async function endLeases(
@@ -89,6 +94,13 @@ export function registerSigninAuthority(
   const mediaEnabled = enabled && config.SIGNIN_MEDIA_ENABLED === "true";
   const continuity =
     mediaEnabled && config.CONSOLE_CONTINUITY_ENABLED === "true";
+  // With continuity: also a signed-in owner's console (stage 3), and a ready worker already on the owner's desktop.
+  const askable = continuity
+    ? `(${wakeableEndpoint} OR ${attachableEndpoint})`
+    : wakeableEndpoint;
+  const readyState = continuity
+    ? "e.state IN ('sign-in','owner-desktop')"
+    : "e.state='sign-in'";
   const signaling = registerSigninSignaling(
     app,
     pool,
@@ -382,9 +394,9 @@ export function registerSigninAuthority(
     const result = await pool.query(
       `SELECT e.enabled,e.state,
       COALESCE(e.enabled AND e.worker_ready AND e.worker_public_key IS NOT NULL AND e.instance_id IS NOT NULL
-        AND e.console_session_id BETWEEN 1 AND 4294967294 AND e.state='sign-in' AND e.last_seen_at>now()-interval '15 seconds'
+        AND e.console_session_id BETWEEN 1 AND 4294967294 AND ${readyState} AND e.last_seen_at>now()-interval '15 seconds'
         AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control),false) AS "endpointReady",
-      COALESCE(${wakeableEndpoint},false) AS wakeable
+      COALESCE(${askable},false) AS wakeable
       FROM machines m LEFT JOIN signin_endpoints e ON e.machine_id=m.id
       WHERE m.id=$1 AND m.account_id=$2 AND m.revoked_at IS NULL AND m.support_link_id IS NULL`,
       [parsed.data.id, account],
@@ -423,7 +435,7 @@ export function registerSigninAuthority(
     const endpoint = (
       await pool.query<{ console_session_id: string }>(
         `SELECT e.console_session_id FROM machines m JOIN signin_endpoints e ON e.machine_id=m.id
-         WHERE m.id=$1 AND m.account_id=$2 AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND ${wakeableEndpoint}`,
+         WHERE m.id=$1 AND m.account_id=$2 AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND ${askable}`,
         [parsed.data.id, account],
       )
     ).rows[0];
@@ -564,7 +576,7 @@ export function registerSigninAuthority(
          WHERE m.id=$1 AND m.account_id=$2 AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND e.enabled AND e.worker_ready
            AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control)
            AND e.worker_public_key IS NOT NULL
-           AND e.state='sign-in' AND e.last_seen_at>now()-interval '15 seconds' FOR UPDATE OF m,e`,
+           AND ${readyState} AND e.last_seen_at>now()-interval '15 seconds' FOR UPDATE OF m,e`,
           [parsed.data.id, account],
         )
       ).rows[0];

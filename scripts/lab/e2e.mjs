@@ -66,8 +66,11 @@ const boot = process.argv.includes("--boot");
 // --from-signin: the laptop is already at the sign-in screen (after a restart, with the test account shown); sign in
 // from there without locking first. Check the screen with --boot --shot before using it.
 const fromSignin = process.argv.includes("--from-signin");
+// --unlocked: the test account is signed in and unlocked; Connect must open the one connection (ADR 0068 stage 3) on
+// its desktop, with no password and no second connection.
+const unlocked = process.argv.includes("--unlocked");
 // 1. Lock the test account's session, as a person walking away would.
-if (!boot && !fromSignin) {
+if (!boot && !fromSignin && !unlocked) {
   await lab(
     "launch",
     "C:/Windows/System32/rundll32.exe",
@@ -115,6 +118,26 @@ try {
     45,
   );
   mark("first picture");
+  if (unlocked) {
+    const path = await evaluate(`(() => {
+      if (document.querySelector(".live-view:not(.signin-view)[data-state=\"viewing\"]")) return "desktop view (second connection)";
+      return document.querySelector(".signin-view") ? "one connection" : "unknown";
+    })()`);
+    mark(`unlocked desktop: ${path}`);
+    if (path !== "one connection")
+      throw new Error("Connect to an unlocked computer did not use the one connection");
+    await until(
+      "the Desktop label",
+      () =>
+        evaluate(
+          `document.querySelector(".signin-view .viewer-identity-text span")?.textContent === "Desktop"`,
+        ),
+      15,
+    );
+    mark("desktop shown: same view (one connection)");
+    result = "pass";
+    throw new Error("boot check complete");
+  }
   if (boot) {
     // After a cold boot: the sign-in screen is reachable with nobody signed in. Nothing is typed, because the screen
     // may be showing another account than the test one.

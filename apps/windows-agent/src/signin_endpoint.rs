@@ -1644,7 +1644,7 @@ fn run_service() -> Result<(), HostError> {
             if continuity {
                 if let Some(active) = worker.as_mut() {
                     // As soon as the lease exists, so the worker knows before Windows unlocks.
-                    if active.has_lease() && !active.continuing() {
+                    if active.has_lease() && !active.continue_sent() {
                         match active.continue_onto(&identity.owner_sid) {
                             Ok(()) => diag(machine, "continuing onto the owner's desktop"),
                             Err(error) => diag(machine, &format!("not continuing: {error}")),
@@ -1671,6 +1671,14 @@ fn run_service() -> Result<(), HostError> {
                 if let Some(active) = worker.as_mut() {
                     attempt_handoff(active, &mut pending_handoff, machine);
                 }
+                worker.take();
+                next_heartbeat = Instant::now();
+            }
+            if worker
+                .as_ref()
+                .is_some_and(crate::signin_worker::Worker::attached_unused)
+            {
+                diag(machine, "attached worker unused for a minute; stopped");
                 worker.take();
                 next_heartbeat = Instant::now();
             }
@@ -1745,6 +1753,38 @@ fn run_service() -> Result<(), HostError> {
                         // A backend without this route: look again much later.
                         Wake::NoRoute => next_wake_poll = Instant::now() + Duration::from_secs(60),
                         // A restarting server or a network blip must not hold a viewer's Connect for a minute.
+                        Wake::Unreachable => {
+                            next_wake_poll = Instant::now() + Duration::from_secs(2)
+                        }
+                        Wake::No => {}
+                    }
+                } else if let Some(console) = continuity
+                    .then(|| crate::signin_worker::owner_console(&identity.owner_sid))
+                    .flatten()
+                {
+                    // ADR 0068 stage 3 (one path): the owner is signed in and nothing is running. A viewer's Connect
+                    // starts a worker on the owner's own desktop, so every trusted connection is the same one.
+                    next_wake_poll = Instant::now() + Duration::from_secs(1);
+                    match wake_requested(&http, &server, machine, &key, console) {
+                        Wake::Requested => {
+                            match crate::signin_worker::Worker::start_attached(
+                                machine,
+                                revoke.clone(),
+                                &identity.owner_sid,
+                            ) {
+                                Ok(active) if !cancel.load(Ordering::Acquire) => {
+                                    diag(machine, "attached to the owner's desktop for a viewer");
+                                    worker = Some(active);
+                                    next_heartbeat = Instant::now();
+                                }
+                                Ok(_) => break,
+                                Err(error) => diag(
+                                    machine,
+                                    &format!("could not attach to the owner's desktop: {error}"),
+                                ),
+                            }
+                        }
+                        Wake::NoRoute => next_wake_poll = Instant::now() + Duration::from_secs(60),
                         Wake::Unreachable => {
                             next_wake_poll = Instant::now() + Duration::from_secs(2)
                         }
