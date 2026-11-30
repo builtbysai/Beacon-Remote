@@ -1,5 +1,13 @@
 # Deployment gates
 
+November 30 (backend, web and downloads): `ff5372a2c196d410ebb75f467be2604439d7e315` (main after PR #240: the owner's
+desktop at its own resolution, up to 4K) is the current Remote production release, one connection on. Backup first
+(success); rollback tags `rollback-9649620`; migrate clean (no new migration), verify passed, backend and web up,
+`/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed.
+Downloads: `BeaconRemoteSetup-ff5372a2.exe` (SHA-256 `f38d55cc…`, lab-checked as `41c86187`: each of three monitors at
+its own size, then all at once; keystroke to picture 270 ms median) with its update zip; the Android host unchanged;
+previous manifest kept as `manifest.json.96496209`.
+
 November 30 (backend, web and downloads): `96496209cca80ce59c77d2c00dd5e7e4f261f4d5` (main after PR #239: all monitors
 at once, a fresh hardware encoder starts with a keyframe) is the current Remote production release, one connection on.
 Backup first (success); rollback tags `rollback-0ff334b`; migrate clean (no new migration), verify passed, backend and
