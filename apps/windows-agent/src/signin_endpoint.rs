@@ -1882,6 +1882,15 @@ fn run_service() -> Result<(), HostError> {
                         } else {
                             "sign-in"
                         };
+                    } else if state == "signed-in"
+                        && continuity
+                        && crate::signin_worker::someone_else_on_console(
+                            console,
+                            &identity.owner_sid,
+                        )
+                    {
+                        // Another account signed in here: the viewer says so instead of waiting for a desktop.
+                        state = "other-user";
                     }
                     let timestamp =
                         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;

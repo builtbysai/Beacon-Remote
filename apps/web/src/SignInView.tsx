@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
+import { api } from "./api.js";
+import { signinAuthorityState } from "@beacon-remote/protocol";
 import {
   handoffDesktop,
   cancelSignInHandoff,
@@ -384,6 +386,36 @@ export function SignInView({
       clearInterval(timer);
     };
   }, [picture, machineId]);
+  // Someone other than the owner signed in at the computer (its own report): stop here and say so, whatever the
+  // connection was doing (handing over, reconnecting, opening the desktop).
+  useEffect(() => {
+    if (ended) return;
+    let current = true;
+    const look = async () => {
+      const state = await api<unknown>(
+        `machines/${machineId}/signin-authority`,
+        undefined,
+        AbortSignal.timeout(3000),
+      )
+        .then((raw) => signinAuthorityState.safeParse(raw))
+        .catch(() => null);
+      if (!current || !state?.success || state.data.state !== "other-user")
+        return;
+      endedReason.current = "another-user";
+      connection.current?.stop();
+      setInput(false);
+      setPicture(false);
+      setEnded(true);
+      setStatus(
+        "Someone else signed in on this computer, so the connection ended.",
+      );
+    };
+    const timer = setInterval(() => void look(), 2000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [ended, machineId]);
   const reconnects = useRef(0);
   useEffect(() => {
     const abort = new AbortController();
@@ -429,7 +461,7 @@ export function SignInView({
       setStatus("Sign-in connection ended. Return to Computers to reconnect.");
     };
     const rewake = () => {
-      if (disposed) return;
+      if (disposed || endedReason.current === "another-user") return;
       if (reconnects.current >= 5) {
         endForGood();
         return;

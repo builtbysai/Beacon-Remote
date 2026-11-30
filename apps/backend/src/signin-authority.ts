@@ -307,6 +307,9 @@ export function registerSigninAuthority(
         void signaling.stopLeases(stoppedLeases);
         return reply.code(409).send({ error: "Console continuity disabled" });
       }
+      // Someone other than the owner signed in: kept only with continuity (the viewer ends at once on it).
+      const state =
+        b.state === "other-user" && !continuity ? "signed-in" : b.state;
       const workerKey = b.workerPublicKey
         ? Buffer.from(b.workerPublicKey, "base64")
         : null;
@@ -357,7 +360,7 @@ export function registerSigninAuthority(
           b.machineId,
           b.instanceId,
           b.consoleSessionId,
-          b.state,
+          state,
           b.workerReady && workerKey !== null,
           workerKey,
         ],
