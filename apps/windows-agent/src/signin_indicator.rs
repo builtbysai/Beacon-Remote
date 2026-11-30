@@ -163,7 +163,10 @@ pub(crate) struct Indicator {
 }
 impl Indicator {
     pub(crate) fn show(machine: &str, console: u32) -> Result<Self, HostError> {
-        if availability::current_sid()? != "S-1-5-18" || !signin_worker::on_signin_desktop(console)
+        // The window's own thread checks its desktop when it creates it (`create`).
+        if availability::current_sid()? != "S-1-5-18"
+            || !(signin_worker::on_signin_desktop(console)
+                || signin_worker::attached_to_owner(console))
         {
             return Err("Sign-in controls require the scoped Windows sign-in desktop".into());
         }
@@ -314,7 +317,7 @@ impl Drop for Indicator {
     }
 }
 unsafe fn create(console: u32, state: &mut Ui) -> Result<HWND, HostError> {
-    if !signin_worker::on_signin_desktop(console) {
+    if !signin_worker::may_show_signin_controls(console) {
         return Err("The sign-in desktop changed".into());
     }
     unsafe { create_controls(state, true) }

@@ -512,10 +512,12 @@ function App() {
         .then((raw) => signinAuthorityState.safeParse(raw))
         .catch(() => null);
       if (attempt.signal.aborted) return;
+      // One path (ADR 0068): the lock screen, the password prompt and an unlocked desktop all use the same connection
+      // when the computer offers it; a signed-in computer that does not answer falls back to its desktop helper.
+      const signedIn = state?.success && state.data.state === "signed-in";
       const signIn =
         state?.success &&
         state.data.enabled &&
-        state.data.state !== "signed-in" &&
         (state.data.connectable || state.data.wakeable);
       if (signIn) {
         if (!state?.data?.connectable) {
@@ -523,18 +525,26 @@ function App() {
           setBusy(true);
           const ready = await wakeSignIn(
             machine.id,
-            AbortSignal.any([attempt.signal, AbortSignal.timeout(25_000)]),
+            AbortSignal.any([
+              attempt.signal,
+              AbortSignal.timeout(signedIn ? 12_000 : 25_000),
+            ]),
           ).finally(() => setBusy(false));
           if (attempt.signal.aborted || connecting.current !== attempt) return;
-          if (!ready) {
+          if (!ready && !signedIn) {
             setError(
               `${machine.name} is at the Windows lock screen, but its password prompt did not come up. Try Connect again.`,
             );
             return;
           }
+          if (ready) {
+            openSignIn(machine);
+            return;
+          }
+        } else {
+          openSignIn(machine);
+          return;
         }
-        openSignIn(machine);
-        return;
       }
     }
     await testVideo(

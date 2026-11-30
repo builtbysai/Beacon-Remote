@@ -1266,18 +1266,19 @@ fn send_local_disable(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HeartbeatAck {
     ok: bool,
+    /// Absent when the reply says nothing about media (no ready worker): the last known answer stands.
     #[serde(default)]
-    media_enabled: bool,
+    media_enabled: Option<bool>,
     /// ADR 0068: the backend lets a worker continue onto the owner's desktop.
     #[serde(default)]
     console_continuity: bool,
 }
 #[cfg(test)]
 fn heartbeat_ack(bytes: &[u8]) -> Option<bool> {
-    heartbeat_reply(bytes).map(|(media, _)| media)
+    heartbeat_reply(bytes).map(|(media, _)| media.unwrap_or(false))
 }
 /// The acknowledged reply: (media allowed, console continuity allowed).
-fn heartbeat_reply(bytes: &[u8]) -> Option<(bool, bool)> {
+fn heartbeat_reply(bytes: &[u8]) -> Option<(Option<bool>, Option<bool>)> {
     if bytes.len() > 4096 {
         return None;
     }
@@ -1287,7 +1288,10 @@ fn heartbeat_reply(bytes: &[u8]) -> Option<(bool, bool)> {
         .map(|ack| {
             (
                 ack.media_enabled,
-                ack.media_enabled && ack.console_continuity,
+                // Said only with media (or, from a continuity backend, always): otherwise unknown.
+                ack.media_enabled
+                    .map(|media| media && ack.console_continuity)
+                    .or(ack.console_continuity.then_some(true)),
             )
         })
 }
@@ -1555,6 +1559,8 @@ fn run_service() -> Result<(), HostError> {
         let mut observed_epoch = session_epoch.load(Ordering::Acquire);
         // Since when a continuing worker's console has been mid-sign-in (see `console_settling`).
         let mut settling_since: Option<Instant> = None;
+        // The last (continuity, owner on the console, acknowledged) seen for attaching, for the diagnostic log.
+        let mut attach_seen: Option<(bool, bool, bool)> = None;
         let mut next_launch = Instant::now();
         let mut last_launch_error = String::new();
         let mut next_wake_poll = Instant::now();
@@ -1644,7 +1650,7 @@ fn run_service() -> Result<(), HostError> {
             if continuity {
                 if let Some(active) = worker.as_mut() {
                     // As soon as the lease exists, so the worker knows before Windows unlocks.
-                    if active.has_lease() && !active.continuing() {
+                    if active.has_lease() && !active.continue_sent() {
                         match active.continue_onto(&identity.owner_sid) {
                             Ok(()) => diag(machine, "continuing onto the owner's desktop"),
                             Err(error) => diag(machine, &format!("not continuing: {error}")),
@@ -1671,6 +1677,14 @@ fn run_service() -> Result<(), HostError> {
                 if let Some(active) = worker.as_mut() {
                     attempt_handoff(active, &mut pending_handoff, machine);
                 }
+                worker.take();
+                next_heartbeat = Instant::now();
+            }
+            if worker
+                .as_ref()
+                .is_some_and(crate::signin_worker::Worker::attached_unused)
+            {
+                diag(machine, "attached worker unused for a minute; stopped");
                 worker.take();
                 next_heartbeat = Instant::now();
             }
@@ -1726,6 +1740,24 @@ fn run_service() -> Result<(), HostError> {
             }
             // While the lock-screen picture hides the password prompt no worker can start; ask whether a viewer is
             // waiting, and if so raise the prompt so the next launch finds it.
+            // Whether a viewer could attach to the owner's desktop now (stage 3), logged when it changes.
+            if worker.is_none() && console().is_some_and(|(_, state)| state == "signed-in") {
+                let now_attachable = (
+                    continuity,
+                    crate::signin_worker::owner_console(&identity.owner_sid).is_some(),
+                    acknowledged,
+                );
+                if attach_seen != Some(now_attachable) {
+                    attach_seen = Some(now_attachable);
+                    diag(
+                        machine,
+                        &format!(
+                            "owner's desktop: continuity {}, owner on the console {}, acknowledged {}",
+                            now_attachable.0, now_attachable.1, now_attachable.2
+                        ),
+                    );
+                }
+            }
             if acknowledged && worker.is_none() && Instant::now() >= next_wake_poll {
                 if let Some(console) = crate::signin_worker::locked_console() {
                     // Half a second: this is the first step after a viewer's Connect.
@@ -1745,6 +1777,38 @@ fn run_service() -> Result<(), HostError> {
                         // A backend without this route: look again much later.
                         Wake::NoRoute => next_wake_poll = Instant::now() + Duration::from_secs(60),
                         // A restarting server or a network blip must not hold a viewer's Connect for a minute.
+                        Wake::Unreachable => {
+                            next_wake_poll = Instant::now() + Duration::from_secs(2)
+                        }
+                        Wake::No => {}
+                    }
+                } else if let Some(console) = continuity
+                    .then(|| crate::signin_worker::owner_console(&identity.owner_sid))
+                    .flatten()
+                {
+                    // ADR 0068 stage 3 (one path): the owner is signed in and nothing is running. A viewer's Connect
+                    // starts a worker on the owner's own desktop, so every trusted connection is the same one.
+                    next_wake_poll = Instant::now() + Duration::from_secs(1);
+                    match wake_requested(&http, &server, machine, &key, console) {
+                        Wake::Requested => {
+                            match crate::signin_worker::Worker::start_attached(
+                                machine,
+                                revoke.clone(),
+                                &identity.owner_sid,
+                            ) {
+                                Ok(active) if !cancel.load(Ordering::Acquire) => {
+                                    diag(machine, "attached to the owner's desktop for a viewer");
+                                    worker = Some(active);
+                                    next_heartbeat = Instant::now();
+                                }
+                                Ok(_) => break,
+                                Err(error) => diag(
+                                    machine,
+                                    &format!("could not attach to the owner's desktop: {error}"),
+                                ),
+                            }
+                        }
+                        Wake::NoRoute => next_wake_poll = Instant::now() + Duration::from_secs(60),
                         Wake::Unreachable => {
                             next_wake_poll = Instant::now() + Duration::from_secs(2)
                         }
@@ -1862,8 +1926,11 @@ fn run_service() -> Result<(), HostError> {
                             {
                                 if let Some((allowed, continues)) = heartbeat_reply(&body) {
                                     acknowledged = true;
-                                    media_allowed = allowed;
-                                    continuity = continues;
+                                    media_allowed = allowed.unwrap_or(false);
+                                    // A reply without a worker says nothing about continuity: keep what we knew.
+                                    if let Some(continues) = continues {
+                                        continuity = continues;
+                                    }
                                 }
                             }
                         }
@@ -2189,15 +2256,24 @@ mod tests {
         // ADR 0068: continuity only with media, and only when the backend says so.
         assert_eq!(
             super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":true,"consoleContinuity":true}"#),
-            Some((true, true))
+            Some((Some(true), Some(true)))
         );
         assert_eq!(
             super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":false,"consoleContinuity":true}"#),
-            Some((false, false))
+            Some((Some(false), Some(false)))
         );
         assert_eq!(
             super::heartbeat_reply(br#"{"ok":true,"mediaEnabled":true}"#),
-            Some((true, false))
+            Some((Some(true), Some(false)))
+        );
+        // Without a worker (stage 3): a continuity backend still says so; a bare reply leaves it unknown.
+        assert_eq!(
+            super::heartbeat_reply(br#"{"ok":true,"consoleContinuity":true}"#),
+            Some((None, Some(true)))
+        );
+        assert_eq!(
+            super::heartbeat_reply(br#"{"ok":true}"#),
+            Some((None, None))
         );
     }
     #[test]

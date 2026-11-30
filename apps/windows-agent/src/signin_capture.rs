@@ -181,11 +181,12 @@ fn output_for(wanted: isize) -> Result<Primary, HostError> {
     Err("No supported primary sign-in display is available".into())
 }
 pub(crate) fn preflight(console: u32) -> Result<(), HostError> {
-    if !crate::signin_worker::on_signin_desktop(console) {
+    // The sign-in desktop, or (an attached worker) the owner's desktop it follows.
+    if !crate::signin_worker::on_console_desktop(console) {
         return Err("The sign-in desktop changed during preflight".into());
     }
     let _primary = primary()?;
-    if !crate::signin_worker::on_signin_desktop(console) {
+    if !crate::signin_worker::on_console_desktop(console) {
         return Err("The sign-in desktop changed during preflight".into());
     }
     Ok(())

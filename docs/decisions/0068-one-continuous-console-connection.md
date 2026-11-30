@@ -89,7 +89,25 @@ worker relays their data channels to it without interpreting the contents.
   Ctrl+Alt+Del and any desktop switch close the overlay and release input; ending the session always does.
 - Done (November 29, unit-tested; the lab laptop has one screen): monitor switching. The display message lists the
   monitors and the one shown; the viewer's toolbar cycles them and input follows the shown monitor's geometry.
-- Next: the UI tree in the one view; privacy mode and monitors on the ordinary desktop path.
+- Done (November 29, lab laptop): the pointer is drawn by the viewer (the worker sends its shape as a PNG of at most
+  ~2.6 KB, because the connection caps messages at 4096 bytes; a 32x32 arrow is 277 bytes), the owner's clipboard is
+  automatic, and files can be dropped on the picture.
+- Done (November 29, lab laptop): a fresh sign-in (after a restart or sign-out) stays on the one connection: the worker
+  waits up to ~5 s for the console to become the owner's instead of ending (password to desktop 1.0 s).
+- Next: the UI tree in the one view.
+
+## Stage 3: one path (November 29)
+
+Connect to an already-unlocked trusted computer uses the same connection. With continuity on, a signed-in console with
+nothing running can be asked like a locked one: the backend counts it as wakeable; the sign-in service, on that
+request, checks by account id that the console's user is the owner and starts a worker attached to the owner's
+desktop (the owner's name passed to it hex-encoded; it follows that desktop from the start, and its Disable notice
+waits unseen on the console's sign-in desktop for a lock). A ready worker on the owner's desktop is connectable and
+gets the lease. The web app opens the one view for it and falls back to the desktop helper if no worker answers in
+12 s; an attached worker that never gets a lease stops after a minute. A continuity backend states continuity in every
+heartbeat reply, and the service keeps its last known value when a reply says nothing. Lab laptop: Connect to the
+unlocked desktop opens the one view on the desktop (first picture 8.7 s), and lock → password → desktop still passes.
+Attended ("ask each time") computers keep the desktop helper and its local approval.
 
 ## What stays true (security invariants)
 
