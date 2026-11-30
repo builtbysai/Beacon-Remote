@@ -80,7 +80,7 @@ merge, and a production rollout where it changes something shipped.
    exists (lease, worker start), ~1.1–1.3 s ICE and DTLS over the internet path, ~0.6 s capture and encoder start
    (capture deliberately waits for the authenticated peer), ~0.1 s decode. Next candidates: start the encoder (not
    capture) before the peer connects, and send the lease with the wake.
-3. **Stage 4, privilege split**: the network-facing WebRTC code moves out of the SYSTEM worker into a low-privilege broker; designed in [ADR 0069](decisions/0069-signin-network-broker.md) (proposed). Next: stage 4a, the framed pipe protocol with strict decoding and tests (no behaviour change), then 4b behind a flag.
+3. **Stage 4, privilege split**: the network-facing WebRTC code moves out of the SYSTEM worker into a low-privilege broker; designed in [ADR 0069](decisions/0069-signin-network-broker.md) (proposed). Stage 4a (the framed pipe protocol, `apps/windows-agent/src/broker_wire.rs`: per-direction kinds, size limits checked from the header, order, fail-closed decoder, tests) is built and unused. Next: 4b, the broker process behind a flag (token, job, pipe ACL, the worker's side), then the review.
 4. **Android**: the lifecycle units (lock, network flaps, background, upgrade); the lab app's accessibility check is in
    the testing queue.
 
