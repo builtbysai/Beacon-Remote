@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated November 29, 2026. This is the one current plan. The previous, longer version (build logs, the November 27
+Updated November 30, 2026. This is the one current plan. The previous, longer version (build logs, the November 27
 review table, older milestones) is kept in [history](history/roadmap-2026-11-29-before-cleanup.md); earlier plans are in
 [roadmap history](history/roadmap-history.md). Do not copy status from history without checking it.
 
@@ -22,46 +22,69 @@ keyboard, files, clipboard, printing and monitors behaving as if local, and noth
 | Sign-in screen             | Reachable with nobody signed in, after a restart (3.6 s) and after sign-out; UAC prompts show in the view, can be declined, and approved with the owner's own PIN typed in the viewer (owner-checked)                            |
 | Tools, one-time setup      | Files, clipboard (automatic for the owner), shared folder, printing, drop files on the picture: set up once with trusted control, never asked again                                                                              |
 | Privacy and input blocking | Local screen blanked, local keyboard and mouse blocked; Ctrl+Alt+Del ends it (owner-checked)                                                                                                                                     |
-| Monitors                   | Switch between monitors, including portrait (3 monitors checked)                                                                                                                                                                 |
+| Monitors                   | Switch between monitors, including portrait (3 monitors checked); all monitors at once in one picture (built Nov 30, needs a second monitor to check; see the testing queue)                                                     |
 | Pointer                    | Drawn by the viewer at the mouse, shape sent from the computer as a small PNG (checked)                                                                                                                                          |
 | Latency                    | Keystroke to picture 270–300 ms on the lab's internet path; the computer's own part ~36 ms; 60 fps on the desktop                                                                                                                |
 | Power                      | Restart from the web; Wake-on-LAN through another device on the network, now including the phone; Wake & connect in one click                                                                                                    |
 | Android host               | Pairing, video, touch, typing, unattended connect, files on the Pixel; the lab app's accessibility check blocks control                                                                                                          |
 | Security                   | Another user signing in (including Switch user) ends the connection with "Someone else signed in" and nothing reaches their desktop (owner-checked Nov 30); visible notice with Stop on every desktop; leases renewed every 15 s |
 
-## In progress
+## Handoff for the next agent
+
+Kept current as work lands, so a new session can continue without the chat history.
+
+- **Working copy:** this repository's checkout under `D:/Dev`; for Remote, a scratch worktree has been used
+  (`D:/Dev/scratch/br-deploy-note`). Start every change on a new branch from `origin/main`, then PR, wait for the four
+  CI checks (control-plane, native, android, security), and merge with `gh pr merge N --merge` (the repository does not
+  allow auto-merge; a branch behind `main` must be updated first).
+- **Production:** the owner has given standing approval to deploy (November 29). Follow [deployment.md](deployment.md)
+  exactly: backup service first, `git archive` the merge commit into a new release folder, rewrite
+  `compose.release-images.json` from the current one (keeps `CONSOLE_CONTINUITY_ENABLED`), build, tag
+  `rollback-<old>`, stop backend, migrate, verify, up, check `/health` `/ready` and the health dry run, repoint
+  `current` and `DEPLOYED_RELEASE`, then add a dated record at the top of deployment.md. Downloads: build with
+  `scripts/Build-DevelopmentHost.ps1 -SignInMedia -RequireSigning` (never redirect its output in Windows PowerShell),
+  `scripts/publish-download.mjs`, keep the previous manifest as `manifest.json.<old8>`, write the manifest last.
+  Publish an installer only after the lab laptop has run it (single-monitor lock → desktop at least).
+- **Lab:** `scripts/lab/` (tunnel keeper, `lab-development.ts` test server, `Invoke-LabCycle.ps1`, `e2e.mjs` and its
+  flags). The test account is BeaconTest; `e2e.mjs` types its password only when Windows has its tile selected. The
+  owner's own account is on the same laptop: never type the owner's PIN or password, and never act in their session.
+- **In flight:** nothing half-done in code. The newest feature, all monitors at once (`0dc7048`), passed single-monitor
+  runs on the laptop; the combined view itself waits for a second monitor (testing queue).
+- **Next to build:** the items under "Next (solo)" below, in order.
+
+## Testing queue
+
+Built and unit-tested, waiting for a device run. Each line says what to run and what passing looks like; record the
+result in [testing-remaining.md](testing-remaining.md) and move the item up into "Where it stands".
+
+| What                         | Needs                                      | Run and expect                                                                                                                        |
+| ---------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| All monitors at once         | A second monitor on the lab laptop         | `e2e.mjs --unlocked --monitors`: each monitor, then "All 2 monitors" (picture changes, pointer clicks land on the right screen), back |
+| Cold boot, automatic sign-in | The owner's OK to restart the laptop       | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                |
+| Pixel wakes the laptop       | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                        |
+| Sharp still text             | BeaconTest on the console                  | Measure a still screen's text at the pixel level over 10 s (see Next)                                                                 |
+| Physical checks              | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                            |
+
+## Next (solo, coding first)
+
+In order. Each ends with tests (and a lab run when the lab is free; otherwise it joins the testing queue), then a PR,
+merge, and a production rollout where it changes something shipped.
 
 1. **Faster Connect to picture**: wake requests are a long poll (PR #234, live with its installer `0ff334b`): a Connect
    reaches the computer in ~5 ms and the worker is ready ~0.5 s later; unlocked Connect to picture went from ~6.3 s
-   to 5.2–5.8 s. What remains (~4.5 s, on every path) is the peer connection and the first frame: the worker starts
-   capture only after signaling is ready, and the lab browser reaches it over the internet path. Next: log ICE and DTLS
-   times in milliseconds, start capture while the connection is being set up, and send the first frame as soon as the
-   media path is up.
-
-## Next (solo)
-
-In order. Each ends with a lab run or tests, then a PR, merge, and a production rollout where it changes something
-shipped.
-
-2. **Real wake test**: the laptop asleep, woken by the Pixel (needs the new phone build on the Pixel).
-3. **Sharp text when the picture is still**: the last image is already re-sent at the frame rate when nothing changes;
-   measure at the pixel level whether the graphics-card encoder sharpens it before changing rate control.
-4. **Latency**: Nov 30 over the internet path on an unlocked Connect: 372 ms median keystroke to picture (47 ms round
+   to 5.2–5.8 s. What remains (~4.5 s, on every path) is the peer connection and the first frame. Next: log the
+   connection steps in milliseconds, start capture while the connection is being set up, and send the first frame as
+   soon as the media path is up.
+2. **Latency**: Nov 30 over the internet path on an unlocked Connect: 372 ms median keystroke to picture (47 ms round
    trip, browser jitter buffer 126 ms). The lab browser gathers only its default-route addresses even with --cable, so
-   the direct path cannot be shown here; two computers on one home network share that route and pair directly. Next:
-   time the remaining ~130 ms between key and picture; consider showing typed input immediately.
-5. **All monitors at once** (today one at a time with a switch).
-6. **Stage 4, privilege split**: move the network-facing WebRTC code out of the SYSTEM worker into a low-privilege
-   broker ([ADR 0063](decisions/0063-system-session-attach-threat-model.md)).
-7. **Android**: the lab app's accessibility check, then the lifecycle units (lock, network flaps, background, upgrade).
-8. **Docs**: ADR 0068 is current through one process and the wake long poll (Nov 30), with the testing ledger; stage 4
-   gets its own section when it starts.
-
-## Needs the owner
-
-- **A cold boot with automatic sign-in and lock** (Windows' "use my sign-in info"): restart and sign-out pass; this
-  exact case is unverified.
-- Physical checks when convenient: audio by ear, a wired Wake-on-LAN machine, screen reader.
+   the direct path cannot be shown here. Next: ask the browser for the smallest playout delay and time the remaining
+   ~130 ms between key and picture.
+3. **Sharp text when the picture is still**: the last image is re-sent at the frame rate when nothing changes; after a
+   moment of stillness, send one high-quality refresh so text sharpens (measure it in the testing queue).
+4. **Stage 4, privilege split**: move the network-facing WebRTC code out of the SYSTEM worker into a low-privilege
+   broker ([ADR 0063](decisions/0063-system-session-attach-threat-model.md)); write its decision record first.
+5. **Android**: the lifecycle units (lock, network flaps, background, upgrade); the lab app's accessibility check is in
+   the testing queue.
 
 ## After that
 

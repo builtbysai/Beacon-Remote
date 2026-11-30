@@ -133,6 +133,18 @@ Lab laptop (owner present for the switch): fresh sign-in, lock → password → 
 file, and Switch user to the owner's own account (followed to the sign-in screen, then "Someone else signed in"; the
 worker's capture check refused the other account's desktop throughout) all on one connection.
 
+## All monitors at once (November 30)
+
+The monitor button goes through each monitor, then "All N monitors", then back to the first. In that mode the worker
+opens one capture per monitor, keeps each one's latest upright picture and draws the monitors whose picture or
+pointer changed onto one canvas, laid out as Windows arranges them (physical pixels, one scale for all so the whole
+fits 3840x2160, each canvas pixel the average of the pixels it covers). The pointer is drawn into the picture (the
+viewer shows a small crosshair at the mouse), and input spans the virtual screen. The viewer asks for it only when the
+display message carries `canShowAll`, because an older worker ends the connection on a message it does not know.
+Unit-tested (layout, placement, the button's order); the single-monitor path, which now shares the per-monitor grab,
+passed lock → desktop and an unlocked Connect with a file on the lab laptop. The combined view needs a second monitor
+to check.
+
 ## What stays true (security invariants)
 
 - **Who:** only the paired owner's browser login, only with standing trusted policy and control allowed, only while
