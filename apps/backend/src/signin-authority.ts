@@ -122,6 +122,11 @@ export function registerSigninAuthority(
   const wakeRequests = new Map<string, { console: number; expires: number }>();
   // Computers holding a long poll on /api/signin/wake, woken when a viewer asks (one process holds this map).
   const wakeWaiters = new Map<string, Set<() => void>>();
+  // Shutting down (a deploy): answer every held poll now rather than hold the close for up to the wait.
+  app.addHook("preClose", async () => {
+    for (const waiters of [...wakeWaiters.values()])
+      for (const wakeUp of [...waiters]) wakeUp();
+  });
   const takeWake = (machineId: string, console: number) => {
     const pending = wakeRequests.get(machineId);
     if (pending && pending.expires <= Date.now())
