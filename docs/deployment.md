@@ -3,9 +3,10 @@
 November 30 (backend and web only): `0ff334b66dd6e8105475cd1f8527801ee9f5d4f9` (main after PR #234: wake requests by
 long poll, server side) is the current Remote production release, one connection on. Backup first (success); rollback
 tags `rollback-4d82355`; migrate clean (no new migration), verify passed, backend and web up, `/health` and `/ready`
-200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed. Downloads unchanged (the
-`4d82355` installer, which polls without waiting and is answered at once as before); the long-poll installer is held
-until it is timed on the lab laptop.
+200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed. Downloads, published
+later the same day once timed on the lab laptop (the viewer's Connect reached the computer 5 ms later; unlocked
+Connect to picture 5.2–5.8 s over three runs, from ~6.3 s): `BeaconRemoteSetup-0ff334b6.exe` (SHA-256 `fd046212…`)
+with its update zip; the Android host unchanged (`20c9008c…`); previous manifest kept as `manifest.json.4d82355c`.
 
 November 30 (backend, web and downloads): `4d82355c86bd46f3f93b419aa2c2de505bac908a` (main after PR #232: one process
 from the lock screen to the desktop, the handoff retired with continuity on, an `other-user` state, Switch user followed
