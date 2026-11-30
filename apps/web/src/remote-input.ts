@@ -7,9 +7,50 @@ import { inputLatency } from "./input-latency.js";
 import {
   signInInput,
   signInDisplay,
+  signInCursor,
   signInAttentionReply,
   type SignInInputScope,
 } from "./signin-input.js";
+
+type CursorShape = {
+  width: number;
+  height: number;
+  hotX: number;
+  hotY: number;
+  png: string;
+};
+/**
+ * Draws the computer's pointer as this page's own cursor over the picture, so it follows the mouse with no network
+ * round trip. `width`/`height`/hotspot are the pointer's real size on the computer's screen (the PNG may be smaller);
+ * it is scaled to the picture's size here. Null hides it (hidden on the computer, or left in the picture).
+ */
+export async function localCursorStyle(
+  shape: CursorShape | null,
+  pictureWidth: number,
+  desktopWidth: number,
+): Promise<string> {
+  if (!shape) return "none";
+  const scale = Math.min(
+    2,
+    Math.max(0.35, desktopWidth > 0 ? pictureWidth / desktopWidth : 1),
+  );
+  const image = new Image();
+  image.src = `data:image/png;base64,${shape.png}`;
+  try {
+    await image.decode();
+  } catch {
+    return "none";
+  }
+  const target = document.createElement("canvas");
+  target.width = Math.max(1, Math.min(128, Math.round(shape.width * scale)));
+  target.height = Math.max(1, Math.min(128, Math.round(shape.height * scale)));
+  const context = target.getContext("2d");
+  if (!context) return "none";
+  context.drawImage(image, 0, 0, target.width, target.height);
+  const hotX = Math.min(target.width - 1, Math.round(shape.hotX * scale));
+  const hotY = Math.min(target.height - 1, Math.round(shape.hotY * scale));
+  return `url(${target.toDataURL("image/png")}) ${hotX} ${hotY}, default`;
+}
 const scans: Record<string, number> = {
   Escape: 0x01,
   Backspace: 0x0e,
@@ -193,6 +234,38 @@ export function attachRemoteInput(
     disposed = false,
     frame = 0;
   let encoded: { width: number; height: number } | null = null;
+  // The pointer drawn here (one connection): whether the computer agreed to send it, and its latest shape.
+  let localCursor = false;
+  let cursorShape: CursorShape | null = null;
+  let cursorGeneration = 0;
+  const showCursor = () => {
+    if (!localCursor || !display || !element.style) return;
+    const box = element.getBoundingClientRect();
+    const aspect = display.width / Math.max(1, display.height);
+    // A newer pointer replaces an older one that is still loading.
+    const generation = ++cursorGeneration;
+    void localCursorStyle(
+      cursorShape,
+      Math.min(box.width, box.height * aspect),
+      display.width,
+    ).then((style) => {
+      if (generation === cursorGeneration && !disposed && element.style) {
+        element.style.cursor = style;
+        if (cursorShape && style === "none" && element.dataset)
+          element.dataset.pointer = "undrawable";
+      }
+    });
+  };
+  const resizeCursor = () => showCursor();
+  window.addEventListener("resize", resizeCursor);
+  let wantLocalCursor = false;
+  const askLocalCursor = () => {
+    if (!wantLocalCursor || localCursor || !element.videoWidth) return;
+    localCursor = true;
+    send({ type: "local_cursor", on: true });
+  };
+  element.addEventListener("loadeddata", askLocalCursor);
+  element.addEventListener("resize", askLocalCursor);
   let pending: Record<string, unknown> | null = null;
   let attention: {
     sequence: number;
@@ -889,6 +962,21 @@ export function attachRemoteInput(
         onFailure();
         return;
       }
+      // The pointer this page draws itself (only after the computer offered it and this page asked).
+      if (display && localCursor && event.data.includes('"type":"cursor"')) {
+        // A pointer this page cannot use (too large, unexpected) is left out, never fatal: hide ours, carry on.
+        const cursor = signInCursor(event.data, signIn);
+        cursorShape = cursor ? cursor.shape : null;
+        // What the last pointer message was (for diagnostics): a shape, hidden, or refused.
+        if (element.dataset)
+          element.dataset.pointer = cursor
+            ? cursor.shape
+              ? "shape"
+              : "hidden"
+            : "refused";
+        showCursor();
+        return;
+      }
       const next = signInDisplay(event.data, signIn);
       // Only one display message, unless the computer reports several monitors: then it repeats it after a switch.
       if (!next || (display && next.monitors === undefined)) {
@@ -904,10 +992,17 @@ export function attachRemoteInput(
             detail: { count: next.monitors, index: next.monitor ?? 0 },
           }),
         );
-      if (switched) return;
+      if (switched) {
+        showCursor();
+        return;
+      }
       onPlatform("desktop");
       onState(true);
       send({ type: "keep_alive" });
+      // Draw the pointer here, at the mouse, instead of waiting for it in the picture (asked once the picture has
+      // its size: input before that is not sent).
+      wantLocalCursor = Boolean(next.localCursor);
+      askLocalCursor();
       return;
     }
     if (
@@ -1266,6 +1361,10 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-keyboard", openKeyboard);
     element.removeEventListener("beacon-secure-attention", secureAttention);
     element.removeEventListener("beacon-privacy", privacy);
+    window.removeEventListener("resize", resizeCursor);
+    element.removeEventListener("loadeddata", askLocalCursor);
+    element.removeEventListener("resize", askLocalCursor);
+    if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);

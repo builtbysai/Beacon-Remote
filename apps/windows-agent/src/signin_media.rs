@@ -540,11 +540,18 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors.max(1),"monitor":monitor});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"localCursor":true,"monitors":monitors.max(1),"monitor":monitor});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
                 }
+            }
+            // The pointer the viewer draws itself: its shape when it changes, or none to hide the viewer's own.
+            if let Some(update)=crate::signin_capture::take_cursor_update() {
+                let shape=update.map(|(image,png)| serde_json::json!({"width":image.width,"height":image.height,"hotX":image.hot_x,"hotY":image.hot_y,
+                    "png":base64::Engine::encode(&base64::engine::general_purpose::STANDARD,&png)}));
+                let message=serde_json::json!({"type":"cursor","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"shape":shape});
+                checked(&scope,true,channel.send_text(&message.to_string())).await?;
             }
             if let Some((sequence,outcome))=scope.attention.result(crate::signin_scope::tick()) {
                 let reply=serde_json::json!({"type":"secure-attention","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"sequence":sequence,"status":outcome});
@@ -561,7 +568,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"localCursor":true});
                 checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
             },
             Some(DataChannelEvent::OnMessage(message))=>{
@@ -575,7 +582,7 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"monitors":monitors,"monitor":monitor});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"localCursor":true,"monitors":monitors,"monitor":monitor});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
             },
@@ -952,6 +959,7 @@ impl SignInMedia {
         // Privacy mode and a monitor choice never outlive the connection.
         crate::signin_privacy::clear();
         crate::signin_capture::reset_monitor();
+        crate::signin_capture::set_local_cursor(false);
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();
         };

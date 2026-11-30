@@ -84,7 +84,91 @@ struct Shape {
     width: usize,
     height: usize,
     pitch: usize,
+    hot_x: u32,
+    hot_y: u32,
     bytes: Zeroizing<Vec<u8>>,
+}
+/// The largest pointer the viewer draws itself (larger ones, such as accessibility sizes, stay in the picture).
+pub(crate) const LOCAL_CURSOR_MAX: usize = 128;
+/// The pointer as a PNG (RGBA, 8 bits): the sign-in connection carries messages of at most 4096 bytes, and a pointer
+/// is mostly transparent, so it compresses to a few hundred bytes where raw RGBA would not fit.
+pub(crate) fn png(image: &CursorImage) -> Vec<u8> {
+    use std::io::Write;
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(data);
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        out.extend_from_slice(&crc.sum().to_be_bytes());
+    }
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&image.width.to_be_bytes());
+    header.extend_from_slice(&image.height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA, no interlace
+                                                // Each row starts with filter 0 (none).
+    let row = (image.width * 4) as usize;
+    let mut raw = Vec::with_capacity((row + 1) * image.height as usize);
+    for line in image.rgba.chunks_exact(row) {
+        raw.push(0);
+        raw.extend_from_slice(line);
+    }
+    let mut zlib = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let _ = zlib.write_all(&raw);
+    let data = zlib.finish().unwrap_or_default();
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &data);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+/// Half the size (for a pointer PNG too large for one message), each pixel the alpha-weighted average of a 2x2 block (odd edges keep their last row or column).
+pub(crate) fn halve(image: &CursorImage) -> CursorImage {
+    let (width, height) = (image.width.div_ceil(2), image.height.div_ceil(2));
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0u32; 4];
+            let mut count = 0u32;
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (sx, sy) = (x * 2 + dx, y * 2 + dy);
+                if sx >= image.width || sy >= image.height {
+                    continue;
+                }
+                let at = ((sy * image.width + sx) * 4) as usize;
+                let alpha = u32::from(image.rgba[at + 3]);
+                for (total, value) in sum.iter_mut().zip(&image.rgba[at..at + 3]) {
+                    *total += u32::from(*value) * alpha;
+                }
+                sum[3] += alpha;
+                count += 1;
+            }
+            let out = ((y * width + x) * 4) as usize;
+            if let (Some(alpha_total), true) = (std::num::NonZeroU32::new(sum[3]), count > 0) {
+                for (target, total) in rgba[out..out + 3].iter_mut().zip(&sum[..3]) {
+                    *target = (*total / alpha_total) as u8;
+                }
+                rgba[out + 3] = (sum[3] / count) as u8;
+            }
+        }
+    }
+    CursorImage {
+        width,
+        height,
+        hot_x: (image.hot_x / 2).min(width - 1),
+        hot_y: (image.hot_y / 2).min(height - 1),
+        rgba,
+    }
+}
+/// A pointer image for the viewer to draw at its own mouse position: straight RGBA, top row first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CursorImage {
+    pub width: u32,
+    pub height: u32,
+    pub hot_x: u32,
+    pub hot_y: u32,
+    pub rgba: Vec<u8>,
 }
 #[derive(Default)]
 pub(crate) struct Cursor {
@@ -92,8 +176,69 @@ pub(crate) struct Cursor {
     x: i32,
     y: i32,
     shape: Option<Shape>,
+    /// Counts shape changes, so a change can be sent once.
+    generation: u64,
 }
 impl Cursor {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub(crate) fn visible(&self) -> bool {
+        self.visible
+    }
+    /// The current shape as RGBA for the viewer, or None when there is none or it is too large to send. Inverting
+    /// pixels (a text cursor) cannot be drawn by a browser, so they become black, which shows on most backgrounds.
+    pub(crate) fn image(&self) -> Option<CursorImage> {
+        let shape = self.shape.as_ref()?;
+        if shape.width > LOCAL_CURSOR_MAX || shape.height > LOCAL_CURSOR_MAX {
+            return None;
+        }
+        let mut rgba = vec![0u8; shape.width * shape.height * 4];
+        for y in 0..shape.height {
+            for x in 0..shape.width {
+                let out = &mut rgba[(y * shape.width + x) * 4..(y * shape.width + x) * 4 + 4];
+                match shape.kind {
+                    1 => {
+                        let bit = 0x80 >> (x % 8);
+                        let and = shape.bytes[y * shape.pitch + x / 8] & bit != 0;
+                        let xor = shape.bytes[(y + shape.height) * shape.pitch + x / 8] & bit != 0;
+                        let value = match (and, xor) {
+                            (true, false) => None,        // transparent
+                            (false, false) => Some(0u8),  // black
+                            (false, true) => Some(255u8), // white
+                            (true, true) => Some(0u8),    // inverted: black
+                        };
+                        if let Some(value) = value {
+                            out.copy_from_slice(&[value, value, value, 255]);
+                        }
+                    }
+                    2 | 4 => {
+                        let input =
+                            &shape.bytes[y * shape.pitch + x * 4..y * shape.pitch + x * 4 + 4];
+                        let (b, g, r, a) = (input[0], input[1], input[2], input[3]);
+                        if shape.kind == 2 {
+                            out.copy_from_slice(&[r, g, b, a]);
+                        } else if a == 0 {
+                            // Masked colour: alpha 0 replaces the screen with this colour.
+                            out.copy_from_slice(&[r, g, b, 255]);
+                        } else if (r, g, b) != (0, 0, 0) {
+                            // XOR with the screen; a browser cannot, so draw it black.
+                            out.copy_from_slice(&[0, 0, 0, 255]);
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        let image = CursorImage {
+            width: shape.width as u32,
+            height: shape.height as u32,
+            hot_x: shape.hot_x.min(shape.width as u32 - 1),
+            hot_y: shape.hot_y.min(shape.height as u32 - 1),
+            rgba,
+        };
+        Some(image)
+    }
     pub(crate) fn position(&mut self, timestamp: i64, x: i32, y: i32, visible: bool) {
         // Desktop-only updates do not reset the last hardware pointer state.
         if timestamp != 0 {
@@ -114,6 +259,7 @@ impl Cursor {
         width: u32,
         height: u32,
         pitch: u32,
+        hot: (u32, u32),
         bytes: Zeroizing<Vec<u8>>,
     ) -> Result<(), HostError> {
         let (width, full_height, pitch) = (width as usize, height as usize, pitch as usize);
@@ -156,8 +302,11 @@ impl Cursor {
                 full_height
             },
             pitch,
+            hot_x: hot.0,
+            hot_y: hot.1,
             bytes,
         });
+        self.generation += 1;
         Ok(())
     }
     pub(crate) fn compose(
@@ -236,6 +385,122 @@ impl Cursor {
 mod tests {
     use super::*;
     #[test]
+    fn the_viewer_gets_the_pointer_as_rgba_with_its_hotspot() {
+        let mut cursor = Cursor::default();
+        assert!(cursor.image().is_none());
+        // Monochrome 2x1 (AND row, then XOR row): transparent, then white.
+        cursor
+            .shape(
+                1,
+                2,
+                2,
+                1,
+                (1, 0),
+                Zeroizing::new(vec![0b1000_0000, 0b0100_0000]),
+            )
+            .unwrap();
+        let image = cursor.image().unwrap();
+        assert_eq!(
+            (image.width, image.height, image.hot_x, image.hot_y),
+            (2, 1, 1, 0)
+        );
+        assert_eq!(image.rgba, [0, 0, 0, 0, 255, 255, 255, 255]);
+        let first = cursor.generation();
+        // Colour BGRA becomes RGBA, alpha kept; a new shape is a new generation.
+        cursor
+            .shape(2, 1, 1, 4, (5, 5), Zeroizing::new(vec![10, 20, 30, 128]))
+            .unwrap();
+        assert!(cursor.generation() > first);
+        let image = cursor.image().unwrap();
+        assert_eq!(image.rgba, [30, 20, 10, 128]);
+        // The hotspot stays inside the image.
+        assert_eq!((image.hot_x, image.hot_y), (0, 0));
+        // Masked colour: alpha 0 draws the colour, an XOR pixel becomes black, XOR with black is transparent.
+        cursor
+            .shape(
+                4,
+                3,
+                1,
+                12,
+                (0, 0),
+                Zeroizing::new(vec![1, 2, 3, 0, 9, 9, 9, 255, 0, 0, 0, 255]),
+            )
+            .unwrap();
+        assert_eq!(
+            cursor.image().unwrap().rgba,
+            [3, 2, 1, 255, 0, 0, 0, 255, 0, 0, 0, 0]
+        );
+        // A high-DPI pointer keeps its real size; halving (for a PNG too large for one message) moves the hotspot too.
+        cursor
+            .shape(
+                2,
+                100,
+                2,
+                400,
+                (99, 1),
+                Zeroizing::new([255u8, 255, 255, 255].repeat(200)),
+            )
+            .unwrap();
+        let image = cursor.image().unwrap();
+        assert_eq!(
+            (image.width, image.height, image.hot_x, image.hot_y),
+            (100, 2, 99, 1)
+        );
+        let half = halve(&image);
+        assert_eq!(
+            (half.width, half.height, half.hot_x, half.hot_y),
+            (50, 1, 49, 0)
+        );
+        assert_eq!(&half.rgba[..4], &[255, 255, 255, 255]);
+        // Too large for the viewer: it stays in the picture.
+        cursor
+            .shape(2, 129, 1, 516, (0, 0), Zeroizing::new(vec![0; 516]))
+            .unwrap();
+        assert!(cursor.image().is_none());
+    }
+    #[test]
+    fn the_pointer_png_is_a_valid_rgba_image_that_inflates_back_to_its_pixels() {
+        use std::io::Read;
+        let image = CursorImage {
+            width: 2,
+            height: 2,
+            hot_x: 0,
+            hot_y: 0,
+            rgba: vec![255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 128],
+        };
+        let png = png(&image);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(&png[16..29], &[0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0]);
+        let idat_length = u32::from_be_bytes(png[33..37].try_into().unwrap()) as usize;
+        assert_eq!(&png[37..41], b"IDAT");
+        let mut raw = Vec::new();
+        flate2::read::ZlibDecoder::new(&png[41..41 + idat_length])
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert_eq!(
+            raw,
+            [0, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 128]
+        );
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        // A typical 32x32 pointer, mostly transparent, is far below the message limit.
+        let mut arrow = vec![0u8; 32 * 32 * 4];
+        for y in 0..20 {
+            for x in 0..=y / 2 {
+                arrow[(y * 32 + x) * 4..(y * 32 + x) * 4 + 4]
+                    .copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+        let small = super::png(&CursorImage {
+            width: 32,
+            height: 32,
+            hot_x: 0,
+            hot_y: 0,
+            rgba: arrow,
+        });
+        assert!(small.len() < 600, "{}", small.len());
+    }
+    #[test]
     fn gpu_readback_rejects_unbounded_and_truncated_rows() {
         assert_eq!(dimensions(2, 3, 16).unwrap(), (8, 48));
         for (width, height, pitch) in [
@@ -290,7 +555,7 @@ mod tests {
     fn mono_masks_cover_black_white_unchanged_and_inverted_pixels_with_clipping() {
         let mut cursor = Cursor::default();
         cursor
-            .shape(1, 4, 2, 2, Zeroizing::new(vec![0x30, 99, 0x50, 99]))
+            .shape(1, 4, 2, 2, (0, 0), Zeroizing::new(vec![0x30, 99, 0x50, 99]))
             .unwrap();
         cursor.position(1, 0, 0, true);
         let mut pixels = [0x12, 0x34, 0x56, 255].repeat(4);
@@ -319,6 +584,7 @@ mod tests {
                 3,
                 1,
                 16,
+                (0, 0),
                 Zeroizing::new(vec![
                     200, 100, 0, 0, 200, 100, 0, 128, 200, 100, 0, 255, 99, 99, 99, 99,
                 ]),
@@ -332,7 +598,14 @@ mod tests {
             [20, 40, 60, 255, 110, 70, 30, 255, 200, 100, 0, 255]
         );
         cursor
-            .shape(4, 2, 1, 8, Zeroizing::new(vec![1, 2, 3, 0, 1, 2, 3, 255]))
+            .shape(
+                4,
+                2,
+                1,
+                8,
+                (0, 0),
+                Zeroizing::new(vec![1, 2, 3, 0, 1, 2, 3, 255]),
+            )
             .unwrap();
         let mut masked = [20, 40, 60, 255].repeat(2);
         cursor.compose(&mut masked, 2, 1).unwrap();
@@ -342,16 +615,16 @@ mod tests {
         cursor.compose(&mut masked, 2, 1).unwrap();
         assert_eq!(masked, previous);
         assert!(cursor
-            .shape(4, 1, 1, 4, Zeroizing::new(vec![1, 2, 3, 128]))
+            .shape(4, 1, 1, 4, (0, 0), Zeroizing::new(vec![1, 2, 3, 128]))
             .is_err());
         assert!(cursor
-            .shape(1, 1, 3, 1, Zeroizing::new(vec![0; 3]))
+            .shape(1, 1, 3, 1, (0, 0), Zeroizing::new(vec![0; 3]))
             .is_err());
         assert!(cursor
-            .shape(2, 2, 1, 4, Zeroizing::new(vec![0; 4]))
+            .shape(2, 2, 1, 4, (0, 0), Zeroizing::new(vec![0; 4]))
             .is_err());
         assert!(cursor
-            .shape(2, 4096, 4096, 16384, Zeroizing::new(vec![]))
+            .shape(2, 4096, 4096, 16384, (0, 0), Zeroizing::new(vec![]))
             .is_err());
     }
 }

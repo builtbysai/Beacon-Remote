@@ -160,6 +160,7 @@ dependencies = [
  "bytes",
  "ed25519-dalek",
  "embed-resource",
+ "flate2",
  "rand",
  "reqwest",
  "rtc",

@@ -4,6 +4,7 @@ import {
   signinScopeContext,
   signinAttentionInput,
   signinAttentionResult,
+  signinCursor,
   type SignInContext,
 } from "@beacon-remote/protocol";
 
@@ -44,6 +45,27 @@ export function signInDisplay(raw: string, scope: SignInContext) {
     )
       return null;
     return display;
+  } catch {
+    return null;
+  }
+}
+/** The computer's pointer for this viewer to draw itself, or null when the message is not one for this scope. */
+export function signInCursor(raw: string, scope: SignInContext) {
+  try {
+    if (raw.length > 120_000 || !raw.includes('"type":"cursor"')) return null;
+    const parsed = signinCursor.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    const cursor = parsed.data;
+    if (
+      cursor.leaseId !== scope.leaseId ||
+      cursor.instanceId !== scope.instanceId ||
+      cursor.consoleSessionId !== scope.consoleSessionId ||
+      (cursor.shape &&
+        (cursor.shape.hotX >= cursor.shape.width ||
+          cursor.shape.hotY >= cursor.shape.height))
+    )
+      return null;
+    return cursor;
   } catch {
     return null;
   }

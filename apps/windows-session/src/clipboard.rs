@@ -59,8 +59,26 @@ fn settings_folder() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(base).join("BeaconRemote"))
 }
 
-/// The current mode, from the settings file; looked up at most twice a second.
+/// Set by the owner's feature relay (ADR 0068) when the owner's one-time setup allowed tools for their own trusted
+/// account: the default Button then means Automatic for that connection. An explicit Off is never overridden.
+pub static OWNER_AUTOMATIC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The current mode: the settings file (looked up at most twice a second), with the owner's own default.
 pub fn mode() -> Mode {
+    effective(
+        file_mode(),
+        OWNER_AUTOMATIC.load(std::sync::atomic::Ordering::Acquire),
+    )
+}
+/// The owner's own default only turns the default Button into Automatic; Off and Automatic stay as chosen.
+fn effective(chosen: Mode, owner_automatic: bool) -> Mode {
+    match chosen {
+        Mode::Button if owner_automatic => Mode::Auto,
+        mode => mode,
+    }
+}
+fn file_mode() -> Mode {
     use std::sync::Mutex;
     static CACHE: Mutex<Option<(Instant, Mode)>> = Mutex::new(None);
     let Ok(mut cache) = CACHE.lock() else {
@@ -220,6 +238,13 @@ mod tests {
         assert_eq!(mode_from(Some(" OFF \r\n")), Mode::Off);
         assert_eq!(mode_from(Some("Auto")), Mode::Auto);
         assert_eq!(mode_from(Some("button")), Mode::Button);
+    }
+    #[test]
+    fn the_owners_own_connection_copies_automatically_unless_they_chose_off() {
+        assert_eq!(effective(Mode::Button, true), Mode::Auto);
+        assert_eq!(effective(Mode::Off, true), Mode::Off);
+        assert_eq!(effective(Mode::Auto, true), Mode::Auto);
+        assert_eq!(effective(Mode::Button, false), Mode::Button);
     }
 
     #[test]

@@ -156,7 +156,11 @@ impl SignInScope {
         if availability::current_sid()? != "S-1-5-18" || !signin_worker::on_console_desktop(console)
         {
             self.stop();
-            return Err("Sign-in desktop unavailable".into());
+            return Err(format!(
+                "Sign-in desktop unavailable (check {})",
+                signin_worker::DESKTOP_CHECK.load(std::sync::atomic::Ordering::Relaxed)
+            )
+            .into());
         }
         Ok(())
     }

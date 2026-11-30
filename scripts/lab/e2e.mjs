@@ -63,8 +63,11 @@ const lab = (...args) =>
 
 // --boot: the laptop has just started and nobody is signed in, so there is nothing to lock.
 const boot = process.argv.includes("--boot");
+// --from-signin: the laptop is already at the sign-in screen (after a restart, with the test account shown); sign in
+// from there without locking first. Check the screen with --boot --shot before using it.
+const fromSignin = process.argv.includes("--from-signin");
 // 1. Lock the test account's session, as a person walking away would.
-if (!boot) {
+if (!boot && !fromSignin) {
   await lab(
     "launch",
     "C:/Windows/System32/rundll32.exe",
@@ -84,6 +87,10 @@ const viewer = await openViewer({
 let result = "fail";
 try {
   const { command, evaluate, goto, clickText } = viewer;
+  // Page errors and console errors are kept so a failed run can say what the viewer hit.
+  await command("Page.addScriptToEvaluateOnNewDocument", {
+    source: `window.__labErrors = []; addEventListener("error", (e) => __labErrors.push(String(e.message))); addEventListener("unhandledrejection", (e) => __labErrors.push(String(e.reason))); const original = console.error; console.error = (...a) => { __labErrors.push(a.map(String).join(" ")); original(...a); };`,
+  });
   if (process.argv.includes("--latency")) await command("Page.enable", {});
   if (process.argv.includes("--latency"))
     // Keep the page's peer connections reachable for their transport statistics (this headless lab browser only).
@@ -143,6 +150,20 @@ try {
   await click();
   await pause(1000);
   mark("prompt raised");
+  // --prompt-shot FILE: save the password prompt and stop, typing nothing (to see whose prompt it is first).
+  const promptShot = process.argv.indexOf("--prompt-shot");
+  if (promptShot > 0) {
+    await pause(1500);
+    const { result: shot } = await command("Page.captureScreenshot", {
+      format: "png",
+    });
+    await writeFile(
+      process.argv[promptShot + 1],
+      Buffer.from(shot.data, "base64"),
+    );
+    result = "pass";
+    throw new Error("boot check complete");
+  }
   for (const character of password) {
     const upper = /[A-Z]/.test(character);
     const code = /[a-z]/i.test(character)
@@ -223,6 +244,31 @@ try {
   );
   if (after - before < 60 || !still)
     throw new Error("The desktop picture did not stay live");
+  // The pointer drawn by the viewer itself (no round trip): its CSS cursor is the computer's pointer image. Windows
+  // hides the pointer until the mouse moves (touch laptops), so move it over the picture first.
+  const middle = await evaluate(
+    `(() => { const r = document.querySelector(".live-view video").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+  );
+  for (let step = 0; step < 8; step++) {
+    await command("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: middle.x + step * 6,
+      y: middle.y + step * 4,
+    });
+    await pause(80);
+  }
+  // The computer sends the shape with its next captured frame: allow a few seconds.
+  let pointer = "";
+  for (let wait = 0; wait < 30 && pointer !== "drawn here"; wait++) {
+    await pause(200);
+    pointer = await evaluate(
+      `(() => { const c = document.querySelector(".live-view video")?.style.cursor ?? ""; return c.startsWith("url(") ? "drawn here" : c || "not set"; })()`,
+    );
+  }
+  const said = await evaluate(
+    `document.querySelector(".live-view video")?.dataset.pointer ?? "no message"`,
+  );
+  mark(`pointer: ${pointer} (last message: ${said})`);
   if (process.argv.includes("--latency")) {
     // Keystroke to picture: a key pressed in the viewer, through the laptop's input, capture, encoder, the network and
     // this browser's decoder, until the shown picture changes. Notepad with a full page of text makes each keystroke
@@ -1099,6 +1145,10 @@ try {
 } catch (error) {
   if (error.message !== "boot check complete")
     console.log(`${at().padStart(6)} s  FAILED: ${error.message}`);
+  const pageErrors = await viewer
+    .evaluate(`(window.__labErrors ?? []).slice(-5).join(" | ")`)
+    .catch(() => "");
+  if (pageErrors) console.log(`        page errors: ${pageErrors}`);
   // What the viewer was telling the person at that moment (status lines and tool buttons only).
 } finally {
   await viewer.close().catch(() => {});

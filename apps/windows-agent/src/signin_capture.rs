@@ -26,6 +26,28 @@ pub(crate) const DISPLAY: &str = "signin-primary";
 /// ADR 0068, several monitors on the owner's desktop: the monitor shown (its handle; 0 is the main monitor) and a count
 /// of changes, so capture reopens on the new output and input maps to it. `DISPLAY` stays the name of "the monitor
 /// being shown".
+/// The viewer draws the pointer itself (it asked with `local_cursor`): the picture leaves it out while its shape fits,
+/// and each shape or visibility change is handed to the input loop to send, so the pointer moves with no round trip.
+pub(crate) static LOCAL_CURSOR: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// The latest pointer change not yet sent: Some(image) to draw it, None for the viewer to hide its own (hidden, or
+/// left in the picture because it is too large).
+/// A pointer for the viewer: its image and the same image as a PNG.
+pub(crate) type PointerUpdate = Option<(signin_pixels::CursorImage, Vec<u8>)>;
+static CURSOR_UPDATE: std::sync::Mutex<Option<PointerUpdate>> = std::sync::Mutex::new(None);
+/// What was last published (visible, shape generation, local), so a change is sent once.
+static CURSOR_PUBLISHED: std::sync::Mutex<Option<(bool, u64, bool)>> = std::sync::Mutex::new(None);
+/// The largest pointer PNG sent: with its message around it, it stays under the connection's 4096-byte limit.
+const POINTER_PNG_MAX: usize = 2600;
+pub(crate) fn set_local_cursor(on: bool) {
+    LOCAL_CURSOR.store(on, std::sync::atomic::Ordering::Release);
+    if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
+        *published = None;
+    }
+}
+pub(crate) fn take_cursor_update() -> Option<PointerUpdate> {
+    CURSOR_UPDATE.lock().ok()?.take()
+}
 pub(crate) static SHOWN_MONITOR: std::sync::atomic::AtomicIsize =
     std::sync::atomic::AtomicIsize::new(0);
 pub(crate) static MONITOR_CHANGES: std::sync::atomic::AtomicU64 =
@@ -213,6 +235,8 @@ struct Device {
     raw_width: u32,
     raw_height: u32,
     cursor: Cursor,
+    /// The viewer draws the current pointer (so the picture leaves it out).
+    viewer_cursor: bool,
     staging: Option<ID3D11Texture2D>,
     pending: Option<Acquired>,
 }
@@ -339,8 +363,15 @@ impl SignInCapture {
             raw_width,
             raw_height,
             cursor: Cursor::default(),
+            viewer_cursor: false,
             staging: None,
             pending: None,
+        })
+        .inspect(|_| {
+            // A fresh capture starts its pointer over: publish it again.
+            if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
+                *published = None;
+            }
         })
     }
     pub fn display(&self) -> Result<Display, HostError> {
@@ -516,7 +547,60 @@ impl SignInCapture {
                 .take()
                 .ok_or("Missing acquired sign-in frame")?;
             update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
-            inner.cursor.compose(&mut pixels, width, height)?;
+            // The viewer draws the pointer when it asked to and the shape fits; otherwise it is in the picture.
+            let local = LOCAL_CURSOR.load(std::sync::atomic::Ordering::Acquire);
+            let key = (inner.cursor.visible(), inner.cursor.generation(), local);
+            let mut drawn_by_viewer = false;
+            if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
+                if *published != Some(key) {
+                    // As a PNG small enough for one message (halved until it fits), or left in the picture.
+                    let image = (local && key.0)
+                        .then(|| inner.cursor.image())
+                        .flatten()
+                        .and_then(|image| {
+                            // The message keeps the pointer's real size and hotspot; the PNG may be smaller.
+                            let mut smaller = image.clone();
+                            loop {
+                                let png = signin_pixels::png(&smaller);
+                                if png.len() <= POINTER_PNG_MAX {
+                                    break Some((image, png));
+                                }
+                                if smaller.width <= 16 && smaller.height <= 16 {
+                                    break None;
+                                }
+                                smaller = signin_pixels::halve(&smaller);
+                            }
+                        });
+                    drawn_by_viewer = image.is_some();
+                    if local {
+                        crate::signin_worker::trace(&format!(
+                            "pointer: {}",
+                            match (&image, key.0) {
+                                (Some((image, png)), _) => format!(
+                                    "{}x{} drawn by the viewer ({} bytes)",
+                                    image.width,
+                                    image.height,
+                                    png.len()
+                                ),
+                                (None, true) => "in the picture (too large or no shape)".to_owned(),
+                                (None, false) => "hidden".to_owned(),
+                            }
+                        ));
+                    }
+                    if local {
+                        if let Ok(mut update) = CURSOR_UPDATE.lock() {
+                            *update = Some(image);
+                        }
+                    }
+                    *published = Some(key);
+                    inner.viewer_cursor = drawn_by_viewer;
+                } else {
+                    drawn_by_viewer = inner.viewer_cursor;
+                }
+            }
+            if !drawn_by_viewer {
+                inner.cursor.compose(&mut pixels, width, height)?;
+            }
             let (cursor_visible, cursor_x, cursor_y) = inner.cursor.state();
             let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
             acquired.finish()?;
@@ -607,7 +691,14 @@ fn update_cursor(
         return Err("Invalid sign-in pointer buffer result".into());
     }
     bytes.truncate(required as usize);
-    cursor.shape(info.Type, info.Width, info.Height, info.Pitch, bytes)
+    cursor.shape(
+        info.Type,
+        info.Width,
+        info.Height,
+        info.Pitch,
+        (info.HotSpot.x.max(0) as u32, info.HotSpot.y.max(0) as u32),
+        bytes,
+    )
 }
 #[cfg(test)]
 mod tests {

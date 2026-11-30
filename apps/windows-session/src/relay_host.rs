@@ -150,6 +150,9 @@ where
     // The owner's one-time setup covers every tool on the one connection too: no prompt per connection.
     if settings.local_files {
         crate::media::preset_tools(&extras, &drive_slot, &print_slot);
+        // ...and copying moves on its own, as in RDP: unless the owner chose Off, Button counts as Automatic here.
+        #[cfg(windows)]
+        crate::clipboard::OWNER_AUTOMATIC.store(true, Ordering::Release);
     }
     let indicator_control = Arc::new(AtomicBool::new(true));
     let workers = [

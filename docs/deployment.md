@@ -1,5 +1,19 @@
 # Deployment gates
 
+November 29 (night, backend, web and downloads; owner approved "deploy to production and do whatever is needed" and
+"turn on the continuous connection and everything"): `53a2627f07bbb2d095320df005e3d2a154f823e8` (main after PR #220)
+is the current Remote production release, **with the new system on**: `SIGNIN_AUTHORITY_ENABLED`,
+`SIGNIN_MEDIA_ENABLED` and `CONSOLE_CONTINUITY_ENABLED` are `"true"` in the release image map. Backup service run first
+(success); rollback tags `rollback-c0145dd` for backend, web and backup; old backend stopped, migrate ran clean, schema
+and role verification passed, backend and web up, public `/health` and `/ready` 200, no backend errors, `current` and
+`DEPLOYED_RELEASE` repointed, all nine health dry-run checks passed. Nothing was paired to production at the time (one
+account, both computers revoked), so no installed host was affected. Downloads now carry the sign-in build of the same
+commit: `BeaconRemoteSetup-53a2627f.exe` (SHA-256 `04b7af62…`), its zip for the signed update feed, the Android host
+`BeaconRemoteHost-53a2627f.apk` (`20c9008c…`, signer `003eaaad…`, the key the Pixel's installed app uses; the October
+manifest's `9572944d…` belonged to an older key), and the current code-signing certificate (`56f2b823…`) with its trust
+script; `manifest.json` and `manifest.sig` were written last. Rollback: retag the `rollback-c0145dd` images,
+`up -d --no-deps backend web`, repoint `current` to `c0145dd`; the October installers are still in `downloads/`, but the October `manifest.json` was replaced, not kept (nothing installed depended on it).
+
 November 29 (evening, web only): `c0145dd03b9a7fa6e777eb5a1dbff852364d6f71` (main after PR #217: one-time tools,
 privacy mode, monitor switching, the calm sign-in tier and the prompt Desktop title) is the current Remote production
 release. Only the web container changed (the protocol change is viewer-to-computer only; the backend does not use it);
