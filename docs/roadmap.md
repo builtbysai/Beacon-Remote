@@ -70,11 +70,12 @@ result in [testing-remaining.md](testing-remaining.md) and move the item up into
 In order. Each ends with tests (and a lab run when the lab is free; otherwise it joins the testing queue), then a PR,
 merge, and a production rollout where it changes something shipped.
 
-1. **Faster Connect to picture**: wake requests are a long poll (PR #234, live with its installer `0ff334b`): a Connect
-   reaches the computer in ~5 ms and the worker is ready ~0.5 s later; unlocked Connect to picture went from ~6.3 s
-   to 5.2–5.8 s. What remains (~4.5 s, on every path) is the peer connection and the first frame. Next: log the
-   connection steps in milliseconds, start capture while the connection is being set up, and send the first frame as
-   soon as the media path is up.
+1. **Faster Connect to picture**: wake requests are a long poll (PR #234), and a fresh hardware encoder now starts
+   with a keyframe (its own first keyframe went out with its proof-of-life frames, so the browser waited ~2.4 s for the
+   next one). Lab laptop, `e2e.mjs --timeline`: unlocked Connect to picture 3.2 s (from ~6.3 s), locked 4.7 s. Of the
+   3.2 s: ~1.1 s until the browser's peer exists (lease, worker start), ~1.1–1.3 s ICE and DTLS over the internet
+   path, ~0.6 s capture and encoder start (capture deliberately waits for the authenticated peer), ~0.1 s decode. Next
+   candidates: start the encoder (not capture) before the peer connects, and send the lease with the wake.
 2. **Latency**: Nov 30 over the internet path on an unlocked Connect: 372 ms median keystroke to picture (47 ms round
    trip, browser jitter buffer 126 ms). The lab browser gathers only its default-route addresses even with --cable, so
    the direct path cannot be shown here. Next: ask the browser for the smallest playout delay and time the remaining
