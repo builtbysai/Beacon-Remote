@@ -306,6 +306,15 @@ export const signinDisplay = z
     monitor: z.number().int().min(0).max(15).optional(),
   })
   .strict();
+// Why the computer is ending this connection, sent just before it does (so the viewer explains instead of waiting).
+export const signinEnded = z
+  .object({
+    type: z.literal("ended"),
+    version: z.literal(1),
+    ...signinContext,
+    reason: z.enum(["another-user"]),
+  })
+  .strict();
 // The pointer for a viewer that draws it itself: its image and hotspot whenever it changes, or null to hide the
 // viewer's own pointer (hidden on the computer, or too large and left in the picture). A PNG at most 128x128, small enough for one message.
 export const signinCursor = z

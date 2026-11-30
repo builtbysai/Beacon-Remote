@@ -91,6 +91,9 @@ fn tier(smooth: bool) -> (u32, u32, Duration) {
     }
 }
 const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
+/// The input channel is open and its display message sent: the viewer has taken the input channel, so feature
+/// channels may follow (the viewer refuses a feature channel that arrives before it).
+static INPUT_ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn rejected() -> HostError {
     "Sign-in media ended or unavailable".into()
 }
@@ -529,7 +532,15 @@ async fn input(
     let mut monitors_announced = false;
     let mut desktop_checked = Instant::now();
     let result=async {loop {tokio::select! {biased;
-        _=tick.tick()=>{scope.authorize_signaling()?;if adapter.is_some(){
+        _=tick.tick()=>{
+            // Another account signed in on this console: say so before ending, so the viewer does not wait for a
+            // desktop that is not the owner's (best effort; the connection ends either way).
+            if crate::signin_worker::ANOTHER_USER.swap(false,Ordering::AcqRel) {
+                let ended=serde_json::json!({"type":"ended","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"reason":"another-user"});
+                let _=tokio::time::timeout(Duration::from_millis(500),channel.send_text(&ended.to_string())).await;
+                return Err(rejected());
+            }
+            scope.authorize_signaling()?;if adapter.is_some(){
             scope.authorize()?;
             // Reaching the owner's desktop: tell the viewer at once (its title says Desktop without waiting for the
             // server's view of the console) along with the monitors it can switch between. Again after a relock.
@@ -570,6 +581,7 @@ async fn input(
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
                     "id":display.id,"width":display.width,"height":display.height,"encodedWidth":WIDTH,"encodedHeight":HEIGHT,"cursorComposited":true,"localCursor":true});
                 checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
             Some(DataChannelEvent::OnMessage(message))=>{
                 scope.authorize()?;
@@ -744,8 +756,9 @@ async fn peer(
                     // relay starts with the controller's name and is not refused.
                     if answered && !relay_started && relay_connect.is_none() && crate::signin_worker::continuing()
                         && crate::signin_worker::continued_controller().is_some_and(|name| !name.is_empty())
-                        // ...and once the viewer is connected (an attached worker is on the desktop from the start).
-                        && scope.authorize().is_ok() {
+                        // ...and once the viewer is connected and has the input channel (an attached worker is on the
+                        // desktop from the start, so these can come first).
+                        && scope.authorize().is_ok() && INPUT_ANNOUNCED.load(Ordering::Acquire) {
                         let (_,_,console)=scope.signaling_binding()?;
                         if crate::signin_worker::owner_desktop_console(console) && crate::signin_worker::locked_console()!=Some(console) {
                             relay_connect=Some(tokio::spawn(crate::signin_relay::prepare(console)));
@@ -965,6 +978,7 @@ impl SignInMedia {
         crate::signin_privacy::clear();
         crate::signin_capture::reset_monitor();
         crate::signin_capture::set_local_cursor(false);
+        INPUT_ANNOUNCED.store(false, Ordering::Release);
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();
         };

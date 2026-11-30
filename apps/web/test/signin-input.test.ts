@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
   signInCursor,
+  signInEnded,
   signInDisplay,
   signInInput,
   signInAttentionReply,
@@ -190,4 +191,27 @@ test("the computer's pointer is accepted only for this connection, within size, 
     }),
   );
   assert.deepEqual(body.input, { type: "local_cursor", on: true });
+});
+
+test("the computer's reason for ending is read only for this connection and only as a known reason", () => {
+  const scope = {
+    leaseId: randomUUID(),
+    instanceId: randomUUID(),
+    consoleSessionId: 2,
+  };
+  const ended = (overrides: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      consoleSessionId: scope.consoleSessionId,
+      instanceId: scope.instanceId,
+      leaseId: scope.leaseId,
+      reason: "another-user",
+      scope: "windows:sign-in",
+      type: "ended",
+      version: 1,
+      ...overrides,
+    });
+  assert.equal(signInEnded(ended(), scope), "another-user");
+  assert.equal(signInEnded(ended({ leaseId: randomUUID() }), scope), null);
+  assert.equal(signInEnded(ended({ reason: "anything" }), scope), null);
+  assert.equal(signInEnded(ended({ extra: true }), scope), null);
 });

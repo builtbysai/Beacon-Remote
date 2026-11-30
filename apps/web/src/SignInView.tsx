@@ -64,6 +64,17 @@ export function SignInView({
   const [showingDesktop, setShowingDesktop] = useState(false);
   // When the computer itself last said it shows the desktop; the server's view lags it by a few seconds.
   const desktopSaidAt = useRef(0);
+  // Why the computer said it is ending the connection, if it did.
+  const endedReason = useRef<string | null>(null);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const said = (event: Event) => {
+      endedReason.current = String((event as CustomEvent).detail);
+    };
+    element.addEventListener("beacon-ended", said);
+    return () => element.removeEventListener("beacon-ended", said);
+  }, []);
   // Privacy mode on the owner's desktop: the computer's own monitor is blanked while you work. Windows ends it on any
   // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
   const [privacy, setPrivacy] = useState(false);
@@ -585,6 +596,15 @@ export function SignInView({
           if (!disposed) {
             setInput(false);
             setPicture(false);
+            // The computer said another account signed in: nothing to hand over to, so say so and stop here.
+            if (endedReason.current === "another-user") {
+              connection.current?.stop();
+              setEnded(true);
+              setStatus(
+                "Someone else signed in on this computer, so the connection ended.",
+              );
+              return;
+            }
             const active = connection.current,
               context = active?.handoffContext();
             if (

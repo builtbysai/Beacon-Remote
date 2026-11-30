@@ -8,6 +8,7 @@ import {
   signInInput,
   signInDisplay,
   signInCursor,
+  signInEnded,
   signInAttentionReply,
   type SignInInputScope,
 } from "./signin-input.js";
@@ -960,6 +961,15 @@ export function attachRemoteInput(
       }
       if (disposed || !signIn.live() || typeof event.data !== "string") {
         onFailure();
+        return;
+      }
+      // The computer says why it is ending the connection: the view explains instead of waiting for a desktop.
+      if (display && event.data.includes('"type":"ended"')) {
+        const reason = signInEnded(event.data, signIn);
+        if (reason)
+          element.dispatchEvent(
+            new CustomEvent("beacon-ended", { detail: reason }),
+          );
         return;
       }
       // The pointer this page draws itself (only after the computer offered it and this page asked).

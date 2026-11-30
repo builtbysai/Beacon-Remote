@@ -563,6 +563,16 @@ export function registerSigninAuthority(
         .safeParse(request.body ?? {}).success
     )
       return reply.code(400).send({ error: "Invalid sign-in lease" });
+    // The owner's own earlier desktop connection to this computer (a closed tab still inside its reconnect window, a
+    // fallback that never finished) gives way to their new Connect. A live sign-in lease (renewed every few seconds by
+    // its viewer) and anyone else's session still block it below.
+    const ownSessions = await pool.query<{ id: string }>(
+      `SELECT s.id FROM view_sessions s JOIN machines m ON m.id=s.machine_id
+       WHERE s.machine_id=$1 AND s.account_id=$2 AND m.account_id=$2
+         AND s.status IN ('requested','connecting','active') AND s.expires_at>now()`,
+      [parsed.data.id, account],
+    );
+    for (const session of ownSessions.rows) await stopDesktop(session.id);
     const client = await pool.connect();
     try {
       await client.query("BEGIN");

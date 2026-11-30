@@ -1175,6 +1175,8 @@ try {
     .evaluate(`(window.__labErrors ?? []).slice(-5).join(" | ")`)
     .catch(() => "");
   if (pageErrors) console.log(`        page errors: ${pageErrors}`);
+  const labEnd = await viewer.evaluate(`window.__labEnd ?? ""`).catch(() => "");
+  if (labEnd) console.log(`        sign-in connection ended: ${labEnd}`);
   // What the viewer was telling the person at that moment (status lines and tool buttons only).
 } finally {
   await viewer.close().catch(() => {});

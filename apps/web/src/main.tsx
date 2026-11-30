@@ -527,7 +527,7 @@ function App() {
             machine.id,
             AbortSignal.any([
               attempt.signal,
-              AbortSignal.timeout(signedIn ? 12_000 : 25_000),
+              AbortSignal.timeout(signedIn ? 20_000 : 25_000),
             ]),
           ).finally(() => setBusy(false));
           if (attempt.signal.aborted || connecting.current !== attempt) return;

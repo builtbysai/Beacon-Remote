@@ -415,6 +415,9 @@ pub(crate) fn may_show_signin_controls(console: u32) -> bool {
 /// A fresh sign-in (after a restart or sign-out): for a few seconds Windows reports the console with no user while it
 /// prepares the session. A continuing worker waits for it to become the owner's (up to ~5 s) instead of ending.
 /// Never waits when someone else is on the console; a real sign-in desktop again is fine too.
+/// Another account signed in on the console this worker followed: the viewer is told why the connection ends.
+pub(crate) static ANOTHER_USER: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 fn owner_arrives(console: u32) -> bool {
     if continued_user().is_none() {
         return false;
@@ -423,8 +426,11 @@ fn owner_arrives(console: u32) -> bool {
         if owner_desktop_console(console) || on_signin_desktop(console) {
             return true;
         }
-        // Someone else signed in: end now.
-        if console_owner_session(console).is_some() {
+        // Someone else signed in: end now, and tell the viewer why.
+        if let Some(current) = console_owner_session(console) {
+            if continued_user().is_some_and(|user| !current.eq_ignore_ascii_case(&user)) {
+                ANOTHER_USER.store(true, std::sync::atomic::Ordering::Release);
+            }
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
