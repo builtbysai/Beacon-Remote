@@ -1331,7 +1331,8 @@ export function attachRemoteInput(
     const detail = (event as CustomEvent).detail as unknown;
     if (!signIn || !canDirectVideo) return;
     if (detail === "keyframe") send({ type: "keyframe" });
-    else if (typeof detail === "boolean") send({ type: "direct_video", on: detail });
+    else if (typeof detail === "boolean")
+      send({ type: "direct_video", on: detail });
   };
   element.addEventListener("beacon-direct-video", directVideo);
   element.addEventListener("beacon-nav", navigate);

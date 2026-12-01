@@ -135,7 +135,11 @@ export class FrameAssembler {
         data.set(part!, at);
         at += part!.length;
       }
-      this.complete.set(piece.frame, { frame: piece.frame, key: entry.key, data });
+      this.complete.set(piece.frame, {
+        frame: piece.frame,
+        key: entry.key,
+        data,
+      });
     }
     return this.drain();
   }

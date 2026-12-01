@@ -465,8 +465,7 @@ try {
         if (outcome.arrived !== null) arrivals.push(outcome.arrived);
         if (outcome.arrived !== null && outcome.shown !== null)
           viewerParts.push(outcome.shown - outcome.arrived);
-      }
-      else {
+      } else {
         missed++;
         lastMiss = outcome;
       }

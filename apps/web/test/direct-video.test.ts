@@ -18,21 +18,44 @@ const piece = (
 
 test("a fragment is read back as written, and malformed ones are refused", () => {
   const read = parseFragment(fragment(true, 7, 1, 3, bytes(9, 8)));
-  assert.deepEqual(
-    read && { ...read, payload: [...read.payload] },
-    { key: true, frame: 7, index: 1, count: 3, payload: [9, 8] },
-  );
+  assert.deepEqual(read && { ...read, payload: [...read.payload] }, {
+    key: true,
+    frame: 7,
+    index: 1,
+    count: 3,
+    payload: [9, 8],
+  });
   const good = new Uint8Array(fragment(false, 1, 0, 1, bytes(1)));
   const broken = (change: (copy: Uint8Array) => void) => {
     const copy = good.slice();
     change(copy);
     return parseFragment(copy.buffer);
   };
-  assert.equal(broken((c) => (c[0] = 0)), null, "magic");
-  assert.equal(broken((c) => (c[1] = 2)), null, "version");
-  assert.equal(broken((c) => (c[2] = 2)), null, "unknown flag");
-  assert.equal(broken((c) => (c[11] = 0)), null, "zero fragments");
-  assert.equal(broken((c) => (c[9] = 1)), null, "index past count");
+  assert.equal(
+    broken((c) => (c[0] = 0)),
+    null,
+    "magic",
+  );
+  assert.equal(
+    broken((c) => (c[1] = 2)),
+    null,
+    "version",
+  );
+  assert.equal(
+    broken((c) => (c[2] = 2)),
+    null,
+    "unknown flag",
+  );
+  assert.equal(
+    broken((c) => (c[11] = 0)),
+    null,
+    "zero fragments",
+  );
+  assert.equal(
+    broken((c) => (c[9] = 1)),
+    null,
+    "index past count",
+  );
   assert.equal(parseFragment(good.slice(0, 12).buffer), null, "no payload");
   assert.equal(
     parseFragment(new ArrayBuffer(12 + 64 * 1024 + 1)),
