@@ -980,6 +980,7 @@ async fn peer(
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
             let mut sent=0u64;
+            let mut payload_type=None;
             let mut input_to_sent=Vec::<u128>::new();let mut encoded_to_sent=Vec::<u128>::new();
             // Each sample's duration is the real time since the previous one, so RTP timestamps follow the actual frame
             // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
@@ -992,6 +993,30 @@ async fn peer(
             let mut relay_replies=None::<mpsc::Receiver<Command>>;
             let mut tick=tokio::time::interval(Duration::from_millis(10));
             let result=async {loop {tokio::select! {biased;
+                // A finished frame goes out before the 10 ms housekeeping below (ADR 0071): it used to wait behind it.
+                packet=receiver.recv()=>{
+                    let packet=packet.ok_or_else(rejected)?;
+                    if let Err(error)=scope.authorize(){crate::signin_worker::trace(&format!("peer loop: authority check before sending failed: {error}"));return Err(error);}
+                    // The negotiated payload type does not change during the connection: read it once.
+                    let payload=match payload_type {Some(known)=>known,None=>{
+                        let parameters=checked(&scope,true,sender.get_parameters()).await?;
+                        let found=parameters.rtp_parameters.codecs.first().ok_or_else(rejected)?.payload_type;
+                        payload_type=Some(found);found
+                    }};
+                    // Bytes owns zeroizing storage, including while buffered in RTP.
+                    let pressed=packet.input;
+                    let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
+                    checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
+                    sent+=1;
+                    // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
+                    if let Some((input,encoded))=pressed {
+                        input_to_sent.push(input.elapsed().as_millis());encoded_to_sent.push(encoded.elapsed().as_millis());
+                        if encoded_to_sent.len()>=20 {encoded_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: encoded to sent (queue, packetising) median {} ms, p90 {} ms",encoded_to_sent[10],encoded_to_sent[18]));encoded_to_sent.clear();}
+                        if input_to_sent.len()>=20 {input_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: input to frame sent median {} ms, p90 {} ms",input_to_sent[10],input_to_sent[18]));input_to_sent.clear();}
+                    }
+                    if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
+                },
+
                 _=tick.tick()=>{
                     if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
@@ -1067,24 +1092,6 @@ async fn peer(
                 candidate=candidate_receiver.recv()=>{
                     let candidate=candidate.ok_or_else(rejected)?;
                     signaling.send(Command::Candidate(Candidate{candidate:candidate.candidate,sdp_mid:candidate.sdp_mid,sdp_m_line_index:candidate.sdp_mline_index}))?;
-                },
-                packet=receiver.recv()=>{
-                    let packet=packet.ok_or_else(rejected)?;
-                    if let Err(error)=scope.authorize(){crate::signin_worker::trace(&format!("peer loop: authority check before sending failed: {error}"));return Err(error);}
-                    let parameters=checked(&scope,true,sender.get_parameters()).await?;
-                    let payload=parameters.rtp_parameters.codecs.first().ok_or_else(rejected)?.payload_type;
-                    // Bytes owns zeroizing storage, including while buffered in RTP.
-                    let pressed=packet.input;
-                    let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
-                    checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
-                    sent+=1;
-                    // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
-                    if let Some((input,encoded))=pressed {
-                        input_to_sent.push(input.elapsed().as_millis());encoded_to_sent.push(encoded.elapsed().as_millis());
-                        if encoded_to_sent.len()>=20 {encoded_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: encoded to sent (queue, packetising) median {} ms, p90 {} ms",encoded_to_sent[10],encoded_to_sent[18]));encoded_to_sent.clear();}
-                        if input_to_sent.len()>=20 {input_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: input to frame sent median {} ms, p90 {} ms",input_to_sent[10],input_to_sent[18]));input_to_sent.clear();}
-                    }
-                    if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
                 },
             }}}.await;
             scope.stop();
