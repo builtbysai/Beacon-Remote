@@ -33,9 +33,14 @@ router) with a **37–106 ms** round trip, so most of the time was ours:
 | Browser jitter buffer                                    | 80–280 ms    | bypassed by the direct path    |
 | Keystroke to picture, median (p90)                       | 304 (670) ms | **229 (340) ms**, best 155 ms  |
 
-About 100 ms between the keystroke and the frame leaving the computer is still unexplained (the viewer's keystroke
-to the frame's arrival is ~220 ms against a 40–60 ms round trip and ~60 ms on the computer): the input's own journey
-is the next thing to measure.
+Most of the ~100 ms that looked unexplained was Notepad: Windows 11 Notepad takes tens of milliseconds to redraw after a
+key. Against a window that repaints within one frame (`e2e.mjs --fast-target`, `scripts/lab/latency-target.ps1`)
+keystroke to picture is **143 ms median, best 92 ms** on the same path: the network round trip (40–120 ms on the lab's
+internet path) plus the computer's 45 ms (19 ms waiting for capture, 18 ms conversion and encode, 6 ms to send) plus
+the viewer's decode and display. Comparisons with RDP or VNC must use the same target window.
+
+Next on the computer: convert and scale on the graphics card straight from the captured texture to the encoder (no
+processor copy, about 15 ms), and wait on the next frame instead of polling every 10–16 ms (about 10 ms).
 
 ## Decision: the order of work
 

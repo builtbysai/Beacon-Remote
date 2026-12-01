@@ -24,6 +24,10 @@ health check is never a result here.
 
 ## Latest results
 
+- **December 1, 2026 (`de639b1`, lab laptop, unlocked Connect, `--fast-target`):** keystroke to picture 143 ms median,
+  p90 285 ms, best 92 ms (round trip 40–120 ms); computer's part 45 ms (press to captured 19, captured to encoded 18,
+  encoded to sent 6).
+
 - **December 1, 2026 (branch `perf/latency-path`, lab laptop, lab internet path, 40–60 ms round trip):** keystroke to
   picture 229 ms median, p90 340 ms with the direct video path, against 304/670 ms on the ordinary track in the same
   session; 1353 of 1359 frames decoded and shown. Computer's part: press to captured 18–26 ms, captured to encoded

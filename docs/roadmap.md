@@ -102,7 +102,8 @@ something shipped (an installer only after a lab run). Work in this order:
 
 **M1. Latency** ([ADR 0071](decisions/0071-latency-budget-and-direct-video.md)). Target 25 ms on the same network, the
 network round trip + 20 ms over the internet. Now (Dec 1, lab internet path, 40–60 ms round trip): keystroke to
-picture **229 ms** median, p90 340 ms (from 304/670 ms).
+picture **229 ms** median, p90 340 ms (from 304/670 ms) typing into Notepad; **143 ms**, best 92 ms, against a window
+that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Notepad redrawing.
 
 1. Done: every latency run reports the path, the round trip, which video path was used, and the computer's own steps
    (press to captured, captured to encoded, encoded to sent).
@@ -110,8 +111,9 @@ picture **229 ms** median, p90 340 ms (from 304/670 ms).
    buffer); the ordinary track is the fallback. Not yet released.
 3. Started: colour conversion threaded (identical output). Next on the computer: hand the frame to the graphics card
    for conversion, wait on the frame instead of the 10 ms poll, intra refresh, pacing.
-4. Next: find the ~100 ms still unexplained between the keystroke and the frame leaving the computer (the input's own
-   path over the data channel).
+4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). Next on the computer:
+   conversion and scaling on the graphics card from the captured texture into the encoder (~15 ms), and waiting on the
+   next frame instead of polling (~10 ms).
 5. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).
 6. Display: 120 Hz when the viewer's screen has it.
 7. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).
