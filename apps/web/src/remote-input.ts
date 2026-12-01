@@ -248,8 +248,6 @@ export function attachRemoteInput(
   // Every monitor at once (ADR 0068): the computer draws the pointer into the picture, so none is drawn here.
   let pictureCursor = false;
   let canShowAll = false;
-  // The computer can send its picture on a data channel this page decodes itself (ADR 0071).
-  let canDirectVideo = false;
   const showCursor = () => {
     if (pictureCursor && element.style) {
       ++cursorGeneration;
@@ -1027,10 +1025,6 @@ export function attachRemoteInput(
       encoded = { width: next.encodedWidth, height: next.encodedHeight };
       display = next;
       canShowAll = next.canShowAll === true;
-      const directOffered = !canDirectVideo && next.directVideo === true;
-      canDirectVideo = next.directVideo === true;
-      if (directOffered)
-        element.dispatchEvent(new CustomEvent("beacon-direct-video-offered"));
       // Every monitor at once: the pointer is in the picture; this page marks the mouse with a small crosshair.
       pictureCursor = next.allMonitors === true;
       if (next.monitors !== undefined)
@@ -1326,26 +1320,6 @@ export function attachRemoteInput(
     send({ type: "select_monitor", index });
   };
   element.addEventListener("beacon-monitor", selectMonitor);
-  // The direct video path: turn it on or off, or ask for a keyframe after a lost frame (only if the computer offered it).
-  // Input is held back until the picture has its announced size, so an on/off asked for earlier waits for it.
-  let directPending: boolean | null = null;
-  const flushDirect = () => {
-    if (directPending === null || !element.videoWidth) return;
-    if (send({ type: "direct_video", on: directPending }) !== undefined)
-      directPending = null;
-  };
-  const directVideo = (event: Event) => {
-    const detail = (event as CustomEvent).detail as unknown;
-    if (!signIn || !canDirectVideo) return;
-    if (detail === "keyframe") send({ type: "keyframe" });
-    else if (typeof detail === "boolean") {
-      directPending = detail;
-      flushDirect();
-    }
-  };
-  element.addEventListener("beacon-direct-video", directVideo);
-  element.addEventListener("loadeddata", flushDirect);
-  element.addEventListener("resize", flushDirect);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1447,9 +1421,6 @@ export function attachRemoteInput(
     element.removeEventListener("resize", askLocalCursor);
     if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
-    element.removeEventListener("beacon-direct-video", directVideo);
-    element.removeEventListener("loadeddata", flushDirect);
-    element.removeEventListener("resize", flushDirect);
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);
     element.removeEventListener(

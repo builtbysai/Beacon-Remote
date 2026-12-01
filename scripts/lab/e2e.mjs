@@ -94,6 +94,13 @@ try {
   await command("Page.addScriptToEvaluateOnNewDocument", {
     source: `window.__labErrors = []; addEventListener("error", (e) => __labErrors.push(String(e.message))); addEventListener("unhandledrejection", (e) => __labErrors.push(String(e.reason))); const original = console.error; console.error = (...a) => { __labErrors.push(a.map(String).join(" ")); original(...a); };`,
   });
+  // --no-direct: keep the browser's own video path (ADR 0071's direct path off), to compare the two.
+  if (process.argv.includes("--no-direct")) {
+    await command("Page.enable", {});
+    await command("Page.addScriptToEvaluateOnNewDocument", {
+      source: `try { localStorage.setItem("beacon-direct-video", "off"); } catch {}`,
+    });
+  }
   if (process.argv.includes("--latency") || process.argv.includes("--timeline"))
     await command("Page.enable", {});
   if (process.argv.includes("--latency"))
@@ -519,8 +526,14 @@ try {
         peers: window.__peers.length,
         dropped: video.framesDropped,
         size: video.frameWidth + "x" + video.frameHeight,
+        // Which path the picture took: the direct one (a generated track, ADR 0071) or the video track.
+        path: (() => { const track = document.querySelector(".live-view video")?.srcObject?.getVideoTracks?.()[0]; return track ? (track.constructor.name === "MediaStreamTrackGenerator" ? "direct" : "video track") : "?"; })(),
       };
     })()`);
+    const direct = await evaluate(
+      `JSON.stringify(window.__beaconDirectVideo ?? null)`,
+    );
+    if (direct !== "null") console.log(`        direct video: ${direct}`);
     const median = (list) =>
       list.length
         ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
@@ -533,7 +546,7 @@ try {
       );
     if (stats)
       mark(
-        `latency: route ${stats.route ?? "?"}; network round trip ${stats.rtt === null ? "?" : (stats.rtt * 1000).toFixed(0)} ms,${stats.fps ?? "?"} fps at ${stats.size ?? "?"}, jitter buffer ${stats.jitterBufferMs?.toFixed(0) ?? "?"} ms, receive-to-decoded ${stats.processingMs?.toFixed(0) ?? "?"} ms, decode ${stats.decodeMs?.toFixed(1) ?? "?"} ms (${stats.decoder ?? "?"}), ${stats.dropped ?? 0} dropped`,
+        `latency: ${stats.path ?? "?"} path; route ${stats.route ?? "?"}; network round trip ${stats.rtt === null ? "?" : (stats.rtt * 1000).toFixed(0)} ms,${stats.fps ?? "?"} fps at ${stats.size ?? "?"}, jitter buffer ${stats.jitterBufferMs?.toFixed(0) ?? "?"} ms, receive-to-decoded ${stats.processingMs?.toFixed(0) ?? "?"} ms, decode ${stats.decodeMs?.toFixed(1) ?? "?"} ms (${stats.decoder ?? "?"}), ${stats.dropped ?? 0} dropped`,
       );
     else
       mark(
@@ -1408,6 +1421,11 @@ try {
     .evaluate(`(window.__labErrors ?? []).slice(-5).join(" | ")`)
     .catch(() => "");
   if (pageErrors) console.log(`        page errors: ${pageErrors}`);
+  const directState = await viewer
+    .evaluate(`JSON.stringify(window.__beaconDirectVideo ?? null)`)
+    .catch(() => "null");
+  if (directState !== "null")
+    console.log(`        direct video: ${directState}`);
   const labEnd = await viewer.evaluate(`window.__labEnd ?? ""`).catch(() => "");
   if (labEnd) console.log(`        sign-in connection ended: ${labEnd}`);
   const shown = await viewer

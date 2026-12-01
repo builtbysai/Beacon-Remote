@@ -82,13 +82,7 @@ export function SignInView({
       endedReason.current = String((event as CustomEvent).detail);
     };
     element.addEventListener("beacon-ended", said);
-    // ADR 0071: the computer can send its picture for this page to decode itself; the connection asks if it can.
-    const directOffered = () => connection.current?.directVideoOffered();
-    element.addEventListener("beacon-direct-video-offered", directOffered);
-    return () => {
-      element.removeEventListener("beacon-ended", said);
-      element.removeEventListener("beacon-direct-video-offered", directOffered);
-    };
+    return () => element.removeEventListener("beacon-ended", said);
   }, []);
   // Privacy mode on the owner's desktop: the computer's own monitor is blanked while you work. Windows ends it on any
   // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
@@ -540,10 +534,6 @@ export function SignInView({
           element.srcObject = stream;
           play();
         },
-        directVideo: (detail) =>
-          video.current?.dispatchEvent(
-            new CustomEvent("beacon-direct-video", { detail }),
-          ),
         // ADR 0068 stage 2: the console connection carries the feature channels once on the owner's desktop.
         permission: (message) => {
           if (disposed) return;

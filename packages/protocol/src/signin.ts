@@ -16,11 +16,6 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all_monitors") }).strict(),
   // The viewer draws the pointer at its own mouse position (no round trip); the computer sends the shape instead.
   z.object({ type: z.literal("local_cursor"), on: z.boolean() }).strict(),
-  // ADR 0071: send the encoded picture on a data channel this page decodes itself (no browser jitter buffer), or go
-  // back to the video track (only when the display message has `directVideo`).
-  z.object({ type: z.literal("direct_video"), on: z.boolean() }).strict(),
-  // A direct-video frame was lost: the next picture should be a keyframe.
-  z.object({ type: z.literal("keyframe") }).strict(),
 ]);
 
 // Deliberately distinct from boot presence and ordinary desktop authorization.
@@ -328,8 +323,6 @@ export const signinDisplay = z
     allMonitors: z.boolean().optional(),
     // This computer understands `all_monitors` (older ones end the connection on a message they do not know).
     canShowAll: z.literal(true).optional(),
-    // This computer understands `direct_video` and `keyframe` (ADR 0071).
-    directVideo: z.literal(true).optional(),
   })
   .strict();
 // Why the computer is ending this connection, sent just before it does (so the viewer explains instead of waiting).

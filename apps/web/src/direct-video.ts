@@ -1,206 +1,22 @@
-// The direct video path (ADR 0071 step 5): the computer sends its encoded frames on an unordered data channel of the
-// same peer connection, and this page decodes them with WebCodecs and shows each one the moment it is decoded, through a
-// generated track on the same video element. This skips the browser's jitter buffer, which held frames 55–280 ms on
-// the lab path although the page asks for zero. The RTP video track stays as the fallback: any error here goes back to it.
+// The direct video path (ADR 0071 step 5). The picture still arrives as ordinary RTP video, with its retransmission and
+// congestion control, but this page takes each complete encoded frame from the receiver (Chrome's encoded streams)
+// and decodes it itself with WebCodecs, showing it through a generated track on the same video element. Chrome hands
+// over a frame before its jitter buffer, which held frames 55–280 ms on the lab path although the page asks for zero.
+// The frames are also passed on unchanged, so the browser's own decoder keeps the ordinary track ready as the fallback
+// and keeps asking for keyframes after a loss.
 
-/** The data channel's label; the computer opens it only after this page asked (`direct_video`). */
-export const DIRECT_VIDEO_LABEL = "beacon-signin-video-v1";
-
-const MAGIC = 0x42;
-const VERSION = 1;
-export const FRAGMENT_HEADER = 12;
-const MAX_FRAGMENT_PAYLOAD = 64 * 1024;
-const MAX_FRAGMENTS = 2048;
-const MAX_FRAME_BYTES = 8 * 1024 * 1024;
-/** Frames being assembled at once; more means the channel is losing fragments. */
-const MAX_PARTIAL = 8;
-/** A frame that completed while an earlier one is still missing waits this long for it, then the picture restarts. */
-export const GAP_WAIT_MS = 60;
-
-export type Fragment = {
-  key: boolean;
-  frame: number;
-  index: number;
-  count: number;
-  payload: Uint8Array;
+/** Counters for the lab's latency run (numbers only, never picture data). */
+export const directVideoStats = {
+  frames: 0,
+  decoded: 0,
+  shown: 0,
+  skipped: 0,
+  dropped: 0,
+  tapped: false,
+  failure: "",
 };
-
-/**
- * One fragment: 12-byte header (0x42, version 1, flags with bit 0 = keyframe, a zero byte, frame number u32, fragment
- * index u16, fragment count u16, all big-endian) and a non-empty payload. Anything else is refused.
- */
-export function parseFragment(data: ArrayBuffer): Fragment | null {
-  if (
-    !(data instanceof ArrayBuffer) ||
-    data.byteLength <= FRAGMENT_HEADER ||
-    data.byteLength > FRAGMENT_HEADER + MAX_FRAGMENT_PAYLOAD
-  )
-    return null;
-  const view = new DataView(data);
-  const flags = view.getUint8(2);
-  if (
-    view.getUint8(0) !== MAGIC ||
-    view.getUint8(1) !== VERSION ||
-    (flags & ~1) !== 0 ||
-    view.getUint8(3) !== 0
-  )
-    return null;
-  const frame = view.getUint32(4);
-  const index = view.getUint16(8);
-  const count = view.getUint16(10);
-  if (count === 0 || count > MAX_FRAGMENTS || index >= count) return null;
-  return {
-    key: (flags & 1) === 1,
-    frame,
-    index,
-    count,
-    payload: new Uint8Array(data, FRAGMENT_HEADER),
-  };
-}
-
-/** Builds a fragment (the computer does this; here for tests). */
-export function fragment(
-  key: boolean,
-  frame: number,
-  index: number,
-  count: number,
-  payload: Uint8Array,
-): ArrayBuffer {
-  const out = new Uint8Array(FRAGMENT_HEADER + payload.length);
-  const view = new DataView(out.buffer);
-  view.setUint8(0, MAGIC);
-  view.setUint8(1, VERSION);
-  view.setUint8(2, key ? 1 : 0);
-  view.setUint32(4, frame);
-  view.setUint16(8, index);
-  view.setUint16(10, count);
-  out.set(payload, FRAGMENT_HEADER);
-  return out.buffer;
-}
-
-export type Frame = { frame: number; key: boolean; data: Uint8Array };
-
-type Partial = {
-  key: boolean;
-  count: number;
-  parts: (Uint8Array | undefined)[];
-  have: number;
-  bytes: number;
-};
-
-/**
- * Puts fragments back into whole frames and hands them out in order. A missing frame is waited for briefly; if it does
- * not come, everything up to the next keyframe is dropped and `keyframe` is asked for once (a delta frame cannot be
- * decoded without the one before it).
- */
-export class FrameAssembler {
-  private partial = new Map<number, Partial>();
-  private complete = new Map<number, Frame>();
-  private next: number | null = null;
-  private waitingForKey = true;
-  private gapSince: number | null = null;
-
-  constructor(
-    private readonly keyframe: () => void,
-    private readonly now: () => number = () => performance.now(),
-  ) {}
-
-  /** False if the fragment breaks the rules (the caller ends the direct path). */
-  push(piece: Fragment): Frame[] | null {
-    if (this.next !== null && piece.frame < this.next) return []; // late: already passed
-    let entry = this.partial.get(piece.frame);
-    if (!entry) {
-      if (this.complete.has(piece.frame)) return [];
-      if (this.partial.size >= MAX_PARTIAL) this.lost();
-      entry = {
-        key: piece.key,
-        count: piece.count,
-        parts: new Array<Uint8Array | undefined>(piece.count),
-        have: 0,
-        bytes: 0,
-      };
-      this.partial.set(piece.frame, entry);
-    }
-    if (entry.count !== piece.count || entry.key !== piece.key) return null;
-    if (entry.parts[piece.index]) return [];
-    entry.bytes += piece.payload.length;
-    if (entry.bytes > MAX_FRAME_BYTES) return null;
-    entry.parts[piece.index] = piece.payload;
-    entry.have += 1;
-    if (entry.have === entry.count) {
-      this.partial.delete(piece.frame);
-      const data = new Uint8Array(entry.bytes);
-      let at = 0;
-      for (const part of entry.parts) {
-        data.set(part!, at);
-        at += part!.length;
-      }
-      this.complete.set(piece.frame, {
-        frame: piece.frame,
-        key: entry.key,
-        data,
-      });
-    }
-    return this.drain();
-  }
-
-  /** Called now and then: a gap that has waited long enough restarts the picture from a keyframe. */
-  tick(): Frame[] {
-    return this.drain();
-  }
-
-  private drain(): Frame[] {
-    const out: Frame[] = [];
-    for (;;) {
-      if (this.waitingForKey) {
-        // Start (or restart) at the newest complete keyframe; anything before it is useless.
-        const keys = [...this.complete.values()].filter((f) => f.key);
-        if (!keys.length) {
-          if (this.complete.size > MAX_PARTIAL) this.lost();
-          return out;
-        }
-        const start = keys.reduce((a, b) => (b.frame > a.frame ? b : a));
-        for (const frame of [...this.complete.keys()])
-          if (frame < start.frame) this.complete.delete(frame);
-        for (const frame of [...this.partial.keys()])
-          if (frame < start.frame) this.partial.delete(frame);
-        this.waitingForKey = false;
-        this.next = start.frame;
-      }
-      const ready = this.complete.get(this.next!);
-      if (ready) {
-        this.complete.delete(ready.frame);
-        out.push(ready);
-        this.next = ready.frame + 1;
-        this.gapSince = null;
-        continue;
-      }
-      // The next frame is missing while a later one is complete: wait a little, then give up on it.
-      if (this.complete.size > 0) {
-        this.gapSince ??= this.now();
-        if (
-          this.now() - this.gapSince >= GAP_WAIT_MS ||
-          this.complete.size > MAX_PARTIAL
-        ) {
-          this.lost();
-          continue;
-        }
-      }
-      return out;
-    }
-  }
-
-  private lost() {
-    if (!this.waitingForKey) this.keyframe();
-    this.waitingForKey = true;
-    this.gapSince = null;
-    // Keep complete keyframes (the restart point); drop the rest.
-    for (const [frame, entry] of this.complete)
-      if (!entry.key) this.complete.delete(frame);
-    for (const [frame, entry] of this.partial)
-      if (!entry.key) this.partial.delete(frame);
-  }
-}
+(globalThis as { __beaconDirectVideo?: unknown }).__beaconDirectVideo =
+  directVideoStats;
 
 type Generator = MediaStreamTrack & {
   writable: WritableStream<VideoFrame>;
@@ -215,120 +31,160 @@ function generatorConstructor(): GeneratorConstructor | null {
     : null;
 }
 
-/** WebCodecs and a generated track are both needed (Chrome and Edge today); other browsers keep the RTP track. */
+/**
+ * Encoded frames, WebCodecs and a generated track are all needed (Chrome and Edge today); other browsers keep the
+ * ordinary video track. Checked before the peer connection is made, because the encoded streams are asked for there.
+ */
 export function directVideoSupported(): boolean {
+  // An escape hatch while it is new: localStorage "beacon-direct-video" = "off" keeps the ordinary track.
+  try {
+    if (globalThis.localStorage?.getItem("beacon-direct-video") === "off")
+      return false;
+  } catch {
+    // Storage unavailable: use the default.
+  }
   return (
     typeof globalThis.VideoDecoder === "function" &&
     typeof globalThis.EncodedVideoChunk === "function" &&
+    typeof globalThis.RTCRtpReceiver === "function" &&
+    "createEncodedStreams" in RTCRtpReceiver.prototype &&
     generatorConstructor() !== null
   );
+}
+
+/**
+ * Which frames can be decoded: from a keyframe on, each one following the last. After a gap (a frame the network lost
+ * for good) nothing is decoded until the next keyframe, which the browser's own decoder asks the computer for.
+ */
+export class FrameGate {
+  private waiting = true;
+  private last: number | null = null;
+
+  accept(key: boolean, frameId: number | undefined): boolean {
+    if (key) {
+      this.waiting = false;
+      this.last = frameId ?? null;
+      return true;
+    }
+    if (this.waiting) return false;
+    if (frameId !== undefined && this.last !== null) {
+      if (frameId <= this.last) return false; // repeated or out of order: already past it
+      if (frameId !== this.last + 1) {
+        this.waiting = true;
+        return false;
+      }
+    }
+    this.last = frameId ?? this.last;
+    return true;
+  }
 }
 
 /** Baseline H.264 up to level 5.1 (4K), in Annex B form as the computer's encoder writes it. */
 const CODEC = "avc1.42E033";
 
+/** What an encoded frame from the receiver looks like here (Chrome's RTCEncodedVideoFrame). */
+export type EncodedFrame = {
+  type: "key" | "delta" | "empty";
+  timestamp: number;
+  data: ArrayBuffer;
+  getMetadata?: () => { frameId?: number };
+};
+
 export type DirectVideoEvents = {
-  /** The first decoded picture: show this stream instead of the RTP one. */
+  /** The first decoded picture: show this stream instead of the ordinary track. */
   stream: (stream: MediaStream) => void;
-  /** A frame was lost: the computer should send a keyframe. */
-  keyframe: () => void;
-  /** Something here failed: go back to the RTP track (and tell the computer). */
+  /** Something here failed: go back to the ordinary track. */
   failed: () => void;
 };
 
-/** Receives, decodes and shows the direct video. `close()` ends it; a failure calls `failed` once. */
+/** Decodes and shows the encoded frames it is fed. `close()` ends it; a failure calls `failed` once. */
 export class DirectVideo {
   private decoder: VideoDecoder | null = null;
   private generator: Generator | null = null;
   private writer: WritableStreamDefaultWriter<VideoFrame> | null = null;
-  private assembler: FrameAssembler;
-  private timer: ReturnType<typeof setInterval>;
+  private readonly gate = new FrameGate();
   private shown = false;
   private closed = false;
 
-  constructor(
-    private readonly channel: RTCDataChannel,
-    private readonly events: DirectVideoEvents,
-  ) {
-    this.assembler = new FrameAssembler(() => events.keyframe());
-    channel.binaryType = "arraybuffer";
-    channel.onmessage = (event) => this.receive(event.data);
-    channel.onclose = () => this.fail();
-    channel.onerror = () => this.fail();
-    this.timer = setInterval(() => this.decode(this.assembler.tick()), 20);
-    void this.start();
-  }
-
-  private async start() {
+  constructor(private readonly events: DirectVideoEvents) {
     const Generator = generatorConstructor();
-    if (!Generator) return this.fail();
+    if (!Generator) {
+      queueMicrotask(() => this.fail("no track generator"));
+      return;
+    }
     try {
-      const support = await VideoDecoder.isConfigSupported({
-        codec: CODEC,
-        optimizeForLatency: true,
-      });
-      if (!support.supported || this.closed) return this.fail();
       this.generator = new Generator({ kind: "video" });
       this.writer = this.generator.writable.getWriter();
       this.decoder = new VideoDecoder({
         output: (frame) => this.show(frame),
-        error: () => this.fail(),
+        error: (error) => this.fail("decoder: " + error.message),
       });
       this.decoder.configure({ codec: CODEC, optimizeForLatency: true });
-    } catch {
-      this.fail();
+    } catch (error) {
+      queueMicrotask(() => this.fail("start: " + String(error)));
     }
   }
 
-  private receive(data: unknown) {
-    if (this.closed) return;
-    const piece = data instanceof ArrayBuffer ? parseFragment(data) : null;
-    if (!piece) return this.fail();
-    const frames = this.assembler.push(piece);
-    if (!frames) return this.fail();
-    this.decode(frames);
-  }
-
-  private decode(frames: Frame[]) {
+  /** One frame from the receiver; the caller passes it on to the browser afterwards. Never throws. */
+  feed(frame: EncodedFrame) {
     const decoder = this.decoder;
     if (this.closed || !decoder || decoder.state !== "configured") return;
-    for (const frame of frames) {
-      // Far behind (a slow decoder): start again from the next keyframe rather than show old pictures late.
-      if (decoder.decodeQueueSize > 6 && !frame.key) continue;
-      try {
-        decoder.decode(
-          new EncodedVideoChunk({
-            type: frame.key ? "key" : "delta",
-            timestamp: frame.frame * 16_667,
-            data: frame.data,
-          }),
-        );
-      } catch {
-        return this.fail();
-      }
+    if (frame.type === "empty") return;
+    directVideoStats.frames += 1;
+    const key = frame.type === "key";
+    let frameId: number | undefined;
+    try {
+      frameId = frame.getMetadata?.().frameId;
+    } catch {
+      frameId = undefined;
+    }
+    // Far behind (a slow decoder): wait for the next keyframe rather than show old pictures late.
+    if (
+      !this.gate.accept(key, frameId) ||
+      (!key && decoder.decodeQueueSize > 4)
+    ) {
+      directVideoStats.skipped += 1;
+      return;
+    }
+    try {
+      // The chunk copies the bytes, so the frame can be passed on to the browser unchanged.
+      decoder.decode(
+        new EncodedVideoChunk({
+          type: key ? "key" : "delta",
+          timestamp: frame.timestamp,
+          data: frame.data,
+        }),
+      );
+    } catch (error) {
+      this.fail("decode: " + String(error));
     }
   }
 
   private show(frame: VideoFrame) {
+    directVideoStats.decoded += 1;
     const writer = this.writer;
     if (this.closed || !writer || !this.generator) {
       frame.close();
       return;
     }
-    // A writer that cannot keep up drops the picture instead of queueing it (a late picture is worse than none).
-    if ((writer.desiredSize ?? 1) <= 0) {
+    // A writer that cannot keep up drops the picture instead of queueing it (a late picture is worse than none). The
+    // first one always goes: nothing reads the track until it is shown.
+    if (this.shown && (writer.desiredSize ?? 1) <= 0) {
+      directVideoStats.dropped += 1;
       frame.close();
       return;
     }
-    writer.write(frame).catch(() => this.fail());
+    directVideoStats.shown += 1;
+    writer.write(frame).catch((error) => this.fail("show: " + String(error)));
     if (!this.shown) {
       this.shown = true;
       this.events.stream(new MediaStream([this.generator]));
     }
   }
 
-  private fail() {
+  private fail(reason: string) {
     if (this.closed) return;
+    directVideoStats.failure = reason;
     this.close();
     this.events.failed();
   }
@@ -336,15 +192,6 @@ export class DirectVideo {
   close() {
     if (this.closed) return;
     this.closed = true;
-    clearInterval(this.timer);
-    this.channel.onmessage = null;
-    this.channel.onclose = null;
-    this.channel.onerror = null;
-    try {
-      this.channel.close();
-    } catch {
-      // Already closed.
-    }
     try {
       if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     } catch {
@@ -353,4 +200,46 @@ export class DirectVideo {
     this.writer?.close().catch(() => undefined);
     this.generator?.stop();
   }
+}
+
+/**
+ * Takes the receiver's encoded frames: each goes to `direct` (when there is one) and then on to the browser. Returns
+ * false if the receiver offers no encoded streams.
+ */
+export function tapEncodedFrames(
+  receiver: RTCRtpReceiver,
+  direct: () => DirectVideo | null,
+): boolean {
+  const create = (
+    receiver as RTCRtpReceiver & {
+      createEncodedStreams?: () => {
+        readable: ReadableStream<EncodedFrame>;
+        writable: WritableStream<EncodedFrame>;
+      };
+    }
+  ).createEncodedStreams;
+  if (typeof create !== "function") return false;
+  let streams;
+  try {
+    streams = create.call(receiver);
+  } catch (error) {
+    directVideoStats.failure = "encoded streams: " + String(error);
+    return false;
+  }
+  const { readable, writable } = streams;
+  directVideoStats.tapped = true;
+  readable
+    .pipeThrough(
+      new TransformStream<EncodedFrame, EncodedFrame>({
+        transform(frame, controller) {
+          direct()?.feed(frame);
+          controller.enqueue(frame);
+        },
+      }),
+    )
+    .pipeTo(writable)
+    .catch((error) => {
+      directVideoStats.failure ||= "pipe: " + String(error);
+    });
+  return true;
 }
