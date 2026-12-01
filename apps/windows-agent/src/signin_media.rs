@@ -151,10 +151,15 @@ static DIRECT_CHANGED: AtomicBool = AtomicBool::new(false);
 const DIRECT_LABEL: &str = "beacon-signin-video-v1";
 /// How long an unacknowledged fragment is retransmitted before it is abandoned (the viewer then asks for a keyframe).
 const DIRECT_LIFETIME_MS: u16 = 150;
-/// Payload bytes per fragment (each is one data channel message, well under every browser's limit).
-const DIRECT_FRAGMENT: usize = 16 * 1024;
+/// Payload bytes per fragment: header and payload fit the connection's 4096-byte message limit (MAX_MESSAGE).
+const DIRECT_FRAGMENT: usize = MAX_MESSAGE as usize - 12;
 /// More than this still unacknowledged: the link is behind, so a frame is skipped rather than queued.
-const DIRECT_BACKLOG: usize = 1024 * 1024;
+const DIRECT_BACKLOG: usize = 512 * 1024;
+/// The largest data channel message either side may send (the input lane's bound, advertised to the viewer).
+const MAX_MESSAGE: u32 = 4096;
+/// Bytes a data channel may hold unacknowledged before a send waits. The direct video path needs room for a few frames;
+/// the other lanes stay far below it.
+const SEND_BUFFER: usize = 1024 * 1024;
 
 /// The viewer turned the direct video path on or off (ADR 0071).
 pub(crate) fn want_direct_video(on: bool) {
@@ -943,7 +948,7 @@ fn configured_peer(
         })
         .build();
     let settings = SettingEngineBuilder::new()
-        .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(4096))
+        .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(MAX_MESSAGE))
         .with_sctp_max_receive_buffer_size(64 * 1024)
         .build();
     let builder = PeerConnectionBuilder::new()
@@ -951,7 +956,7 @@ fn configured_peer(
         .with_media_engine(engine)
         .with_interceptor_registry(registry)
         .with_setting_engine(settings)
-        .with_data_channel_send_buffer_limit(8192)
+        .with_data_channel_send_buffer_limit(SEND_BUFFER)
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(handler)
         // The WebRTC stack expands the wildcard into one socket per local interface, so each becomes a host candidate.

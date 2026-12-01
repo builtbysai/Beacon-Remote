@@ -1327,14 +1327,25 @@ export function attachRemoteInput(
   };
   element.addEventListener("beacon-monitor", selectMonitor);
   // The direct video path: turn it on or off, or ask for a keyframe after a lost frame (only if the computer offered it).
+  // Input is held back until the picture has its announced size, so an on/off asked for earlier waits for it.
+  let directPending: boolean | null = null;
+  const flushDirect = () => {
+    if (directPending === null || !element.videoWidth) return;
+    if (send({ type: "direct_video", on: directPending }) !== undefined)
+      directPending = null;
+  };
   const directVideo = (event: Event) => {
     const detail = (event as CustomEvent).detail as unknown;
     if (!signIn || !canDirectVideo) return;
     if (detail === "keyframe") send({ type: "keyframe" });
-    else if (typeof detail === "boolean")
-      send({ type: "direct_video", on: detail });
+    else if (typeof detail === "boolean") {
+      directPending = detail;
+      flushDirect();
+    }
   };
   element.addEventListener("beacon-direct-video", directVideo);
+  element.addEventListener("loadeddata", flushDirect);
+  element.addEventListener("resize", flushDirect);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1437,6 +1448,8 @@ export function attachRemoteInput(
     if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-direct-video", directVideo);
+    element.removeEventListener("loadeddata", flushDirect);
+    element.removeEventListener("resize", flushDirect);
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);
     element.removeEventListener(

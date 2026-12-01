@@ -10,7 +10,7 @@ const MAGIC = 0x42;
 const VERSION = 1;
 export const FRAGMENT_HEADER = 12;
 const MAX_FRAGMENT_PAYLOAD = 64 * 1024;
-const MAX_FRAGMENTS = 512;
+const MAX_FRAGMENTS = 2048;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 /** Frames being assembled at once; more means the channel is losing fragments. */
 const MAX_PARTIAL = 8;
