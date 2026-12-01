@@ -24,6 +24,12 @@ health check is never a result here.
 
 ## Latest results
 
+- **December 1, 2026 (branch `perf/latency-path`, lab laptop, lab internet path, 40–60 ms round trip):** keystroke to
+  picture 229 ms median, p90 340 ms with the direct video path, against 304/670 ms on the ordinary track in the same
+  session; 1353 of 1359 frames decoded and shown. Computer's part: press to captured 18–26 ms, captured to encoded
+  24–26 ms, encoded to sent 6 ms. Lock to desktop passed (password to desktop 1.0 s); after a restart the sign-in
+  screen was reachable and BeaconTest signed in through the viewer (password to desktop 1.5 s).
+
 - **November 30, 2026 (build `9261047`, lab laptop, lab internet path):** keystroke to picture 270 ms median (p90
   402 ms); unlocked Connect to picture 3.1–3.2 s; locked Connect 4.7–5.2 s; password to desktop 0.6–1.0 s; three
   monitors one at a time and all at once; Switch user ends with "Someone else signed in" and never shows the other
