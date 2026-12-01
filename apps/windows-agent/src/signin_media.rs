@@ -544,6 +544,8 @@ fn frames(
         }
         backed_up = None;
         let started = Instant::now();
+        // At the screen's own size the graphics card can hand over NV12 directly (ADR 0071).
+        crate::signin_capture::want_nv12((source == Some(size)).then_some(size));
         let captured = match capture.next_frame() {
             Ok(captured) => captured,
             Err(error) => {
@@ -590,14 +592,24 @@ fn frames(
                     input_to_frame.clear();
                 }
             }
-            pixels::nv12(
-                &frame.image.bgra,
-                frame.image.width,
-                frame.image.height,
-                &mut nv12,
-                size.0,
-                size.1,
-            )?;
+            if frame.nv12 {
+                // Converted on the graphics card at exactly this size; anything else is a stale picture to skip.
+                if (frame.image.width, frame.image.height) != size
+                    || frame.image.bgra.len() != nv12.len()
+                {
+                    continue;
+                }
+                nv12.copy_from_slice(&frame.image.bgra);
+            } else {
+                pixels::nv12(
+                    &frame.image.bgra,
+                    frame.image.width,
+                    frame.image.height,
+                    &mut nv12,
+                    size.0,
+                    size.1,
+                )?;
+            }
         }
         last_encoded = Instant::now();
         scope.authorize()?;

@@ -42,6 +42,17 @@ const POINTER_PNG_MAX: usize = 2600;
 /// How long one monitor's capture waits for Windows' next frame before the video loop takes another turn (to check
 /// authority, send a still screen again, or switch monitors).
 pub(crate) const FRAME_WAIT_MS: u32 = 8;
+/// The size at which the encoder takes the picture as NV12 straight from the graphics card (width << 32 | height), or
+/// 0. Set by the video loop only while it encodes at the screen's own size (ADR 0071).
+static WANT_NV12: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) fn want_nv12(size: Option<(u32, u32)>) {
+    let packed = size.map_or(0, |(w, h)| (u64::from(w) << 32) | u64::from(h));
+    WANT_NV12.store(packed, std::sync::atomic::Ordering::Release);
+}
+fn wanted_nv12() -> Option<(u32, u32)> {
+    let packed = WANT_NV12.load(std::sync::atomic::Ordering::Acquire);
+    (packed != 0).then_some(((packed >> 32) as u32, packed as u32))
+}
 /// Whether the current capture waits for frames itself (one monitor), so the video loop need not sleep between tries.
 pub(crate) fn waits_for_frames() -> bool {
     !showing_all()
@@ -246,7 +257,9 @@ fn all_outputs() -> Result<Vec<(Primary, windows_sys::Win32::Foundation::RECT)>,
 /// A monitor's place on the combined picture: left, top, width, height.
 type Place = (u32, u32, u32, u32);
 /// A monitor's upright picture, its width and height, and whether protected content was masked out.
-type Grabbed = (Zeroizing<Vec<u8>>, u32, u32, bool);
+/// A monitor's picture, its size, whether protected content was masked, and whether it is NV12 already (converted on
+/// the graphics card at the size the encoder asked for) rather than BGRA.
+type Grabbed = (Zeroizing<Vec<u8>>, u32, u32, bool, bool);
 /// Where each monitor goes on the combined picture: its rectangle relative to the virtual screen, shrunk by one scale
 /// so the whole fits `ALL_MAX_WIDTH` x `ALL_MAX_HEIGHT`. Returns the canvas size and each placement.
 pub(crate) fn combined_layout(rects: &[(i32, i32, i32, i32)]) -> Option<((u32, u32), Vec<Place>)> {
@@ -347,13 +360,18 @@ struct Device {
     viewer_cursor: bool,
     staging: Option<ID3D11Texture2D>,
     pending: Option<Acquired>,
+    /// The graphics-card conversion, once made; `gpu_failed` keeps a card that could not do it on the processor path.
+    converter: Option<crate::signin_gpu::Converter>,
+    gpu_failed: bool,
 }
 
 /// A frame remains memory-only and must be discarded if the surrounding scope
 /// is revoked before encoding/sending. Separate DXGI pointers are already
 /// composited into the image; a viewer must not draw that pointer a second time.
 pub struct SignInFrame {
+    /// BGRA, or NV12 at the encoder's size when `nv12` is set.
     pub image: Snapshot,
+    pub nv12: bool,
     pub cursor_visible: bool,
     pub cursor_x: i32,
     pub cursor_y: i32,
@@ -555,6 +573,8 @@ impl SignInCapture {
             viewer_cursor: false,
             staging: None,
             pending: None,
+            converter: None,
+            gpu_failed: false,
         })
         .inspect(|_| {
             // A fresh capture starts its pointer over: publish it again.
@@ -659,7 +679,9 @@ impl SignInCapture {
         let all = self.all.as_mut().ok_or("Sign-in capture ended")?;
         for part in &mut all.parts {
             scope.authorize()?;
-            if let Some((pixels, width, height, masked)) = grab(&mut part.device, &scope, 0)? {
+            if let Some((pixels, width, height, masked, _)) =
+                grab(&mut part.device, &scope, 0, None)?
+            {
                 part.picture = Some((pixels, width, height));
                 part.masked = masked;
                 part.dirty = true;
@@ -726,6 +748,7 @@ impl SignInCapture {
             cursor_visible,
             cursor_x,
             cursor_y,
+            nv12: false,
             protected_content_masked: all.parts.iter().any(|part| part.masked),
         }))
     }
@@ -734,8 +757,13 @@ impl SignInCapture {
         {
             self.scope.authorize()?;
             let inner = self.inner.as_mut().ok_or("Sign-in capture ended")?;
-            let Some((mut pixels, width, height, masked)) =
-                grab(inner, &self.scope, FRAME_WAIT_MS)?
+            // Straight to NV12 on the graphics card when the viewer draws the pointer (nothing to draw into the picture).
+            let nv12 = (inner.viewer_cursor
+                && LOCAL_CURSOR.load(std::sync::atomic::Ordering::Acquire))
+            .then(wanted_nv12)
+            .flatten();
+            let Some((mut pixels, width, height, masked, converted)) =
+                grab(inner, &self.scope, FRAME_WAIT_MS, nv12)?
             else {
                 return Ok(None);
             };
@@ -790,7 +818,8 @@ impl SignInCapture {
                     drawn_by_viewer = inner.viewer_cursor;
                 }
             }
-            if !drawn_by_viewer {
+            // A converted picture cannot take the pointer; the next one goes the processor way if it must.
+            if !drawn_by_viewer && !converted {
                 inner.cursor.compose(&mut pixels, width, height)?;
             }
             let (cursor_visible, cursor_x, cursor_y) = inner.cursor.state();
@@ -802,6 +831,7 @@ impl SignInCapture {
                     height,
                     bgra: std::mem::take(&mut *pixels),
                 },
+                nv12: converted,
                 cursor_visible,
                 cursor_x,
                 cursor_y,
@@ -816,6 +846,7 @@ fn grab(
     inner: &mut Device,
     scope: &SignInScope,
     wait_ms: u32,
+    nv12: Option<(u32, u32)>,
 ) -> Result<Option<Grabbed>, HostError> {
     let current = unsafe { inner.output.GetDesc()? };
     if !same_output(&inner.desc, &current) {
@@ -874,6 +905,58 @@ fn grab(
             desc.Height,
             desc.Width.checked_mul(4).ok_or("Invalid sign-in width")?,
         )?;
+        // ADR 0071: an upright monitor at the encoder's size is converted on the graphics card and only NV12 is read.
+        if let Some(size) = nv12.filter(|size| {
+            !inner.gpu_failed
+                && matches!(inner.rotation, Rotation::Identity)
+                && *size == (desc.Width, desc.Height)
+        }) {
+            if inner
+                .converter
+                .as_ref()
+                .is_none_or(|c| (c.width, c.height) != size)
+            {
+                inner.converter = None;
+                match crate::signin_gpu::Converter::new(
+                    &inner.device,
+                    &inner.context,
+                    size.0,
+                    size.1,
+                ) {
+                    Ok(converter) => {
+                        crate::signin_worker::trace(&format!(
+                            "video: converting on the graphics card at {}x{}",
+                            size.0, size.1
+                        ));
+                        inner.converter = Some(converter);
+                    }
+                    Err(error) => {
+                        inner.gpu_failed = true;
+                        crate::signin_worker::trace(&format!(
+                            "video: no graphics-card conversion ({error}); converting on the processor"
+                        ));
+                    }
+                }
+            }
+            if let Some(converter) = inner.converter.as_ref() {
+                scope.authorize()?;
+                match converter.convert(&texture) {
+                    Ok(planes) => {
+                        update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
+                        let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
+                        acquired.finish()?;
+                        return Ok(Some((planes, size.0, size.1, masked, true)));
+                    }
+                    Err(error) => {
+                        inner.gpu_failed = true;
+                        inner.converter = None;
+                        crate::signin_worker::trace(&format!(
+                            "video: graphics-card conversion failed ({error}); converting on the processor"
+                        ));
+                    }
+                }
+            }
+        }
         if inner.staging.is_none() {
             desc.Usage = D3D11_USAGE_STAGING;
             desc.BindFlags = 0;
@@ -947,7 +1030,7 @@ fn grab(
     update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
     let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
     acquired.finish()?;
-    Ok(Some((pixels, width, height, masked)))
+    Ok(Some((pixels, width, height, masked, false)))
 }
 impl Drop for SignInCapture {
     fn drop(&mut self) {
