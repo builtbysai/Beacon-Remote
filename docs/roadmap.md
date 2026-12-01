@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated December 1, 2026. This is the one current plan. The previous, longer version (build logs, the November 27
+Updated December 1, 2026 (end of session: handed to Codex for the design pass and audit). This is the one current plan. The previous, longer version (build logs, the November 27
 review table, older milestones) is kept in [history](history/roadmap-2026-11-29-before-cleanup.md); earlier plans are in
 [roadmap history](history/roadmap-history.md). Do not copy status from history without checking it.
 
@@ -49,11 +49,41 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **Lab:** `scripts/lab/` (tunnel keeper, `lab-development.ts` test server, `Invoke-LabCycle.ps1`, `e2e.mjs` and its
   flags). The test account is BeaconTest; `e2e.mjs` types its password only when Windows has its tile selected. The
   owner's own account is on the same laptop: never type the owner's PIN or password, and never act in their session.
-- **In flight:** nothing half-done. Live in production: `9261047` (keyframe on request, native resolution, all monitors, first-picture
-  keyframe, wake long poll) with its installer. Merged but not released to devices: stage 4a (`broker_wire.rs`, unused)
-  and the Android update/network change (needs a Pixel run, then a new APK; see the testing queue). The lab laptop has
-  three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`).
-- **Lab measurements:** `e2e.mjs --timeline` (Connect to picture, step by step), `--latency` (keystroke to picture),
+- **In flight (December 1, end of session):** nothing half-done in code. **Production is still `9261047`.** Merged to
+  `main` but **not released** (website, server or installer):
+  - **Security pins** in `pnpm-workspace.yaml`: `ws` 8.23.0 (GHSA-37g9-w4hg-h9qr, memory exhaustion through
+    automatic pongs; it reaches the live server's WebSocket signaling through `@fastify/websocket`, so production is
+    exposed until the next deploy) and `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, MCP tool only). `ws` 8.23.1 is
+    deliberately not used: its stricter `Sec-WebSocket-Version` parsing made four backend WebSocket tests get 400.
+    **Deploying `main` is the first job of the next session** (the owner held the release on December 1 only to keep
+    coding; the standing approval to deploy stands).
+  - **Latency work (ADR 0071, M1):** the direct video path in the viewer (`apps/web/src/direct-video.ts`, wired in
+    `signin-connection.ts`; Chrome and Edge only, off with `localStorage` `beacon-direct-video=off`); capture waits for
+    the next frame (`signin_capture.rs`, `FRAME_WAIT_MS`); colour conversion on the graphics card
+    (`apps/windows-agent/src/signin_gpu.rs`); the threaded processor conversion (`apps/windows-session/src/pixels.rs`,
+    tested bit-identical to the old one); the send loop serving frames first; per-step latency traces. None of these
+    add protocol fields, so website and installer can go out in either order (otherwise: website first).
+  - Earlier and still unreleased: stage 4a (`broker_wire.rs`, unused) and the Android update/network change (needs a
+    Pixel run, then a new APK; see the testing queue).
+  - Lab laptop: three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`). BeaconTest is
+    signed in and runs the latest `main` agent. The helper tasks under the owner's account (`BeaconLabAgent`,
+    `BeaconLabAgent-watch`) existed before December 1 and were only re-registered unchanged by a mistaken
+    `lab.mjs install`. This session's tunnel keeper and lab test server were stopped at its end: start them again as
+    described under Lab.
+  - Build output: `dist/` holds about 320 lab installers from the iterations (ignored by git); keep the newest per
+    commit if space is needed, and never delete without looking.
+- **For the design pass and audit (Codex, from December 1):** the owner asked for a full design pass, frontend polish
+  and an audit next (plan item M9). Start from [design/DIRECTION.md](../design/DIRECTION.md) and the screens in
+  `apps/web/src` (`SignInView.tsx` is the live viewer, `LiveView.tsx` the older attended viewer), the Windows host
+  window (`apps/windows-host`), the Android app and the installer. Code most worth a second pair of eyes, newest first:
+  `signin_gpu.rs` (unsafe D3D11 video processor code, the COM reference held in `D3D11_VIDEO_PROCESSOR_STREAM`, the
+  mapped NV12 read), the capture wait in `signin_capture.rs` (a blocking `AcquireNextFrame` delays a stop by up to
+  8 ms), `direct-video.ts` (encoded streams are requested at peer creation; once requested, frames flow only while
+  the pipe runs), and the peer loop's arm order in `signin_media.rs` (frames before housekeeping; a steady frame
+  stream must not starve the authority checks). Keep the boundaries in "Working boundaries" below.
+- **Lab measurements:** `e2e.mjs --timeline` (Connect to picture, step by step), `--latency` (keystroke to picture,
+  with the computer's and the viewer's steps; add `--fast-target` to type into a window that redraws at once instead of
+  Notepad, and `--no-direct` to compare the browser's own video path),
   `--sharpness` (crispness of a still screen over 8 s), `--monitors` (each monitor, then all).
 - **Android builds:** `apps/android-host`, run `sh ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug` through
   Git Bash with `JAVA_HOME` = Android Studio's `jbr` folder (not its `bin`) and `ANDROID_HOME` = the user's
@@ -74,7 +104,9 @@ Kept current as work lands, so a new session can continue without the chat histo
   for WebCodecs). The lab session is minted when `lab-development.ts` starts; the doctor says when it has expired.
 - **Version skew:** the viewer's display schema is strict, so a computer that sends a field the deployed website does
   not know ends every connection. Release the website before installers that add fields.
-- **Next to build:** the plan below, M1 first.
+- **Next to build:** deploy `main` (security pins), then M9 (the design pass and audit, Codex); M1 continues with an
+  input ping on the sign-in connection (about 35–40 ms of keystroke to picture are still unaccounted for; ADR 0071) and
+  the same-network measurement.
 
 ## Testing queue
 
