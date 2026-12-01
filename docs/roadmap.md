@@ -109,11 +109,11 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
    (press to captured, captured to encoded, encoded to sent).
 2. Done: the direct video path in Chrome and Edge (encoded frames from the receiver, decoded with WebCodecs, no jitter
    buffer); the ordinary track is the fallback. Not yet released.
-3. Started: colour conversion threaded (identical output). Next on the computer: hand the frame to the graphics card
-   for conversion, wait on the frame instead of the 10 ms poll, intra refresh, pacing.
-4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). Next on the computer:
-   conversion and scaling on the graphics card from the captured texture into the encoder (~15 ms), and waiting on the
-   next frame instead of polling (~10 ms).
+3. Done: colour conversion on the graphics card for the owner's desktop (processor conversion threaded otherwise),
+   capture waits for Windows' next frame. The computer's part is 32 ms; fast-target keystroke to picture 127 ms median
+   (p90 202 ms) on a 45 ms round trip. Next: the 16 ms pause after each frame, the send queue, intra refresh.
+4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). Open: measure the same
+   network path in the lab (Chrome 158 hides local addresses behind mDNS names, so `--cable` still takes the internet).
 5. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).
 6. Display: 120 Hz when the viewer's screen has it.
 7. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).

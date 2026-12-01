@@ -24,6 +24,11 @@ health check is never a result here.
 
 ## Latest results
 
+- **December 1, 2026 (`4144c65`, lab laptop, unlocked Connect, `--fast-target`):** keystroke to picture 127 ms median,
+  p90 202 ms, best 104 ms (round trip 45 ms); computer's part 32 ms (press to captured 18, captured to encoded 6 with
+  the graphics-card conversion, encoded to sent 7); colours checked on a viewer screenshot; lock to desktop passed
+  (password to desktop 1.0 s).
+
 - **December 1, 2026 (`de639b1`, lab laptop, unlocked Connect, `--fast-target`):** keystroke to picture 143 ms median,
   p90 285 ms, best 92 ms (round trip 40–120 ms); computer's part 45 ms (press to captured 19, captured to encoded 18,
   encoded to sent 6).

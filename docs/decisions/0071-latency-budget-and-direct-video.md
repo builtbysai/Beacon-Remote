@@ -39,8 +39,12 @@ keystroke to picture is **143 ms median, best 92 ms** on the same path: the netw
 internet path) plus the computer's 45 ms (19 ms waiting for capture, 18 ms conversion and encode, 6 ms to send) plus
 the viewer's decode and display. Comparisons with RDP or VNC must use the same target window.
 
-Next on the computer: convert and scale on the graphics card straight from the captured texture to the encoder (no
-processor copy, about 15 ms), and wait on the next frame instead of polling every 10–16 ms (about 10 ms).
+Since then (December 1, same path, `--fast-target`): capture waits for Windows' next frame instead of polling, and the
+owner's desktop is converted to NV12 on the graphics card (D3D11 video processor, BT.601 studio range; only NV12 is
+read back). The computer's part went from 45 to **32 ms** (press to captured 18, captured to encoded **6** from 19,
+encoded to sent 7) and keystroke to picture to **127 ms median, p90 202 ms** with a 45 ms round trip. Next: the
+16 ms pause after each frame, the send queue, and the same-network measurement (Chrome hides its local addresses
+behind mDNS names, so the lab's cable path is not used yet).
 
 ## Decision: the order of work
 
