@@ -434,7 +434,7 @@ try {
           for (let i = 0; i < d.length; i += 4)
             if (Math.abs(d[i] - base[i]) + Math.abs(d[i + 1] - base[i + 1]) + Math.abs(d[i + 2] - base[i + 2]) > 90) changed++;
           // arrived: the frame's last packet reached the browser; shown: the frame's expected time on screen.
-          if (changed >= window.__threshold) window.__latency.result = { ms: now - t0, changed, arrived: meta.receiveTime ? meta.receiveTime - t0 : null, shown: meta.expectedDisplayTime ? meta.expectedDisplayTime - t0 : null };
+          if (changed >= window.__threshold) { const direct = window.__beaconDirectTimes?.get(Math.round((meta.mediaTime ?? -1) * 1e6)); window.__latency.result = { ms: now - t0, changed, arrived: meta.receiveTime ? meta.receiveTime - t0 : null, shown: meta.expectedDisplayTime ? meta.expectedDisplayTime - t0 : null, received: direct ? direct.received - t0 : null, decoded: direct?.decoded ? direct.decoded - t0 : null }; }
           else if (performance.now() - t0 > 2000) window.__latency.result = { ms: -1, changed };
           else v.requestVideoFrameCallback(step);
         };
@@ -478,6 +478,7 @@ try {
     // Keystroke to the frame's arrival (input there, the computer's part, the picture back), and arrival to screen.
     const arrivals = [];
     const viewerParts = [];
+    const directParts = { received: [], decode: [], show: [] };
     let missed = 0;
     let lastMiss = null;
     for (let trial = 0; trial < 30; trial++) {
@@ -494,6 +495,12 @@ try {
         if (outcome.arrived !== null) arrivals.push(outcome.arrived);
         if (outcome.arrived !== null && outcome.shown !== null)
           viewerParts.push(outcome.shown - outcome.arrived);
+        // The direct path: when the frame reached this page, when it was decoded, and when it was on screen.
+        if (outcome.received !== null && outcome.decoded !== null) {
+          directParts.received.push(outcome.received);
+          directParts.decode.push(outcome.decoded - outcome.received);
+          directParts.show.push(outcome.ms - outcome.decoded);
+        }
       } else {
         missed++;
         lastMiss = outcome;
@@ -560,6 +567,10 @@ try {
       list.length
         ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
         : null;
+    if (directParts.received.length)
+      mark(
+        `latency: direct path: keystroke to frame received ${median(directParts.received).toFixed(0)} ms, received to decoded ${median(directParts.decode).toFixed(0)} ms, decoded to on screen ${median(directParts.show).toFixed(0)} ms (medians of ${directParts.received.length})`,
+      );
     const arrivedMs = median(arrivals);
     const viewerMs = median(viewerParts);
     if (arrivedMs !== null)
