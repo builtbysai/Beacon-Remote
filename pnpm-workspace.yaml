@@ -19,4 +19,5 @@ overrides:
   # GHSA-ghv9-86vm-4v8m (command injection on Windows), through @modelcontextprotocol/sdk.
   cross-spawn: ^7.1.2
   # GHSA-37g9-w4hg-h9qr (memory exhaustion through automatic pongs), through @fastify/websocket in the backend.
-  ws: ^8.23.1
+  # 8.23.0 has the fix; 8.23.1's stricter version-header parsing failed the backend's WebSocket tests (see roadmap).
+  ws: 8.23.0
