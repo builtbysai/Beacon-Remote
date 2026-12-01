@@ -350,6 +350,8 @@ impl PeerConnectionEventHandler for Handler {
 }
 struct Packet {
     bytes: Zeroizing<Vec<u8>>,
+    /// For the latency trace: when the key or button press this frame answers reached Windows.
+    input: Option<Instant>,
 }
 struct Completion {
     input: AtomicBool,
@@ -492,7 +494,7 @@ fn frames(
     // The encoded size of the frame that shows an input's effect (a big change makes a big frame, which takes longer
     // to arrive than the round trip alone).
     let mut answer_bytes = Vec::<usize>::new();
-    let mut answer_pending = false;
+    let mut answer_pending = None::<Instant>;
     let mut keyframe_sent = None::<Instant>;
     let mut keyframes_asked = 0u32;
     loop {
@@ -573,7 +575,7 @@ fn frames(
                 .and_then(|mut last| last.take())
             {
                 input_to_frame.push(input.elapsed().as_millis());
-                answer_pending = true;
+                answer_pending = Some(input);
                 if input_to_frame.len() >= 20 {
                     input_to_frame.sort_unstable();
                     crate::signin_worker::trace(&format!(
@@ -641,7 +643,8 @@ fn frames(
             crate::signin_worker::trace("video: first frame encoded");
         }
         encode_ms.push(encoding.elapsed().as_millis());
-        if std::mem::take(&mut answer_pending) {
+        let answer = answer_pending.take();
+        if answer.is_some() {
             answer_bytes.push(encoded.iter().map(|frame| frame.bytes.len()).sum());
             if answer_bytes.len() >= 20 {
                 answer_bytes.sort_unstable();
@@ -670,8 +673,10 @@ fn frames(
         // Own every packet in zeroizing memory before rechecking authority.
         let encoded = encoded
             .into_iter()
-            .map(|frame| Packet {
+            .enumerate()
+            .map(|(at, frame)| Packet {
                 bytes: Zeroizing::new(frame.bytes),
+                input: if at == 0 { answer } else { None },
             })
             .collect::<Vec<_>>();
         scope.authorize()?;
@@ -947,6 +952,7 @@ async fn peer(
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
             let mut sent=0u64;
+            let mut input_to_sent=Vec::<u128>::new();
             // Each sample's duration is the real time since the previous one, so RTP timestamps follow the actual frame
             // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
             let mut last_sample=None::<Instant>;
@@ -1040,9 +1046,15 @@ async fn peer(
                     let parameters=checked(&scope,true,sender.get_parameters()).await?;
                     let payload=parameters.rtp_parameters.codecs.first().ok_or_else(rejected)?.payload_type;
                     // Bytes owns zeroizing storage, including while buffered in RTP.
+                    let pressed=packet.input;
                     let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
                     checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
                     sent+=1;
+                    // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
+                    if let Some(input)=pressed {
+                        input_to_sent.push(input.elapsed().as_millis());
+                        if input_to_sent.len()>=20 {input_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: input to frame sent median {} ms, p90 {} ms",input_to_sent[10],input_to_sent[18]));input_to_sent.clear();}
+                    }
                     if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
                 },
             }}}.await;
