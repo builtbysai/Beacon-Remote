@@ -575,6 +575,12 @@ enum AttentionInput {
     LocalCursor {
         on: bool,
     },
+    /// ADR 0071: send the picture on a data channel the viewer decodes itself, or go back to the video track.
+    DirectVideo {
+        on: bool,
+    },
+    /// A direct-video frame was lost: the next picture is a keyframe.
+    Keyframe {},
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -731,6 +737,17 @@ impl SignInInput {
                     // The viewer draws the pointer itself; the picture stops including it. Nothing is injected.
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_capture::set_local_cursor(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::DirectVideo { on }) => {
+                    // Only where the picture goes changes; nothing is injected.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_direct_video(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Keyframe {}) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_keyframe();
                     Ok(())
                 }
             }

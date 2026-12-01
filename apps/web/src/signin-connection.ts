@@ -5,6 +5,11 @@ import {
 } from "@beacon-remote/protocol";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
+import {
+  DIRECT_VIDEO_LABEL,
+  DirectVideo,
+  directVideoSupported,
+} from "./direct-video.js";
 
 type Callbacks = {
   status: (message: string) => void;
@@ -15,6 +20,8 @@ type Callbacks = {
   feature?: (channel: RTCDataChannel) => void;
   /** A live permission step for those features (options, pending, result, unavailable). */
   permission?: (message: unknown) => void;
+  /** Sends a direct-video command to the computer over the input channel: on/off, or a keyframe request (ADR 0071). */
+  directVideo?: (detail: boolean | "keyframe") => void;
 };
 /** The viewer's permission commands on a continuing console connection; a sign-in lease's generation is always 0. */
 export type SignInPermissionCommand =
@@ -95,6 +102,9 @@ export class SignInConnection {
   private readonly features = new Set<string>();
   private disposeInput?: () => void;
   private track?: MediaStreamTrack;
+  /** This page asked for the direct video path, and its receiver once the computer opened the channel. */
+  private directAsked = false;
+  private direct?: DirectVideo;
   private serial = Promise.resolve();
   private pending = 0;
   private bytes = 0;
@@ -295,6 +305,27 @@ export class SignInConnection {
       };
       peer.ondatachannel = (event) => {
         const channel = event.channel;
+        // ADR 0071: the direct video channel, only after this page asked for it (unordered, with a lifetime).
+        if (
+          channel.label === DIRECT_VIDEO_LABEL &&
+          this.live() &&
+          this.directAsked &&
+          !this.direct &&
+          !channel.ordered &&
+          channel.maxPacketLifeTime !== null &&
+          channel.maxPacketLifeTime <= 1000 &&
+          channel.maxRetransmits === null &&
+          channel.protocol === ""
+        ) {
+          this.direct = new DirectVideo(channel, {
+            stream: (stream) => {
+              if (this.canInput()) this.callbacks.stream(stream);
+            },
+            keyframe: () => this.callbacks.directVideo?.("keyframe"),
+            failed: () => this.directFailed(),
+          });
+          return;
+        }
         // ADR 0068 stage 2: once the console connection is on the owner's desktop, the worker opens the feature
         // channels (each label once, ordered and reliable) after its input channel. Anything else still ends it.
         if (
@@ -383,6 +414,25 @@ export class SignInConnection {
       }
     }
   }
+  /** The computer offered the direct video path: ask for it if this browser can decode it. */
+  directVideoOffered() {
+    if (
+      this.directAsked ||
+      !this.live() ||
+      !this.callbacks.directVideo ||
+      !directVideoSupported()
+    )
+      return;
+    this.directAsked = true;
+    this.callbacks.directVideo(true);
+  }
+  /** The direct path failed: back to the video track, and tell the computer (asked only once per connection). */
+  private directFailed() {
+    this.direct = undefined;
+    if (!this.live()) return;
+    this.callbacks.directVideo?.(false);
+    this.publish();
+  }
   private publish() {
     if (this.canInput() && this.track)
       this.callbacks.stream(new MediaStream([this.track]));
@@ -427,6 +477,7 @@ export class SignInConnection {
     for (const cleanup of [
       () => this.disposeInput?.(),
       () => this.channel?.close(),
+      () => this.direct?.close(),
       () => this.track?.stop(),
       () => this.peer?.close(),
       () => this.socket?.close(),

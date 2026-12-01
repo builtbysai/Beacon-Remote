@@ -143,6 +143,62 @@ const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
 /// The viewer lost a keyframe and asked for a new one (PLI or FIR): the video loop sends one, at most every
 /// `KEYFRAME_GAP`, instead of leaving the picture frozen until the next periodic keyframe.
 static KEYFRAME_WANTED: AtomicBool = AtomicBool::new(false);
+/// ADR 0071: the viewer asked for the direct video path (on) or to go back to the video track (off); DIRECT_CHANGED
+/// says the peer loop has not acted on it yet.
+static DIRECT_WANTED: AtomicBool = AtomicBool::new(false);
+static DIRECT_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The direct video channel's label; the viewer accepts it only after asking.
+const DIRECT_LABEL: &str = "beacon-signin-video-v1";
+/// How long an unacknowledged fragment is retransmitted before it is abandoned (the viewer then asks for a keyframe).
+const DIRECT_LIFETIME_MS: u16 = 150;
+/// Payload bytes per fragment (each is one data channel message, well under every browser's limit).
+const DIRECT_FRAGMENT: usize = 16 * 1024;
+/// More than this still unacknowledged: the link is behind, so a frame is skipped rather than queued.
+const DIRECT_BACKLOG: usize = 1024 * 1024;
+
+/// The viewer turned the direct video path on or off (ADR 0071).
+pub(crate) fn want_direct_video(on: bool) {
+    DIRECT_WANTED.store(on, Ordering::Release);
+    DIRECT_CHANGED.store(true, Ordering::Release);
+}
+/// The viewer lost a direct-video frame: the next picture is a keyframe (no more often than KEYFRAME_GAP).
+pub(crate) fn want_keyframe() {
+    KEYFRAME_WANTED.store(true, Ordering::Release);
+}
+/// Whether an Annex B access unit holds an IDR picture (NAL type 5), which a decoder can start from.
+fn is_keyframe_unit(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at + 3 < bytes.len() {
+        if bytes[at] == 0 && bytes[at + 1] == 0 && bytes[at + 2] == 1 {
+            if bytes[at + 3] & 0x1f == 5 {
+                return true;
+            }
+            at += 3;
+        } else {
+            at += 1;
+        }
+    }
+    false
+}
+/// One direct-video fragment: 12-byte header (0x42, version 1, flags with bit 0 = keyframe, 0, frame u32, index u16,
+/// count u16, big-endian) and the payload. The viewer's parseFragment is the other half.
+fn direct_fragments(frame: u32, key: bool, bytes: &[u8]) -> Vec<bytes::BytesMut> {
+    let chunks: Vec<&[u8]> = bytes.chunks(DIRECT_FRAGMENT).collect();
+    let count = chunks.len() as u16;
+    chunks
+        .into_iter()
+        .enumerate()
+        .map(|(index, chunk)| {
+            let mut out = bytes::BytesMut::with_capacity(12 + chunk.len());
+            out.extend_from_slice(&[0x42, 1, u8::from(key), 0]);
+            out.extend_from_slice(&frame.to_be_bytes());
+            out.extend_from_slice(&(index as u16).to_be_bytes());
+            out.extend_from_slice(&count.to_be_bytes());
+            out.extend_from_slice(chunk);
+            out
+        })
+        .collect()
+}
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
 /// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
@@ -756,7 +812,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"directVideo":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
@@ -765,7 +821,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"directVideo":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -792,7 +848,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"directVideo":true});
                 checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -807,7 +863,7 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"directVideo":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
             },
@@ -966,6 +1022,11 @@ async fn peer(
             let mut video_thread=None::<JoinHandle<()>>;
             let mut sent=0u64;
             let mut input_to_sent=Vec::<u128>::new();let mut encoded_to_sent=Vec::<u128>::new();
+            // ADR 0071: the direct video channel once the viewer asked for it, and whether it is open (0 opening, 1 open,
+            // 2 closed). While open, frames go there instead of the video track.
+            DIRECT_WANTED.store(false,Ordering::Release);DIRECT_CHANGED.store(false,Ordering::Release);
+            let mut direct=None::<(Arc<dyn DataChannel>,Arc<std::sync::atomic::AtomicU8>,AbortOnDrop)>;
+            let mut direct_open=false;let mut direct_frame=0u32;
             // Each sample's duration is the real time since the previous one, so RTP timestamps follow the actual frame
             // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
             let mut last_sample=None::<Instant>;
@@ -979,6 +1040,37 @@ async fn peer(
             let result=async {loop {tokio::select! {biased;
                 _=tick.tick()=>{
                     if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
+                    if answered && DIRECT_CHANGED.swap(false,Ordering::AcqRel) {
+                        if DIRECT_WANTED.load(Ordering::Acquire) {
+                            if direct.is_none() {
+                                let channel=checked(&scope,false,pc.create_data_channel(DIRECT_LABEL,Some(RTCDataChannelInit{ordered:false,max_packet_life_time:Some(DIRECT_LIFETIME_MS),..Default::default()}))).await?;
+                                let state=Arc::new(std::sync::atomic::AtomicU8::new(0));
+                                let (events,watched)=(channel.clone(),state.clone());
+                                // Nothing is read from this channel: its events only say when it opens or closes.
+                                let watcher=tokio::spawn(async move {
+                                    while let Some(event)=events.poll().await {match event {
+                                        DataChannelEvent::OnOpen=>watched.store(1,Ordering::Release),
+                                        DataChannelEvent::OnClose|DataChannelEvent::OnError=>{watched.store(2,Ordering::Release);break;},
+                                        _=>{},
+                                    }}
+                                    watched.store(2,Ordering::Release);
+                                });
+                                direct=Some((channel,state,AbortOnDrop(watcher)));
+                                crate::signin_worker::trace("video: direct path asked for");
+                            }
+                        } else if let Some((channel,_,_))=direct.take() {
+                            let _=timeout(Duration::from_millis(250),channel.close()).await;
+                            direct_open=false;KEYFRAME_WANTED.store(true,Ordering::Release);
+                            crate::signin_worker::trace("video: back to the video track (the viewer asked)");
+                        }
+                    }
+                    if let Some((_,state,_))=direct.as_ref() {
+                        match state.load(Ordering::Acquire) {
+                            1 if !direct_open=>{direct_open=true;direct_frame=0;KEYFRAME_WANTED.store(true,Ordering::Release);crate::signin_worker::trace("video: direct path open");},
+                            2=>{direct=None;direct_open=false;KEYFRAME_WANTED.store(true,Ordering::Release);crate::signin_worker::trace("video: direct path closed; back to the video track");},
+                            _=>{},
+                        }
+                    }
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
                     // Once the worker knows who is connected (an attached worker follows the desktop before that), so the
                     // relay starts with the controller's name and is not refused.
@@ -1060,8 +1152,24 @@ async fn peer(
                     let payload=parameters.rtp_parameters.codecs.first().ok_or_else(rejected)?.payload_type;
                     // Bytes owns zeroizing storage, including while buffered in RTP.
                     let pressed=packet.input;
+                    let direct_channel=direct.as_ref().filter(|_| direct_open).map(|(channel,_,_)| channel.clone());
+                    if let Some(channel)=direct_channel {
+                        // The direct path: whole frames in fragments on the unordered channel (the viewer decodes them).
+                        // A link that is behind skips this frame instead of queueing it; the next one is a keyframe.
+                        let _=sample_duration(&mut last_sample);
+                        if channel.outstanding_bytes().await.unwrap_or(0)>DIRECT_BACKLOG {
+                            KEYFRAME_WANTED.store(true,Ordering::Release);
+                        } else {
+                            let key=is_keyframe_unit(&packet.bytes);
+                            for piece in direct_fragments(direct_frame,key,&packet.bytes) {
+                                if let Err(error)=channel.send(piece).await {crate::signin_worker::trace(&format!("video: direct send failed: {error}"));break;}
+                            }
+                            direct_frame=direct_frame.wrapping_add(1);
+                        }
+                    } else {
                     let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
                     checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
+                    }
                     sent+=1;
                     // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
                     if let Some((input,encoded))=pressed {
@@ -1259,6 +1367,32 @@ impl Drop for SignInMedia {
 mod tests {
     use super::*;
     use std::io;
+    #[test]
+    fn direct_video_fragments_carry_the_frame_in_order_with_the_viewers_header() {
+        let frame: Vec<u8> = (0..(DIRECT_FRAGMENT * 2 + 5)).map(|i| i as u8).collect();
+        let pieces = direct_fragments(7, true, &frame);
+        assert_eq!(pieces.len(), 3);
+        let mut joined = Vec::new();
+        for (index, piece) in pieces.iter().enumerate() {
+            assert_eq!(&piece[..4], &[0x42, 1, 1, 0]);
+            assert_eq!(&piece[4..8], &7u32.to_be_bytes());
+            assert_eq!(&piece[8..10], &(index as u16).to_be_bytes());
+            assert_eq!(&piece[10..12], &3u16.to_be_bytes());
+            assert!(piece.len() <= 12 + DIRECT_FRAGMENT);
+            joined.extend_from_slice(&piece[12..]);
+        }
+        assert_eq!(joined, frame);
+        assert_eq!(direct_fragments(1, false, &[9])[0][2], 0);
+    }
+    #[test]
+    fn a_keyframe_unit_is_one_with_an_idr_picture() {
+        // SPS, PPS, IDR (as the encoder writes a keyframe) and a lone non-IDR slice.
+        assert!(is_keyframe_unit(&[
+            0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3
+        ]));
+        assert!(!is_keyframe_unit(&[0, 0, 0, 1, 0x41, 3, 4]));
+        assert!(!is_keyframe_unit(&[0, 0, 1]));
+    }
     #[test]
     fn the_owners_desktop_is_encoded_at_its_own_resolution_and_the_sign_in_screen_at_full_hd() {
         // The sign-in screen (not native): Full HD, letterboxed, whatever the screen.
