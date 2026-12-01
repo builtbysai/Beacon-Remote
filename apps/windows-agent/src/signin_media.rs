@@ -552,7 +552,10 @@ fn frames(
             }
         };
         if pace(captured.is_some(), index > 0, last_encoded.elapsed()) == Pace::Wait {
-            thread::sleep(Duration::from_millis(5));
+            // One monitor's capture already waited for Windows' next frame; only polling needs a pause here.
+            if !crate::signin_capture::waits_for_frames() {
+                thread::sleep(Duration::from_millis(5));
+            }
             continue;
         }
         if let Some(frame) = captured {

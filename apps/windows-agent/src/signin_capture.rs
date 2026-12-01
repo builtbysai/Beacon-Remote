@@ -39,6 +39,13 @@ static CURSOR_UPDATE: std::sync::Mutex<Option<PointerUpdate>> = std::sync::Mutex
 static CURSOR_PUBLISHED: std::sync::Mutex<Option<(bool, u64, bool)>> = std::sync::Mutex::new(None);
 /// The largest pointer PNG sent: with its message around it, it stays under the connection's 4096-byte limit.
 const POINTER_PNG_MAX: usize = 2600;
+/// How long one monitor's capture waits for Windows' next frame before the video loop takes another turn (to check
+/// authority, send a still screen again, or switch monitors).
+pub(crate) const FRAME_WAIT_MS: u32 = 8;
+/// Whether the current capture waits for frames itself (one monitor), so the video loop need not sleep between tries.
+pub(crate) fn waits_for_frames() -> bool {
+    !showing_all()
+}
 pub(crate) fn set_local_cursor(on: bool) {
     LOCAL_CURSOR.store(on, std::sync::atomic::Ordering::Release);
     if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
@@ -597,9 +604,10 @@ impl SignInCapture {
             scale: 1.0,
         })
     }
-    /// Nonblocking acquire/map. GPU work in flight returns None, never an old
-    /// CPU frame. Access loss/layout changes end the scope; fresh authorization
-    /// is required rather than switching desktops or automatically recovering.
+    /// One monitor waits up to `FRAME_WAIT_MS` for Windows' next frame (so a change is taken the moment it is drawn,
+    /// ADR 0071) and for its GPU copy; every monitor at once polls each without waiting, and GPU work still in flight
+    /// then returns None, never an old CPU frame. Access loss/layout changes end the scope; fresh authorization is
+    /// required rather than switching desktops or automatically recovering.
     pub fn next_frame(&mut self) -> Result<Option<SignInFrame>, HostError> {
         // The viewer picked another monitor: open that output instead (no frame this pass).
         let changes = MONITOR_CHANGES.load(std::sync::atomic::Ordering::Acquire);
@@ -651,7 +659,7 @@ impl SignInCapture {
         let all = self.all.as_mut().ok_or("Sign-in capture ended")?;
         for part in &mut all.parts {
             scope.authorize()?;
-            if let Some((pixels, width, height, masked)) = grab(&mut part.device, &scope)? {
+            if let Some((pixels, width, height, masked)) = grab(&mut part.device, &scope, 0)? {
                 part.picture = Some((pixels, width, height));
                 part.masked = masked;
                 part.dirty = true;
@@ -726,7 +734,9 @@ impl SignInCapture {
         {
             self.scope.authorize()?;
             let inner = self.inner.as_mut().ok_or("Sign-in capture ended")?;
-            let Some((mut pixels, width, height, masked)) = grab(inner, &self.scope)? else {
+            let Some((mut pixels, width, height, masked)) =
+                grab(inner, &self.scope, FRAME_WAIT_MS)?
+            else {
                 return Ok(None);
             };
             // The viewer draws the pointer when it asked to and the shape fits; otherwise it is in the picture.
@@ -802,7 +812,11 @@ impl SignInCapture {
 }
 /// One monitor's next upright picture, if Windows has one: acquired, copied, mapped and released, with its pointer
 /// state updated. None while nothing changed or the copy is still in flight. The pointer is not drawn.
-fn grab(inner: &mut Device, scope: &SignInScope) -> Result<Option<Grabbed>, HostError> {
+fn grab(
+    inner: &mut Device,
+    scope: &SignInScope,
+    wait_ms: u32,
+) -> Result<Option<Grabbed>, HostError> {
     let current = unsafe { inner.output.GetDesc()? };
     if !same_output(&inner.desc, &current) {
         return Err("Sign-in display changed".into());
@@ -813,7 +827,7 @@ fn grab(inner: &mut Device, scope: &SignInScope) -> Result<Option<Grabbed>, Host
         match unsafe {
             inner
                 .duplication
-                .AcquireNextFrame(0, &mut info, &mut resource)
+                .AcquireNextFrame(wait_ms, &mut info, &mut resource)
         } {
             Ok(()) => (),
             Err(error) if error.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
@@ -893,7 +907,12 @@ fn grab(inner: &mut Device, scope: &SignInScope) -> Result<Option<Grabbed>, Host
             staging,
             0,
             D3D11_MAP_READ,
-            D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
+            // The copy was flushed just above: wait for it (well under a millisecond) instead of coming back next pass.
+            if wait_ms > 0 {
+                0
+            } else {
+                D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32
+            },
             Some(&mut mapped),
         )
     } {
