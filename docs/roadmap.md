@@ -1,4 +1,4 @@
-﻿# Beacon Remote roadmap
+# Beacon Remote roadmap
 
 Updated December 1, 2026. This is the one current plan. The previous, longer version (build logs, the November 27
 review table, older milestones) is kept in [history](history/roadmap-2026-11-29-before-cleanup.md); earlier plans are in
@@ -65,7 +65,15 @@ Kept current as work lands, so a new session can continue without the chat histo
   roadmap, [deployment.md](deployment.md), [testing-remaining.md](testing-remaining.md), the
   [parity plan](rdp-vnc-parity-roadmap.md) and the decision records. The pairing-code record is now ADR 0070 (it
   shared 0068 with the one connection).
-- **Reboots:** the owner allows rebooting the lab laptop whenever a test needs it (December 1).
+- **Reboots:** the owner allows rebooting the lab laptop whenever a test needs it (December 1). After a restart:
+  `e2e.mjs --boot` only checks the sign-in screen; `--from-signin` signs BeaconTest in (typed only when its tile is
+  selected); then start its helper with `ssh beacon-surfiena-link schtasks /Run /TN BeaconLabAgent-BeaconTest` (the
+  logon task did not start it). Never run `lab.mjs install` over that SSH account: it registers the helper for the
+  owner's account, not BeaconTest's.
+- **Lab browser:** the lab viewer uses installed Chrome with its own empty profile (Playwright's Chromium has no H.264
+  for WebCodecs). The lab session is minted when `lab-development.ts` starts; the doctor says when it has expired.
+- **Version skew:** the viewer's display schema is strict, so a computer that sends a field the deployed website does
+  not know ends every connection. Release the website before installers that add fields.
 - **Next to build:** the plan below, M1 first.
 
 ## Testing queue
@@ -93,18 +101,21 @@ coding keeps moving. Each ends with a PR, the four CI checks, merge, and a produ
 something shipped (an installer only after a lab run). Work in this order:
 
 **M1. Latency** ([ADR 0071](decisions/0071-latency-budget-and-direct-video.md)). Target 25 ms on the same network, the
-network round trip + 20 ms over the internet.
+network round trip + 20 ms over the internet. Now (Dec 1, lab internet path, 40–60 ms round trip): keystroke to
+picture **229 ms** median, p90 340 ms (from 304/670 ms).
 
-1. Report the path on every run: candidate pair, round trip, relay location (`e2e.mjs --latency`, the session quality
-   record).
-2. Host part from ~36 ms to under 10 ms: wait on the frame instead of the 10 ms poll, input as it arrives instead of on
-   a tick, lowest-latency encoder settings with intra refresh, frames paced over 2–3 ms.
-3. The direct video path in the browser: encoded frames on an unordered data channel, WebCodecs decode, drawn at once
-   (removes Chrome's ~55 ms buffer); the WebRTC track stays as the fallback.
-4. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).
-5. Display: low-latency canvas, 120 Hz when the viewer's screen has it.
-6. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).
-7. Also: Connect to picture (3.1 s): start the encoder before the peer connects, send the lease with the wake.
+1. Done: every latency run reports the path, the round trip, which video path was used, and the computer's own steps
+   (press to captured, captured to encoded, encoded to sent).
+2. Done: the direct video path in Chrome and Edge (encoded frames from the receiver, decoded with WebCodecs, no jitter
+   buffer); the ordinary track is the fallback. Not yet released.
+3. Started: colour conversion threaded (identical output). Next on the computer: hand the frame to the graphics card
+   for conversion, wait on the frame instead of the 10 ms poll, intra refresh, pacing.
+4. Next: find the ~100 ms still unexplained between the keystroke and the frame leaving the computer (the input's own
+   path over the data channel).
+5. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).
+6. Display: 120 Hz when the viewer's screen has it.
+7. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).
+8. Also: Connect to picture (3.1 s): start the encoder before the peer connects, send the lease with the wake.
 
 **M2. Clipboard formats.** Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
 the files channel), in both directions, under the existing modes and local approval (ADR 0060); the browser side

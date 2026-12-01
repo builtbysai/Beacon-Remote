@@ -1,6 +1,6 @@
 # 0071: A latency budget, and the path to it
 
-Status: proposed December 1, 2026, after the owner set the bar: keystroke to picture should be about 25 ms, and anything
+Status: accepted December 1, 2026 (steps 1 and 5 built, step 4 started), after the owner set the bar: keystroke to picture should be about 25 ms, and anything
 more than 50 ms is unacceptable. This record says what is physically possible, where today's time goes, and the
 order of work. Each step lands behind a setting, is measured on the lab laptop with `e2e.mjs --latency`, and becomes
 the default only when it is no worse on every other measure.
@@ -19,16 +19,23 @@ and back in fibre before any work is done. So the targets are:
 
 Every run reports the network round trip next to the result, so our own time and the network's are never confused.
 
-## Where the 270 ms goes today (lab, November 30)
+## Where the time goes (lab, measured December 1)
 
-- **The computer's own part, ~36 ms:** capture is polled (`AcquireNextFrame(0)` on a 10 ms tick, a 16 ms minimum
-  interval), input is read on a 10 ms tick, then colour conversion, hardware encoding and packetising.
-- **The browser's jitter buffer, ~55 ms:** Chrome holds video frames to smooth arrival times. The page already asks
-  for zero (`jitterBufferTarget`, `playoutDelayHint`), and Chrome ignores it below its own estimate.
-- **Decode and display, ~15–25 ms:** the decoder, then waiting for the next screen refresh.
-- **The network, the rest (~150 ms):** the lab browser offers only its default-route addresses, so it can't use the
-  direct cable to the laptop, and the connection takes the long way round. If that is through the relay on the Oracle
-  server in Ashburn, every packet crosses the Atlantic twice in each direction.
+The November 30 guess blamed the network; the per-step trace (e2e.mjs --latency and the laptop's
+`latency:` log lines) showed otherwise. The lab path is direct (server-reflexive to server-reflexive through the
+router) with a **37–106 ms** round trip, so most of the time was ours:
+
+| Step                                                     | Before       | Now (Dec 1)                    |
+| -------------------------------------------------------- | ------------ | ------------------------------ |
+| Key press reaching Windows to the changed frame captured | 18–26 ms     | same                           |
+| Captured to encoded (colour conversion, then encode)     | 31 ms        | 24–26 ms (conversion threaded) |
+| Encoded to sent                                          | 6 ms         | same                           |
+| Browser jitter buffer                                    | 80–280 ms    | bypassed by the direct path    |
+| Keystroke to picture, median (p90)                       | 304 (670) ms | **229 (340) ms**, best 155 ms  |
+
+About 100 ms between the keystroke and the frame leaving the computer is still unexplained (the viewer's keystroke
+to the frame's arrival is ~220 ms against a 40–60 ms round trip and ~60 ms on the computer): the input's own journey
+is the next thing to measure.
 
 ## Decision: the order of work
 
@@ -48,12 +55,14 @@ Every run reports the network round trip next to the result, so our own time and
    with the encoder's lowest-latency settings (no lookahead, one slice per frame row band, intra refresh instead of
    periodic keyframes so no frame is ever much larger than the others), and send each frame's packets paced over
    2–3 ms instead of one burst.
-5. **Bypass the browser's jitter buffer: a direct video path in the browser.** Send the encoded frames on an
-   unordered, no-retransmit data channel of the same peer connection and decode them with WebCodecs
-   (`optimizeForLatency`), drawing each frame the moment it is decoded. This removes the ~55 ms buffer while staying in
-   the browser. Loss is handled by intra refresh and the existing keyframe-on-request; congestion by the data
-   channel's own control plus the encoder's bitrate following the measured rate. The ordinary WebRTC video track stays
-   as the fallback for browsers without WebCodecs and for lossy links where it does better.
+5. **Bypass the browser's jitter buffer: a direct video path in the browser (built December 1).** The picture still
+   arrives as ordinary RTP video (its retransmission and congestion control stay), but the page takes each complete
+   encoded frame from the receiver with Chrome's encoded streams, before the jitter buffer, decodes it with WebCodecs
+   (`optimizeForLatency`) and shows it through a generated track on the same video element. Frames are also passed
+   on unchanged, so the browser's own decoder keeps the ordinary track ready as the fallback and keeps asking for
+   keyframes after a loss. A first version sent the frames on an unordered data channel instead; over the WebRTC
+   library's SCTP it carried about 400 kbit/s and lost whole keyframes, so it was dropped. Chrome and Edge only;
+   other browsers keep the ordinary track, and `localStorage` `beacon-direct-video` = `off` turns it off.
 6. **Display without waiting.** Draw on a low-latency canvas (`desynchronized`), and run the desktop at the viewer's
    refresh rate (120 Hz when the viewer's screen has it).
 7. **A native viewer for Windows and macOS.** Hardware decode straight to the screen, no browser buffers, every
@@ -66,8 +75,8 @@ network ~1 ms, decode ~3 ms, display ~4–8 ms: about 20–25 ms.
 
 ## What would make this wrong
 
-If the direct video path loses more pictures than the WebRTC track on ordinary home Wi-Fi, it stays an option for good
-networks only. If a browser blocks low-latency drawing, the native viewer becomes the only route to 25 ms there.
+If the direct video path shows more broken pictures than the ordinary track on a lossy link, it gets a quality check that
+falls back on its own. If a browser blocks low-latency drawing, the native viewer becomes the only route to 25 ms there.
 
 ## Needs the owner
 

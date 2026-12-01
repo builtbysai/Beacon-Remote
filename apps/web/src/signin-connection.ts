@@ -5,6 +5,11 @@ import {
 } from "@beacon-remote/protocol";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
+import {
+  DirectVideo,
+  directVideoSupported,
+  tapEncodedFrames,
+} from "./direct-video.js";
 
 type Callbacks = {
   status: (message: string) => void;
@@ -95,6 +100,10 @@ export class SignInConnection {
   private readonly features = new Set<string>();
   private disposeInput?: () => void;
   private track?: MediaStreamTrack;
+  /** ADR 0071: this page decodes the received frames itself (no jitter buffer) while this is set. */
+  private readonly encoded = directVideoSupported();
+  private direct: DirectVideo | null = null;
+  private directStream: MediaStream | null = null;
   private serial = Promise.resolve();
   private pending = 0;
   private bytes = 0;
@@ -242,7 +251,11 @@ export class SignInConnection {
       if (this.ready || message.leaseId !== this.lease.grant.id)
         throw new Error();
       this.ready = message;
-      this.peer = this.ports.peer(iceConfiguration(message));
+      // Encoded frames are only offered when asked for at creation (Chrome's encoded streams).
+      this.peer = this.ports.peer({
+        ...iceConfiguration(message),
+        ...(this.encoded ? { encodedInsertableStreams: true } : {}),
+      } as RTCConfiguration);
       const peer = this.peer;
       peer.onconnectionstatechange = () => {
         if (!this.live()) return;
@@ -291,6 +304,25 @@ export class SignInConnection {
           // Older browsers ignore the hint.
         }
         event.track.onended = () => this.end("unavailable");
+        // ADR 0071: decode the frames here as they arrive and show them through a generated track; the ordinary track
+        // stays ready underneath and takes over if anything here fails.
+        if (this.encoded) {
+          this.direct = new DirectVideo({
+            stream: (stream) => {
+              this.directStream = stream;
+              if (this.live()) this.publish();
+            },
+            failed: () => {
+              this.direct = null;
+              this.directStream = null;
+              if (this.live()) this.publish();
+            },
+          });
+          if (!tapEncodedFrames(event.receiver, () => this.direct)) {
+            this.direct.close();
+            this.direct = null;
+          }
+        }
         this.publish();
       };
       peer.ondatachannel = (event) => {
@@ -384,8 +416,12 @@ export class SignInConnection {
     }
   }
   private publish() {
-    if (this.canInput() && this.track)
-      this.callbacks.stream(new MediaStream([this.track]));
+    if (!this.canInput() || !this.track) return;
+    this.callbacks.stream(
+      this.direct && this.directStream
+        ? this.directStream
+        : new MediaStream([this.track]),
+    );
   }
   /** Sends a permission request or cancel; only once the connection carries the feature tools. */
   permission(command: SignInPermissionCommand) {
@@ -427,6 +463,7 @@ export class SignInConnection {
     for (const cleanup of [
       () => this.disposeInput?.(),
       () => this.channel?.close(),
+      () => this.direct?.close(),
       () => this.track?.stop(),
       () => this.peer?.close(),
       () => this.socket?.close(),

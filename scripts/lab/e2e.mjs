@@ -94,6 +94,13 @@ try {
   await command("Page.addScriptToEvaluateOnNewDocument", {
     source: `window.__labErrors = []; addEventListener("error", (e) => __labErrors.push(String(e.message))); addEventListener("unhandledrejection", (e) => __labErrors.push(String(e.reason))); const original = console.error; console.error = (...a) => { __labErrors.push(a.map(String).join(" ")); original(...a); };`,
   });
+  // --no-direct: keep the browser's own video path (ADR 0071's direct path off), to compare the two.
+  if (process.argv.includes("--no-direct")) {
+    await command("Page.enable", {});
+    await command("Page.addScriptToEvaluateOnNewDocument", {
+      source: `try { localStorage.setItem("beacon-direct-video", "off"); } catch {}`,
+    });
+  }
   if (process.argv.includes("--latency") || process.argv.includes("--timeline"))
     await command("Page.enable", {});
   if (process.argv.includes("--latency"))
@@ -398,13 +405,14 @@ try {
         const base = grab();
         let t0 = 0;
         addEventListener("keydown", () => { t0 = performance.now(); }, { capture: true, once: true });
-        const step = (now) => {
+        const step = (now, meta) => {
           if (!t0) { v.requestVideoFrameCallback(step); return; }
           const d = grab();
           let changed = 0;
           for (let i = 0; i < d.length; i += 4)
             if (Math.abs(d[i] - base[i]) + Math.abs(d[i + 1] - base[i + 1]) + Math.abs(d[i + 2] - base[i + 2]) > 90) changed++;
-          if (changed >= window.__threshold) window.__latency.result = { ms: now - t0, changed };
+          // arrived: the frame's last packet reached the browser; shown: the frame's expected time on screen.
+          if (changed >= window.__threshold) window.__latency.result = { ms: now - t0, changed, arrived: meta.receiveTime ? meta.receiveTime - t0 : null, shown: meta.expectedDisplayTime ? meta.expectedDisplayTime - t0 : null };
           else if (performance.now() - t0 > 2000) window.__latency.result = { ms: -1, changed };
           else v.requestVideoFrameCallback(step);
         };
@@ -445,6 +453,9 @@ try {
         });
     };
     const samples = [];
+    // Keystroke to the frame's arrival (input there, the computer's part, the picture back), and arrival to screen.
+    const arrivals = [];
+    const viewerParts = [];
     let missed = 0;
     let lastMiss = null;
     for (let trial = 0; trial < 30; trial++) {
@@ -456,8 +467,12 @@ try {
         await pause(50);
         outcome = await evaluate(`window.__latency.result`);
       }
-      if (outcome && outcome.ms >= 0) samples.push(outcome.ms);
-      else {
+      if (outcome && outcome.ms >= 0) {
+        samples.push(outcome.ms);
+        if (outcome.arrived !== null) arrivals.push(outcome.arrived);
+        if (outcome.arrived !== null && outcome.shown !== null)
+          viewerParts.push(outcome.shown - outcome.arrived);
+      } else {
         missed++;
         lastMiss = outcome;
       }
@@ -511,11 +526,27 @@ try {
         peers: window.__peers.length,
         dropped: video.framesDropped,
         size: video.frameWidth + "x" + video.frameHeight,
+        // Which path the picture took: the direct one (a generated track, ADR 0071) or the video track.
+        path: (() => { const track = document.querySelector(".live-view video")?.srcObject?.getVideoTracks?.()[0]; return track ? (track.constructor.name === "MediaStreamTrackGenerator" ? "direct" : "video track") : "?"; })(),
       };
     })()`);
+    const direct = await evaluate(
+      `JSON.stringify(window.__beaconDirectVideo ?? null)`,
+    );
+    if (direct !== "null") console.log(`        direct video: ${direct}`);
+    const median = (list) =>
+      list.length
+        ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
+        : null;
+    const arrivedMs = median(arrivals);
+    const viewerMs = median(viewerParts);
+    if (arrivedMs !== null)
+      mark(
+        `latency: keystroke to frame arrival median ${arrivedMs.toFixed(0)} ms; ${stats?.rtt ? `minus the round trip, the computer's part ~${(arrivedMs - stats.rtt * 1000).toFixed(0)} ms; ` : ""}arrival to screen median ${viewerMs === null ? "?" : viewerMs.toFixed(0)} ms (the laptop's log has "input to frame sent")`,
+      );
     if (stats)
       mark(
-        `latency: route ${stats.route ?? "?"}; network round trip ${stats.rtt === null ? "?" : (stats.rtt * 1000).toFixed(0)} ms,${stats.fps ?? "?"} fps at ${stats.size ?? "?"}, jitter buffer ${stats.jitterBufferMs?.toFixed(0) ?? "?"} ms, receive-to-decoded ${stats.processingMs?.toFixed(0) ?? "?"} ms, decode ${stats.decodeMs?.toFixed(1) ?? "?"} ms (${stats.decoder ?? "?"}), ${stats.dropped ?? 0} dropped`,
+        `latency: ${stats.path ?? "?"} path; route ${stats.route ?? "?"}; network round trip ${stats.rtt === null ? "?" : (stats.rtt * 1000).toFixed(0)} ms,${stats.fps ?? "?"} fps at ${stats.size ?? "?"}, jitter buffer ${stats.jitterBufferMs?.toFixed(0) ?? "?"} ms, receive-to-decoded ${stats.processingMs?.toFixed(0) ?? "?"} ms, decode ${stats.decodeMs?.toFixed(1) ?? "?"} ms (${stats.decoder ?? "?"}), ${stats.dropped ?? 0} dropped`,
       );
     else
       mark(
@@ -1390,6 +1421,11 @@ try {
     .evaluate(`(window.__labErrors ?? []).slice(-5).join(" | ")`)
     .catch(() => "");
   if (pageErrors) console.log(`        page errors: ${pageErrors}`);
+  const directState = await viewer
+    .evaluate(`JSON.stringify(window.__beaconDirectVideo ?? null)`)
+    .catch(() => "null");
+  if (directState !== "null")
+    console.log(`        direct video: ${directState}`);
   const labEnd = await viewer.evaluate(`window.__labEnd ?? ""`).catch(() => "");
   if (labEnd) console.log(`        sign-in connection ended: ${labEnd}`);
   const shown = await viewer

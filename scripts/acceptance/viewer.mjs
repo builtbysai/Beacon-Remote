@@ -1,6 +1,9 @@
 // A real browser for the acceptance scenarios: opens the web app signed in as the technician, so a scenario can click
 // what a person would click and read what the viewer shows. Chromium is driven over the DevTools protocol; nothing is
-// installed. Point CHROME_PATH at any Chrome or Chromium, or it uses the one Playwright keeps in the user's profile.
+// installed. Point CHROME_PATH at any Chrome or Chromium; otherwise it uses an installed Google Chrome (with its own empty
+// profile, never the person's), then the Chromium Playwright keeps in the user's profile. Installed Chrome is first because
+// Playwright's Chromium has no H.264 decoder for WebCodecs, which the direct video path (ADR 0071) needs, as real
+// Chrome and Edge users have.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +14,23 @@ import { cdpConnection } from "./cdp.mjs";
 
 function chromePath() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  for (const installed of [
+    join(
+      process.env.ProgramFiles ?? "",
+      "Google",
+      "Chrome",
+      "Application",
+      "chrome.exe",
+    ),
+    join(
+      process.env.LOCALAPPDATA ?? "",
+      "Google",
+      "Chrome",
+      "Application",
+      "chrome.exe",
+    ),
+  ])
+    if (existsSync(installed)) return installed;
   const roots = [
     join(process.env.LOCALAPPDATA ?? "", "ms-playwright"),
     join(process.env.HOME ?? "", ".cache", "ms-playwright"),
