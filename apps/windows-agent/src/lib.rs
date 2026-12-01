@@ -34,6 +34,8 @@ pub mod signin_endpoint;
 #[cfg(windows)]
 mod signin_files;
 #[cfg(windows)]
+mod signin_gpu;
+#[cfg(windows)]
 mod signin_indicator;
 #[cfg(windows)]
 pub mod signin_input;
