@@ -23,5 +23,5 @@ encoding without readback, display changes, and secure session authorization are
 later work. Source: [upstream library](https://github.com/NiiightmareXD/windows-capture).
 
 The initial host measurements and remaining limitations are recorded in
-[validation](../validation.md). They support continuing the media spike, not a
+[validation](../history/validation-2026-10-09.md). They support continuing the media spike, not a
 claim that remote access is complete.

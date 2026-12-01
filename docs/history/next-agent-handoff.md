@@ -1,6 +1,6 @@
 # Beacon Remote: next-chat development and acceptance handoff
 
-> **Start here (November 28, 2026):** the current state is [handoff-2026-11-27.md](../handoff-2026-11-27.md) and the
+> **Start here (November 28, 2026):** the current state is [handoff-2026-11-27.md](handoff-2026-11-27.md) and the
 > [roadmap](../roadmap.md) (including "Experience review findings"). The checkpoints below are dated history,
 > kept as evidence; where they disagree with the handoff or roadmap, those win.
 
@@ -46,7 +46,7 @@ Not done: Pixel control expiry, lock, accessibility loss, Stop during a transfer
 (a 120 MB test file and driver exist in the private preparation folder; the phone
 locked itself while waiting and only the owner can unlock it), and Pause then a
 fresh offer; Windows mute button, session listing, monitor changes and printing;
-the measured RDP/VNC comparison (see [the comparison record](../rdp-vnc-comparison.md));
+the measured RDP/VNC comparison (see [the comparison record](rdp-vnc-comparison-2026-11-18.md));
 USB forwarding, native session attach and trusted sound/microphone.
 
 Device notes: never enter the Pixel passcode; ask the owner to unlock. A

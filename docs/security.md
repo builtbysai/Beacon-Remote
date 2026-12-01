@@ -1,4 +1,4 @@
-# Security boundaries
+﻿# Security boundaries
 
 See the [October 12 public-source security review](history/security-review-2026-10-12.md)
 for inspected history, CI hardening, publication settings and remaining gates.
@@ -13,7 +13,7 @@ shared plaintext files.
 Enrollment codes are sensitive bearer invitations, delivered only to an
 authenticated owner with an exact same-origin check. They expire after five
 minutes and are claimed atomically. New readable workspace codes use 8 independent
-base32 symbols (40 bits; [ADR 0068](decisions/0068-shorter-plain-pairing-codes.md) gives the reasoning and limits, and codes
+base32 symbols (40 bits; [ADR 0070](decisions/0070-shorter-plain-pairing-codes.md) gives the reasoning and limits, and codes
 issued as 12 symbols stay valid until they expire); each works once, and rate limits and owner/device bounds remain enforced.
 Legacy bearer codes retain exact case. See [the pairing decision](decisions/0050-readable-device-pairing.md).
 Signed heartbeats bind version, machine ID,

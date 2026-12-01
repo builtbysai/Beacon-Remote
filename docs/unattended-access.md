@@ -1,19 +1,10 @@
 # Unattended owner access
 
-Use the [current handoff](handoff-2026-11-27.md) for the lab build and device results.
-
-November 15 checkpoint: matching guarded sign-in/handoff source was
-published in #124 and the web/backend is deployed. Windows sign-in authority/
-media remain disabled; signed native candidates await real device, boot, handoff
-and lifecycle acceptance. The [completion tracker](history/completion-checklist.md)
-supersedes the historical implementation statements below. The October 29 setup
-record describes the original presence-only slice, not current source readiness.
-
-Development on `codex/unattended-access`, October 29, 2026. Not deployed. Real
-Windows service/reboot and physical-phone acceptance are release gates.
-Current evidence is in [the October 29 validation record](history/validation-2026-10-29.md).
-Follow-up readiness and re-pairing work is recorded in
-[the October 30 validation record](history/validation-2026-10-30.md).
+How the owner sets up access that needs no approval on the device. Current state (live in production, with sign-in
+access and the one connection on): a trusted Windows computer is reachable from the lock screen onto the desktop on one
+connection ([ADR 0068](decisions/0068-one-continuous-console-connection.md)); results and open device checks are in the
+[roadmap](roadmap.md). The original design is [ADR 0047](decisions/0047-unattended-owner-access.md); dated records are
+in [history](history/README.md).
 
 ## Windows setup
 
@@ -32,7 +23,7 @@ helpers. The setup shortcuts leave the existing file and helper choices in place
 **Report boot status** configures presence only. The existing **Sign-in access** page shows local
 service status and offers repair and disable. Boot presence and sign-in authority have separate checks. Ordinary
 desktop access still requires a fresh interactive host heartbeat. Device acceptance is tracked in the
-[current handoff](handoff-2026-11-27.md).
+[roadmap](roadmap.md)'s testing queue.
 
 The web restart confirmation offers **Reconnect automatically when this computer
 returns**. It waits up to ten minutes, detects a new signed host process or an

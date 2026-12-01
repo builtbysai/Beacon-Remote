@@ -1,7 +1,8 @@
-# Host reconnect after a short network loss (design, not built)
+﻿# Host reconnect after a short network loss
 
-Status: proposal, 19 November 2026. It needs the owner's approval before code, because it changes
-who can re-attach to a live session.
+Status: built (`284f13f`, `HOST_RECONNECT_MS` in `apps/backend/src/sessions.ts`, `ShareSession.kt` on Android). The
+proposal below was written on 19 November 2026 and kept as the design record. The Pixel network-change run is in the
+roadmap's testing queue.
 
 ## Evidence
 

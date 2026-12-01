@@ -1,10 +1,10 @@
 # Beacon Remote development workspace
 
-> **Start here (November 28, 2026):** the current state is [handoff-2026-11-27.md](handoff-2026-11-27.md) and the
-> [roadmap](roadmap.md) (including "Experience review findings"). Dated checkpoints are
-> in [history](history/README.md); where anything disagrees with the handoff or roadmap, those win.
+> **Start here:** the [roadmap](roadmap.md) is the one current plan; its "Handoff for the next agent" section says what
+> is live, what is in flight and how to release. Dated checkpoints are in [history](history/README.md); where anything
+> disagrees with the roadmap, the roadmap wins.
 
-Beacon Remote is the remote access product. This checkout is D:/Dev/Beacon-Remote. Continue the unattended-access work on its current feature branch; source publication does not establish release acceptance.
+Beacon Remote is the remote access product. This checkout is D:/Dev/Beacon-Remote. Start each change on a new branch from `origin/main`; source publication does not establish release acceptance.
 
 ## Run and validate
 
@@ -35,7 +35,7 @@ Development credentials, local deployment-config copies, signing material, SSH k
 
 No production deployment is part of workspace publication. Existing `beacon-oracle` SSH access remains strict-host-key-checked over Tailscale. Server configuration stays root-owned under `/etc/beacon*`; never render secret-bearing Compose/environment output into reports. Shared Oracle ingress and independent View/Remote relays require coordinated changes. Current committed source need not equal the running backend or downloaded native binaries.
 
-The old audit, archive and migration directories have been removed. Use this guide, the roadmap and the latest handoff for current work; dated records are in [history](history/README.md). Never recover occupied ports by stopping their owners. Back up before installs/moves/cleanup and test restoration; GitHub protects pushed source, not ignored secrets, databases or enrolled identities.
+The old audit, archive and migration directories have been removed. Use this guide and the roadmap (with its handoff section) for current work; dated records are in [history](history/README.md). Never recover occupied ports by stopping their owners. Back up before installs/moves/cleanup and test restoration; GitHub protects pushed source, not ignored secrets, databases or enrolled identities.
 
 Earlier dated checkpoints: [workspace checkpoints](history/workspace-checkpoints-2026-11.md) and [development status](history/development-status.md).
 

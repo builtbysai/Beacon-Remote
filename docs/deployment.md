@@ -206,7 +206,7 @@ The approved interface now runs exact release
 `ff452ffe66dd600e9a7b18d12fccc08ac970a7d6`, with encrypted pre-rollout backup,
 schema/role verification, public health and real browser account acceptance.
 Production media remains disabled; the prior release/images are retained.
-See [the interface validation](product-interface-validation.md).
+See [the interface validation](history/interface-validation-2026-10-10.md).
 Exact hosting release `771b4081f2243b214e4333058a07ce5a6466badb` passed production
 schema/role verification, public HTTPS health/readiness and encrypted OCI backup,
 integrity and separate-database restore verification. Its independent daily backup

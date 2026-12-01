@@ -1,4 +1,4 @@
-# 0068: Shorter, plain pairing codes
+﻿# 0070: Shorter, plain pairing codes
 
 Status: accepted November 27, 2026, at the owner's request ("shorter and not masked"). Built: the backend issues the new
 codes, the shared schema accepts them, and the Windows host shows the code in plain text. Not built: any change to the

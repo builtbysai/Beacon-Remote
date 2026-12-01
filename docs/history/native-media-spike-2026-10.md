@@ -105,7 +105,7 @@ subjective focus or startup-speed improvement. Presence still polls every
 fifteen seconds, so request delivery can add that delay.
 
 Production now runs the approved product interface with media disabled; see
-[interface validation](product-interface-validation.md). The approved UI pass
+[interface validation](interface-validation-2026-10-10.md). The approved UI pass
 supersedes the earlier deferral of redesign. Cross-network/forced-relay
 acceptance, subjective consent-focus confirmation and input remain incomplete.
 The backend relay foundation and native/browser credential integration are
@@ -115,4 +115,4 @@ side; dual-relay and distinct-public-network desktop acceptance remain unresolve
 UDP TURN is the current driver limit; TCP/TLS configuration is rejected explicitly.
 Release signing
 remains required; development acceptance does not replace a signed installer or
-update path. See the [delivery roadmap](roadmap.md).
+update path. See the [delivery roadmap](../roadmap.md).
