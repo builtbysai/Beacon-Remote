@@ -533,18 +533,33 @@ impl SignInCapture {
         scope.authorize()?;
         let mut device = None;
         let mut context = None;
-        unsafe {
+        // Video support lets the graphics card convert the picture for the encoder (ADR 0071); a driver without it
+        // still captures, converting on the processor.
+        let create = |flags,
+                      device: &mut Option<ID3D11Device>,
+                      context: &mut Option<ID3D11DeviceContext>| unsafe {
             D3D11CreateDevice(
                 &adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 Some(&[D3D_FEATURE_LEVEL_11_0]),
                 D3D11_SDK_VERSION,
-                Some(&mut device),
+                Some(device),
                 None,
-                Some(&mut context),
-            )?;
+                Some(context),
+            )
+        };
+        if create(
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            &mut device,
+            &mut context,
+        )
+        .is_err()
+        {
+            device = None;
+            context = None;
+            create(D3D11_CREATE_DEVICE_BGRA_SUPPORT, &mut device, &mut context)?;
         }
         let device = device.ok_or("Missing sign-in graphics device")?;
         let context = context.ok_or("Missing sign-in graphics context")?;
