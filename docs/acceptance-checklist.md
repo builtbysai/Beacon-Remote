@@ -1,9 +1,8 @@
-# Real-device acceptance checklist
+﻿# Real-device acceptance checklist
 
 For coordinated testing on the owner's designated devices. Automate repeatable actions and evidence collection
 where supported; permission prompts and subjective media/usability judgments still need the owner. Each line
-requires actual device/network evidence. See roadmap.md and unattended-access.md for the current implementation
-boundary: initial Windows sign-in-screen control is not implemented yet. Every session now records measured quality (route, picture height, frames per second, round-trip time,
+requires actual device/network evidence. See roadmap.md (its testing queue lists the open device runs) and unattended-access.md for setup. Every session now records measured quality (route, picture height, frames per second, round-trip time,
 packet loss) every 15 seconds, shown under **Sessions → Connection**, so you only need to note what felt wrong and
 when: the numbers are already saved.
 

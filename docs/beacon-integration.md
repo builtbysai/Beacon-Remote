@@ -14,5 +14,5 @@ access to camera account tables. TURN credentials can be issued only after a
 Remote session is authorized; relay endpoint configuration must be replaceable.
 
 No production database, proxy route, DNS record, or Coturn secret is changed by
-the local foundation. See Beacon View's `docs/oracle-capacity.md` for current VM
+the local foundation. See Beacon View's `docs/history/oracle-capacity-2026-10.md` for current VM
 capacity and the missing tenancy verification.

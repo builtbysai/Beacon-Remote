@@ -1,6 +1,6 @@
-# Beacon Remote roadmap
+﻿# Beacon Remote roadmap
 
-Updated November 30, 2026. This is the one current plan. The previous, longer version (build logs, the November 27
+Updated December 1, 2026. This is the one current plan. The previous, longer version (build logs, the November 27
 review table, older milestones) is kept in [history](history/roadmap-2026-11-29-before-cleanup.md); earlier plans are in
 [roadmap history](history/roadmap-history.md). Do not copy status from history without checking it.
 
@@ -61,56 +61,116 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **CI:** `files_transport::pause_oversize_garbage_and_cancel_leave_nothing` failed once on a Windows runner (a deleted
   file still listed); it now allows Windows a moment. If a native check fails on code a PR did not touch, read the log
   and re-run the failed job (`gh run rerun <id> --failed`) before changing anything.
-- **Next to build:** the items under "Next (solo)" below, in order.
+- **Docs (December 1):** dated and superseded pages were moved to [history](history/README.md); the current set is this
+  roadmap, [deployment.md](deployment.md), [testing-remaining.md](testing-remaining.md), the
+  [parity plan](rdp-vnc-parity-roadmap.md) and the decision records. The pairing-code record is now ADR 0070 (it
+  shared 0068 with the one connection).
+- **Reboots:** the owner allows rebooting the lab laptop whenever a test needs it (December 1).
+- **Next to build:** the plan below, M1 first.
 
 ## Testing queue
 
 Built and unit-tested, waiting for a device run. Each line says what to run and what passing looks like; record the
-result in [testing-remaining.md](testing-remaining.md) and move the item up into "Where it stands".
+result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move the item up into "Where it stands".
 
 | What                         | Needs                                      | Run and expect                                                                                                                            |
 | ---------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Cold boot, automatic sign-in | The owner's OK to restart the laptop       | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                    |
+| Cold boot, automatic sign-in | The lab laptop (reboots allowed, Dec 1)    | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                    |
 | Pixel wakes the laptop       | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                            |
 | Android update and network   | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds         |
 | Keyframe on request          | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once |
 | Physical checks              | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                |
 
-## Next (solo, coding first)
+## Plan (December 1, 2026)
 
-In order. Each ends with tests (and a lab run when the lab is free; otherwise it joins the testing queue), then a PR,
-merge, and a production rollout where it changes something shipped.
+The owner's bar (December 1): keystroke to picture about 25 ms, never more than 50 ms of our own; every gap to RDP, VNC
+and the remote-desktop apps closed so that Beacon is better, then a full design pass. Where each area stands against
+the others, and why each plan makes Beacon better rather than level, is in
+[rdp-vnc-parity-roadmap.md](rdp-vnc-parity-roadmap.md).
 
-1. **Latency**: keystroke to picture over the lab's internet path, unlocked Connect: 270 ms median, p90 402 ms (Nov 30,
-   at native size; 304 ms before, 372 ms before the keyframe fix), browser jitter buffer 55 ms although the page asks
-   for zero playout delay. The lab browser gathers only its default-route addresses, so the direct path cannot be shown
-   here. NACK and PLI are already advertised (the default interceptors add them) and lost packets are re-sent; a PLI or FIR is now answered with a keyframe at once (Nov 30), instead of up to 1 s of frozen picture after a lost keyframe. Next: pace large frames instead of sending each in one burst.
-2. **Faster Connect to picture**: unlocked Connect to picture 3.1–3.2 s (from ~6.3 s): ~1.1 s until the browser's peer
-   exists (lease, worker start), ~1.1–1.3 s ICE and DTLS over the internet path, ~0.6 s capture and encoder start
-   (capture deliberately waits for the authenticated peer), ~0.1 s decode. Next candidates: start the encoder (not
-   capture) before the peer connects, and send the lease with the wake.
-3. **Stage 4, privilege split**: the network-facing WebRTC code moves out of the SYSTEM worker into a low-privilege broker; designed in [ADR 0069](decisions/0069-signin-network-broker.md) (proposed). Stage 4a (the framed pipe protocol, `apps/windows-agent/src/broker_wire.rs`: per-direction kinds, size limits checked from the header, order, fail-closed decoder, tests) is built and unused. Next: 4b, the broker process behind a flag (token, job, pipe ACL, the worker's side), then the review.
-4. **Android**: built Nov 30 (unit-tested, needs the Pixel): availability resumes after an app update (`MY_PACKAGE_REPLACED`, as after a restart), and a change of network ends the presence call stuck on the old one and asks again at once instead of after a 40 s timeout and up to 30 s of backoff. Next: screen-off and lock while sharing, and the background limits; the lab app's accessibility check is in the testing queue.
+Each milestone is coded and unit-tested first; the device runs are collected in the testing queue and run in batches so
+coding keeps moving. Each ends with a PR, the four CI checks, merge, and a production rollout where it changes
+something shipped (an installer only after a lab run). Work in this order:
 
-## After that
+**M1. Latency** ([ADR 0071](decisions/0071-latency-budget-and-direct-video.md)). Target 25 ms on the same network, the
+network round trip + 20 ms over the internet.
 
-Roughly in this order; each needs its own decision record first.
+1. Report the path on every run: candidate pair, round trip, relay location (`e2e.mjs --latency`, the session quality
+   record).
+2. Host part from ~36 ms to under 10 ms: wait on the frame instead of the 10 ms poll, input as it arrives instead of on
+   a tick, lowest-latency encoder settings with intra refresh, frames paced over 2–3 ms.
+3. The direct video path in the browser: encoded frames on an unordered data channel, WebCodecs decode, drawn at once
+   (removes Chrome's ~55 ms buffer); the WebRTC track stays as the fallback.
+4. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).
+5. Display: low-latency canvas, 120 Hz when the viewer's screen has it.
+6. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).
+7. Also: Connect to picture (3.1 s): start the encoder before the peer connects, send the lease with the wake.
 
-1. **Release readiness**: a publicly trusted code-signing certificate (or MSIX/Store) so installs need no trust script;
-   automatic updates by default with rollback; one guided first-run setup with ready/not-ready checks; an independent
-   security review of the SYSTEM worker, the relay and the server.
-2. **Feel and quality**: a native viewer for Windows and macOS (lower latency, every shortcut); H.265/AV1 and 4:4:4
-   text; sound both ways for trusted connections and microphone redirection.
-3. **Reach**: macOS and Linux hosts ([ADR 0066](decisions/0066-hosting-beyond-windows-and-android.md)), an iPhone/iPad
-   viewer, a one-step self-hosted server and relay.
-4. **Beyond one owner**: teams, roles, access requests and audit export
+**M2. Clipboard formats.** Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
+the files channel), in both directions, under the existing modes and local approval (ADR 0060); the browser side
+through the async clipboard API and paste events.
+
+**M3. Input fidelity.** Physical keys (`code` to scan code) so the remote layout, AltGr and dead keys behave as local;
+Keyboard Lock in full screen for Alt+Tab, the Windows key and Ctrl+W; Pointer Lock with raw movement; pen with
+pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel. Checked against the
+[input matrix](input-acceptance-matrix.md).
+
+**M4. Drive mapping.** A folder picked on the viewer's computer appears as a drive letter on the remote computer:
+Windows Cloud Files on the remote side (no driver, contents fetched on demand over the files channel), the browser's
+File System Access API on the viewer's side (Chrome and Edge). Needs its own decision record first.
+
+**M5. Sound.** The owner's trusted connections get the computer's sound (on by default, with a switch), Opus at 20 ms
+frames, in sync with the picture, following the default device. The viewer's microphone on Windows waits for driver
+signing (owner decision below).
+
+**M6. Devices.** Webcam first: the viewer's camera appears on the remote computer as a Windows 11 virtual camera
+(`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Microphone, USB, smart card and serial are
+designed with the driver-signing decision.
+
+**M7. Independent sessions and applications.** Stream a single application window (RemoteApp-style, any Windows
+edition); reattach after a drop gets a test; several desktops at once only on Windows Server with Remote Desktop
+licences (ADR 0051) or on the Linux host, never by patching Windows.
+
+**M8. Stage 4, privilege split** ([ADR 0069](decisions/0069-signin-network-broker.md)). 4a, the pipe protocol
+(`apps/windows-agent/src/broker_wire.rs`), is built and unused. 4b: the broker process behind an off-by-default flag
+(restricted token, job object, pipe ACL, the worker's side), lab runs of every path with the broker. 4c: the review
+(handle and token walk-through, refusal tests, an external reviewer's sign-off). 4d: default on, the in-process path
+removed. 4d needs the review; nothing makes the broker the default before it.
+
+**M9. Design pass.** Every screen, state and message on the website, the viewer, the Windows app, the Android app and
+the installer, against [design/DIRECTION.md](../design/DIRECTION.md): one inventory of screens and states (empty,
+loading, error, offline, locked, other user), then a consistent pass on layout, type, spacing, motion, copy,
+accessibility (keyboard, screen reader, zoom, contrast) and touch; screenshots before and after in `design/screenshots/`.
+Starts once M1–M3 have changed the viewer, so it is polished once.
+
+**M10. Android.** Built Nov 30 and waiting for the Pixel: availability after an app update and after a network change.
+Then what the viewer sees while the phone's screen is off, and the background limits.
+
+## Later stages
+
+In this order; each needs its own decision record first.
+
+1. **Release readiness:** a publicly trusted code-signing certificate (or MSIX/Store) so installs need no trust script;
+   automatic updates by default with rollback; one guided first-run setup with ready/not-ready checks; the
+   independent security review of the SYSTEM worker, the relay and the server.
+2. **Native viewer** for Windows and macOS (the end state for 25 ms, every shortcut), with H.265/AV1 and 4:4:4 text.
+3. **Reach:** macOS and Linux hosts ([ADR 0066](decisions/0066-hosting-beyond-windows-and-android.md); Linux brings
+   separate desktops per user), an iPhone/iPad viewer, a one-step self-hosted server and relay.
+4. **Beyond one owner:** teams, roles, access requests and audit export
    ([ADR 0065](decisions/0065-organization-roles-policy-and-audit.md)); passkeys and single sign-on; support links with
    hand-over between technicians.
-5. **Agent control**: scoped, revocable access for an AI agent (pointer, keyboard, UI tree, files) with receipts and an
-   instant Stop ([ADR 0064](decisions/0064-semantic-ui-targets-for-agents.md)); Motive integration.
+5. **Agent control:** scoped, revocable access for an AI agent (pointer, keyboard, UI tree, files) with receipts and
+   an instant Stop ([ADR 0064](decisions/0064-semantic-ui-targets-for-agents.md)); Motive integration.
 
-The detailed capability backlog and the comparison with RDP, VNC and the other tools is
-[rdp-vnc-parity-roadmap.md](rdp-vnc-parity-roadmap.md).
+## Needs the owner
+
+- **A relay near both ends** (M1 step 6): Cloudflare TURN (paid beyond its free allowance) or own relays in the
+  owner's regions.
+- **Driver signing** (M5, M6): an EV code-signing certificate and a Microsoft Partner Center account, for the viewer's
+  microphone, USB, smart cards and serial ports.
+- **Windows Server with Remote Desktop licences**, only if several simultaneous desktops on one Windows computer are
+  wanted (M7).
+- **A publicly trusted code-signing certificate** (later stage 1).
 
 ## Decisions already made
 
@@ -133,7 +193,7 @@ before implementation.
 
 ## Sources of truth
 
-[deployment.md](deployment.md) (what is live) · [testing remaining](testing-remaining.md) (next test units) ·
+[deployment.md](deployment.md) (what is live) · [testing remaining](history/testing-ledger-2026-11-30.md) (next test units) ·
 [RDP/VNC parity plan](rdp-vnc-parity-roadmap.md) · [ADR 0068](decisions/0068-one-continuous-console-connection.md) ·
 [sign-in authority](signin-authority.md) · [windows agent](windows-agent.md) · [completion checklist](history/completion-checklist.md)
 (evidence) · [roadmap history](history/roadmap-history.md)

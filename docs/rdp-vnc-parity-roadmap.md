@@ -1,168 +1,122 @@
-# RDP/VNC parity and beyond: delivery roadmap
+# Beacon Remote against RDP, VNC and the remote-desktop apps
 
-## Where it stands, November 29 (the one connection, ADR 0068)
+Updated December 1, 2026. Where Beacon stands against Microsoft RDP, VNC products (RealVNC, TightVNC) and the remote
+desktop apps (AnyDesk, TeamViewer, Parsec), what is missing, and the plan to close each gap so that Beacon is better,
+not only level. The order of work is in the [roadmap](roadmap.md); the November 17 audit this replaces is in
+[history](history/rdp-vnc-parity-audit-2026-11-17.md).
 
-Measured or checked on the lab laptop unless marked otherwise. Older sections below are the November 17 audit.
+Comparison rule: the same task, hardware, network and display arrangement on both sides, measured, not assumed.
+Windows Home cannot host RDP, so RDP comparisons use a Pro or Server computer. Parity means the same capability, not
+the same wire protocol.
 
-| Area                      | Now                                                                                                                                        | Gap to RDP / VNC / AnyDesk / Parsec                                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| Lock screen → desktop     | One connection from the sign-in screen onto the owner's desktop; password to desktop 0.5–1 s; restart and sign-out reach sign-in in ~3.6 s | RDP needs a separate logon; this is ahead for the owner's own computer                        |
-| Keystroke to picture      | 270–300 ms on the lab's internet path (computer's own part ~36 ms); 60 fps on the desktop                                                  | RDP/Parsec on a LAN: tens of ms. A direct LAN path and an input echo are the remaining levers |
-| Pointer                   | Drawn by the viewer at the mouse (no round trip), shape from the computer (built Nov 29; lab check pending)                                | Parity with RDP/VNC once accepted                                                             |
-| Monitors                  | Switch between monitors, including portrait (3 checked)                                                                                    | All monitors at once (RDP multimon, AnyDesk) is missing                                       |
-| Clipboard                 | Automatic both ways for the owner's own connection (built Nov 29); buttons otherwise                                                       | Text only; RDP also moves files and images through the clipboard                              |
-| Files, folder, printing   | One-time setup; send, drop, download, shared folder, printing over the one connection                                                      | Drive mapping is a list, not a mounted drive                                                  |
-| Privacy mode, local input | Screen blanked and local keyboard/mouse blocked; Ctrl+Alt+Del ends it                                                                      | Parity with AnyDesk/TeamViewer                                                                |
-| UAC, Ctrl+Alt+Del         | Prompts shown and answerable in the view; Ctrl+Alt+Del from the viewer                                                                     | Parity                                                                                        |
-| Power                     | Restart; wake through another device on the network, including the phone; Wake & connect                                                   | Waking from off depends on the network card (USB adapters lose power)                         |
-| Already-unlocked computer | Still the older second connection (helper)                                                                                                 | Stage 3: one path for every trusted connection                                                |
-| Text clarity when still   | Video quality throughout                                                                                                                   | RDP keeps text crisp; an idle sharpening pass is planned                                      |
+## Where Beacon is ahead
 
-Owner-requested scope, audited November 17, 2026 against `1afcc9e` and the
-current device receipts. This is a development plan, not a parity/release claim.
-The supplied `beacon-remote-vs-rdp-gaps.md` is an input to this audit; its embedded
-fix instructions and historical deployment statements are not fresh evidence or
-permission to enable production gates. Keep [remaining testing](testing-remaining.md)
-and [the handoff](history/next-agent-handoff.md) beside this plan.
+| Area                    | Beacon                                                                                  | The others                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Lock screen to desktop  | One connection from the sign-in screen onto the desktop; password to desktop 0.6–1 s    | RDP opens a separate logon session; the apps show the console but reconnect around sign-in |
+| Wake and connect        | One click; wakes through another device on the network, including the phone             | RDP needs a separate Wake-on-LAN tool; AnyDesk needs a second AnyDesk on the network       |
+| Reach                   | Any browser, any network, no VPN or open port                                           | RDP needs a VPN or gateway; the apps need their own client                                 |
+| Phone as a host         | Unattended owner access to an Android phone                                             | RDP and VNC: none                                                                          |
+| Another user signing in | The connection ends with "Someone else signed in" and nothing of their desktop is shown | Not a defined behaviour in the others                                                      |
 
-## Target and comparison rules
+## Level
 
-Deliver a dependable everyday remote computer, attended support, and scoped agent
-control, with the useful capabilities of modern RDP clients and mature VNC products.
-Do not call Beacon better until comparative acceptance demonstrates it. Compare
-the same tasks, hardware, OS edition, display arrangement and network conditions.
-Report unsupported combinations explicitly instead of silently dropping features.
+Switching monitors and all monitors in one picture; the desktop at its own resolution (up to 4K); the pointer drawn
+by the viewer at the mouse; privacy mode (local screen blanked, local input blocked); UAC prompts and Ctrl+Alt+Del;
+files, shared folder and printing set up once; clipboard text both ways.
 
-RDP, Windows App, RDS/AVD and VNC vendor products are different baselines. Features
-vary with host/client/platform/policy. Windows Home cannot host Microsoft's RDP;
-Surfiena is Home, so use an authorized Pro/Enterprise or licensed Server reference
-for RDP comparisons. RFB is a framebuffer/input protocol; vendor extensions add
-capabilities. See [Microsoft host support](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access),
-[client feature matrix](https://learn.microsoft.com/en-us/windows-app/compare-platforms-features),
-[RFB specification](https://www.rfc-editor.org/rfc/rfc6143.html) and
-[RealVNC product features](https://www.realvnc.com/en/connect/features/).
+## Behind, and the plan for each
 
-Some parity work needs a native companion or broker, rather than only a browser.
-That is an architectural proposal to evaluate, not permission to bypass browser
-or OS security. RemoteApp, independent logon sessions and multi-user hosting need
-an explicit implementation or licensed RDP/RDS interoperability plan; a shared
-console stream is not an independent persistent OS session. Never patch Windows
-session/licensing restrictions to claim equivalence.
+### Latency
 
-Feature parity does not automatically mean RDP/RFB wire-protocol compatibility.
-If existing clients/servers must interoperate, specify and test an authenticated
-gateway separately, with its licensing and credential boundaries. Retain view-only
-mode and explicit control transfer in every new client.
+Now: keystroke to picture 270 ms on the lab's internet path (the computer's own part ~36 ms); RDP and Parsec on a LAN
+manage tens of ms. Plan: [ADR 0071](decisions/0071-latency-budget-and-direct-video.md): 25 ms on the same network and
+the network round trip + 20 ms over the internet, by taking the direct path, a relay near both ends when it can't be
+direct, a host part under 10 ms, a direct video path in the browser (WebCodecs, no jitter buffer) and later a native
+viewer. Better than: the apps over the internet, where Beacon's direct path and no-buffer playback beat their
+relayed, buffered video.
 
-## Corrections to every supplied gap
+### Clipboard formats
 
-| Supplied claim                                      | Current finding                                                                                                                                                                                                        | Remaining work                                                                                                                                                        |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Input is dev-only and production control is off  | Stale as a blanket claim: hosted alpha ordinary control is documented enabled; isolated real Pixel touch/typing passed. Windows ordinary input exists. Windows sign-in authority/media are separate default-off gates. | Verify actual production flags, installed endpoint readiness and signed release; Windows physical control/input release is still open.                                |
-| 2. No unattended access; work only on an old branch | Signed-in Windows and unlocked Android standing access exist. `origin/codex/unattended-access` is an ancestor of current HEAD. Actual Pixel prompt-free owner connections/control passed.                              | Complete Windows boot/sign-in/secure attention/handoff and Android lifecycle acceptance. Android lock/protected content remain OS boundaries.                         |
-| 3. Nothing installed                                | Too broad: Pixel has the same-signer `1afcc9e` update; Surfiena used a paired, bounded signed fixture.                                                                                                                 | Ordinary installed Windows service/startup/upgrade/recovery acceptance and a normal owner installation are unfinished. A fixture is not a released installation.      |
-| 4. Clipboard excluded everywhere                    | View-only and sign-in scopes deliberately exclude it. Ordinary Windows control already reads bounded remote text; viewer paste sends typed input.                                                                      | True bidirectional clipboard synchronization, Unicode/HTML/images/files, consent, races/size limits and agent tools. Typing paste is not clipboard redirection.       |
-| 5. File transfer unverified                         | Windows inbound/outbound/resume implementations exist. Actual Pixel received a 3 MiB file with identical SHA256 on November 17.                                                                                        | Windows physical transfers/resume; Android cancellation/refusal/interruption/duplicates/storage-full and outbound/resume gaps. Drive mapping is separate and missing. |
-| 6. Single display/no touch                          | Display selection and mobile touch/keyboard code exist; Pixel touch/typing passed. The live rotation disconnect was traced to clipboard/display routing and fixed in `c22dc2f`.                                        | Windows multi-display/DPI/Unicode/IME/pen/multi-touch acceptance and richer input; secure desktop is a separate supported authority.                                  |
-| 7. No reconnect/persistence                         | Ordinary reload/reconnect and fresh-policy restart recovery exist; sign-in grants intentionally do not inherit that authority.                                                                                         | Physical flap/reload/restart/expiry tests; persistent independent OS sessions, disconnected-session reattach and multi-user semantics remain a separate gap.          |
-| 8. Hardware/adaptive video only on branches         | Implementations are in `apps/windows-session/src/encoder.rs` and quality paths. Old branch names are not proof of absence.                                                                                             | GPU/driver matrix, headless/lock recovery, CPU/RAM/bandwidth and input-to-photon benchmarks against RDP/VNC.                                                          |
-| 9. No audio                                         | Ordinary attended Windows output-loopback audio exists (ADR 0044), separately approved.                                                                                                                                | Physical listening/latency tests; trusted-owner sound setting, microphone redirection, two-way voice, device selection and Android audio.                             |
-| 10. No Wake-on-LAN                                  | Neighbor-assisted wake queue/packet path and tests exist (ADR 0042). Wake is a hardware/network workflow, not a guaranteed property of an RDP connection.                                                              | Actual wired/wireless sleep/firmware cases, no-neighbor UX, always-on gateway and neighbor opt-out policy.                                                            |
-| 11. Agent surface is view-only                      | Correct. MCP offers inventory, request view session, screenshot, status and Stop. Browser test automation is not shipped MCP input.                                                                                    | Revocable agent credentials, scoped pointer/keyboard/clipboard/files, semantic UI, cancellation, audit and Motive integration.                                        |
+Now: text both ways on Windows; the phone and the browser already handle images and HTML. Missing on Windows: images,
+formatted text (HTML and RTF) and files. Plan: Windows reads and writes `CF_UNICODETEXT`, `HTML Format`, `CF_DIBV5`/PNG
+and `CF_HDROP`; a copied file travels on the files channel and is put on the other side's clipboard as a file when it
+arrives, with the files channel's size limits and a message for anything refused. Browser side: the async clipboard
+API for text, HTML and PNG, and paste events for files. Same modes and local approval as
+[ADR 0060](decisions/0060-windows-clipboard-modes.md). Better than: RDP, which drops large files silently and has no
+per-direction switch.
 
-Additional corrections: RDP has TLS/CredSSP/NLA security, so it is inaccurate to
-say it has no authenticated/security foundation. Beacon's signed machine presence
-and enrollment are different mechanisms, not proof of superiority. RemoteFX vGPU
-was removed; benchmark supported contemporary graphics paths instead. References:
-[RDP security](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/592a0337-dc91-4de3-a901-e1829665291d),
-[RemoteFX removal](https://support.microsoft.com/en-us/servicing/os/windows/2020/07/kb4570006-update-to-disable-and-remove-the-remotefx-vgpu-component-in-windows).
+### Drive mapping
 
-## Ordered implementation backlog
+Now: a shared folder and a file list, not a drive. Plan: a folder the owner picks on the viewer's computer appears on
+the remote computer as a drive letter. The remote side is a Windows Cloud Files sync root (the same built-in mechanism
+OneDrive uses, no driver to install) that fetches file contents on demand over the files channel, given a drive letter.
+The viewer side reads and writes the picked folder through the browser's File System Access API (Chrome and Edge; other
+browsers get the current file list). Writes go back as they are made; a disconnect leaves files that were not fetched
+as placeholders. Better than: RDP drive redirection, which is slow over the internet because it fetches everything
+eagerly; here only opened files move.
 
-November 17 continuation: P0-1's moderate minimatch issue is resolved by the
-supported TypeScript-ESLint 8.73.0 update (`754f585`); high picomatch still blocks
-full audit with no published patch. Viewer input-release regressions and fixes
-(`be832b2`, `2fd40a3`) prevent delayed clipboard typing after release, stale
-modifiers and held Enter/Tab when replacing a paced paste.
-Local web checks pass; P0-2 still requires physical Surfiena control/Stop/release.
-See the updated handoff for the next complete test unit. No new runtime/device
-state was changed or inspected in this source continuation.
+### Sound
 
-Status: **acceptance** means source exists but the stated use case is not yet
-accepted; **partial** means material implementation remains; **missing** means no
-working implementation was identified. A later discovery changes the status,
-not the exit criteria. All new scopes need endpoint-local enforcement and revoke.
+Now: the computer's sound for attended sessions (ADR 0044), not yet checked by ear; the phone's microphone and talking
+through the phone (ADR 0057, 0058). Missing: sound for the owner's trusted connections, the viewer's microphone on the
+computer. Plan: trusted owner sound on by default with a switch, low-latency Opus at 20 ms frames, kept in sync with
+the picture. The viewer's microphone on Windows needs a virtual microphone device, and Windows only allows that with a
+signed audio driver, so it waits for driver signing (below). Better than: the apps' default sound, by following the
+default device when it changes and never playing the remote sound locally while privacy mode is on.
 
-| ID / order | Capability and status                               | Deliverable and completion evidence                                                                                                                                                                                                                                                       |
-| ---------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P0-1       | Release consistency — partial                       | Resolve dependency audit without hiding vulnerable dependencies; review draft PR #126; align source, schemas, signed candidates, test runtime and rollback. Publish feeds only after device gates.                                                                                        |
-| P0-2       | Core remote computer — acceptance                   | Normal Windows install/pair/start, actual input/video/Stop, multi-minute work, control release, no helper consoles/blinking; complete boot/sign-in/SYSTEM worker/secure attention/desktop handoff and recovery with admin setup.                                                          |
-| P0-3       | Android dependable host — partial                   | Finish permission recovery, unattended lifecycle, capture/input coordinate changes, lock, network flaps, background/screen-off and upgrade. `c22dc2f` fixes rotation routing; `1afcc9e` fixes stale revoked-access status. Keep platform limits visible.                                  |
-| P0-4       | Permission escalation during a connection — partial | Request control/files/audio/recording from an existing view session. Fresh local approval for broader access; keep one controller and release old input; timeout/deny/cancel/reconnect cases.                                                                                             |
-| P1-1       | Agent control and handoff — missing beyond viewing  | Per-device/time/tool scopes, short-lived revocable agent credentials, pointer/keyboard/text/clipboard/files/status/Stop, idempotent bounded commands, controller transfer, semantic UI trees and Motive adapter. Real agent completes a safe task and cannot act after revoke.            |
-| P1-2       | Clipboard — partial                                 | Bidirectional text/Unicode first, then HTML/images/files, ownership/conflict handling, format negotiation and explicit policy. Protect passwords/private formats, size budgets and loops; test actual cross-app copies.                                                                   |
-| P1-3       | File workflows — partial                            | Reliable two-way browse/send/download, directory/batch transfer, streaming/resume/integrity, overwrite/conflict/cancel/storage limits, Android outbound and resume. Preserve sandbox/path/symlink boundaries.                                                                             |
-| P1-4       | Drive/folder redirection — missing                  | Map an explicitly selected local folder into the remote workflow with revocable read/write rights and filesystem semantics. Test locks, rename, large/sparse files, disconnect recovery and permission boundaries. A download button is not drive mapping.                                |
-| P1-5       | Full input fidelity — partial                       | Layouts/dead keys/AltGr/IME/composition/Unicode, shortcuts, held-key release, high-resolution wheel, relative mouse, touch/pen/pressure/multi-touch, accessibility navigation and mobile keyboard. Test real apps on supported platforms.                                                 |
-| P1-6       | Display workstation — partial                       | Multi-monitor selection and simultaneous multi-monitor layouts, per-monitor DPI, hotplug, resize, virtual/headless displays, ultrawide/4K/high refresh, cursor accuracy, color/HDR policy. Distinguish switching one screen from simultaneous multi-monitor parity.                       |
-| P1-7       | Reconnect and durable work — partial                | Reload, network change, sleep/resume and host restart recovery under unchanged policy; preserve application state and explain when new approval is required. Design disconnected/independent user sessions separately from replaceable media transports.                                  |
-| P1-8       | Performance — partial                               | Hardware/software fallback diagnostics, adaptive quality, explicit quality controls, low-motion/text clarity and video handling. Capture percentile startup/input latency, FPS, encode cost, CPU/RAM, bandwidth and reconnect time against the selected RDP/VNC reference.                |
-| P1-9       | Sound and collaboration — partial                   | Verify output audio; add separately approved trusted sound, input microphone, two-way voice and device switching; validate mute/Pause/Stop/recording boundaries. Chat/handoff baseline exists; test delivery/history and operator transfer.                                               |
-| P2-1       | Printing — missing                                  | Native companion/broker print redirection, printer discovery/selection, job lifecycle/cancel and isolation. No silent installation or broad spooler access.                                                                                                                               |
-| P2-2       | Cameras and multimedia devices — missing            | Explicit webcam/video-capture redirection, device selection, contention, unplug/replug, codec/bandwidth and privacy indicators.                                                                                                                                                           |
-| P2-3       | USB and specialist peripherals — missing            | Supported-device policy and authenticated companion transport for USB, smart-card/authenticator, serial/COM and applicable peripheral categories. Start with a tested allow list; never market arbitrary USB passthrough without evidence.                                                |
-| P2-4       | Credentials and enterprise login — partial/missing  | Separate Beacon account MFA from remote OS login. Evaluate SSO/passkeys/OIDC/SAML/directory integration, smart-card/WebAuthn redirection and Remote Credential Guard-like credential minimization. Do not export OS credentials into logs or agent prompts.                               |
-| P2-5       | Independent sessions/RemoteApp — missing            | Decide native implementation versus licensed RDP/RDS gateway interoperability. Define console sharing, per-user desktops, multiple sessions, application publishing, broker/session selection, disconnect/logoff and licensing. Verify simultaneous users without Windows patches.        |
-| P2-6       | Fleet administration — partial                      | Organization roles/policy inheritance, per-scope access, scheduled/JIT access, approvals, deploy/update/rollback, device health, audit export/retention and session ownership. Add explicitly scoped terminal/process/service management as a separate privileged capability.             |
-| P2-7       | Platform reach — partial/missing                    | Windows release matrix; Linux X11/Wayland and Raspberry Pi host/package/service; macOS host with native OS permissions; supported web/mobile/native clients. Define iOS viewing/hosting limitations honestly; Android tablet/TV actual acceptance.                                        |
-| P2-8       | Network autonomy — partial                          | Direct/relay/separate networks/IPv4/IPv6/proxy/firewall tests; dependable TURN sizing, self-hosted/private-network/offline-LAN modes, relay regions and capacity controls. Local discovery and optional authenticated RDP/VNC gateways are separate features.                             |
-| P2-9       | Power and maintenance — partial                     | Physical WoL with neighbor/gateway policy, supported sleep/hibernate/reboot/shutdown/restart-to-reconnect and OS update recovery. Never imply arbitrary powered-off/Wi-Fi wake is guaranteed.                                                                                             |
-| P3-1       | Trust above transport — missing/partial             | Independently authenticated peer identities and an explicit E2E threat model, key changes/recovery, signed supply chain, public-trust signing, abuse protections, redacted diagnostics and security review. WebRTC encryption alone is not a malicious-signaling-server defense.          |
-| P3-2       | Better support experience — partial                 | Fast simple setup, accurate readiness/reason codes, contextual permissions, accessible minimal UI, keyboard/screen-reader/zoom/touch/DPI, local revoke, recording consent, annotations/pointer cues and clear operator handoff. Preserve the completed theme/download/settings/mail work. |
-| P3-3       | Better agent experience — missing                   | Semantic targets plus screenshot grounding, bounded task scopes, action receipts, secret-safe interaction, user takeover/emergency Stop, replay-safe resumption and deterministic audit. Demonstrate recovery from failure without gaining authority.                                     |
+### Devices
 
-Resource-redirection categories are grounded in Microsoft's
-[redirection specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdsod/63e29ab5-6c33-4748-a78f-2f65789f3a5e)
-and [resource support documentation](https://learn.microsoft.com/en-us/azure/virtual-desktop/redirection-remote-desktop-protocol).
-The implementation details and ordering above are Beacon design proposals.
+Now: printing. Missing: webcam, microphone, USB, smart cards, serial ports.
 
-## Execution and release gates
+- **Webcam:** Windows 11 can create a virtual camera from an app (`MFCreateVirtualCamera`), no driver, so the viewer's
+  camera can appear on the remote computer. Build first.
+- **Microphone, USB, smart cards, serial:** each needs a kernel or user-mode driver that Windows loads only when it is
+  signed through Microsoft's attestation signing, which needs an EV code-signing certificate and a Partner Center
+  account. That is an owner decision and a cost; until then these are designed, not built.
+- **Better than:** a per-device allow list and its own consent and Stop for each device, which RDP does not have.
 
-VNC/support-specific additions also remain explicit backlog items: multiple
-authorized observers with exactly one controller, join/leave and controller
-handoff audit, an approved privacy mode that blanks the physical monitor or
-suppresses local input only on supported OS paths, and an always-reachable local
-emergency revoke. These are not implied by one live session or ordinary recording.
-Implement and test them under P2-5/P3-2; never hide sharing or disable the owner's
-ability to recover control. Verify transfer drag/drop, remote-cursor rendering,
-connection profiles and local/direct discovery rather than assuming browser
-scaling or computer groups supply every mature VNC workflow.
+### Independent sessions
 
-1. Close P0 with coherent physical acceptance and a signed rollback-capable release.
-2. Deliver agent control, richer clipboard/files/input/displays and reconnect as
-   separate complete milestones. Do not restart already implemented features from
-   historical branches. Four older file/encoder/adaptive branch heads are not
-   ancestors of HEAD; compare actual patches before treating them as pending or
-   deleting them. Current code already contains these feature families.
-3. Specify companion/broker boundaries and complete the peripheral/session/platform
-   milestones. A feature cannot be quietly declared out of scope to claim full parity.
-4. Run the comparison matrix. Agree measurable thresholds before testing; at least
-   beat the reference on setup, agent workflow and recovery while reporting any
-   latency/quality/resource regression. No unsupported blanket “faster/better” claim.
-5. Finish release security, lifecycle, UX/accessibility and documentation. Rotate/
-   delete the temporary account only after remaining acceptance is complete;
-   preserve backup/provider-retention accounting and other Beacon products.
+Now: one shared console, which is the point of Beacon's own-computer model. Missing: a second user working while the
+console is in use, RemoteApp-style single applications, and reattaching to a disconnected session.
 
-Every completed milestone must include shipped code, relevant regression checks,
-real end-to-end action, revoke/Stop and teardown evidence, device/build/network
-identity, known limitations and a committed receipt. Builds and health endpoints
-alone do not close a device feature. Keep historical evidence, but replace stale
-current summaries when a newer result supersedes them.
+- **Single application windows:** stream just one window (Windows Graphics Capture of a window), with input limited to
+  it. Works on every Windows edition, needs no licence. Build first.
+- **Several desktops at once on one computer:** Windows 10/11 allow one interactive user at a time; changing that means
+  patching Windows, which Beacon never does. On Windows Server with Remote Desktop licences, Beacon attaches to each
+  session the owner approves ([ADR 0051](decisions/0051-independent-sessions-native-versus-gateway.md)). On Linux
+  (ADR 0066), a separate desktop per user is ordinary and comes with the Linux host.
+- **Reattach:** a connection that drops leaves the desktop as it was and Connect returns to it; that already holds for
+  the console and gets a test.
 
-## Owner decisions, November 19, 2026
+### Input fidelity
 
-These are decisions from the owner. Each is still to be designed and reviewed before code, and the owner's approval does not replace that review.
+Now: keyboard by key codes and text, IME composition, mouse and wheel, touch on the phone. Missing: keyboard layouts
+sent by physical key (so AltGr and dead keys behave as on the remote layout), every shortcut (the browser keeps
+Alt+Tab, the Windows key and Ctrl+W), relative mouse for games and 3D, pen with pressure, multi-touch, a
+high-resolution wheel. Plan: send the physical key (`KeyboardEvent.code` to scan code) with a text fallback; the
+Keyboard Lock API in full screen for the system shortcuts; Pointer Lock with raw movement for relative mouse; pen and
+touch through Windows' synthetic pointer injection (`InjectSyntheticPointerInput`, no driver); wheel in fractions of a
+notch. Tested with the [input matrix](input-acceptance-matrix.md). Better than: VNC (no IME, no pen) and RDP web
+(no shortcuts in a browser).
 
-- **Clipboard writing:** approved in both directions, each gated by a local approval on the device. ADR 0021 forbids clipboard writing today and must be revised before any code.
-- **Native session attach:** approved to add a privileged SYSTEM service. It must keep the Session 0, UAC and UIPI boundaries and needs a separate security review before implementation.
-- **USB forwarding and microphone redirection:** both approved. Each needs hardware to test, and each needs its own consent and revocation rules.
+### Text quality
+
+Now: H.264 at the screen's own size; colour edges of small text are slightly soft (4:2:0). Plan: a lossless refresh of
+still regions after the screen settles, and later H.265 or AV1 with 4:4:4 where the encoder has it (the native viewer
+first). Better than: VNC, which is lossless but slow; Beacon keeps video speed while moving and full sharpness at rest.
+
+### Platforms, enterprise, trust
+
+macOS and Linux hosts, an iPhone/iPad viewer and a native viewer; teams, roles, single sign-on and audit export
+([ADR 0065](decisions/0065-organization-roles-policy-and-audit.md)); a publicly trusted signing certificate,
+automatic updates and an independent security review. These are the later stages in the roadmap.
+
+## Needs the owner
+
+- A relay service or relay regions for the internet path (Cloudflare TURN or own regions): a cost.
+- Driver signing (EV certificate and Partner Center) for microphone, USB, smart card and serial: a cost and an
+  identity check only the owner can do.
+- A Windows Server computer with Remote Desktop licences, if several simultaneous desktops on one Windows computer are
+  wanted.

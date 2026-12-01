@@ -26,7 +26,7 @@ Run `displays` for physical dimensions/DPI, or `capture-benchmark` for a visible
 consent dialog followed by ten seconds of primary-display capture with a Windows
 border. Ctrl+C stops early. It reports real frame/update measurements and exercises
 the in-memory snapshot interface; it saves/uploads no media. Initial real-machine capture and
-deadline shutdown passed; see [measurements and remaining checks](validation.md).
+deadline shutdown passed; see [measurements and remaining checks](history/validation-2026-10-09.md).
 
 The media branch now offers a two-minute primary-display view request. The native
 helper requires a valid server grant, local Allow viewing consent, a visible Stop sharing

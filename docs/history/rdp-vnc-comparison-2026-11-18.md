@@ -3,7 +3,7 @@
 Status as of November 18, 2026. This page does not claim Beacon Remote is better
 than RDP or VNC. It records the Beacon numbers measured so far, the comparisons
 that cannot be made yet, and the method to follow when they can. See the
-[parity roadmap](rdp-vnc-parity-roadmap.md) for the capability plan.
+[parity roadmap](../rdp-vnc-parity-roadmap.md) for the capability plan.
 
 ## Measured for Beacon Remote
 
