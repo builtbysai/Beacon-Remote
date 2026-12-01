@@ -363,9 +363,31 @@ try {
       text,
       Array.from({ length: 60 }, () => "WWWW ".repeat(30)).join("\r\n"),
     );
-    const remote = `${process.env.LAB_REMOTE_ROOT}/beacon-latency.txt`;
-    await lab("put", text, remote);
-    await lab("launch", "C:/Windows/System32/notepad.exe", remote);
+    // --fast-target: a window that flips black/white within one frame of a key press (scripts/lab/latency-target.ps1),
+    // so the number is Beacon's path, not how long Notepad takes to redraw.
+    if (process.argv.includes("--fast-target")) {
+      const target = `${process.env.LAB_REMOTE_ROOT}/latency-target.ps1`;
+      await lab(
+        "put",
+        join(dirname(fileURLToPath(import.meta.url)), "latency-target.ps1"),
+        target,
+      );
+      await lab(
+        "launch",
+        "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        "-NoProfile",
+        "-WindowStyle",
+        "Hidden",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        target,
+      );
+    } else {
+      const remote = `${process.env.LAB_REMOTE_ROOT}/beacon-latency.txt`;
+      await lab("put", text, remote);
+      await lab("launch", "C:/Windows/System32/notepad.exe", remote);
+    }
     await pause(3000);
     let front = "";
     for (
