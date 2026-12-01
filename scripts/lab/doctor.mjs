@@ -140,6 +140,14 @@ if (session) {
   })
     .then((response) => (response.ok ? response.json() : null))
     .catch(() => null);
+  // The lab session is minted when lab-development.ts starts; once it expires every viewer run sees the sign-in page.
+  report(
+    "lab test account signed in",
+    machines !== null,
+    machines !== null
+      ? `${(machines.machines ?? []).length} computer(s)`
+      : "the lab session expired: restart lab-development.ts (same LAB_SCHEMA)",
+  );
   for (const machine of machines?.machines ?? []) {
     if (machine.revokedAt) continue;
     const authority = await fetch(

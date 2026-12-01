@@ -350,8 +350,9 @@ impl PeerConnectionEventHandler for Handler {
 }
 struct Packet {
     bytes: Zeroizing<Vec<u8>>,
-    /// For the latency trace: when the key or button press this frame answers reached Windows.
-    input: Option<Instant>,
+    /// For the latency trace: when the key or button press this frame answers reached Windows, and when its encoding
+    /// finished.
+    input: Option<(Instant, Instant)>,
 }
 struct Completion {
     input: AtomicBool,
@@ -494,7 +495,8 @@ fn frames(
     // The encoded size of the frame that shows an input's effect (a big change makes a big frame, which takes longer
     // to arrive than the round trip alone).
     let mut answer_bytes = Vec::<usize>::new();
-    let mut answer_pending = None::<Instant>;
+    let mut answer_pending = None::<(Instant, Instant)>;
+    let mut capture_to_encoded = Vec::<u128>::new();
     let mut keyframe_sent = None::<Instant>;
     let mut keyframes_asked = 0u32;
     loop {
@@ -575,7 +577,7 @@ fn frames(
                 .and_then(|mut last| last.take())
             {
                 input_to_frame.push(input.elapsed().as_millis());
-                answer_pending = Some(input);
+                answer_pending = Some((input, Instant::now()));
                 if input_to_frame.len() >= 20 {
                     input_to_frame.sort_unstable();
                     crate::signin_worker::trace(&format!(
@@ -643,7 +645,18 @@ fn frames(
             crate::signin_worker::trace("video: first frame encoded");
         }
         encode_ms.push(encoding.elapsed().as_millis());
-        let answer = answer_pending.take();
+        let answer = answer_pending.take().map(|(input, captured)| {
+            capture_to_encoded.push(captured.elapsed().as_millis());
+            if capture_to_encoded.len() >= 20 {
+                capture_to_encoded.sort_unstable();
+                crate::signin_worker::trace(&format!(
+                    "latency: captured to encoded (conversion, encode) median {} ms, p90 {} ms",
+                    capture_to_encoded[10], capture_to_encoded[18]
+                ));
+                capture_to_encoded.clear();
+            }
+            (input, Instant::now())
+        });
         if answer.is_some() {
             answer_bytes.push(encoded.iter().map(|frame| frame.bytes.len()).sum());
             if answer_bytes.len() >= 20 {
@@ -952,7 +965,7 @@ async fn peer(
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
             let mut sent=0u64;
-            let mut input_to_sent=Vec::<u128>::new();
+            let mut input_to_sent=Vec::<u128>::new();let mut encoded_to_sent=Vec::<u128>::new();
             // Each sample's duration is the real time since the previous one, so RTP timestamps follow the actual frame
             // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
             let mut last_sample=None::<Instant>;
@@ -1051,8 +1064,9 @@ async fn peer(
                     checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
                     sent+=1;
                     // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
-                    if let Some(input)=pressed {
-                        input_to_sent.push(input.elapsed().as_millis());
+                    if let Some((input,encoded))=pressed {
+                        input_to_sent.push(input.elapsed().as_millis());encoded_to_sent.push(encoded.elapsed().as_millis());
+                        if encoded_to_sent.len()>=20 {encoded_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: encoded to sent (queue, packetising) median {} ms, p90 {} ms",encoded_to_sent[10],encoded_to_sent[18]));encoded_to_sent.clear();}
                         if input_to_sent.len()>=20 {input_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: input to frame sent median {} ms, p90 {} ms",input_to_sent[10],input_to_sent[18]));input_to_sent.clear();}
                     }
                     if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
