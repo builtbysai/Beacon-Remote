@@ -72,6 +72,11 @@ Kept current as work lands, so a new session can continue without the chat histo
     described under Lab.
   - Build output: `dist/` holds about 320 lab installers from the iterations (ignored by git); keep the newest per
     commit if space is needed, and never delete without looking.
+- **Codex review (R01–R36, November 27):** checked December 1 against the archived table in
+  [history](history/roadmap-2026-11-29-before-cleanup.md): every item is fixed in code. Four still need a device or
+  configuration check, not code: R04 (recovery window, verified in source only), R24 (input acceptance matrix written;
+  device runs open), R32 (per-monitor DPI in the host window; check on a mixed-DPI setup) and R35 (TCP/TLS relay for
+  browsers built; needs a relay configured).
 - **For the design pass and audit (Codex, from December 1):** the owner asked for a full design pass, frontend polish
   and an audit next (plan item M9). Start from [design/DIRECTION.md](../design/DIRECTION.md) and the screens in
   `apps/web/src` (`SignInView.tsx` is the live viewer, `LiveView.tsx` the older attended viewer), the Windows host
