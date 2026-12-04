@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated December 1, 2026 (end of session: handed to Codex for the design pass and audit). This is the one current plan. The previous, longer version (build logs, the November 27
+Updated December 4, 2026 (handoff refreshed; the December 1 session ended with both machines shut down). This is the one current plan. The previous, longer version (build logs, the November 27
 review table, older milestones) is kept in [history](history/roadmap-2026-11-29-before-cleanup.md); earlier plans are in
 [roadmap history](history/roadmap-history.md). Do not copy status from history without checking it.
 
@@ -55,8 +55,9 @@ Kept current as work lands, so a new session can continue without the chat histo
     automatic pongs; it reaches the live server's WebSocket signaling through `@fastify/websocket`, so production is
     exposed until the next deploy) and `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, MCP tool only). `ws` 8.23.1 is
     deliberately not used: its stricter `Sec-WebSocket-Version` parsing made four backend WebSocket tests get 400.
-    **Deploying `main` is the first job of the next session** (the owner held the release on December 1 only to keep
-    coding; the standing approval to deploy stands).
+    **Deploy policy (owner, December 1 evening):** get every roadmap item working first, then deploy everything
+    together. The `ws` exposure on the live server is accepted until then; the standing approval to deploy stands for
+    that final release.
   - **Latency work (ADR 0071, M1):** the direct video path in the viewer (`apps/web/src/direct-video.ts`, wired in
     `signin-connection.ts`; Chrome and Edge only, off with `localStorage` `beacon-direct-video=off`); capture waits for
     the next frame (`signin_capture.rs`, `FRAME_WAIT_MS`); colour conversion on the graphics card
@@ -109,9 +110,33 @@ Kept current as work lands, so a new session can continue without the chat histo
   for WebCodecs). The lab session is minted when `lab-development.ts` starts; the doctor says when it has expired.
 - **Version skew:** the viewer's display schema is strict, so a computer that sends a field the deployed website does
   not know ends every connection. Release the website before installers that add fields.
-- **Next to build:** deploy `main` (security pins), then M9 (the design pass and audit, Codex); M1 continues with an
-  input ping on the sign-in connection (about 35–40 ms of keystroke to picture are still unaccounted for; ADR 0071) and
-  the same-network measurement.
+- **Start of the next session (state on December 4):**
+  - **Power and lab:** both machines were shut down on December 1 (19:09). Power the lab laptop on; after Windows starts,
+    run `node scripts/lab/doctor.mjs`, `e2e.mjs --boot` (sign-in screen reachable), `e2e.mjs --from-signin` (signs
+    BeaconTest in; typed only when its tile is selected), then
+    `ssh beacon-surfiena-link schtasks /Run /TN BeaconLabAgent-BeaconTest`. Start the tunnel keeper
+    (`node scripts/lab/tunnel.mjs keep`) and the lab test server (`lab-development.ts` with
+    `LAB_SCHEMA=lab_dev_934cb4410046418bae7b8e3d64932e9d`) as background jobs. The laptop runs the latest `main` agent.
+  - **Open Dependabot PRs:** #226 (`ws` 8.23.1) is superseded on purpose: `pnpm-workspace.yaml` pins `ws` 8.23.0
+    because 8.23.1 failed four backend WebSocket tests; close it with that note, or take it only with a test fix.
+    #222 (`zip` 9.8), #223 (`zeroize`), #224 (TypeScript 6), #225 (`bytes`), #227 (`@types/node`): check each
+    with the four CI checks; TypeScript 6 is a major version and may need code changes.
+  - **Work, in order** (nothing is deployed until all of it works):
+    1. M1 latency: an input ping on the sign-in connection (advertised by the computer first; finds the 35–40 ms
+       still unaccounted for), the same-network measurement (Chrome 158 hides local addresses behind mDNS names; try
+       an enterprise policy or a camera grant in the lab's own Chrome profile), then intra refresh and the 16 ms pause
+       after each frame.
+    2. M9 design pass and audit (Codex), against design/DIRECTION.md.
+    3. M2 clipboard formats on Windows (HTML, RTF, images, files).
+    4. M3 input fidelity (physical keys, Keyboard Lock, Pointer Lock, pen and touch through synthetic pointer input).
+    5. M4 drive mapping (decision record first; Windows Cloud Files and the File System Access API).
+    6. M5 sound for trusted connections; M6 webcam (Windows 11 virtual camera); microphone, USB, smart card and serial
+       wait for the owner's driver-signing decision.
+    7. M7 single-application windows.
+    8. M8 stage 4b, the network broker behind a flag, then the review (4c) and default on (4d).
+    9. M10 Android screen-off, and the device runs in the testing queue (including R04, R24, R32 and R35 from the
+       Codex review).
+    10. Then one release: website and server, then installers and the Android app, per [deployment.md](deployment.md).
 
 ## Testing queue
 
