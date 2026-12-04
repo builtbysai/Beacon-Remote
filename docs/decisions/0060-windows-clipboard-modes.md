@@ -1,5 +1,9 @@
 # Windows clipboard sharing
 
+Formatted text (December 4, 2026, roadmap M2): the same lane carries an optional `html` field beside `text` in a
+write, a read reply and an Automatic push; the computer reads and writes Windows' "HTML Format" (at most 24 KB, larger
+formatting is left out and the text still goes). Modes, approval and limits are unchanged. Images and files follow.
+
 Status: accepted and implemented, 26 November 2026 (the owner approved clipboard writing in both directions on
 19 November 2026, each direction gated by a local approval on the device, and approved the proposals on
 26 November). Source and unit tests exist; no device run is recorded yet. It supersedes the clipboard sentences of [ADR 0021](0021-access-policy-and-session-lifecycle.md) for

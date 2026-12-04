@@ -36,8 +36,8 @@ export type ClipboardTransport = {
 export type ClipboardEvents = {
   /** The computer's setting, when the channel opens and whenever the person there changes it. */
   mode(mode: ClipboardMode, approved: boolean): void;
-  /** Text the computer pushed because Automatic is on and something was copied there. */
-  pushed(text: string, truncated: boolean): void;
+  /** Text (and its formatting, when sent) the computer pushed because Automatic is on and something was copied there. */
+  pushed(text: string, truncated: boolean, html?: string): void;
 };
 
 type Pending = {
@@ -73,7 +73,11 @@ export class ClipboardClient {
     }
     if (reply.type === "clipboard" && reply.auto === true) {
       if (typeof reply.text === "string")
-        this.events.pushed(reply.text, reply.truncated === true);
+        this.events.pushed(
+          reply.text,
+          reply.truncated === true,
+          typeof reply.html === "string" ? reply.html : undefined,
+        );
       return;
     }
     const pending = this.queue.shift();
@@ -105,23 +109,30 @@ export class ClipboardClient {
       this.transport.send(JSON.stringify({ op: "hello" }));
   }
 
-  /** Sets the computer's clipboard. Rejects with the computer's reason when it refuses. */
-  async write(text: string): Promise<void> {
+  /** Sets the computer's clipboard, with formatting when given. Rejects with the computer's reason when it refuses. */
+  async write(text: string, html?: string): Promise<void> {
     if (text.length === 0) throw new Error("There is nothing to send.");
     if ([...text].length > MAX_WRITE_CHARS)
       throw new ClipboardRefused("too-long");
-    const reply = await this.run({ op: "write", text });
+    const reply = await this.run(
+      html ? { op: "write", text, html } : { op: "write", text },
+    );
     if (reply.type !== "written")
       throw new Error("The computer did not confirm the clipboard was set.");
   }
 
-  /** Reads the computer's clipboard text. */
-  async read(): Promise<{ text: string; truncated: boolean }> {
+  /** Reads the computer's clipboard text, and its formatting when the computer sent it. */
+  async read(): Promise<{ text: string; truncated: boolean; html?: string }> {
     const reply = await this.run({ op: "read" });
     if (reply.type !== "clipboard" || typeof reply.text !== "string")
       throw new Error("The computer sent an unreadable clipboard.");
     if (reply.unavailable === true)
       throw new Error("The computer has no text on its clipboard.");
-    return { text: reply.text, truncated: reply.truncated === true };
+    const html = typeof reply.html === "string" ? reply.html : undefined;
+    return {
+      text: reply.text,
+      truncated: reply.truncated === true,
+      ...(html ? { html } : {}),
+    };
   }
 }
