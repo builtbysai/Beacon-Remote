@@ -57,3 +57,20 @@ test("a touch frame is accepted as sign-in input", () => {
   );
   assert.equal(JSON.parse(body).input.type, "touch");
 });
+
+test("a latency ping is accepted as sign-in input and nothing else rides on it", () => {
+  const scope = {
+    leaseId: "11111111-1111-4111-8111-111111111111",
+    instanceId: "22222222-2222-4222-8222-222222222222",
+    consoleSessionId: 1,
+    live: () => true,
+  };
+  assert.equal(
+    JSON.parse(signInInput(scope, 1, { type: "latency_ping", id: 3 })).input.id,
+    3,
+  );
+  assert.throws(() =>
+    signInInput(scope, 2, { type: "latency_ping", id: 3, extra: true }),
+  );
+  assert.throws(() => signInInput(scope, 3, { type: "latency_ping", id: 0 }));
+});

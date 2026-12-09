@@ -777,7 +777,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"latencyPing":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
@@ -786,7 +786,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"latencyPing":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -813,7 +813,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"latencyPing":true});
                 checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -823,12 +823,17 @@ async fn input(
                 if rate.elapsed()>=Duration::from_secs(1){rate=Instant::now();messages=0;}
                 messages+=1;if messages>500{return Err(rejected());}
                 adapter.as_mut().ok_or_else(rejected)?.receive(message.data.to_vec())?;
+                // ADR 0071: a latency ping is answered at once, on the same channel.
+                if let Some(id)=adapter.as_mut().ok_or_else(rejected)?.take_pong() {
+                    let pong=serde_json::json!({"type":"latency_pong","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"id":id});
+                    checked(&scope,true,channel.send_text(&pong.to_string())).await?;
+                }
                 // A monitor switch: send the new monitor's geometry so the viewer maps the pointer to it.
                 if adapter.as_mut().ok_or_else(rejected)?.take_geometry_change() {
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"latencyPing":true});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
             },

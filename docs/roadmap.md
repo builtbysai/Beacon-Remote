@@ -176,8 +176,9 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
 3. Done: colour conversion on the graphics card for the owner's desktop (processor conversion threaded otherwise),
    capture waits for Windows' next frame, a finished frame is sent before housekeeping. The computer's part is 34 ms;
    the viewer's 7 ms (decode 1, to screen 6); fast-target keystroke to picture 127 ms median on a 45 ms round trip.
-   Next: an input ping on the sign-in connection (the input's one-way time; ~35–40 ms are still unaccounted for),
-   then intra refresh and the 16 ms pause after each frame.
+   The input ping is built (December 8): the computer offers `latencyPing`, the viewer times the input channel every
+   2 s, and `e2e.mjs --latency` prints its round trip next to the network's; the next lab run splits the ~35–40 ms
+   still unaccounted for. Then intra refresh and the 16 ms pause after each frame.
 4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). Open: measure the same
    network path in the lab (Chrome 158 hides local addresses behind mDNS names, so `--cable` still takes the internet).
 5. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).

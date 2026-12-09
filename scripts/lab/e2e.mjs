@@ -571,6 +571,14 @@ try {
       mark(
         `latency: direct path: keystroke to frame received ${median(directParts.received).toFixed(0)} ms, received to decoded ${median(directParts.decode).toFixed(0)} ms, decoded to on screen ${median(directParts.show).toFixed(0)} ms (medians of ${directParts.received.length})`,
       );
+    // The input channel's own round trip (ADR 0071 ping), next to the network's.
+    const inputRtt = JSON.parse(
+      await evaluate(`JSON.stringify(window.__beaconInputRtt ?? [])`),
+    );
+    if (inputRtt.length)
+      mark(
+        `latency: input channel round trip median ${median(inputRtt).toFixed(0)} ms (${inputRtt.length} pings)`,
+      );
     const arrivedMs = median(arrivals);
     const viewerMs = median(viewerParts);
     if (arrivedMs !== null)
