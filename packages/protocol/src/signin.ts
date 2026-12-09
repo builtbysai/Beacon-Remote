@@ -337,6 +337,8 @@ export const signinDisplay = z
     canShowAll: z.literal(true).optional(),
     // This computer takes real touch (`touch` input with every finger), not only the mouse (roadmap M3).
     touch: z.literal(true).optional(),
+    // This computer takes a pen (`pen` input with pressure, tilt, barrel and eraser).
+    pen: z.literal(true).optional(),
     // This computer answers `latency_ping` (ADR 0071).
     latencyPing: z.literal(true).optional(),
   })

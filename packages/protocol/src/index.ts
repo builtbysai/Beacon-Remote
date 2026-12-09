@@ -284,6 +284,21 @@ export const inputEnvelope = z
           action: z.enum(["back", "home", "recents", "notifications"]),
         })
         .strict(),
+      // A pen, for a computer that offers it (sign-in display `pen`).
+      z
+        .object({
+          type: z.literal("pen"),
+          displayId: z.string().min(1).max(80),
+          x: z.number().int().nonnegative(),
+          y: z.number().int().nonnegative(),
+          phase: z.enum(["hover", "down", "move", "up", "leave"]),
+          pressure: z.number().int().min(0).max(1024),
+          tiltX: z.number().int().min(-90).max(90),
+          tiltY: z.number().int().min(-90).max(90),
+          barrel: z.boolean(),
+          eraser: z.boolean(),
+        })
+        .strict(),
       // Real touch: every finger on the viewer, for a computer that offers it (sign-in display `touch`).
       z
         .object({
