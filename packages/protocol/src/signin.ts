@@ -339,6 +339,8 @@ export const signinDisplay = z
     touch: z.literal(true).optional(),
     // This computer takes a pen (`pen` input with pressure, tilt, barrel and eraser).
     pen: z.literal(true).optional(),
+    // This computer takes relative mouse moves (`move_relative`, a locked pointer).
+    relativeMouse: z.literal(true).optional(),
     // This computer answers `latency_ping` (ADR 0071).
     latencyPing: z.literal(true).optional(),
   })

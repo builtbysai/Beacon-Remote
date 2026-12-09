@@ -284,6 +284,14 @@ export const inputEnvelope = z
           action: z.enum(["back", "home", "recents", "notifications"]),
         })
         .strict(),
+      // A locked pointer's movement, for a computer that offers it (sign-in display `relativeMouse`).
+      z
+        .object({
+          type: z.literal("move_relative"),
+          dx: z.number().int().min(-4096).max(4096),
+          dy: z.number().int().min(-4096).max(4096),
+        })
+        .strict(),
       // A pen, for a computer that offers it (sign-in display `pen`).
       z
         .object({

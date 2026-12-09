@@ -241,6 +241,8 @@ enum PenState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Event {
     Pointer(i32, i32),
+    /// A relative mouse move (a locked pointer).
+    Relative(i32, i32),
     Touch(TouchFrame),
     Pen(PenEvent),
     Button(MouseButton, bool),
@@ -434,6 +436,15 @@ impl Sink for WindowsSink {
         };
         match event {
             Event::Touch(_) | Event::Pen(_) => unreachable!("sent above"),
+            Event::Relative(dx, dy) => {
+                input.r#type = INPUT_MOUSE;
+                input.Anonymous.mi = MOUSEINPUT {
+                    dx,
+                    dy,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    ..Default::default()
+                };
+            }
             Event::Pointer(x, y) => {
                 input.r#type = INPUT_MOUSE;
                 input.Anonymous.mi = MOUSEINPUT {
@@ -744,6 +755,9 @@ impl<S: Sink> Tracked<S> {
                 }
                 Input::KeepAlive => (),
                 Input::ClipboardRead => return Err(rejected()),
+                Input::MoveRelative { dx, dy } => {
+                    self.live_send(Event::Relative(*dx, *dy))?;
+                }
                 Input::Pen {
                     display_id,
                     x,
@@ -1308,6 +1322,26 @@ mod tests {
             .collect()
     }
     #[test]
+    fn a_relative_move_is_sent_as_is_and_an_empty_or_huge_one_ends_input() {
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &Input::MoveRelative { dx: 12, dy: -7 }, 1001)
+            .unwrap();
+        assert!(state
+            .sink
+            .events
+            .lock()
+            .unwrap()
+            .contains(&Event::Relative(12, -7)));
+        assert!(state
+            .process(2, &Input::MoveRelative { dx: 0, dy: 0 }, 1002)
+            .is_err());
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &Input::MoveRelative { dx: 5000, dy: 0 }, 1001)
+            .is_err());
+    }
+    #[test]
     fn a_pen_hovers_touches_and_is_lifted_and_taken_away_on_release() {
         let (mut state, _gate) = fixture();
         state.process(1, &pen(5, 5, "hover", 0), 1001).unwrap();
@@ -1406,6 +1440,7 @@ mod tests {
             Event::Scan(0x1c, false, true),
             Event::Unicode(0x41, true),
             Event::Pointer(10, 10),
+            Event::Relative(5, -5),
             Event::Scroll(120, false),
             Event::Touch(super::TouchFrame {
                 count: 1,

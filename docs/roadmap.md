@@ -150,6 +150,7 @@ result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move 
 | Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                               |
 | Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                       |
 | Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up |
+| Relative mouse                    | The lab laptop                             | Lock mouse, then look around in a 3D program or game: the view turns with the mouse without the pointer hitting the screen edge; Esc frees it                                                                                                                   |
 | Pen                               | A tablet or 2-in-1 with a stylus           | Draw in a paint program on the owner's desktop: pressure changes the line, the eraser end erases, the barrel button right-clicks, hovering shows the pen cursor; Stop leaves nothing pressed                                                                    |
 | Real touch                        | A touch-screen viewer (phone or tablet)    | Direct touch mode on the owner's desktop: tap, drag, two-finger pinch in a photo viewer and scroll in a browser behave as touch on Windows; lifting all fingers or Stop leaves nothing pressed                                                                  |
 | Physical checks                   | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                                                                                                                                      |
@@ -204,7 +205,9 @@ computer, through Windows' synthetic touch device (up to 10, every finger in eve
 across a desktop switch). Already in place: physical keys by scan code (so AltGr and dead keys follow the
 computer's layout) and Keyboard Lock in full screen. Pen (December 8): a stylus on the viewer is a Windows pen with
 pressure (0–1024), tilt, hover, the barrel button and the eraser, on a computer that offers `pen`; lifted and taken
-out of range on release. Still open: relative mouse (Pointer Lock). Physical keys (`code` to scan code) so the remote layout, AltGr and dead keys behave as local;
+out of range on release. Relative mouse (December 8): "Lock mouse" holds the pointer in the picture (Pointer Lock,
+raw movement) and sends how far it moved, for games and 3D programs, on a computer that offers `relativeMouse`; Esc
+frees it. Physical keys (`code` to scan code) so the remote layout, AltGr and dead keys behave as local;
 Keyboard Lock in full screen for Alt+Tab, the Windows key and Ctrl+W; Pointer Lock with raw movement; pen with
 pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel. Checked against the
 [input matrix](input-acceptance-matrix.md).

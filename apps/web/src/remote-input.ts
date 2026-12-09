@@ -255,6 +255,10 @@ export function attachRemoteInput(
   let canPing = false;
   // The computer takes a pen (pressure, tilt, barrel, eraser).
   let canPen = false;
+  // The computer takes relative mouse moves (a locked pointer, for games and 3D programs).
+  let canRelative = false;
+  const locked = () =>
+    typeof document !== "undefined" && document.pointerLockElement === element;
   const showCursor = () => {
     if (pictureCursor && element.style) {
       ++cursorGeneration;
@@ -423,6 +427,21 @@ export function attachRemoteInput(
   };
   const move = (event: PointerEvent) => {
     if (!display) return false;
+    // A locked pointer moves by how far the mouse moved, not to where it is (the page's pointer stays put).
+    if (signIn && canRelative && locked()) {
+      const dx = Math.round(event.movementX);
+      const dy = Math.round(event.movementY);
+      if (!dx && !dy) return true;
+      if (pending?.type !== "move_relative") {
+        flush();
+        pending = { type: "move_relative", dx: 0, dy: 0 };
+      }
+      const clamp = (value: number) => Math.max(-4096, Math.min(4096, value));
+      pending.dx = clamp(Number(pending.dx) + dx);
+      pending.dy = clamp(Number(pending.dy) + dy);
+      if (!frame) frame = requestAnimationFrame(flush);
+      return true;
+    }
     const point = physicalPoint(
       event.clientX,
       event.clientY,
@@ -1115,6 +1134,12 @@ export function attachRemoteInput(
       canTouch = next.touch === true;
       canPing = next.latencyPing === true;
       canPen = next.pen === true;
+      if (canRelative !== (next.relativeMouse === true)) {
+        canRelative = next.relativeMouse === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-relative-mouse", { detail: canRelative }),
+        );
+      }
       // Every monitor at once: the pointer is in the picture; this page marks the mouse with a small crosshair.
       pictureCursor = next.allMonitors === true;
       if (next.monitors !== undefined)
@@ -1431,6 +1456,21 @@ export function attachRemoteInput(
     send({ type: "select_monitor", index });
   };
   element.addEventListener("beacon-monitor", selectMonitor);
+  // Lock or free the pointer (the button; Esc frees it too, by the browser's own rule).
+  const pointerLock = (event: Event) => {
+    if (!signIn || !canRelative) return;
+    if ((event as CustomEvent).detail === true) {
+      const request = element.requestPointerLock as unknown as (options?: {
+        unadjustedMovement?: boolean;
+      }) => Promise<void> | void;
+      Promise.resolve(
+        request.call(element, { unadjustedMovement: true }),
+      ).catch(() =>
+        Promise.resolve(request.call(element)).catch(() => undefined),
+      );
+    } else if (locked()) document.exitPointerLock();
+  };
+  element.addEventListener("beacon-pointer-lock", pointerLock);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1533,6 +1573,8 @@ export function attachRemoteInput(
     element.removeEventListener("resize", askLocalCursor);
     if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
+    element.removeEventListener("beacon-pointer-lock", pointerLock);
+    if (locked()) document.exitPointerLock();
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);
     element.removeEventListener(
