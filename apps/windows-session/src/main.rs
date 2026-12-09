@@ -11,6 +11,10 @@ mod clipboard_image;
 #[cfg(windows)]
 mod clipboard_transport;
 #[cfg(windows)]
+mod cloud_folder;
+#[cfg(windows)]
+mod folder_transport;
+#[cfg(windows)]
 use beacon_remote_session::{
     drive_exec, drive_map, drive_wire, encoder, pixels, print_session, print_submit,
 };

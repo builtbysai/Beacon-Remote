@@ -409,6 +409,58 @@ export function SignInView({
     element.addEventListener("beacon-sound-offered", offered);
     return () => element.removeEventListener("beacon-sound-offered", offered);
   }, []);
+  // Roadmap M4: a folder of this device shared as a drive on the computer.
+  const [folderOffered, setFolderOffered] = useState(false);
+  const [sharedFolder, setSharedFolder] = useState<string | null>(null);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setFolderOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-folder-offered", offered);
+    return () => element.removeEventListener("beacon-folder-offered", offered);
+  }, []);
+  const toggleFolder = async () => {
+    if (sharedFolder !== null) {
+      connection.current?.expectFolder(null, null);
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-share-folder", { detail: false }),
+      );
+      setSharedFolder(null);
+      setStatus("Your folder is no longer shared.");
+      return;
+    }
+    const picker = (
+      window as Window & {
+        showDirectoryPicker?: (options?: {
+          mode?: "read";
+        }) => Promise<FileSystemDirectoryHandle>;
+      }
+    ).showDirectoryPicker;
+    if (!picker) {
+      setStatus("Sharing a folder needs Chrome or Edge.");
+      return;
+    }
+    let root: FileSystemDirectoryHandle;
+    try {
+      root = await picker({ mode: "read" });
+    } catch {
+      return; // The person closed the picker.
+    }
+    connection.current?.expectFolder(root, (status) => {
+      if (status === "unavailable") {
+        setSharedFolder(null);
+        setStatus("The computer could not show your folder as a drive.");
+      } else
+        setStatus(
+          `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (read-only).`,
+        );
+    });
+    video.current?.dispatchEvent(
+      new CustomEvent("beacon-share-folder", { detail: true }),
+    );
+    setSharedFolder(root.name);
+  };
   const toggleSound = () => {
     const on = !soundOn;
     // Browsers start sound only from a click: the context is made here and handed to the connection.
@@ -1267,6 +1319,24 @@ export function SignInView({
                 )}
                 <span className="rail-rule" aria-hidden="true" />
               </>
+            )}
+            {folderOffered && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={sharedFolder !== null}
+                title={
+                  sharedFolder !== null
+                    ? `Stop sharing "${sharedFolder}"`
+                    : "Show a folder of this device as a drive on the computer (read-only)"
+                }
+                onClick={() => void toggleFolder()}
+              >
+                <ViewerIcon name="file" />
+                <span>
+                  {sharedFolder !== null ? "Stop sharing" : "Share folder"}
+                </span>
+              </button>
             )}
             {soundOffered && input && (
               <button

@@ -1,6 +1,8 @@
 # 0072: A folder on the viewer's device as a drive on the computer (roadmap M4)
 
-Status: proposed December 8, 2026. Design only; nothing is built. The owner approved drive redirection in the parity
+Status: accepted and built read-only December 8, 2026 (`cloud_folder.rs`, `folder_transport.rs`, `folder_wire.rs`,
+`folder-share.ts`; unit-tested, the lab run is in the roadmap's testing queue). Read-write, the sharing banner line
+and the fetch rate limit are still to do. The owner approved drive redirection in the parity
 plan; this record says how, so the build can start from an agreed design.
 
 ## What it is

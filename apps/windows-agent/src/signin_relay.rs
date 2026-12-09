@@ -27,38 +27,55 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
     "beacon-ui-tree-v1",
 ];
 
-/// The computer's sound (roadmap M5): its own lane after the feature lanes, opened only when the viewer asks.
-pub(crate) const SOUND_LABEL: &str = "beacon-sound-v1";
-const SOUND_LANE: u8 = FEATURE_LABELS.len() as u8 + 1;
-
-/// A request to the running relay's sound lane: a viewer channel to attach (Some) or close it (None).
-type SoundRequest = Option<Arc<dyn DataChannel>>;
-/// The running relay's sound requests, while a relay runs.
-static SOUND: std::sync::Mutex<Option<mpsc::Sender<SoundRequest>>> = std::sync::Mutex::new(None);
-
-/// Whether a relay is running to carry sound.
-pub(crate) fn sound_available() -> bool {
-    SOUND.lock().is_ok_and(|sound| sound.is_some())
+/// Lanes opened only when the viewer asks, after the feature lanes: the computer's sound (roadmap M5) and the viewer's
+/// folder as a drive (roadmap M4, ADR 0072).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LateLane {
+    Sound,
+    Folder,
+}
+impl LateLane {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            LateLane::Sound => "beacon-sound-v1",
+            LateLane::Folder => "beacon-folder-v1",
+        }
+    }
+    fn number(self) -> u8 {
+        FEATURE_LABELS.len() as u8
+            + match self {
+                LateLane::Sound => 1,
+                LateLane::Folder => 2,
+            }
+    }
 }
 
-/// Hands the viewer's sound channel to the running relay (false if none is running).
-pub(crate) fn attach_sound(channel: Arc<dyn DataChannel>) -> bool {
-    SOUND
-        .lock()
+/// A request to the running relay: attach the viewer's channel for a late lane (Some) or close it (None).
+type LateRequest = (LateLane, Option<Arc<dyn DataChannel>>);
+/// The running relay's late-lane requests, while a relay runs.
+static LATE: std::sync::Mutex<Option<mpsc::Sender<LateRequest>>> = std::sync::Mutex::new(None);
+
+/// Whether a relay is running to carry a late lane.
+pub(crate) fn late_available() -> bool {
+    LATE.lock().is_ok_and(|late| late.is_some())
+}
+
+/// Hands the viewer's channel for a late lane to the running relay (false if none is running).
+pub(crate) fn attach_late(lane: LateLane, channel: Arc<dyn DataChannel>) -> bool {
+    LATE.lock()
         .ok()
-        .and_then(|sound| {
-            sound
-                .as_ref()
-                .map(|sender| sender.try_send(Some(channel)).is_ok())
+        .and_then(|late| {
+            late.as_ref()
+                .map(|sender| sender.try_send((lane, Some(channel))).is_ok())
         })
         .unwrap_or(false)
 }
 
-/// Asks the running relay to close the sound lane (the owner's side stops capturing).
-pub(crate) fn detach_sound() {
-    if let Ok(sound) = SOUND.lock() {
-        if let Some(sender) = sound.as_ref() {
-            let _ = sender.try_send(None);
+/// Asks the running relay to close a late lane (the owner's side stops what it was doing for it).
+pub(crate) fn detach_late(lane: LateLane) {
+    if let Ok(late) = LATE.lock() {
+        if let Some(sender) = late.as_ref() {
+            let _ = sender.try_send((lane, None));
         }
     }
 }
@@ -248,25 +265,27 @@ pub(crate) async fn run(
             }
         });
     }
-    // The sound lane, once the viewer asks for it: its channel, for the owner's packets to go out on.
-    let sound_slot: Arc<std::sync::Mutex<Option<Arc<dyn DataChannel>>>> = Arc::default();
-    let (sound_requests, mut sound_wanted) = mpsc::channel::<SoundRequest>(2);
-    if let Ok(mut sound) = SOUND.lock() {
-        *sound = Some(sound_requests);
+    // The late lanes the viewer asked for: their channels, for the owner's messages to go out on.
+    let late_slots: Arc<std::sync::Mutex<std::collections::HashMap<u8, Arc<dyn DataChannel>>>> =
+        Arc::default();
+    let (late_requests, mut late_wanted) = mpsc::channel::<LateRequest>(4);
+    if let Ok(mut late) = LATE.lock() {
+        *late = Some(late_requests);
     }
     // Owner to viewer.
-    let reader_sound = sound_slot.clone();
+    let reader_late = late_slots.clone();
     let reader_channels = channels.clone();
     let reader_from_owner = from_owner.clone();
     let reader = tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame(&mut input).await {
-            let sound = (frame.channel == SOUND_LANE)
-                .then(|| reader_sound.lock().ok().and_then(|slot| slot.clone()))
-                .flatten();
+            let late = reader_late
+                .lock()
+                .ok()
+                .and_then(|slots| slots.get(&frame.channel).cloned());
             let Some(channel) = (frame.channel as usize)
                 .checked_sub(1)
                 .and_then(|index| reader_channels.get(index))
-                .or(sound.as_ref())
+                .or(late.as_ref())
             else {
                 // Lane 0 from the owner's side: permission options and decisions, for the viewer's signaling.
                 if frame.channel == 0 && frame.kind == Kind::Text {
@@ -302,7 +321,7 @@ pub(crate) async fn run(
     let mut alive = tokio::time::interval(Duration::from_secs(1));
     alive.tick().await;
     // Why the relay ended, for the diagnostic log (no content).
-    let mut sound_requests_open = true;
+    let mut late_requests_open = true;
     let reason = loop {
         if let Err(error) = scope.authorize() {
             break format!("authority: {error}");
@@ -316,29 +335,35 @@ pub(crate) async fn run(
                     break "could not write to the owner's side".to_owned();
                 }
             }
-            wanted = sound_wanted.recv(), if sound_requests_open => {
+            wanted = late_wanted.recv(), if late_requests_open => {
                 // No sender any more (another relay took over): stop listening rather than wake on every turn.
-                sound_requests_open = wanted.is_some();
-                let current = sound_slot.lock().ok().and_then(|mut slot| slot.take());
+                late_requests_open = wanted.is_some();
+                let Some((lane, channel)) = wanted else { continue };
+                let number = lane.number();
+                let current = late_slots.lock().ok().and_then(|mut slots| slots.remove(&number));
                 if let Some(old) = current {
                     let _ = old.close().await;
                 }
-                if let Some(Some(channel)) = wanted {
-                    if let Ok(mut slot) = sound_slot.lock() {
-                        *slot = Some(channel.clone());
+                if let Some(channel) = channel {
+                    if let Ok(mut slots) = late_slots.lock() {
+                        slots.insert(number, channel.clone());
                     }
-                    // Viewer to owner: its opening and closing (it sends nothing else).
+                    // Viewer to owner, as for the feature lanes: opening, messages and closing.
                     let writer = writer.clone();
                     tokio::spawn(async move {
                         while let Some(event) = channel.poll().await {
-                            let kind = match event {
-                                DataChannelEvent::OnOpen => Kind::Open,
-                                DataChannelEvent::OnClose | DataChannelEvent::OnError => Kind::Close,
+                            let (kind, payload) = match event {
+                                DataChannelEvent::OnOpen => (Kind::Open, Vec::new()),
+                                DataChannelEvent::OnMessage(message) => (
+                                    if message.is_string { Kind::Text } else { Kind::Binary },
+                                    message.data.to_vec(),
+                                ),
+                                DataChannelEvent::OnClose | DataChannelEvent::OnError => (Kind::Close, Vec::new()),
                                 _ => continue,
                             };
                             let closing = kind == Kind::Close;
                             let mut out = writer.lock().await;
-                            if write_frame(&mut *out, SOUND_LANE, kind, &[]).await.is_err() || closing {
+                            if write_frame(&mut *out, number, kind, &payload).await.is_err() || closing {
                                 break;
                             }
                         }
@@ -360,12 +385,15 @@ pub(crate) async fn run(
     for channel in channels {
         let _ = channel.close().await;
     }
-    if let Ok(mut sound) = SOUND.lock() {
-        *sound = None;
+    if let Ok(mut late) = LATE.lock() {
+        *late = None;
     }
-    let current = sound_slot.lock().ok().and_then(|mut slot| slot.take());
-    if let Some(sound) = current {
-        let _ = sound.close().await;
+    let current: Vec<_> = late_slots
+        .lock()
+        .map(|mut slots| slots.drain().map(|(_, c)| c).collect())
+        .unwrap_or_default();
+    for channel in current {
+        let _ = channel.close().await;
     }
     reader.abort();
     set_control(None);

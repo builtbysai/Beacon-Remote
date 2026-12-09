@@ -1,0 +1,490 @@
+//! The viewer's folder as a drive on this computer (ADR 0072, roadmap M4), through Windows Cloud Files: a sync root
+//! under the owner's own profile whose placeholders Windows fills on demand by calling back here, and a drive letter
+//! for this logon session only. Read-only in this first version. No driver, nothing as SYSTEM; the sync root, its
+//! placeholders and the drive letter are removed when the share ends.
+//!
+//! Windows calls back on its own threads. Each callback asks the viewer through `Bridge` (the lane task answers) and
+//! waits a bounded time; a missing answer fails that one open or listing, never hangs Explorer for long.
+use beacon_remote_session::folder_wire::{valid_path, Entry, MAX_READ};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::time::Duration;
+use windows::{
+    core::{GUID, HRESULT, PCWSTR},
+    Win32::{
+        Foundation::NTSTATUS,
+        Storage::{
+            CloudFilters::*,
+            FileSystem::{
+                FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
+                FILE_BASIC_INFO,
+            },
+        },
+    },
+};
+
+/// How long a callback waits for the viewer before failing that one request.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// Cloud Files moves data in whole 4 KiB pages (except at the end of a file).
+const PAGE: u64 = 4096;
+const PROVIDER: GUID = GUID::from_u128(0x6f2b0a1e_5d0c_4c8e_9a43_b1e7c0f5d201);
+const STATUS_UNSUCCESSFUL: NTSTATUS = NTSTATUS(0xC000_0001_u32 as i32);
+
+/// A request a callback hands to the lane task, with where to put the answer.
+pub enum Job {
+    List {
+        path: Vec<String>,
+        reply: SyncSender<Option<Vec<Entry>>>,
+    },
+    Read {
+        path: Vec<String>,
+        offset: u64,
+        /// Bytes wanted (already clipped to the file's end).
+        length: u64,
+        reply: SyncSender<Option<Vec<u8>>>,
+    },
+}
+
+/// What the callbacks share: the way to the lane task, and the sync root's path as Windows reports it in callbacks
+/// (volume-relative, without the drive), to turn a callback's path into a path inside the viewer's folder.
+struct Bridge {
+    jobs: tokio::sync::mpsc::Sender<Job>,
+    root_normalized: Vec<u16>,
+}
+
+/// The connected share; dropping it ends it (disconnect, drive letter, unregister, placeholders).
+pub struct CloudFolder {
+    root: PathBuf,
+    connection: CF_CONNECTION_KEY,
+    letter: Option<[u16; 3]>,
+    bridge: *mut Bridge,
+}
+unsafe impl Send for CloudFolder {}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Milliseconds since 1970 as a Windows file time (100 ns since 1601).
+fn file_time(milliseconds: u64) -> i64 {
+    (milliseconds.min(i64::MAX as u64 / 10_000) as i64)
+        .saturating_mul(10_000)
+        .saturating_add(116_444_736_000_000_000)
+}
+
+/// The path inside the viewer's folder for a callback's normalized path, or None if it is outside the root or not a
+/// path the viewer could have.
+fn inside(root_normalized: &[u16], normalized: &[u16]) -> Option<Vec<String>> {
+    let rest = normalized.strip_prefix(root_normalized)?;
+    let text = String::from_utf16(rest).ok()?;
+    let path: Vec<String> = text
+        .split('\\')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    (valid_path(&path) && (rest.is_empty() || rest.first() == Some(&(b'\\' as u16))))
+        .then_some(path)
+}
+
+/// The byte ranges to ask the viewer for, covering `offset..offset+length` (clipped to `size`) in reads of at most
+/// `MAX_READ`, each a whole number of pages except the one that reaches the end of the file.
+pub fn ranges(offset: u64, length: u64, size: u64) -> Vec<(u64, u64)> {
+    if offset >= size {
+        return Vec::new();
+    }
+    let start = offset / PAGE * PAGE;
+    let end = offset.saturating_add(length).min(size);
+    let mut out = Vec::new();
+    let mut at = start;
+    while at < end {
+        let take = MAX_READ.min(size - at);
+        let take = if at + take < size {
+            take / PAGE * PAGE
+        } else {
+            take
+        };
+        if take == 0 {
+            break;
+        }
+        out.push((at, take));
+        at += take;
+    }
+    out
+}
+
+impl CloudFolder {
+    /// Registers and connects the sync root at `root` (made empty first) and maps it to the first free drive letter
+    /// from Z down. Callbacks reach the viewer through `jobs`.
+    pub fn start(root: &Path, jobs: tokio::sync::mpsc::Sender<Job>) -> windows::core::Result<Self> {
+        let _ = Self::remove_root(root);
+        std::fs::create_dir_all(root)
+            .map_err(|_| windows::core::Error::from(HRESULT(0x8007_0005_u32 as i32)))?;
+        let root_wide = wide(&root.to_string_lossy());
+        let identity = b"beacon-remote-viewer-folder";
+        let name = wide("Beacon Remote");
+        let version = wide("1");
+        let registration = CF_SYNC_REGISTRATION {
+            StructSize: std::mem::size_of::<CF_SYNC_REGISTRATION>() as u32,
+            ProviderName: PCWSTR(name.as_ptr()),
+            ProviderVersion: PCWSTR(version.as_ptr()),
+            SyncRootIdentity: identity.as_ptr().cast(),
+            SyncRootIdentityLength: identity.len() as u32,
+            FileIdentity: b"/".as_ptr().cast(),
+            FileIdentityLength: 1,
+            ProviderId: PROVIDER,
+        };
+        let policies = CF_SYNC_POLICIES {
+            StructSize: std::mem::size_of::<CF_SYNC_POLICIES>() as u32,
+            Hydration: CF_HYDRATION_POLICY {
+                Primary: CF_HYDRATION_POLICY_PARTIAL,
+                Modifier: CF_HYDRATION_POLICY_MODIFIER(0),
+            },
+            Population: CF_POPULATION_POLICY {
+                Primary: CF_POPULATION_POLICY_FULL,
+                Modifier: CF_POPULATION_POLICY_MODIFIER(0),
+            },
+            InSync: CF_INSYNC_POLICY_NONE,
+            HardLink: CF_HARDLINK_POLICY(0),
+            PlaceholderManagement: CF_PLACEHOLDER_MANAGEMENT_POLICY(0),
+        };
+        unsafe {
+            CfRegisterSyncRoot(
+                PCWSTR(root_wide.as_ptr()),
+                &registration,
+                &policies,
+                CF_REGISTER_FLAG_NONE,
+            )?;
+        }
+        // The root as Windows names it in callbacks: without the drive (for example \Users\...\Viewer folder).
+        let text = root.to_string_lossy();
+        let normalized = text.get(2..).unwrap_or("").to_owned();
+        let bridge = Box::into_raw(Box::new(Bridge {
+            jobs,
+            root_normalized: normalized.encode_utf16().collect(),
+        }));
+        let callbacks = [
+            CF_CALLBACK_REGISTRATION {
+                Type: CF_CALLBACK_TYPE_FETCH_PLACEHOLDERS,
+                Callback: Some(fetch_placeholders),
+            },
+            CF_CALLBACK_REGISTRATION {
+                Type: CF_CALLBACK_TYPE_FETCH_DATA,
+                Callback: Some(fetch_data),
+            },
+            CF_CALLBACK_REGISTRATION {
+                Type: CF_CALLBACK_TYPE_NONE,
+                Callback: None,
+            },
+        ];
+        let connection = match unsafe {
+            CfConnectSyncRoot(
+                PCWSTR(root_wide.as_ptr()),
+                callbacks.as_ptr(),
+                Some(bridge as *const _),
+                CF_CONNECT_FLAG_NONE,
+            )
+        } {
+            Ok(connection) => connection,
+            Err(error) => {
+                drop(unsafe { Box::from_raw(bridge) });
+                let _ = unsafe { CfUnregisterSyncRoot(PCWSTR(root_wide.as_ptr())) };
+                return Err(error);
+            }
+        };
+        let letter = map_letter(&root_wide);
+        Ok(Self {
+            root: root.to_path_buf(),
+            connection,
+            letter,
+            bridge,
+        })
+    }
+
+    /// The drive letter shown to the owner, if one was free (for example "B:").
+    pub fn letter(&self) -> Option<String> {
+        self.letter
+            .map(|letter| String::from_utf16_lossy(&letter[..2]))
+    }
+
+    fn remove_root(root: &Path) -> std::io::Result<()> {
+        let root_wide = wide(&root.to_string_lossy());
+        let _ = unsafe { CfUnregisterSyncRoot(PCWSTR(root_wide.as_ptr())) };
+        // Only our own folder of placeholders: never a link (it would lead elsewhere).
+        let meta = std::fs::symlink_metadata(root)?;
+        if meta.file_type().is_symlink() {
+            return Ok(());
+        }
+        std::fs::remove_dir_all(root)
+    }
+}
+
+impl Drop for CloudFolder {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CfDisconnectSyncRoot(self.connection);
+            drop(Box::from_raw(self.bridge));
+        }
+        if let Some(letter) = self.letter {
+            let target = wide(&self.root.to_string_lossy());
+            unsafe {
+                windows_sys::Win32::Storage::FileSystem::DefineDosDeviceW(
+                    windows_sys::Win32::Storage::FileSystem::DDD_REMOVE_DEFINITION
+                        | windows_sys::Win32::Storage::FileSystem::DDD_EXACT_MATCH_ON_REMOVE,
+                    letter.as_ptr(),
+                    target.as_ptr(),
+                )
+            };
+        }
+        let _ = Self::remove_root(&self.root);
+    }
+}
+
+/// Maps the first free drive letter from Z down to the sync root, for this logon session only.
+fn map_letter(root_wide: &[u16]) -> Option<[u16; 3]> {
+    let used = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    for letter in (b'D'..=b'Z').rev() {
+        if used & (1 << (letter - b'A')) != 0 {
+            continue;
+        }
+        let device = [u16::from(letter), u16::from(b':'), 0];
+        if unsafe {
+            windows_sys::Win32::Storage::FileSystem::DefineDosDeviceW(
+                0,
+                device.as_ptr(),
+                root_wide.as_ptr(),
+            )
+        } != 0
+        {
+            return Some(device);
+        }
+    }
+    None
+}
+
+unsafe fn bridge<'a>(info: *const CF_CALLBACK_INFO) -> Option<&'a Bridge> {
+    let context = unsafe { (*info).CallbackContext } as *const Bridge;
+    (!context.is_null()).then(|| unsafe { &*context })
+}
+
+fn normalized(info: &CF_CALLBACK_INFO) -> Vec<u16> {
+    if info.NormalizedPath.is_null() {
+        return Vec::new();
+    }
+    unsafe { info.NormalizedPath.as_wide() }.to_vec()
+}
+
+fn operation(info: &CF_CALLBACK_INFO, kind: CF_OPERATION_TYPE) -> CF_OPERATION_INFO {
+    CF_OPERATION_INFO {
+        StructSize: std::mem::size_of::<CF_OPERATION_INFO>() as u32,
+        Type: kind,
+        ConnectionKey: info.ConnectionKey,
+        TransferKey: info.TransferKey,
+        RequestKey: info.RequestKey,
+        ..Default::default()
+    }
+}
+
+/// Windows wants a folder's contents: ask the viewer and create read-only placeholders for what it lists.
+unsafe extern "system" fn fetch_placeholders(
+    info: *const CF_CALLBACK_INFO,
+    _: *const CF_CALLBACK_PARAMETERS,
+) {
+    let info = unsafe { &*info };
+    let entries = unsafe { bridge(info) }.and_then(|bridge| {
+        let path = inside(&bridge.root_normalized, &normalized(info))?;
+        let (reply, answer) = sync_channel(1);
+        bridge.jobs.blocking_send(Job::List { path, reply }).ok()?;
+        answer.recv_timeout(ANSWER_WAIT).ok().flatten()
+    });
+    let names: Vec<Vec<u16>> = entries
+        .iter()
+        .flatten()
+        .map(|entry| wide(&entry.name))
+        .collect();
+    let identities: Vec<Vec<u8>> = entries
+        .iter()
+        .flatten()
+        .map(|entry| entry.name.as_bytes().to_vec())
+        .collect();
+    let mut placeholders: Vec<CF_PLACEHOLDER_CREATE_INFO> = entries
+        .iter()
+        .flatten()
+        .zip(names.iter().zip(&identities))
+        .map(|(entry, (name, identity))| {
+            let time = file_time(entry.modified);
+            CF_PLACEHOLDER_CREATE_INFO {
+                RelativeFileName: PCWSTR(name.as_ptr()),
+                FsMetadata: CF_FS_METADATA {
+                    BasicInfo: FILE_BASIC_INFO {
+                        CreationTime: time,
+                        LastAccessTime: time,
+                        LastWriteTime: time,
+                        ChangeTime: time,
+                        FileAttributes: if entry.dir {
+                            FILE_ATTRIBUTE_DIRECTORY.0
+                        } else {
+                            FILE_ATTRIBUTE_NORMAL.0 | FILE_ATTRIBUTE_READONLY.0
+                        },
+                    },
+                    FileSize: if entry.dir { 0 } else { entry.size as i64 },
+                },
+                FileIdentity: identity.as_ptr().cast(),
+                FileIdentityLength: identity.len() as u32,
+                Flags: CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC
+                    | if entry.dir {
+                        CF_PLACEHOLDER_CREATE_FLAGS(0)
+                    } else {
+                        CF_PLACEHOLDER_CREATE_FLAG_DISABLE_ON_DEMAND_POPULATION
+                    },
+                ..Default::default()
+            }
+        })
+        .collect();
+    let operation = operation(info, CF_OPERATION_TYPE_TRANSFER_PLACEHOLDERS);
+    let mut parameters = CF_OPERATION_PARAMETERS {
+        ParamSize: std::mem::size_of::<CF_OPERATION_PARAMETERS>() as u32,
+        Anonymous: CF_OPERATION_PARAMETERS_0 {
+            TransferPlaceholders: CF_OPERATION_PARAMETERS_0_4 {
+                // This share does not follow changes on the viewer while it lasts: list each folder once.
+                Flags: CF_OPERATION_TRANSFER_PLACEHOLDERS_FLAG_DISABLE_ON_DEMAND_POPULATION,
+                CompletionStatus: if entries.is_some() {
+                    NTSTATUS(0)
+                } else {
+                    STATUS_UNSUCCESSFUL
+                },
+                PlaceholderTotalCount: placeholders.len() as i64,
+                PlaceholderArray: placeholders.as_mut_ptr(),
+                PlaceholderCount: placeholders.len() as u32,
+                EntriesProcessed: 0,
+            },
+        },
+    };
+    let _ = unsafe { CfExecute(&operation, &mut parameters) };
+}
+
+/// Windows wants part of a file: read it from the viewer, in pages, and hand it over.
+unsafe extern "system" fn fetch_data(
+    info: *const CF_CALLBACK_INFO,
+    parameters: *const CF_CALLBACK_PARAMETERS,
+) {
+    let info = unsafe { &*info };
+    let fetch = unsafe { (*parameters).Anonymous.FetchData };
+    let size = info.FileSize.max(0) as u64;
+    let operation = operation(info, CF_OPERATION_TYPE_TRANSFER_DATA);
+    let transfer = |offset: u64, bytes: Option<&[u8]>, length: u64| {
+        let mut parameters = CF_OPERATION_PARAMETERS {
+            ParamSize: std::mem::size_of::<CF_OPERATION_PARAMETERS>() as u32,
+            Anonymous: CF_OPERATION_PARAMETERS_0 {
+                TransferData: CF_OPERATION_PARAMETERS_0_0 {
+                    Flags: CF_OPERATION_TRANSFER_DATA_FLAGS(0),
+                    CompletionStatus: if bytes.is_some() {
+                        NTSTATUS(0)
+                    } else {
+                        STATUS_UNSUCCESSFUL
+                    },
+                    Buffer: bytes.map_or(std::ptr::null(), |bytes| bytes.as_ptr().cast()),
+                    Offset: offset as i64,
+                    Length: length as i64,
+                },
+            },
+        };
+        unsafe { CfExecute(&operation, &mut parameters) }.is_ok()
+    };
+    let path = unsafe { bridge(info) }.and_then(|bridge| {
+        let identity = unsafe {
+            std::slice::from_raw_parts(
+                info.FileIdentity.cast::<u8>(),
+                info.FileIdentityLength as usize,
+            )
+        };
+        // The placeholder's identity is its name; its folder comes from where Windows found it.
+        let mut path = inside(&bridge.root_normalized, &normalized(info))?;
+        if path.last().map(String::as_bytes) != Some(identity) {
+            return None;
+        }
+        Some((bridge, std::mem::take(&mut path)))
+    });
+    let required = (
+        fetch.RequiredFileOffset.max(0) as u64,
+        fetch.RequiredLength.max(0) as u64,
+    );
+    let Some((bridge, path)) = path else {
+        transfer(required.0, None, required.1);
+        return;
+    };
+    for (offset, length) in ranges(required.0, required.1, size) {
+        let (reply, answer) = sync_channel(1);
+        let bytes = bridge
+            .jobs
+            .blocking_send(Job::Read {
+                path: path.clone(),
+                offset,
+                length,
+                reply,
+            })
+            .ok()
+            .and_then(|()| answer.recv_timeout(ANSWER_WAIT).ok().flatten())
+            .filter(|bytes| bytes.len() as u64 == length);
+        let ok = match bytes.as_deref() {
+            Some(bytes) => transfer(offset, Some(bytes), length),
+            None => {
+                transfer(offset, None, length);
+                false
+            }
+        };
+        if !ok {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_cover_the_wanted_range_in_whole_pages_up_to_the_limit() {
+        // A small file: one read of the whole file (the end of the file need not be a whole page).
+        assert_eq!(ranges(0, 100, 5000), vec![(0, 5000)]);
+        // An offset inside a page starts at the page.
+        assert_eq!(ranges(4100, 10, 10_000), vec![(4096, 5904)]);
+        // A large range: 1 MiB reads, the last up to the end of the file.
+        let size = 3 * MAX_READ + 123;
+        let parts = ranges(0, size, size);
+        assert_eq!(parts.len(), 4);
+        assert!(parts[..3].iter().all(|&(_, length)| length == MAX_READ));
+        assert_eq!(parts[3], (3 * MAX_READ, 123));
+        // Past the end: nothing to read.
+        assert!(ranges(6000, 10, 5000).is_empty());
+    }
+
+    #[test]
+    fn a_callback_path_inside_the_root_becomes_the_viewers_path() {
+        let root: Vec<u16> = r"\Users\Owner\AppData\Local\Beacon Remote\Viewer folder"
+            .encode_utf16()
+            .collect();
+        let at =
+            |rest: &str| -> Vec<u16> { root.iter().copied().chain(rest.encode_utf16()).collect() };
+        assert_eq!(inside(&root, &at("")), Some(vec![]));
+        assert_eq!(
+            inside(&root, &at(r"\Docs\a.txt")),
+            Some(vec!["Docs".into(), "a.txt".into()])
+        );
+        assert_eq!(
+            inside(&root, &at(r" 2\x")),
+            None,
+            "a sibling folder whose name starts the same"
+        );
+        assert_eq!(inside(&root, &at(r"\..\x")), None);
+        assert_eq!(
+            inside(&root, &r"\Windows".encode_utf16().collect::<Vec<_>>()),
+            None
+        );
+    }
+
+    #[test]
+    fn times_are_windows_file_times() {
+        assert_eq!(file_time(0), 116_444_736_000_000_000);
+        assert_eq!(file_time(1), 116_444_736_000_010_000);
+    }
+}

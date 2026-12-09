@@ -33,7 +33,9 @@ pub const LANE_CLIPBOARD: usize = 4;
 pub const LANE_UI_TREE: usize = 5;
 /// The computer's sound (roadmap M5): opened by the worker only when the viewer asks for it.
 pub const LANE_SOUND: usize = 6;
-pub const LANES: u8 = 7;
+/// The viewer's folder as a drive (roadmap M4, ADR 0072): opened by the worker only when the viewer shares one.
+pub const LANE_FOLDER: usize = 7;
+pub const LANES: u8 = 8;
 
 /// The owner's standing local choices for files and recording, as a trusted desktop session starts with. Who is
 /// connected and the session id arrive in the worker's first control message (`start`).
@@ -187,6 +189,7 @@ where
     ];
     // Sound is not one of the permission-gated tools: it is the owner's own connection and starts only on request.
     let sound = crate::sound_transport::start(lanes[LANE_SOUND].clone(), authority());
+    let folder = crate::folder_transport::start(lanes[LANE_FOLDER].clone(), authority());
     let allows = |scope: LiveScope, extras: u8| {
         let lane = match scope {
             LiveScope::Files => LANE_FILES,
@@ -300,6 +303,7 @@ where
         let _ = tokio::time::timeout(Duration::from_secs(2), worker).await;
     }
     let _ = tokio::time::timeout(Duration::from_secs(2), sound).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), folder).await;
     result
 }
 
