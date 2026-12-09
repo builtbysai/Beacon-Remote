@@ -58,3 +58,77 @@ export class RealTouch {
     }));
   }
 }
+
+export type PenPhase = "hover" | "down" | "move" | "up" | "leave";
+export type PenSample = {
+  x: number;
+  y: number;
+  /** 0..1 as the browser reports it. */
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+  barrel: boolean;
+  eraser: boolean;
+};
+export type PenStep = Omit<PenSample, "pressure"> & {
+  phase: PenPhase;
+  /** 0..1024 as Windows counts it. */
+  pressure: number;
+};
+
+/**
+ * A pen for a computer that offers it: turns the browser's pen events into steps that always follow from where the
+ * pen is (out of range, above the screen, or touching), so a missed event never sends one the computer refuses.
+ */
+export class PenTracker {
+  private state: "away" | "hovering" | "touching" = "away";
+
+  handle(
+    kind: "down" | "move" | "up" | "leave",
+    touching: boolean,
+    sample: PenSample | null,
+  ): PenStep[] {
+    if (!sample) return [];
+    const step = (phase: PenPhase): PenStep => ({
+      ...sample,
+      phase,
+      pressure:
+        phase === "down" || phase === "move"
+          ? Math.round(Math.min(1, Math.max(0, sample.pressure)) * 1024)
+          : 0,
+      tiltX: Math.round(Math.min(90, Math.max(-90, sample.tiltX))),
+      tiltY: Math.round(Math.min(90, Math.max(-90, sample.tiltY))),
+    });
+    const out: PenStep[] = [];
+    const to = (phase: PenPhase) => {
+      out.push(step(phase));
+      this.state =
+        phase === "down" || phase === "move"
+          ? "touching"
+          : phase === "leave"
+            ? "away"
+            : "hovering";
+    };
+    if (kind === "leave") {
+      if (this.state === "touching") to("up");
+      if (this.state === "hovering") to("leave");
+      return out;
+    }
+    if (kind === "up") {
+      if (this.state === "touching") to("up");
+      return out;
+    }
+    const contact = kind === "down" || touching;
+    if (contact) to(this.state === "touching" ? "move" : "down");
+    else {
+      if (this.state === "touching") to("up");
+      to("hover");
+    }
+    return out;
+  }
+
+  /** The computer lifts and takes the pen away on its own release; forget it here too. */
+  clear(): void {
+    this.state = "away";
+  }
+}

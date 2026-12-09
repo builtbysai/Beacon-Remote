@@ -5,7 +5,7 @@ use crate::{
     signin_scope::{self, SignInScope, TICKS_PER_MILLISECOND as T},
     HostError,
 };
-use beacon_remote_core::{Display, Input, MouseButton, TouchPhase, MAX_TOUCH_CONTACTS};
+use beacon_remote_core::{Display, Input, MouseButton, PenPhase, TouchPhase, MAX_TOUCH_CONTACTS};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -219,10 +219,30 @@ impl TouchFrame {
         &self.contacts[..self.count]
     }
 }
+/// One pen event for Windows, at screen pixels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PenEvent {
+    x: i32,
+    y: i32,
+    phase: PenPhase,
+    pressure: u16,
+    tilt_x: i8,
+    tilt_y: i8,
+    barrel: bool,
+    eraser: bool,
+}
+/// Where the pen is: out of range, above the screen, or touching it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PenState {
+    Away,
+    Hovering,
+    Touching,
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Event {
     Pointer(i32, i32),
     Touch(TouchFrame),
+    Pen(PenEvent),
     Button(MouseButton, bool),
     Scroll(i32, bool),
     Scan(u16, bool, bool),
@@ -258,6 +278,8 @@ impl Gate for SignInScope {
 fn delivered_across_a_switch(event: Event) -> bool {
     match event {
         Event::Button(_, false) | Event::Scan(_, _, false) | Event::Unicode(_, false) => true,
+        // Lifting the pen or taking it away is a release too.
+        Event::Pen(pen) => matches!(pen.phase, PenPhase::Up | PenPhase::Leave),
         // Lifting every finger is a release too.
         Event::Touch(frame) => frame
             .contacts()
@@ -266,20 +288,72 @@ fn delivered_across_a_switch(event: Event) -> bool {
         _ => false,
     }
 }
-/// Windows' input, and the synthetic touch device once a viewer touches (created on first use, Windows 10 1809+).
+/// Windows' input, and the synthetic touch and pen devices once a viewer uses them (created on first use, Windows 10
+/// 1809+).
 struct WindowsSink {
     touch: isize,
+    pen: isize,
 }
 impl Drop for WindowsSink {
     fn drop(&mut self) {
-        if self.touch != 0 {
-            unsafe {
-                windows_sys::Win32::UI::Controls::DestroySyntheticPointerDevice(self.touch as _)
-            };
+        for device in [self.touch, self.pen] {
+            if device != 0 {
+                unsafe {
+                    windows_sys::Win32::UI::Controls::DestroySyntheticPointerDevice(device as _)
+                };
+            }
         }
     }
 }
 impl WindowsSink {
+    fn pen(&mut self, pen: &PenEvent) -> Result<(), HostError> {
+        use windows_sys::Win32::UI::{
+            Controls::{CreateSyntheticPointerDevice, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO},
+            Input::Pointer::*,
+        };
+        if self.pen == 0 {
+            let device =
+                unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT) };
+            if device.is_null() {
+                return Err(rejected());
+            }
+            self.pen = device as isize;
+        }
+        let touching = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_FIRSTBUTTON;
+        let mut flags = match pen.phase {
+            PenPhase::Hover => POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE,
+            PenPhase::Down => POINTER_FLAG_DOWN | touching,
+            PenPhase::Move => POINTER_FLAG_UPDATE | touching,
+            PenPhase::Up => POINTER_FLAG_UP | POINTER_FLAG_INRANGE,
+            PenPhase::Leave => POINTER_FLAG_UPDATE,
+        };
+        let mut pen_flags = PEN_FLAG_NONE;
+        if pen.barrel {
+            flags |= POINTER_FLAG_SECONDBUTTON;
+            pen_flags |= PEN_FLAG_BARREL;
+        }
+        if pen.eraser {
+            pen_flags |= PEN_FLAG_ERASER | PEN_FLAG_INVERTED;
+        }
+        let mut info = POINTER_PEN_INFO::default();
+        info.pointerInfo.pointerType = PT_PEN;
+        info.pointerInfo.pointerId = 0;
+        info.pointerInfo.ptPixelLocation = POINT { x: pen.x, y: pen.y };
+        info.pointerInfo.pointerFlags = flags;
+        info.penFlags = pen_flags;
+        info.penMask = PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y;
+        info.pressure = u32::from(pen.pressure);
+        info.tiltX = i32::from(pen.tilt_x);
+        info.tiltY = i32::from(pen.tilt_y);
+        let typed = POINTER_TYPE_INFO {
+            r#type: PT_PEN,
+            Anonymous: windows_sys::Win32::UI::Controls::POINTER_TYPE_INFO_0 { penInfo: info },
+        };
+        if unsafe { InjectSyntheticPointerInput(self.pen as _, &typed, 1) } == 0 {
+            return Err(rejected());
+        }
+        Ok(())
+    }
     fn touch(&mut self, frame: &TouchFrame) -> Result<(), HostError> {
         use windows_sys::Win32::UI::{
             Controls::{CreateSyntheticPointerDevice, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO},
@@ -348,6 +422,10 @@ impl Sink for WindowsSink {
             let _dpi = Dpi::physical()?;
             return self.touch(&frame);
         }
+        if let Event::Pen(pen) = event {
+            let _dpi = Dpi::physical()?;
+            return self.pen(&pen);
+        }
         let mut input = INPUT::default();
         let _dpi = if matches!(event, Event::Pointer(..)) {
             Some(Dpi::physical()?)
@@ -355,7 +433,7 @@ impl Sink for WindowsSink {
             None
         };
         match event {
-            Event::Touch(_) => unreachable!("sent above"),
+            Event::Touch(_) | Event::Pen(_) => unreachable!("sent above"),
             Event::Pointer(x, y) => {
                 input.r#type = INPUT_MOUSE;
                 input.Anonymous.mi = MOUSEINPUT {
@@ -428,6 +506,8 @@ struct Tracked<S: Sink> {
     unicode: BTreeSet<u16>,
     /// Fingers in contact and where each last was (screen pixels): lifted on release like held keys.
     touches: BTreeMap<u8, (i32, i32)>,
+    /// The pen and where it last was: lifted and taken away on release.
+    pen: (PenState, i32, i32),
     sequence: u64,
     activity: u64,
     ended: Option<u64>,
@@ -444,6 +524,7 @@ impl<S: Sink> Tracked<S> {
             buttons: BTreeSet::new(),
             unicode: BTreeSet::new(),
             touches: BTreeMap::new(),
+            pen: (PenState::Away, 0, 0),
             sequence: 0,
             activity: now,
             ended: None,
@@ -454,6 +535,7 @@ impl<S: Sink> Tracked<S> {
             || !self.buttons.is_empty()
             || !self.unicode.is_empty()
             || !self.touches.is_empty()
+            || self.pen.0 != PenState::Away
     }
     fn release(&mut self) {
         // Remembered modifiers are only a note for the next key; a release forgets them even when nothing can be sent.
@@ -486,6 +568,32 @@ impl<S: Sink> Tracked<S> {
                 self.touches.clear();
             }
         }
+        // The pen is lifted if touching, then taken out of range.
+        let (state, x, y) = self.pen;
+        let pen = |phase| {
+            Event::Pen(PenEvent {
+                x,
+                y,
+                phase,
+                pressure: 0,
+                tilt_x: 0,
+                tilt_y: 0,
+                barrel: false,
+                eraser: false,
+            })
+        };
+        if state == PenState::Touching
+            && self.gate.cleanup()
+            && self.sink.send(pen(PenPhase::Up)).is_ok()
+        {
+            self.pen.0 = PenState::Hovering;
+        }
+        if self.pen.0 == PenState::Hovering
+            && self.gate.cleanup()
+            && self.sink.send(pen(PenPhase::Leave)).is_ok()
+        {
+            self.pen.0 = PenState::Away;
+        }
     }
     fn end(&mut self, now: u64) {
         self.ended.get_or_insert(now);
@@ -499,7 +607,8 @@ impl<S: Sink> Tracked<S> {
         self.sink.send(event)?;
         // For the latency trace: when a key or button went down (what an application acts on; its release and
         // pointer moves are not paired with a picture change). The first one not yet answered by a frame is kept.
-        let touched = matches!(event, Event::Touch(frame) if frame.contacts().iter().any(|c| c.3 == TouchPhase::Down));
+        let touched = matches!(event, Event::Touch(frame) if frame.contacts().iter().any(|c| c.3 == TouchPhase::Down))
+            || matches!(event, Event::Pen(pen) if pen.phase == PenPhase::Down);
         if touched
             || matches!(
                 event,
@@ -635,6 +744,55 @@ impl<S: Sink> Tracked<S> {
                 }
                 Input::KeepAlive => (),
                 Input::ClipboardRead => return Err(rejected()),
+                Input::Pen {
+                    display_id,
+                    x,
+                    y,
+                    phase,
+                    pressure,
+                    tilt_x,
+                    tilt_y,
+                    barrel,
+                    eraser,
+                } => {
+                    if display_id != crate::signin_capture::DISPLAY {
+                        return Err(rejected());
+                    }
+                    // Each step follows from where the pen is: it goes down from above the screen (or straight from
+                    // out of range), moves and lifts while touching, and leaves when not touching.
+                    let next = match (self.pen.0, phase) {
+                        (PenState::Away | PenState::Hovering, PenPhase::Hover) => {
+                            PenState::Hovering
+                        }
+                        (PenState::Away | PenState::Hovering, PenPhase::Down) => PenState::Touching,
+                        (PenState::Touching, PenPhase::Move) => PenState::Touching,
+                        (PenState::Touching, PenPhase::Up) => PenState::Hovering,
+                        (PenState::Hovering, PenPhase::Leave) => PenState::Away,
+                        _ => return Err(rejected()),
+                    };
+                    let (sx, sy) = self.layout.screen(*x, *y)?;
+                    let event = PenEvent {
+                        x: sx,
+                        y: sy,
+                        phase: *phase,
+                        pressure: if matches!(phase, PenPhase::Down | PenPhase::Move) {
+                            *pressure
+                        } else {
+                            0
+                        },
+                        tilt_x: *tilt_x,
+                        tilt_y: *tilt_y,
+                        barrel: *barrel,
+                        eraser: *eraser,
+                    };
+                    let before = self.pen;
+                    self.pen = (next, sx, sy);
+                    if let Err(error) = self.live_send(Event::Pen(event)) {
+                        // Not delivered: the pen is where it was.
+                        self.pen = before;
+                        return Err(error);
+                    }
+                }
                 Input::Touch {
                     display_id,
                     contacts,
@@ -799,7 +957,7 @@ impl SignInInput {
     fn start_inner(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         scope.authorize()?;
         let state = Arc::new(Mutex::new(Tracked::new(
-            WindowsSink { touch: 0 },
+            WindowsSink { touch: 0, pen: 0 },
             scope.clone(),
             signin_scope::tick(),
         )?));
@@ -1128,6 +1286,72 @@ mod tests {
             frames.last().unwrap(),
             &vec![(0, 12, 22, TouchPhase::Up), (1, 100, 200, TouchPhase::Up)]
         );
+    }
+    fn pen(x: u32, y: u32, phase: &str, pressure: u16) -> Input {
+        serde_json::from_value(serde_json::json!({
+            "type": "pen", "displayId": crate::signin_capture::DISPLAY, "x": x, "y": y, "phase": phase,
+            "pressure": pressure, "tiltX": 0, "tiltY": 0, "barrel": false, "eraser": false,
+        }))
+        .unwrap()
+    }
+    fn pen_phases(state: &Tracked<TestSink>) -> Vec<(PenPhase, u16)> {
+        state
+            .sink
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                Event::Pen(pen) => Some((pen.phase, pen.pressure)),
+                _ => None,
+            })
+            .collect()
+    }
+    #[test]
+    fn a_pen_hovers_touches_and_is_lifted_and_taken_away_on_release() {
+        let (mut state, _gate) = fixture();
+        state.process(1, &pen(5, 5, "hover", 0), 1001).unwrap();
+        state.process(2, &pen(6, 6, "down", 512), 1002).unwrap();
+        state.process(3, &pen(7, 7, "move", 900), 1003).unwrap();
+        assert!(state.held());
+        state.process(4, &Input::ReleaseAll, 1004).unwrap();
+        assert!(!state.held());
+        assert_eq!(
+            pen_phases(&state),
+            vec![
+                (PenPhase::Hover, 0),
+                (PenPhase::Down, 512),
+                (PenPhase::Move, 900),
+                (PenPhase::Up, 0),
+                (PenPhase::Leave, 0)
+            ]
+        );
+    }
+    #[test]
+    fn a_pen_step_that_does_not_follow_ends_input() {
+        for (first, then) in [
+            ("move", None),
+            ("up", None),
+            ("leave", None),
+            ("down", Some("down")),
+            ("down", Some("leave")),
+        ] {
+            let (mut state, _gate) = fixture();
+            let first_ok = state.process(1, &pen(1, 1, first, 1), 1001).is_ok();
+            match then {
+                None => assert!(!first_ok, "{first} first"),
+                Some(next) => {
+                    assert!(first_ok);
+                    assert!(
+                        state.process(2, &pen(1, 1, next, 1), 1002).is_err(),
+                        "{first} then {next}"
+                    );
+                }
+            }
+        }
+        // Pressure beyond Windows' range is refused as invalid input.
+        let (mut state, _gate) = fixture();
+        assert!(state.process(1, &pen(1, 1, "down", 2000), 1001).is_err());
     }
     #[test]
     fn a_touch_frame_that_disagrees_with_the_fingers_held_ends_input() {

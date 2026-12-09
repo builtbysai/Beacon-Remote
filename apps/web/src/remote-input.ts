@@ -4,7 +4,7 @@ import { pasteSteps, type PasteInput } from "./paste.js";
 import { lockScreenShape } from "./lock-screen.js";
 import { TouchPad, type TouchAction, type TouchMode } from "./touch-input.js";
 import { inputLatency } from "./input-latency.js";
-import { RealTouch } from "./real-touch.js";
+import { PenTracker, RealTouch } from "./real-touch.js";
 import {
   signInInput,
   signInDisplay,
@@ -253,6 +253,8 @@ export function attachRemoteInput(
   let canTouch = false;
   // The computer answers latency pings on this channel (ADR 0071).
   let canPing = false;
+  // The computer takes a pen (pressure, tilt, barrel, eraser).
+  let canPen = false;
   const showCursor = () => {
     if (pictureCursor && element.style) {
       ++cursorGeneration;
@@ -412,6 +414,7 @@ export function attachRemoteInput(
     synthetic.clear();
     touchPad?.release();
     realTouch.clear();
+    penTracker.clear();
     fingers.clear();
     pending = null;
     cancelAnimationFrame(frame);
@@ -454,6 +457,40 @@ export function attachRemoteInput(
   };
   // Direct touch on a computer that takes real touch: fingers, not the mouse.
   const realTouch = new RealTouch();
+  // A pen on a computer that takes one: the pen, not the mouse (whatever the touch mode).
+  const penTracker = new PenTracker();
+  const pen = (kind: "down" | "move" | "up" | "leave", event: PointerEvent) => {
+    if (!display) return;
+    event.preventDefault();
+    if (kind === "down") element.focus();
+    const point = physicalPoint(
+      event.clientX,
+      event.clientY,
+      element.getBoundingClientRect(),
+      element.videoWidth,
+      element.videoHeight,
+      display.width,
+      display.height,
+    );
+    const steps = penTracker.handle(
+      kind,
+      (event.buttons & 1) !== 0,
+      point
+        ? {
+            ...point,
+            pressure: event.pressure,
+            tiltX: event.tiltX,
+            tiltY: event.tiltY,
+            barrel: (event.buttons & 2) !== 0,
+            eraser: (event.buttons & 32) !== 0,
+          }
+        : null,
+    );
+    for (const step of steps)
+      send({ type: "pen", displayId: display.id, ...step });
+  };
+  const penInUse = (event: PointerEvent) =>
+    event.pointerType === "pen" && Boolean(signIn) && canPen;
   const touch =
     (kind: "down" | "move" | "up" | "cancel") => (event: PointerEvent) => {
       if (event.pointerType === "mouse" || !display) return;
@@ -1077,6 +1114,7 @@ export function attachRemoteInput(
       canShowAll = next.canShowAll === true;
       canTouch = next.touch === true;
       canPing = next.latencyPing === true;
+      canPen = next.pen === true;
       // Every monitor at once: the pointer is in the picture; this page marks the mouse with a small crosshair.
       pictureCursor = next.allMonitors === true;
       if (next.monitors !== undefined)
@@ -1294,13 +1332,33 @@ export function attachRemoteInput(
   };
   channel.onerror = onFailure;
   const pointerMove = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? move(event) : touchMove(event);
+    penInUse(event)
+      ? pen("move", event)
+      : event.pointerType === "mouse"
+        ? move(event)
+        : touchMove(event);
   const pointerDown = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? down(event) : touchDown(event);
+    penInUse(event)
+      ? pen("down", event)
+      : event.pointerType === "mouse"
+        ? down(event)
+        : touchDown(event);
   const pointerUp = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? up(event) : touchUp(event);
+    penInUse(event)
+      ? pen("up", event)
+      : event.pointerType === "mouse"
+        ? up(event)
+        : touchUp(event);
   const pointerCancel = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? release() : touchCancel(event);
+    penInUse(event)
+      ? pen("leave", event)
+      : event.pointerType === "mouse"
+        ? release()
+        : touchCancel(event);
+  // A pen moving out of range over the picture.
+  const pointerLeave = (event: PointerEvent) => {
+    if (penInUse(event)) pen("leave", event);
+  };
   // A touch pointer is captured implicitly and "loses" capture on every lift; only a mouse
   // losing capture means the button state is unknown.
   const lostCapture = (event: PointerEvent) => {
@@ -1316,6 +1374,7 @@ export function attachRemoteInput(
   element.addEventListener("pointerdown", pointerDown);
   element.addEventListener("pointerup", pointerUp);
   element.addEventListener("pointercancel", pointerCancel);
+  element.addEventListener("pointerleave", pointerLeave);
   element.addEventListener("lostpointercapture", lostCapture);
   element.addEventListener("wheel", wheel, { passive: false });
   element.addEventListener("keydown", key);
@@ -1459,6 +1518,7 @@ export function attachRemoteInput(
     element.removeEventListener("pointerdown", pointerDown);
     element.removeEventListener("pointerup", pointerUp);
     element.removeEventListener("pointercancel", pointerCancel);
+    element.removeEventListener("pointerleave", pointerLeave);
     element.removeEventListener("lostpointercapture", lostCapture);
     element.removeEventListener("wheel", wheel);
     element.removeEventListener("keydown", key);

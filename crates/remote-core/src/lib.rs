@@ -165,6 +165,38 @@ pub enum Input {
         display_id: String,
         contacts: Vec<TouchContact>,
     },
+    /// A pen (roadmap M3): hovering, touching with pressure, tilt, the barrel button and the eraser. Only sent to a
+    /// computer that offers it (`pen` in its display message).
+    Pen {
+        #[serde(rename = "displayId")]
+        display_id: String,
+        x: u32,
+        y: u32,
+        phase: PenPhase,
+        /// 0..=MAX_PEN_PRESSURE while touching; 0 otherwise.
+        pressure: u16,
+        #[serde(rename = "tiltX")]
+        tilt_x: i8,
+        #[serde(rename = "tiltY")]
+        tilt_y: i8,
+        barrel: bool,
+        eraser: bool,
+    },
+}
+
+/// Pen pressure as Windows counts it.
+pub const MAX_PEN_PRESSURE: u16 = 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PenPhase {
+    /// In range above the screen, not touching.
+    Hover,
+    Down,
+    Move,
+    Up,
+    /// Out of range.
+    Leave,
 }
 
 /// Most fingers in one touch frame (what Windows' synthetic touch device is created for).
@@ -221,6 +253,19 @@ impl Input {
                         let id = contact.id as usize;
                         id < MAX_TOUCH_CONTACTS && !std::mem::replace(&mut seen[id], true)
                     })
+            }
+            Self::Pen {
+                display_id,
+                pressure,
+                tilt_x,
+                tilt_y,
+                ..
+            } => {
+                !display_id.is_empty()
+                    && display_id.len() <= 80
+                    && *pressure <= MAX_PEN_PRESSURE
+                    && (-90..=90).contains(tilt_x)
+                    && (-90..=90).contains(tilt_y)
             }
             Self::TypeText { text } => {
                 !text.is_empty()

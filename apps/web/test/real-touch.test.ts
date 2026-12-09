@@ -74,3 +74,38 @@ test("a latency ping is accepted as sign-in input and nothing else rides on it",
   );
   assert.throws(() => signInInput(scope, 3, { type: "latency_ping", id: 0 }));
 });
+
+test("pen steps always follow from where the pen is", async () => {
+  const { PenTracker } = await import("../src/real-touch.js");
+  const tracker = new PenTracker();
+  const sample = {
+    x: 5,
+    y: 6,
+    pressure: 0.5,
+    tiltX: 100,
+    tiltY: -10,
+    barrel: false,
+    eraser: false,
+  };
+  const phases = (steps: { phase: string }[]) => steps.map((s) => s.phase);
+  assert.deepEqual(phases(tracker.handle("move", false, sample)), ["hover"]);
+  const down = tracker.handle("down", true, sample);
+  assert.deepEqual(phases(down), ["down"]);
+  assert.equal(down[0]?.pressure, 512);
+  assert.equal(down[0]?.tiltX, 90, "tilt kept within Windows' range");
+  assert.deepEqual(phases(tracker.handle("move", true, sample)), ["move"]);
+  // A hover while touching (a lost pointerup) lifts first.
+  assert.deepEqual(phases(tracker.handle("move", false, sample)), [
+    "up",
+    "hover",
+  ]);
+  // Leaving while touching lifts, then leaves; leaving again sends nothing.
+  tracker.handle("down", true, sample);
+  assert.deepEqual(phases(tracker.handle("leave", false, sample)), [
+    "up",
+    "leave",
+  ]);
+  assert.deepEqual(tracker.handle("leave", false, sample), []);
+  // A touch with no down seen (out of range before) goes down first.
+  assert.deepEqual(phases(tracker.handle("move", true, sample)), ["down"]);
+});
