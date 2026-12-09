@@ -149,14 +149,12 @@ export class ClipboardClient {
       }
       if (incoming.auto) this.events.pushedImage?.(png);
       else
-        this.queue
-          .shift()
-          ?.resolve({
-            type: "clipboard",
-            text: "",
-            truncated: false,
-            image: png,
-          });
+        this.queue.shift()?.resolve({
+          type: "clipboard",
+          text: "",
+          truncated: false,
+          image: png,
+        });
       return;
     }
     if (reply.type === "clipboard" && reply.auto === true) {
