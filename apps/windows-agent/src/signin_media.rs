@@ -143,6 +143,12 @@ const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
 /// The viewer lost a keyframe and asked for a new one (PLI or FIR): the video loop sends one, at most every
 /// `KEYFRAME_GAP`, instead of leaving the picture frozen until the next periodic keyframe.
 static KEYFRAME_WANTED: AtomicBool = AtomicBool::new(false);
+/// The largest data channel message on this connection (Chrome accepts up to 256 KiB).
+const MAX_MESSAGE: u32 = 256 * 1024;
+/// Room to receive a few of the largest messages at once.
+const RECEIVE_BUFFER: u32 = 1024 * 1024;
+/// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
+const SEND_BUFFER: usize = 1024 * 1024;
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
 /// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
@@ -901,16 +907,19 @@ fn configured_peer(
             RTCIceTransportPolicy::All
         })
         .build();
+    // Messages up to Chrome's own limit (256 KiB): the feature lanes relayed on this connection carry file chunks
+    // (64 KiB), clipboard (64 KiB) and print jobs, and each lane checks its own size; the input lane still refuses
+    // anything over 4096 bytes. At 4096 a larger message failed to send and stopped the relay.
     let settings = SettingEngineBuilder::new()
-        .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(4096))
-        .with_sctp_max_receive_buffer_size(64 * 1024)
+        .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(MAX_MESSAGE))
+        .with_sctp_max_receive_buffer_size(RECEIVE_BUFFER)
         .build();
     let builder = PeerConnectionBuilder::new()
         .with_configuration(config)
         .with_media_engine(engine)
         .with_interceptor_registry(registry)
         .with_setting_engine(settings)
-        .with_data_channel_send_buffer_limit(8192)
+        .with_data_channel_send_buffer_limit(SEND_BUFFER)
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(handler)
         // The WebRTC stack expands the wildcard into one socket per local interface, so each becomes a host candidate.
@@ -1412,7 +1421,10 @@ mod tests {
             assert!(offer.sdp.contains("a=sendonly"));
             assert!(offer.sdp.contains("H264/90000"));
             assert!(offer.sdp.contains("m=application "));
-            assert!(offer.sdp.contains("a=max-message-size:4096"));
+            // The connection allows the feature lanes up to Chrome limit; the input lane bounds itself to 4096 bytes.
+            assert!(offer
+                .sdp
+                .contains(&format!("a=max-message-size:{MAX_MESSAGE}")));
             assert!(!offer.sdp.contains("m=audio "));
             assert!(!offer.sdp.contains("VP8/"));
             pc.close().await.unwrap();

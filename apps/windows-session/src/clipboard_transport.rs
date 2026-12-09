@@ -5,7 +5,7 @@
 //! program that made it marked it as protected.
 
 use crate::channel::Channel;
-use crate::clipboard::{ClipboardText, Mode, MAX_WRITE_CHARS};
+use crate::clipboard::{ClipboardText, Mode, MAX_HTML_BYTES, MAX_WRITE_CHARS};
 use crate::files_transport::CLIPBOARD_BIT;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -13,8 +13,25 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use webrtc::data_channel::DataChannelEvent;
 
-/// Largest message accepted: 8,000 characters is at most 32,000 bytes of UTF-8, plus the envelope.
+/// Largest message accepted: 8,000 characters is at most 32,000 bytes of UTF-8, plus formatted text
+/// (`MAX_HTML_BYTES`) and the envelope.
 pub const MAX_MESSAGE: usize = 64 * 1024;
+/// Formatted text goes with a reply only while the whole reply stays under this (the text always goes).
+const MAX_REPLY_CONTENT: usize = 56 * 1024;
+
+/// The clipboard as a reply or push: the text, and its formatted version when both fit in one message.
+fn clipboard_reply(clip: &ClipboardText, auto: bool) -> Value {
+    let mut reply = json!({"type": "clipboard", "text": clip.text, "truncated": clip.truncated});
+    if let Some(html) = clip.html.as_deref() {
+        if html.len() <= MAX_HTML_BYTES && clip.text.len() + html.len() <= MAX_REPLY_CONTENT {
+            reply["html"] = json!(html);
+        }
+    }
+    if auto {
+        reply["auto"] = json!(true);
+    }
+    reply
+}
 
 /// One write or read a second and thirty a minute; more is refused, and the channel stays open.
 pub struct Limiter {
@@ -76,7 +93,7 @@ pub fn answer(
     message: &[u8],
     context: &Context,
     limiter: &mut Limiter,
-    write: impl FnOnce(&str) -> bool,
+    write: impl FnOnce(&str, Option<&str>) -> bool,
     read: impl FnOnce() -> Option<ClipboardText>,
 ) -> Value {
     let Context {
@@ -119,7 +136,12 @@ pub fn answer(
             if !limiter.allow(now) {
                 return refused("too-fast");
             }
-            if write(text) {
+            // Formatted text is optional: one that is too large or not a string is left out, the text still goes.
+            let html = value
+                .get("html")
+                .and_then(Value::as_str)
+                .filter(|html| !html.is_empty() && html.len() <= MAX_HTML_BYTES);
+            if write(text, html) {
                 json!({"type": "written", "chars": text.chars().count()})
             } else {
                 refused("unavailable")
@@ -130,9 +152,7 @@ pub fn answer(
                 return refused("too-fast");
             }
             match read() {
-                Some(clip) => {
-                    json!({"type": "clipboard", "text": clip.text, "truncated": clip.truncated})
-                }
+                Some(clip) => clipboard_reply(&clip, false),
                 None => {
                     json!({"type": "clipboard", "text": "", "truncated": false, "unavailable": true})
                 }
@@ -204,7 +224,7 @@ async fn run(
                     if mode == Mode::Auto && !crate::pause::is_paused() && own != Some(now_seq) && !crate::clipboard::protected() {
                         if let Some(clip) = crate::clipboard::read_text() {
                             if !clip.text.is_empty() {
-                                send(&channel, &json!({"type": "clipboard", "text": clip.text, "truncated": clip.truncated, "auto": true})).await?;
+                                send(&channel, &clipboard_reply(&clip, true)).await?;
                             }
                         }
                     }
@@ -230,8 +250,8 @@ async fn run(
                             now: Instant::now(),
                         },
                         &mut limiter,
-                        |text| {
-                            let ok = crate::clipboard::write_text(text);
+                        |text, html| {
+                            let ok = crate::clipboard::write_text_html(text, html);
                             wrote = ok;
                             ok
                         },
@@ -268,6 +288,7 @@ mod tests {
     ) -> (Value, Option<String>) {
         let flags = AtomicU8::new(bits);
         let mut written = None;
+        let mut written_html = None::<String>;
         let reply = answer(
             message.as_bytes(),
             &Context {
@@ -278,18 +299,79 @@ mod tests {
                 now,
             },
             limiter,
-            |text| {
+            |text, html| {
                 written = Some(text.to_string());
+                written_html = html.map(str::to_string);
                 true
             },
             || {
                 Some(ClipboardText {
                     text: "from the computer".into(),
                     truncated: false,
+                    html: Some("<b>from</b> the computer".into()),
                 })
             },
         );
         (reply, written)
+    }
+
+    #[test]
+    fn formatted_text_goes_with_the_text_both_ways_and_is_dropped_when_too_large() {
+        let now = Instant::now();
+        let mut limiter = Limiter::new(now);
+        let (reply, _) = ask(
+            r#"{"op":"read"}"#,
+            Mode::Button,
+            CLIPBOARD_BIT,
+            false,
+            &mut limiter,
+            now,
+        );
+        assert_eq!(reply["html"], "<b>from</b> the computer");
+        // A write carries its formatting to the clipboard; an oversize one is left out and the text still goes.
+        let flags = AtomicU8::new(CLIPBOARD_BIT);
+        let context = |at| Context {
+            mode: Mode::Button,
+            flags: &flags,
+            paused: false,
+            control: true,
+            now: at,
+        };
+        let mut seen = None;
+        answer(
+            br#"{"op":"write","text":"hi","html":"<i>hi</i>"}"#,
+            &context(now + Duration::from_secs(2)),
+            &mut limiter,
+            |_, html| {
+                seen = html.map(str::to_string);
+                true
+            },
+            || None,
+        );
+        assert_eq!(seen.as_deref(), Some("<i>hi</i>"));
+        let big = format!(
+            r#"{{"op":"write","text":"hi","html":"{}"}}"#,
+            "x".repeat(MAX_HTML_BYTES + 1)
+        );
+        let mut wrote_text = false;
+        answer(
+            big.as_bytes(),
+            &context(now + Duration::from_secs(4)),
+            &mut limiter,
+            |text, html| {
+                wrote_text = text == "hi" && html.is_none();
+                true
+            },
+            || None,
+        );
+        assert!(wrote_text);
+        // A reply that would be too large keeps the text and leaves the formatting out.
+        let long = ClipboardText {
+            text: "y".repeat(40 * 1024),
+            truncated: false,
+            html: Some("z".repeat(20 * 1024)),
+        };
+        assert!(clipboard_reply(&long, true).get("html").is_none());
     }
 
     #[test]
@@ -366,7 +448,7 @@ mod tests {
                     now,
                 },
                 &mut limiter,
-                |_| panic!("must not write"),
+                |_, _| panic!("must not write"),
                 || panic!("must not read"),
             );
             assert_eq!(reply, refused("needs-control"));
@@ -405,7 +487,7 @@ mod tests {
         );
         assert_eq!(
             reply,
-            json!({"type": "clipboard", "text": "from the computer", "truncated": false})
+            json!({"type": "clipboard", "text": "from the computer", "truncated": false, "html": "<b>from</b> the computer"})
         );
     }
 

@@ -1,3 +1,7 @@
+import {
+  readLocalClipboard,
+  writeLocalClipboard,
+} from "./clipboard-formats.js";
 import { useEffect, useRef, useState } from "react";
 import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
@@ -273,8 +277,9 @@ export function SignInView({
     const client = clipboard.current;
     if (!client) return;
     let text: string;
+    let html: string | undefined;
     try {
-      text = await navigator.clipboard.readText();
+      ({ text, html } = await readLocalClipboard());
     } catch {
       setClipStatus(
         "Allow clipboard access in your browser to send your clipboard.",
@@ -290,7 +295,7 @@ export function SignInView({
       return;
     }
     try {
-      await client.write(text);
+      await client.write(text, html);
       setClipStatus("Sent your clipboard to the computer.");
     } catch (error) {
       clipboardRefused(error);
@@ -304,9 +309,8 @@ export function SignInView({
     const push = () => {
       const client = clipboard.current;
       if (!client || document.hidden || !navigator.clipboard?.readText) return;
-      void navigator.clipboard
-        .readText()
-        .then((text) => {
+      void readLocalClipboard()
+        .then(({ text, html }) => {
           if (
             !text ||
             text === lastPushed.current ||
@@ -314,7 +318,7 @@ export function SignInView({
           )
             return;
           lastPushed.current = text;
-          return client.write(text);
+          return client.write(text, html);
         })
         .catch(() => {});
     };
@@ -326,8 +330,8 @@ export function SignInView({
     const client = clipboard.current;
     if (!client) return;
     try {
-      const { text, truncated } = await client.read();
-      await navigator.clipboard.writeText(text);
+      const { text, truncated, html } = await client.read();
+      await writeLocalClipboard({ text, html });
       setClipStatus(
         truncated
           ? "Copied the start of the computer's clipboard (it was too long to copy in full)."
@@ -600,10 +604,11 @@ export function SignInView({
                   if (!disposed) setClipMode(mode);
                 },
                 // Automatic copies need the page focused; a failed copy is simply skipped.
-                pushed: (text) => {
+                pushed: (text, _truncated, html) => {
                   // Remember it, so coming back to the page does not send the same text straight back.
                   lastPushed.current = text;
-                  void navigator.clipboard?.writeText(text).catch(() => {});
+                  if (navigator.clipboard)
+                    void writeLocalClipboard({ text, html }).catch(() => {});
                 },
               },
             );
