@@ -38,6 +38,8 @@ mod print_transport;
 mod relay_host;
 mod renewal;
 #[cfg(windows)]
+mod sound_transport;
+#[cfg(windows)]
 mod ui_bridge;
 mod ui_tree_transport;
 

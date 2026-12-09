@@ -1,3 +1,4 @@
+import { soundSupported } from "./sound-player.js";
 import {
   readLocalClipboard,
   writeLocalClipboard,
@@ -397,6 +398,31 @@ export function SignInView({
     { id: number; title: string }[] | null
   >(null);
   const [windowPicker, setWindowPicker] = useState(false);
+  // Roadmap M5: the computer offers its sound, and whether it is on.
+  const [soundOffered, setSoundOffered] = useState(false);
+  const [soundOn, setSoundOn] = useState(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setSoundOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-sound-offered", offered);
+    return () => element.removeEventListener("beacon-sound-offered", offered);
+  }, []);
+  const toggleSound = () => {
+    const on = !soundOn;
+    // Browsers start sound only from a click: the context is made here and handed to the connection.
+    const context = on && soundSupported() ? new AudioContext() : null;
+    if (on && !context) {
+      setStatus("This browser cannot play the computer's sound.");
+      return;
+    }
+    connection.current?.expectSound(context);
+    video.current?.dispatchEvent(
+      new CustomEvent("beacon-sound", { detail: on }),
+    );
+    setSoundOn(on);
+  };
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -1241,6 +1267,22 @@ export function SignInView({
                 )}
                 <span className="rail-rule" aria-hidden="true" />
               </>
+            )}
+            {soundOffered && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={soundOn}
+                title={
+                  soundOn
+                    ? "Stop the computer's sound"
+                    : "Hear the computer's sound"
+                }
+                onClick={toggleSound}
+              >
+                <ViewerIcon name={soundOn ? "sound" : "mute"} />
+                <span>{soundOn ? "Sound on" : "Sound off"}</span>
+              </button>
             )}
             {relativeMouse && input && (
               <button

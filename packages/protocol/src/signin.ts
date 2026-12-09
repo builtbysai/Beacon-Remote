@@ -19,6 +19,8 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   // Roadmap M7: the owner's application windows (the computer answers `windows`), and showing one of them (only when
   // the display message has `appWindows`).
   z.object({ type: z.literal("list_windows") }).strict(),
+  // Roadmap M5: the computer's sound on or off (only when the display message has `sound`).
+  z.object({ type: z.literal("sound"), on: z.boolean() }).strict(),
   z
     .object({
       type: z.literal("select_window"),
@@ -350,6 +352,8 @@ export const signinDisplay = z
     pen: z.literal(true).optional(),
     // This computer shows one application window on request (`list_windows`, `select_window`), and which one now.
     appWindows: z.literal(true).optional(),
+    // This computer sends its sound on request (`sound`), on the `beacon-sound-v1` channel.
+    sound: z.literal(true).optional(),
     appWindow: z
       .number()
       .int()

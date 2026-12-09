@@ -260,6 +260,8 @@ export function attachRemoteInput(
   let canRelative = false;
   // The computer shows one application window on request (roadmap M7), and the monitor shown before it.
   let canWindows = false;
+  // The computer sends its sound on request (roadmap M5).
+  let canSound = false;
   let monitorIndex = 0;
   const locked = () =>
     typeof document !== "undefined" && document.pointerLockElement === element;
@@ -1151,6 +1153,12 @@ export function attachRemoteInput(
       canPing = next.latencyPing === true;
       canPen = next.pen === true;
       canWindows = next.appWindows === true;
+      if (canSound !== (next.sound === true)) {
+        canSound = next.sound === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-sound-offered", { detail: canSound }),
+        );
+      }
       if (next.appWindow == null) monitorIndex = next.monitor ?? 0;
       element.dispatchEvent(
         new CustomEvent("beacon-app-windows", {
@@ -1508,6 +1516,12 @@ export function attachRemoteInput(
     }
   };
   element.addEventListener("beacon-window", appWindow);
+  // Roadmap M5: the computer's sound on or off.
+  const sound = (event: Event) => {
+    if (signIn && canSound)
+      send({ type: "sound", on: (event as CustomEvent).detail === true });
+  };
+  element.addEventListener("beacon-sound", sound);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1612,6 +1626,7 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-pointer-lock", pointerLock);
     element.removeEventListener("beacon-window", appWindow);
+    element.removeEventListener("beacon-sound", sound);
     if (locked()) document.exitPointerLock();
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);

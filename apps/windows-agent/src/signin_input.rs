@@ -932,6 +932,10 @@ enum AttentionInput {
     LatencyPing {
         id: u64,
     },
+    /// Roadmap M5: the computer's sound on (the worker opens its lane) or off.
+    Sound {
+        on: bool,
+    },
     /// Roadmap M7: the owner's application windows, to pick one.
     ListWindows {},
     /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
@@ -1102,6 +1106,12 @@ impl SignInInput {
                     }
                     state.layout = state.sink.layout()?;
                     self.geometry_changed = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Sound { on }) => {
+                    // Only where the sound goes changes; nothing is injected.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_sound(*on);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::ListWindows {}) => {
