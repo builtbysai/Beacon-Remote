@@ -132,8 +132,8 @@ impl Layout {
         {
             return Err(rejected());
         }
-        layout.pointer(0, 0)?;
-        layout.pointer(layout.width - 1, layout.height - 1)?;
+        layout.monitor_pointer(0, 0)?;
+        layout.monitor_pointer(layout.width - 1, layout.height - 1)?;
         Ok(layout)
     }
     /// Every monitor at once: the whole virtual screen, in physical pixels (the caller made this thread DPI-aware), the
@@ -163,7 +163,23 @@ impl Layout {
         layout.pointer(layout.width - 1, layout.height - 1)?;
         Ok(layout)
     }
+    /// The shown window's crop, when one is shown on this monitor (roadmap M7): input lands inside it.
+    fn crop(&self, x: u32, y: u32) -> Result<(u32, u32), HostError> {
+        match crate::signin_window::crop().filter(|_| self.monitor != 0) {
+            Some((left, top, width, height)) => {
+                if x >= width || y >= height {
+                    return Err(rejected());
+                }
+                Ok((left as u32 + x, top as u32 + y))
+            }
+            None => Ok((x, y)),
+        }
+    }
     fn pointer(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
+        let (x, y) = self.crop(x, y)?;
+        self.monitor_pointer(x, y)
+    }
+    fn monitor_pointer(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
         if x >= self.width || y >= self.height {
             return Err(rejected());
         }
@@ -180,16 +196,23 @@ impl Layout {
     }
     /// A picture pixel as a screen position in physical pixels (synthetic touch takes these, not the mouse's range).
     fn screen(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
+        let (x, y) = self.crop(x, y)?;
         if x >= self.width || y >= self.height {
             return Err(rejected());
         }
         Ok((self.left + x as i32, self.top + y as i32))
     }
     fn display(&self) -> Display {
+        // One window shown: the viewer's picture is that window.
+        let (width, height) = crate::signin_window::crop()
+            .filter(|_| self.monitor != 0)
+            .map_or((self.width, self.height), |(_, _, width, height)| {
+                (width, height)
+            });
         Display {
             id: crate::signin_capture::DISPLAY.into(),
-            width: self.width,
-            height: self.height,
+            width,
+            height,
             origin_x: self.left,
             origin_y: self.top,
             scale: 1.0,
@@ -909,6 +932,12 @@ enum AttentionInput {
     LatencyPing {
         id: u64,
     },
+    /// Roadmap M7: the owner's application windows, to pick one.
+    ListWindows {},
+    /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
+    SelectWindow {
+        id: i64,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -951,6 +980,8 @@ pub struct SignInInput {
     geometry_changed: bool,
     /// A latency ping to answer (its id), sent by the input loop.
     pong: Option<u64>,
+    /// The viewer asked for the window list; the input loop sends it.
+    windows_asked: bool,
 }
 impl SignInInput {
     /// Whether the display message must be sent again (a monitor switch); clears it.
@@ -960,6 +991,10 @@ impl SignInInput {
     /// The latency ping to answer now, if one came in; clears it.
     pub fn take_pong(&mut self) -> Option<u64> {
         self.pong.take()
+    }
+    /// Whether the window list must be sent; clears it.
+    pub fn take_windows_asked(&mut self) -> bool {
+        std::mem::take(&mut self.windows_asked)
     }
     pub fn start(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let result = Self::start_inner(scope.clone());
@@ -1002,6 +1037,7 @@ impl SignInInput {
             cancel,
             geometry_changed: false,
             pong: None,
+            windows_asked: false,
             watchdog: Some(watchdog),
         })
     }
@@ -1065,6 +1101,28 @@ impl SignInInput {
                         return Err(rejected());
                     }
                     state.layout = state.sink.layout()?;
+                    self.geometry_changed = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::ListWindows {}) => {
+                    // Answered everywhere (an empty list away from the owner's desktop), so a viewer asking early is not
+                    // cut off.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    self.windows_asked = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::SelectWindow { id }) => {
+                    // As a monitor switch: nothing held crosses over; then capture and input follow the window. A window
+                    // that closed since the list was sent is simply not shown (the connection carries on).
+                    state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
+                    if *id <= 0 {
+                        return Err(rejected());
+                    }
+                    if crate::signin_worker::continuing()
+                        && crate::signin_capture::show_window(*id as isize)
+                    {
+                        state.layout = state.sink.layout()?;
+                    }
                     self.geometry_changed = true;
                     Ok(())
                 }

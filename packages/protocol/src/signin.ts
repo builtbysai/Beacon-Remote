@@ -16,6 +16,15 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all_monitors") }).strict(),
   // The viewer draws the pointer at its own mouse position (no round trip); the computer sends the shape instead.
   z.object({ type: z.literal("local_cursor"), on: z.boolean() }).strict(),
+  // Roadmap M7: the owner's application windows (the computer answers `windows`), and showing one of them (only when
+  // the display message has `appWindows`).
+  z.object({ type: z.literal("list_windows") }).strict(),
+  z
+    .object({
+      type: z.literal("select_window"),
+      id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
   // ADR 0071: times this input channel; the computer answers `latency_pong` with the same id (only when the display
   // message has `latencyPing`).
   z
@@ -339,10 +348,40 @@ export const signinDisplay = z
     touch: z.literal(true).optional(),
     // This computer takes a pen (`pen` input with pressure, tilt, barrel and eraser).
     pen: z.literal(true).optional(),
+    // This computer shows one application window on request (`list_windows`, `select_window`), and which one now.
+    appWindows: z.literal(true).optional(),
+    appWindow: z
+      .number()
+      .int()
+      .min(1)
+      .max(Number.MAX_SAFE_INTEGER)
+      .nullable()
+      .optional(),
     // This computer takes relative mouse moves (`move_relative`, a locked pointer).
     relativeMouse: z.literal(true).optional(),
     // This computer answers `latency_ping` (ADR 0071).
     latencyPing: z.literal(true).optional(),
+  })
+  .strict();
+// The owner's application windows, answering `list_windows` (titles only, at most 40).
+export const signinWindows = z
+  .object({
+    type: z.literal("windows"),
+    version: z.literal(1),
+    scope: z.literal("windows:sign-in"),
+    leaseId: z.string().uuid(),
+    instanceId: z.string().uuid(),
+    consoleSessionId: z.number().int().min(1).max(0xfffffffe),
+    windows: z
+      .array(
+        z
+          .object({
+            id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+            title: z.string().min(1).max(200),
+          })
+          .strict(),
+      )
+      .max(40),
   })
   .strict();
 // Why the computer is ending this connection, sent just before it does (so the viewer explains instead of waiting).

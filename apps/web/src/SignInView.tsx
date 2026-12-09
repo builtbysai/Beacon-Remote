@@ -388,6 +388,40 @@ export function SignInView({
   const [fullscreen, setFullscreen] = useState(false);
   // The computer takes relative mouse moves, and whether the pointer is locked in the picture now.
   const [relativeMouse, setRelativeMouse] = useState(false);
+  // Roadmap M7: one application window instead of the whole screen.
+  const [appWindows, setAppWindows] = useState<{
+    offered: boolean;
+    shown: number | null;
+  }>({ offered: false, shown: null });
+  const [windowList, setWindowList] = useState<
+    { id: number; title: string }[] | null
+  >(null);
+  const [windowPicker, setWindowPicker] = useState(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setAppWindows(
+        (event as CustomEvent).detail as {
+          offered: boolean;
+          shown: number | null;
+        },
+      );
+    const listed = (event: Event) =>
+      setWindowList(
+        (event as CustomEvent).detail as { id: number; title: string }[],
+      );
+    element.addEventListener("beacon-app-windows", offered);
+    element.addEventListener("beacon-window-list", listed);
+    return () => {
+      element.removeEventListener("beacon-app-windows", offered);
+      element.removeEventListener("beacon-window-list", listed);
+    };
+  }, []);
+  const chooseWindow = (detail: number | "screen") => {
+    setWindowPicker(false);
+    video.current?.dispatchEvent(new CustomEvent("beacon-window", { detail }));
+  };
   const [pointerLocked, setPointerLocked] = useState(false);
   useEffect(() => {
     const element = video.current;
@@ -1066,6 +1100,67 @@ export function SignInView({
                     <ViewerIcon name="recents" />
                     <span>{monitorLabel(monitors)}</span>
                   </button>
+                )}
+                {appWindows.offered && showingDesktop && (
+                  <div className="rail-window-picker">
+                    <button
+                      type="button"
+                      className="rail-button"
+                      aria-expanded={windowPicker}
+                      aria-pressed={appWindows.shown !== null}
+                      title="Show one window of the computer instead of the whole screen"
+                      onClick={() => {
+                        const opening = !windowPicker;
+                        setWindowPicker(opening);
+                        if (opening) {
+                          setWindowList(null);
+                          video.current?.dispatchEvent(
+                            new CustomEvent("beacon-window", {
+                              detail: "list",
+                            }),
+                          );
+                        }
+                      }}
+                    >
+                      <ViewerIcon name="panel" />
+                      <span>
+                        {appWindows.shown !== null ? "One window" : "Windows"}
+                      </span>
+                    </button>
+                    {windowPicker && (
+                      <div className="rail-window-list" role="menu">
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={appWindows.shown === null}
+                          onClick={() => chooseWindow("screen")}
+                        >
+                          Whole screen
+                        </button>
+                        {windowList === null ? (
+                          <p className="rail-window-note">
+                            Looking for windows…
+                          </p>
+                        ) : windowList.length === 0 ? (
+                          <p className="rail-window-note">
+                            No windows to show.
+                          </p>
+                        ) : (
+                          windowList.map((window) => (
+                            <button
+                              key={window.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={appWindows.shown === window.id}
+                              onClick={() => chooseWindow(window.id)}
+                            >
+                              {window.title}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
                 {showingDesktop && (
                   <button
