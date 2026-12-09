@@ -109,3 +109,44 @@ test("pen steps always follow from where the pen is", async () => {
   // A touch with no down seen (out of range before) goes down first.
   assert.deepEqual(phases(tracker.handle("move", true, sample)), ["down"]);
 });
+
+test("the window list is taken only for this lease and within its bounds", async () => {
+  const { signInWindows } = await import("../src/signin-input.js");
+  const scope = {
+    leaseId: "11111111-1111-4111-8111-111111111111",
+    instanceId: "22222222-2222-4222-8222-222222222222",
+    consoleSessionId: 1,
+  };
+  const message = (overrides: Record<string, unknown>) =>
+    JSON.stringify({
+      type: "windows",
+      version: 1,
+      scope: "windows:sign-in",
+      ...scope,
+      windows: [{ id: 1234, title: "Notes" }],
+      ...overrides,
+    });
+  assert.deepEqual(signInWindows(message({}), scope), [
+    { id: 1234, title: "Notes" },
+  ]);
+  assert.equal(
+    signInWindows(
+      message({ leaseId: "33333333-3333-4333-8333-333333333333" }),
+      scope,
+    ),
+    null,
+  );
+  assert.equal(
+    signInWindows(
+      message({
+        windows: Array.from({ length: 41 }, (_, i) => ({
+          id: i + 1,
+          title: "x",
+        })),
+      }),
+      scope,
+    ),
+    null,
+  );
+  assert.equal(signInWindows(message({ extra: true }), scope), null);
+});

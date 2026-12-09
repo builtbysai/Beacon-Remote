@@ -150,6 +150,7 @@ result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move 
 | Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                               |
 | Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                       |
 | Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up |
+| One window                        | The lab laptop                             | Windows, pick Notepad: only Notepad is shown and clicks land in it; move and resize it: the picture follows; minimise it: the whole screen comes back                                                                                                           |
 | Relative mouse                    | The lab laptop                             | Lock mouse, then look around in a 3D program or game: the view turns with the mouse without the pointer hitting the screen edge; Esc frees it                                                                                                                   |
 | Pen                               | A tablet or 2-in-1 with a stylus           | Draw in a paint program on the owner's desktop: pressure changes the line, the eraser end erases, the barrel button right-clicks, hovering shows the pen cursor; Stop leaves nothing pressed                                                                    |
 | Real touch                        | A touch-screen viewer (phone or tablet)    | Direct touch mode on the owner's desktop: tap, drag, two-finger pinch in a photo viewer and scroll in a browser behave as touch on Windows; lifting all fingers or Stop leaves nothing pressed                                                                  |
@@ -224,7 +225,11 @@ signing (owner decision below).
 (`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Microphone, USB, smart card and serial are
 designed with the driver-signing decision.
 
-**M7. Independent sessions and applications.** Stream a single application window (RemoteApp-style, any Windows
+**M7. Independent sessions and applications.** Built December 8 (unit-tested, needs a device run): one
+application window. On the owner's desktop, "Windows" lists the owner's application windows (titles only, at most
+40); choosing one brings it to the front and shows only it, cropped from its monitor and following it as it moves, with
+the pointer mapped into it; "Whole screen" goes back. A window that closes or is minimised falls back to the whole
+monitor. Stream a single application window (RemoteApp-style, any Windows
 edition); reattach after a drop gets a test; several desktops at once only on Windows Server with Remote Desktop
 licences (ADR 0051) or on the Linux host, never by patching Windows.
 

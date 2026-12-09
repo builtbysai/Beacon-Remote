@@ -10,6 +10,7 @@ import {
   signInDisplay,
   signInCursor,
   signInEnded,
+  signInWindows,
   signInAttentionReply,
   type SignInInputScope,
 } from "./signin-input.js";
@@ -257,6 +258,9 @@ export function attachRemoteInput(
   let canPen = false;
   // The computer takes relative mouse moves (a locked pointer, for games and 3D programs).
   let canRelative = false;
+  // The computer shows one application window on request (roadmap M7), and the monitor shown before it.
+  let canWindows = false;
+  let monitorIndex = 0;
   const locked = () =>
     typeof document !== "undefined" && document.pointerLockElement === element;
   const showCursor = () => {
@@ -1075,6 +1079,18 @@ export function attachRemoteInput(
         onFailure();
         return;
       }
+      // The owner's application windows, answering this page's request (roadmap M7).
+      if (display && canWindows && event.data.includes('"type":"windows"')) {
+        const windows = signInWindows(event.data, signIn);
+        if (!windows) {
+          onFailure();
+          return;
+        }
+        element.dispatchEvent(
+          new CustomEvent("beacon-window-list", { detail: windows }),
+        );
+        return;
+      }
       // A latency ping answered (ADR 0071): only for this connection's lease, and only an id this page sent.
       if (display && canPing && event.data.includes('"type":"latency_pong"')) {
         let pong: { leaseId?: unknown; id?: unknown } | null;
@@ -1134,6 +1150,13 @@ export function attachRemoteInput(
       canTouch = next.touch === true;
       canPing = next.latencyPing === true;
       canPen = next.pen === true;
+      canWindows = next.appWindows === true;
+      if (next.appWindow == null) monitorIndex = next.monitor ?? 0;
+      element.dispatchEvent(
+        new CustomEvent("beacon-app-windows", {
+          detail: { offered: canWindows, shown: next.appWindow ?? null },
+        }),
+      );
       if (canRelative !== (next.relativeMouse === true)) {
         canRelative = next.relativeMouse === true;
         element.dispatchEvent(
@@ -1471,6 +1494,20 @@ export function attachRemoteInput(
     } else if (locked()) document.exitPointerLock();
   };
   element.addEventListener("beacon-pointer-lock", pointerLock);
+  // Roadmap M7: ask for the window list, show one window, or go back to the whole screen.
+  const appWindow = (event: Event) => {
+    const detail = (event as CustomEvent).detail as unknown;
+    if (!signIn || !canWindows) return;
+    if (detail === "list") send({ type: "list_windows" });
+    else if (detail === "screen") {
+      release();
+      send({ type: "select_monitor", index: monitorIndex });
+    } else if (Number.isSafeInteger(detail) && (detail as number) > 0) {
+      release();
+      send({ type: "select_window", id: detail });
+    }
+  };
+  element.addEventListener("beacon-window", appWindow);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1574,6 +1611,7 @@ export function attachRemoteInput(
     if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-pointer-lock", pointerLock);
+    element.removeEventListener("beacon-window", appWindow);
     if (locked()) document.exitPointerLock();
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);
