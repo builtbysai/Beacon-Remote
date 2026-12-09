@@ -386,6 +386,31 @@ pub fn recently_received(count: usize) -> Vec<PathBuf> {
     fresh[fresh.len() - count..].to_vec()
 }
 
+/// The viewer's shared folder, while it is connected as a drive (ADR 0072): the sharing window says so for as long as
+/// it is.
+static FOLDER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub fn set_folder(letter: Option<String>) {
+    if let Ok(mut folder) = FOLDER.lock() {
+        *folder = letter;
+    }
+}
+/// The sharing window's note: the shared folder first, then what is arriving.
+pub fn note() -> String {
+    compose_note(
+        FOLDER.lock().ok().and_then(|folder| folder.clone()),
+        status(),
+    )
+}
+fn compose_note(folder: Option<String>, status: String) -> String {
+    match (folder, status) {
+        (Some(letter), status) if status.is_empty() => {
+            format!("Your viewer's folder is connected as {letter}")
+        }
+        (Some(letter), status) => format!("Viewer's folder on {letter}. {status}"),
+        (None, status) => status,
+    }
+}
+
 /// A short line for the sharing window: what is arriving or just arrived. Written by the transfer task,
 /// read by the window's timer.
 static STATUS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -518,6 +543,23 @@ pub fn received_folder() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_note_names_the_shared_folder_while_it_is_connected() {
+        let y = || Some("Y:".to_owned());
+        assert_eq!(
+            compose_note(y(), String::new()),
+            "Your viewer's folder is connected as Y:"
+        );
+        assert_eq!(
+            compose_note(y(), "Received a.txt".into()),
+            "Viewer's folder on Y:. Received a.txt"
+        );
+        assert_eq!(
+            compose_note(None, "Received a.txt".into()),
+            "Received a.txt"
+        );
+    }
+
     use super::*;
 
     fn temp() -> PathBuf {
