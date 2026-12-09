@@ -5,6 +5,11 @@
 
 export type ClipboardMode = "off" | "button" | "auto";
 
+/** The largest image (PNG bytes) sent or taken in either direction; the computer refuses more. */
+export const MAX_IMAGE_BYTES = 1_500_000;
+/** Base64 characters of image per message. */
+const IMAGE_PART = 48_000;
+
 /** The most characters one write may carry; the computer refuses more. */
 export const MAX_WRITE_CHARS = 8_000;
 
@@ -38,6 +43,23 @@ export type ClipboardEvents = {
   mode(mode: ClipboardMode, approved: boolean): void;
   /** Text (and its formatting, when sent) the computer pushed because Automatic is on and something was copied there. */
   pushed(text: string, truncated: boolean, html?: string): void;
+  /** A PNG image the computer pushed (Automatic). Given only by pages that can put images on the clipboard; with it the
+   * client tells the computer it takes images. */
+  pushedImage?(png: Blob): void;
+};
+
+const toBase64 = (bytes: Uint8Array) => {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+};
+const fromBase64 = (text: string) => {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++)
+    bytes[index] = binary.charCodeAt(index);
+  return bytes;
 };
 
 type Pending = {
@@ -49,6 +71,15 @@ const modes: readonly string[] = ["off", "button", "auto"];
 
 export class ClipboardClient {
   private queue: Pending[] = [];
+  /** The computer said it moves images (newer computers only). */
+  private computerImages = false;
+  /** An image arriving in pieces: whether it answers a read or was pushed, and what has come so far. */
+  private incoming: {
+    size: number;
+    auto: boolean;
+    parts: string[];
+    length: number;
+  } | null = null;
   constructor(
     private readonly transport: ClipboardTransport,
     private readonly events: ClipboardEvents,
@@ -67,8 +98,63 @@ export class ClipboardClient {
     }
     // Messages the computer sends on its own never answer a request.
     if (reply.type === "mode") {
+      this.computerImages = reply.images === true;
       if (typeof reply.mode === "string" && modes.includes(reply.mode))
         this.events.mode(reply.mode as ClipboardMode, reply.approved === true);
+      return;
+    }
+    // An image announced, then its pieces; only a page that takes images asked for them.
+    const image = reply.image as { mime?: unknown; size?: unknown } | undefined;
+    if (reply.type === "clipboard" && image && this.events.pushedImage) {
+      const size = Number(image.size);
+      this.incoming =
+        image.mime === "image/png" &&
+        Number.isSafeInteger(size) &&
+        size > 0 &&
+        size <= MAX_IMAGE_BYTES
+          ? { size, auto: reply.auto === true, parts: [], length: 0 }
+          : null;
+      if (!this.incoming && reply.auto !== true)
+        this.queue
+          .shift()
+          ?.reject(new Error("The computer's image is too large to copy."));
+      return;
+    }
+    if (reply.type === "image-part") {
+      const incoming = this.incoming;
+      if (!incoming || typeof reply.data !== "string") return;
+      incoming.parts.push(reply.data);
+      incoming.length += reply.data.length;
+      if (incoming.length > Math.ceil(incoming.size / 3) * 4 + 4) {
+        this.incoming = null;
+        if (!incoming.auto)
+          this.queue
+            .shift()
+            ?.reject(new Error("The computer sent a broken image."));
+        return;
+      }
+      if (reply.more === true) return;
+      this.incoming = null;
+      let png: Blob;
+      try {
+        const bytes = fromBase64(incoming.parts.join(""));
+        if (bytes.length !== incoming.size) throw new Error();
+        png = new Blob([bytes], { type: "image/png" });
+      } catch {
+        if (!incoming.auto)
+          this.queue
+            .shift()
+            ?.reject(new Error("The computer sent a broken image."));
+        return;
+      }
+      if (incoming.auto) this.events.pushedImage?.(png);
+      else
+        this.queue.shift()?.resolve({
+          type: "clipboard",
+          text: "",
+          truncated: false,
+          image: png,
+        });
       return;
     }
     if (reply.type === "clipboard" && reply.auto === true) {
@@ -106,7 +192,13 @@ export class ClipboardClient {
   /** Asks the computer for its setting; it also announces it by itself when the channel opens. */
   hello(): void {
     if (this.transport.open)
-      this.transport.send(JSON.stringify({ op: "hello" }));
+      this.transport.send(
+        JSON.stringify(
+          this.events.pushedImage
+            ? { op: "hello", images: true }
+            : { op: "hello" },
+        ),
+      );
   }
 
   /** Sets the computer's clipboard, with formatting when given. Rejects with the computer's reason when it refuses. */
@@ -121,11 +213,52 @@ export class ClipboardClient {
       throw new Error("The computer did not confirm the clipboard was set.");
   }
 
+  /** Whether this computer and this page can move images. */
+  get images(): boolean {
+    return this.computerImages && Boolean(this.events.pushedImage);
+  }
+
+  /** Puts a PNG on the computer's clipboard. Rejects with the computer's reason when it refuses. */
+  async writeImage(png: Blob): Promise<void> {
+    if (!this.images) throw new Error("This computer cannot take images yet.");
+    if (png.size === 0 || png.size > MAX_IMAGE_BYTES)
+      throw new Error("That image is larger than 1.5 MB.");
+    if (!this.transport.open)
+      throw new Error("Clipboard sharing is not connected.");
+    const encoded = toBase64(new Uint8Array(await png.arrayBuffer()));
+    const pieces = Math.max(1, Math.ceil(encoded.length / IMAGE_PART));
+    // One answer comes for the whole image: the last piece's, or the first refusal.
+    const done = new Promise<Record<string, unknown>>((resolve, reject) =>
+      this.queue.push({ resolve, reject }),
+    );
+    for (let index = 0; index < pieces; index++) {
+      const data = encoded.slice(index * IMAGE_PART, (index + 1) * IMAGE_PART);
+      const more = index + 1 < pieces;
+      this.transport.send(
+        JSON.stringify(
+          index === 0
+            ? { op: "write-image", size: png.size, data, more }
+            : { op: "image-part", data, more },
+        ),
+      );
+    }
+    const reply = await done;
+    if (reply.type !== "written-image")
+      throw new Error("The computer did not confirm the image was set.");
+  }
+
   /** Reads the computer's clipboard text, and its formatting when the computer sent it. */
-  async read(): Promise<{ text: string; truncated: boolean; html?: string }> {
+  async read(): Promise<{
+    text: string;
+    truncated: boolean;
+    html?: string;
+    image?: Blob;
+  }> {
     const reply = await this.run({ op: "read" });
     if (reply.type !== "clipboard" || typeof reply.text !== "string")
       throw new Error("The computer sent an unreadable clipboard.");
+    if (reply.image instanceof Blob)
+      return { text: "", truncated: false, image: reply.image };
     if (reply.unavailable === true)
       throw new Error("The computer has no text on its clipboard.");
     const html = typeof reply.html === "string" ? reply.html : undefined;

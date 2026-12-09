@@ -96,3 +96,96 @@ test("the clipboard client sends and receives formatting beside the text", async
   );
   assert.deepEqual(pushed, ["auto", false, "<u>auto</u>"]);
 });
+
+test("images move only when both sides said so, in pieces, with one answer", async () => {
+  const sent: Record<string, unknown>[] = [];
+  let pushedImage: Blob | null = null;
+  const client = new ClipboardClient(
+    { open: true, send: (text) => sent.push(JSON.parse(text)) },
+    {
+      mode: () => undefined,
+      pushed: () => undefined,
+      pushedImage: (png) => {
+        pushedImage = png;
+      },
+    },
+  );
+  client.hello();
+  assert.deepEqual(sent[0], { op: "hello", images: true });
+  assert.equal(client.images, false, "until the computer says it takes images");
+  client.receive(
+    JSON.stringify({
+      type: "mode",
+      mode: "button",
+      approved: true,
+      images: true,
+    }),
+  );
+  assert.equal(client.images, true);
+  // A 100 KB image goes in three pieces; the computer answers once.
+  const png = new Blob([new Uint8Array(100_000).fill(7)], {
+    type: "image/png",
+  });
+  const writing = client.writeImage(png);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const pieces = sent.slice(1);
+  assert.equal(pieces.length, 3);
+  assert.deepEqual(
+    pieces.map((piece) => [piece.op, piece.more]),
+    [
+      ["write-image", true],
+      ["image-part", true],
+      ["image-part", false],
+    ],
+  );
+  assert.equal(pieces[0]?.size, 100_000);
+  client.receive(JSON.stringify({ type: "written-image", bytes: 100_000 }));
+  await writing;
+  // A read answered with an image: announced, then its pieces.
+  const reading = client.read();
+  const bytes = Buffer.from([1, 2, 3, 4, 5]).toString("base64");
+  client.receive(
+    JSON.stringify({
+      type: "clipboard",
+      text: "",
+      truncated: false,
+      image: { mime: "image/png", size: 5 },
+    }),
+  );
+  client.receive(
+    JSON.stringify({ type: "image-part", data: bytes.slice(0, 4), more: true }),
+  );
+  client.receive(
+    JSON.stringify({ type: "image-part", data: bytes.slice(4), more: false }),
+  );
+  const result = await reading;
+  assert.ok(result.image);
+  assert.deepEqual(
+    [...new Uint8Array(await result.image.arrayBuffer())],
+    [1, 2, 3, 4, 5],
+  );
+  // A pushed image goes to the page.
+  client.receive(
+    JSON.stringify({
+      type: "clipboard",
+      text: "",
+      truncated: false,
+      auto: true,
+      image: { mime: "image/png", size: 5 },
+    }),
+  );
+  client.receive(
+    JSON.stringify({ type: "image-part", data: bytes, more: false }),
+  );
+  assert.ok(pushedImage);
+});
+
+test("a page without an image handler does not ask for images", () => {
+  const sent: string[] = [];
+  const client = new ClipboardClient(
+    { open: true, send: (text) => sent.push(text) },
+    { mode: () => undefined, pushed: () => undefined },
+  );
+  client.hello();
+  assert.deepEqual(JSON.parse(sent[0] ?? "null"), { op: "hello" });
+});

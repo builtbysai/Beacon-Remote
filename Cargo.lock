@@ -194,11 +194,13 @@ name = "beacon-remote-session"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "beacon-remote-core",
  "bytes",
  "ctrlc",
  "ed25519-dalek",
  "embed-resource",
+ "flate2",
  "futures-util",
  "opus",
  "rtc",
