@@ -7,6 +7,8 @@ mod channel;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
+mod clipboard_image;
+#[cfg(windows)]
 mod clipboard_transport;
 #[cfg(windows)]
 use beacon_remote_session::{

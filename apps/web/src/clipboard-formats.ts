@@ -4,7 +4,8 @@
 /** Bytes of formatted text sent at most (the computer refuses more); larger formatting is left out. */
 export const MAX_HTML_BYTES = 24 * 1024;
 
-export type ClipboardContent = { text: string; html?: string };
+/** Text with optional formatting, or (with no text) an image as PNG. */
+export type ClipboardContent = { text: string; html?: string; image?: Blob };
 
 const utf8Length = (value: string) => new TextEncoder().encode(value).length;
 
@@ -21,6 +22,12 @@ export async function readLocalClipboard(
     try {
       const items = await clipboard.read();
       for (const item of items) {
+        // An image with no text beside it (a screenshot, a copied picture).
+        if (
+          !item.types.includes("text/plain") &&
+          item.types.includes("image/png")
+        )
+          return { text: "", image: await item.getType("image/png") };
         if (!item.types.includes("text/plain")) continue;
         const text = await (await item.getType("text/plain")).text();
         const html = item.types.includes("text/html")
@@ -43,6 +50,12 @@ export async function writeLocalClipboard(
   const html = fittingHtml(content.html);
   const Item = (globalThis as { ClipboardItem?: typeof ClipboardItem })
     .ClipboardItem;
+  if (content.image) {
+    if (!Item || typeof clipboard.write !== "function")
+      throw new Error("This browser cannot copy images.");
+    await clipboard.write([new Item({ "image/png": content.image })]);
+    return;
+  }
   if (html && Item && typeof clipboard.write === "function") {
     try {
       await clipboard.write([

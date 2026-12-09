@@ -2,7 +2,7 @@
 
 Formatted text (December 4, 2026, roadmap M2): the same lane carries an optional `html` field beside `text` in a
 write, a read reply and an Automatic push; the computer reads and writes Windows' "HTML Format" (at most 24 KB, larger
-formatting is left out and the text still goes). Modes, approval and limits are unchanged. Images and files follow.
+formatting is left out and the text still goes). Modes, approval and limits are unchanged. Images (December 8): PNG up to 1.5 MB, announced then sent in base64 pieces on the same lane, only after the viewer's `hello` and the computer's `mode` both say `images`; one answer per image (pieces after a refusal are ignored). Files follow.
 
 Status: accepted and implemented, 26 November 2026 (the owner approved clipboard writing in both directions on
 19 November 2026, each direction gated by a local approval on the device, and approved the proposals on

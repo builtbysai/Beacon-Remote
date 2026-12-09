@@ -143,14 +143,14 @@ Kept current as work lands, so a new session can continue without the chat histo
 Built and unit-tested, waiting for a device run. Each line says what to run and what passing looks like; record the
 result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move the item up into "Where it stands".
 
-| What                              | Needs                                      | Run and expect                                                                                                                                                                                                    |
-| --------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cold boot, automatic sign-in      | The lab laptop (reboots allowed, Dec 1)    | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                                                                                            |
-| Pixel wakes the laptop            | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                                                                                                    |
-| Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                 |
-| Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                         |
-| Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) on each side: it pastes formatted on the other; copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up |
-| Physical checks                   | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                                                                                        |
+| What                              | Needs                                      | Run and expect                                                                                                                                                                                                                                                  |
+| --------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold boot, automatic sign-in      | The lab laptop (reboots allowed, Dec 1)    | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                                                                                                                                          |
+| Pixel wakes the laptop            | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                                                                                                                                                  |
+| Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                               |
+| Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                       |
+| Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up |
+| Physical checks                   | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                                                                                                                                      |
 
 ## Plan (December 1, 2026)
 
@@ -188,7 +188,10 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
 is read and written beside the text in both directions and in Automatic mode (up to 24 KB of formatting; larger
 formatting is left out and the text still goes; older viewers and computers ignore the extra field). Also fixed: the
 sign-in connection carried data-channel messages of at most 4096 bytes, so a larger clipboard, file or print
-message failed and stopped the relay; it now allows Chrome's 256 KiB. Next: images and files. Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
+message failed and stopped the relay; it now allows Chrome's 256 KiB. Images (December 8): a copied picture
+moves as PNG in both directions and in Automatic mode, up to 1.5 MB; Windows gets "PNG" and a 32-bit CF_DIBV5
+(decoded by Windows Imaging Component) so programs that know only bitmaps paste it too; both sides advertise
+images first, so older versions never see them. Next: copied files. Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
 the files channel), in both directions, under the existing modes and local approval (ADR 0060); the browser side
 through the async clipboard API and paste events.
 

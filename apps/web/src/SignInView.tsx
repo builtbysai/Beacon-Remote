@@ -278,12 +278,28 @@ export function SignInView({
     if (!client) return;
     let text: string;
     let html: string | undefined;
+    let image: Blob | undefined;
     try {
-      ({ text, html } = await readLocalClipboard());
+      ({ text, html, image } = await readLocalClipboard());
     } catch {
       setClipStatus(
         "Allow clipboard access in your browser to send your clipboard.",
       );
+      return;
+    }
+    if (!text && image) {
+      if (!client.images) {
+        setClipStatus(
+          "This computer cannot take images yet. Update Beacon Remote on it.",
+        );
+        return;
+      }
+      try {
+        await client.writeImage(image);
+        setClipStatus("Sent your image to the computer.");
+      } catch (error) {
+        clipboardRefused(error);
+      }
       return;
     }
     if (!text) {
@@ -310,7 +326,14 @@ export function SignInView({
       const client = clipboard.current;
       if (!client || document.hidden || !navigator.clipboard?.readText) return;
       void readLocalClipboard()
-        .then(({ text, html }) => {
+        .then(({ text, html, image }) => {
+          // A copied image goes too, once (its size tells this copy from the last one).
+          if (!text && image && client.images) {
+            const key = `image:${image.size}`;
+            if (key === lastPushed.current) return;
+            lastPushed.current = key;
+            return client.writeImage(image);
+          }
           if (
             !text ||
             text === lastPushed.current ||
@@ -330,8 +353,12 @@ export function SignInView({
     const client = clipboard.current;
     if (!client) return;
     try {
-      const { text, truncated, html } = await client.read();
-      await writeLocalClipboard({ text, html });
+      const { text, truncated, html, image } = await client.read();
+      await writeLocalClipboard({ text, html, image });
+      if (image) {
+        setClipStatus("Copied the computer's image.");
+        return;
+      }
       setClipStatus(
         truncated
           ? "Copied the start of the computer's clipboard (it was too long to copy in full)."
@@ -604,6 +631,14 @@ export function SignInView({
                   if (!disposed) setClipMode(mode);
                 },
                 // Automatic copies need the page focused; a failed copy is simply skipped.
+                // Images the computer copied (Automatic): remembered like text, so they are not sent straight back.
+                pushedImage: (png) => {
+                  lastPushed.current = `image:${png.size}`;
+                  if (navigator.clipboard)
+                    void writeLocalClipboard({ text: "", image: png }).catch(
+                      () => {},
+                    );
+                },
                 pushed: (text, _truncated, html) => {
                   // Remember it, so coming back to the page does not send the same text straight back.
                   lastPushed.current = text;
