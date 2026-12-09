@@ -147,6 +147,14 @@ static KEYFRAME_WANTED: AtomicBool = AtomicBool::new(false);
 /// acted on it yet.
 static SOUND_WANTED: AtomicBool = AtomicBool::new(false);
 static SOUND_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Roadmap M4: the viewer shares a folder as a drive (on) or stops; `FOLDER_CHANGED` as for sound.
+static FOLDER_WANTED: AtomicBool = AtomicBool::new(false);
+static FOLDER_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The viewer started or stopped sharing a folder.
+pub(crate) fn want_folder(on: bool) {
+    FOLDER_WANTED.store(on, Ordering::Release);
+    FOLDER_CHANGED.store(true, Ordering::Release);
+}
 /// The viewer turned the computer's sound on or off.
 pub(crate) fn want_sound(on: bool) {
     SOUND_WANTED.store(on, Ordering::Release);
@@ -786,7 +794,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
@@ -795,7 +803,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -822,7 +830,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                 checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -848,7 +856,7 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
             },
@@ -1064,11 +1072,21 @@ async fn peer(
                     // Roadmap M5: the viewer's sound channel, only on request and only while the relay runs (the owner's
                     // own desktop); unordered and without retransmits, so a lost packet never holds up the next ones.
                     if relay_started && SOUND_CHANGED.swap(false,Ordering::AcqRel) {
-                        if SOUND_WANTED.load(Ordering::Acquire) && crate::signin_relay::sound_available() {
-                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::SOUND_LABEL,Some(RTCDataChannelInit{ordered:false,max_retransmits:Some(0),..Default::default()}))).await?;
-                            if !crate::signin_relay::attach_sound(channel.clone()) {let _=channel.close().await;}
+                        if SOUND_WANTED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
+                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Sound.label(),Some(RTCDataChannelInit{ordered:false,max_retransmits:Some(0),..Default::default()}))).await?;
+                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Sound,channel.clone()) {let _=channel.close().await;}
                         } else {
-                            crate::signin_relay::detach_sound();
+                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Sound);
+                        }
+                    }
+                    // Roadmap M4: the viewer's folder as a drive, only on request and only while the relay runs; ordered
+                    // and reliable (requests and answers must all arrive, in order).
+                    if relay_started && FOLDER_CHANGED.swap(false,Ordering::AcqRel) {
+                        if FOLDER_WANTED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
+                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Folder.label(),Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?;
+                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Folder,channel.clone()) {let _=channel.close().await;}
+                        } else {
+                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Folder);
                         }
                     }
                     if relay_connect.as_ref().is_some_and(|task|task.is_finished()) {

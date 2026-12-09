@@ -262,6 +262,8 @@ export function attachRemoteInput(
   let canWindows = false;
   // The computer sends its sound on request (roadmap M5).
   let canSound = false;
+  // The computer shows a shared folder as a drive (roadmap M4).
+  let canFolder = false;
   let monitorIndex = 0;
   const locked = () =>
     typeof document !== "undefined" && document.pointerLockElement === element;
@@ -1153,6 +1155,12 @@ export function attachRemoteInput(
       canPing = next.latencyPing === true;
       canPen = next.pen === true;
       canWindows = next.appWindows === true;
+      if (canFolder !== (next.shareFolder === true)) {
+        canFolder = next.shareFolder === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-folder-offered", { detail: canFolder }),
+        );
+      }
       if (canSound !== (next.sound === true)) {
         canSound = next.sound === true;
         element.dispatchEvent(
@@ -1522,6 +1530,15 @@ export function attachRemoteInput(
       send({ type: "sound", on: (event as CustomEvent).detail === true });
   };
   element.addEventListener("beacon-sound", sound);
+  // Roadmap M4: share a folder as a drive, or stop.
+  const shareFolder = (event: Event) => {
+    if (signIn && canFolder)
+      send({
+        type: "share_folder",
+        on: (event as CustomEvent).detail === true,
+      });
+  };
+  element.addEventListener("beacon-share-folder", shareFolder);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1627,6 +1644,7 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-pointer-lock", pointerLock);
     element.removeEventListener("beacon-window", appWindow);
     element.removeEventListener("beacon-sound", sound);
+    element.removeEventListener("beacon-share-folder", shareFolder);
     if (locked()) document.exitPointerLock();
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);

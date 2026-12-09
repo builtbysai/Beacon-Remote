@@ -156,6 +156,7 @@ result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move 
 | Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                               |
 | Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                       |
 | Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up |
+| Viewer folder as a drive          | The lab laptop and Chrome                  | Share folder, pick a folder with a large video and a document: a drive letter appears on the computer; open both (the video starts before it has all arrived); saving there is refused (read-only); Stop sharing: the drive and its files are gone              |
 | Sound                             | The lab laptop and headphones              | Sound on, play a video on the owner's desktop: it is heard in the viewer, in step with the picture; Sound off, pause or Stop: silence at once                                                                                                                   |
 | One window                        | The lab laptop                             | Windows, pick Notepad: only Notepad is shown and clicks land in it; move and resize it: the picture follows; minimise it: the whole screen comes back                                                                                                           |
 | Relative mouse                    | The lab laptop                             | Lock mouse, then look around in a 3D program or game: the view turns with the mouse without the pointer hitting the screen edge; Esc frees it                                                                                                                   |
@@ -220,7 +221,10 @@ Keyboard Lock in full screen for Alt+Tab, the Windows key and Ctrl+W; Pointer Lo
 pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel. Checked against the
 [input matrix](input-acceptance-matrix.md).
 
-**M4. Drive mapping.** Designed December 8 in [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md) (proposed): A folder picked on the viewer's computer appears as a drive letter on the remote computer:
+**M4. Drive mapping.** Built December 8, read-only (unit-tested, needs a lab run): Share folder on the viewer
+(Chrome and Edge) shows that folder on the computer as a drive letter through Windows Cloud Files, files fetched only
+when opened, removed when sharing stops. Design: [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md). Next:
+read-write. The original plan: A folder picked on the viewer's computer appears as a drive letter on the remote computer:
 Windows Cloud Files on the remote side (no driver, contents fetched on demand over the files channel), the browser's
 File System Access API on the viewer's side (Chrome and Edge). Needs its own decision record first.
 
