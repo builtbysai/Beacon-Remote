@@ -2,7 +2,9 @@
 
 Status: accepted and built read-only December 8, 2026 (`cloud_folder.rs`, `folder_transport.rs`, `folder_wire.rs`,
 `folder-share.ts`; unit-tested, the lab run is in the roadmap's testing queue). The sharing window line and the
-four-request limit followed the same day; read-write is still to do. The owner approved drive redirection in the parity
+four-request limit followed the same day, and deletes and renames are refused through Cloud Files callbacks.
+A new file saved into the drive cannot be refused that way; until read-write sends it to the viewer it stays on
+the computer only until sharing ends (the lab run checks this). Read-write is still to do. The owner approved drive redirection in the parity
 plan; this record says how, so the build can start from an agreed design.
 
 ## What it is

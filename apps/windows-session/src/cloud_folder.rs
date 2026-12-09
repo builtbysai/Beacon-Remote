@@ -29,6 +29,7 @@ const ANSWER_WAIT: Duration = Duration::from_secs(30);
 const PAGE: u64 = 4096;
 const PROVIDER: GUID = GUID::from_u128(0x6f2b0a1e_5d0c_4c8e_9a43_b1e7c0f5d201);
 const STATUS_UNSUCCESSFUL: NTSTATUS = NTSTATUS(0xC000_0001_u32 as i32);
+const STATUS_ACCESS_DENIED: NTSTATUS = NTSTATUS(0xC000_0022_u32 as i32);
 
 /// A request a callback hands to the lane task, with where to put the answer.
 pub enum Job {
@@ -170,6 +171,16 @@ impl CloudFolder {
             CF_CALLBACK_REGISTRATION {
                 Type: CF_CALLBACK_TYPE_FETCH_DATA,
                 Callback: Some(fetch_data),
+            },
+            // Read-only: deleting or renaming anything of the viewer's is refused (a read-only attribute alone only
+            // makes Explorer ask first).
+            CF_CALLBACK_REGISTRATION {
+                Type: CF_CALLBACK_TYPE_NOTIFY_DELETE,
+                Callback: Some(refuse_delete),
+            },
+            CF_CALLBACK_REGISTRATION {
+                Type: CF_CALLBACK_TYPE_NOTIFY_RENAME,
+                Callback: Some(refuse_rename),
             },
             CF_CALLBACK_REGISTRATION {
                 Type: CF_CALLBACK_TYPE_NONE,
@@ -356,6 +367,42 @@ unsafe extern "system" fn fetch_placeholders(
                 PlaceholderArray: placeholders.as_mut_ptr(),
                 PlaceholderCount: placeholders.len() as u32,
                 EntriesProcessed: 0,
+            },
+        },
+    };
+    let _ = unsafe { CfExecute(&operation, &mut parameters) };
+}
+
+/// Someone at the computer is deleting a file or folder of the viewer's: refused, the share is read-only.
+unsafe extern "system" fn refuse_delete(
+    info: *const CF_CALLBACK_INFO,
+    _: *const CF_CALLBACK_PARAMETERS,
+) {
+    let operation = operation(unsafe { &*info }, CF_OPERATION_TYPE_ACK_DELETE);
+    let mut parameters = CF_OPERATION_PARAMETERS {
+        ParamSize: std::mem::size_of::<CF_OPERATION_PARAMETERS>() as u32,
+        Anonymous: CF_OPERATION_PARAMETERS_0 {
+            AckDelete: CF_OPERATION_PARAMETERS_0_7 {
+                Flags: CF_OPERATION_ACK_DELETE_FLAG_NONE,
+                CompletionStatus: STATUS_ACCESS_DENIED,
+            },
+        },
+    };
+    let _ = unsafe { CfExecute(&operation, &mut parameters) };
+}
+
+/// Someone at the computer is renaming or moving a file or folder of the viewer's: refused, the share is read-only.
+unsafe extern "system" fn refuse_rename(
+    info: *const CF_CALLBACK_INFO,
+    _: *const CF_CALLBACK_PARAMETERS,
+) {
+    let operation = operation(unsafe { &*info }, CF_OPERATION_TYPE_ACK_RENAME);
+    let mut parameters = CF_OPERATION_PARAMETERS {
+        ParamSize: std::mem::size_of::<CF_OPERATION_PARAMETERS>() as u32,
+        Anonymous: CF_OPERATION_PARAMETERS_0 {
+            AckRename: CF_OPERATION_PARAMETERS_0_6 {
+                Flags: CF_OPERATION_ACK_RENAME_FLAG_NONE,
+                CompletionStatus: STATUS_ACCESS_DENIED,
             },
         },
     };
