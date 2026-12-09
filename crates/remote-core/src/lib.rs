@@ -165,6 +165,12 @@ pub enum Input {
         display_id: String,
         contacts: Vec<TouchContact>,
     },
+    /// The mouse moved by this much (roadmap M3, a locked pointer for games and 3D programs). Only sent to a computer
+    /// that offers it (`relativeMouse` in its display message).
+    MoveRelative {
+        dx: i32,
+        dy: i32,
+    },
     /// A pen (roadmap M3): hovering, touching with pressure, tilt, the barrel button and the eraser. Only sent to a
     /// computer that offers it (`pen` in its display message).
     Pen {
@@ -183,6 +189,9 @@ pub enum Input {
         eraser: bool,
     },
 }
+
+/// The largest relative mouse move in one message, in mouse units.
+pub const MAX_RELATIVE_MOVE: u32 = 4096;
 
 /// Pen pressure as Windows counts it.
 pub const MAX_PEN_PRESSURE: u16 = 1024;
@@ -253,6 +262,11 @@ impl Input {
                         let id = contact.id as usize;
                         id < MAX_TOUCH_CONTACTS && !std::mem::replace(&mut seen[id], true)
                     })
+            }
+            Self::MoveRelative { dx, dy } => {
+                (*dx != 0 || *dy != 0)
+                    && dx.unsigned_abs() <= MAX_RELATIVE_MOVE
+                    && dy.unsigned_abs() <= MAX_RELATIVE_MOVE
             }
             Self::Pen {
                 display_id,

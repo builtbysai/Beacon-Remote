@@ -386,6 +386,23 @@ export function SignInView({
       video.current?.focus({ preventScroll: true });
   }, [input, picture, ended]);
   const [fullscreen, setFullscreen] = useState(false);
+  // The computer takes relative mouse moves, and whether the pointer is locked in the picture now.
+  const [relativeMouse, setRelativeMouse] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setRelativeMouse((event as CustomEvent).detail === true);
+    const changed = () =>
+      setPointerLocked(document.pointerLockElement === element);
+    element.addEventListener("beacon-relative-mouse", offered);
+    document.addEventListener("pointerlockchange", changed);
+    return () => {
+      element.removeEventListener("beacon-relative-mouse", offered);
+      document.removeEventListener("pointerlockchange", changed);
+    };
+  }, []);
   const [attentionPending, setAttentionPending] = useState(false);
   // Windows puts an idle password prompt away after a short while; the view raises it again and reconnects, as a
   // person at the keyboard would by pressing a key, a few times per opening.
@@ -1129,6 +1146,24 @@ export function SignInView({
                 )}
                 <span className="rail-rule" aria-hidden="true" />
               </>
+            )}
+            {relativeMouse && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={pointerLocked}
+                title="Hold the pointer in the picture for games and 3D programs. Esc lets it go."
+                onClick={() =>
+                  video.current?.dispatchEvent(
+                    new CustomEvent("beacon-pointer-lock", {
+                      detail: !pointerLocked,
+                    }),
+                  )
+                }
+              >
+                <ViewerIcon name="pointerLock" />
+                <span>{pointerLocked ? "Free mouse" : "Lock mouse"}</span>
+              </button>
             )}
             <button
               type="button"

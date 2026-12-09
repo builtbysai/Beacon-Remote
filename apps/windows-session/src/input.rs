@@ -210,7 +210,9 @@ impl InputBackend for WindowsInput {
             // The transport answers a clipboard read after the lease check; nothing is injected.
             Input::KeepAlive | Input::ClipboardRead => Ok(()),
             // Real touch is offered only on the one connection (the sign-in worker); this path never offers it.
-            Input::Touch { .. } | Input::Pen { .. } => Err(ControlError::InvalidInput),
+            Input::Touch { .. } | Input::Pen { .. } | Input::MoveRelative { .. } => {
+                Err(ControlError::InvalidInput)
+            }
             Input::ReleaseAll => {
                 self.release_all();
                 if self.keys.is_empty() && self.buttons.is_empty() && self.unicode.is_empty() {
