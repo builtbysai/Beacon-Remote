@@ -1421,7 +1421,10 @@ mod tests {
             assert!(offer.sdp.contains("a=sendonly"));
             assert!(offer.sdp.contains("H264/90000"));
             assert!(offer.sdp.contains("m=application "));
-            assert!(offer.sdp.contains("a=max-message-size:4096"));
+            // The connection allows the feature lanes up to Chrome limit; the input lane bounds itself to 4096 bytes.
+            assert!(offer
+                .sdp
+                .contains(&format!("a=max-message-size:{MAX_MESSAGE}")));
             assert!(!offer.sdp.contains("m=audio "));
             assert!(!offer.sdp.contains("VP8/"));
             pc.close().await.unwrap();
