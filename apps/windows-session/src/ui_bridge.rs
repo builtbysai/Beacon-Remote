@@ -329,7 +329,7 @@ impl Link {
             paused: crate::pause::is_paused(),
             muted: crate::audio::muted(),
             recording_active: crate::files::recording(),
-            note: wire::clean(&crate::files::status(), 160),
+            note: wire::clean(&crate::files::note(), 160),
             remaining_ms: shared
                 .deadline()
                 .map(|end| end.saturating_duration_since(Instant::now()).as_millis() as u64),
