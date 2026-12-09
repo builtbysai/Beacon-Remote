@@ -49,6 +49,12 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **Lab:** `scripts/lab/` (tunnel keeper, `lab-development.ts` test server, `Invoke-LabCycle.ps1`, `e2e.mjs` and its
   flags). The test account is BeaconTest; `e2e.mjs` types its password only when Windows has its tile selected. The
   owner's own account is on the same laptop: never type the owner's PIN or password, and never act in their session.
+- **Built December 4–8 (merged, unreleased, each needs a device run; see the testing queue):** clipboard formatting and
+  images (#255, #257), larger messages on the sign-in connection (#255, a real bug: >4 KB lane messages stopped the
+  relay), real touch (#258), the input ping (#259), pen (#260), relative mouse (#261), one application window (#262)
+  and the computer's sound (#263); security updates for `serde_json` (RUSTSEC-2026-0649/0650/0659), `serde` and
+  `pin-project-lite` (yanked). Every new capability is advertised by the computer in its display message first, so
+  an older viewer never sees it; the website must still go out before installers that add display fields.
 - **In flight (December 1, end of session):** nothing half-done in code. **Production is still `9261047`.** Merged to
   `main` but **not released** (website, server or installer):
   - **Security pins** in `pnpm-workspace.yaml`: `ws` 8.23.0 (GHSA-37g9-w4hg-h9qr, memory exhaustion through
@@ -122,17 +128,17 @@ Kept current as work lands, so a new session can continue without the chat histo
     #222 (`zip` 9.8), #223 (`zeroize`), #224 (TypeScript 6), #225 (`bytes`), #227 (`@types/node`): check each
     with the four CI checks; TypeScript 6 is a major version and may need code changes.
   - **Work, in order** (nothing is deployed until all of it works):
-    1. M1 latency: an input ping on the sign-in connection (advertised by the computer first; finds the 35–40 ms
-       still unaccounted for), the same-network measurement (Chrome 158 hides local addresses behind mDNS names; try
+    1. M1 latency: run the input ping in the lab (built, #259) to split the 35–40 ms still unaccounted for, the
+       same-network measurement (Chrome 158 hides local addresses behind mDNS names; try
        an enterprise policy or a camera grant in the lab's own Chrome profile), then intra refresh and the 16 ms pause
        after each frame.
     2. M9 design pass and audit (Codex), against design/DIRECTION.md.
-    3. M2 clipboard formats on Windows (HTML, RTF, images, files).
-    4. M3 input fidelity (physical keys, Keyboard Lock, Pointer Lock, pen and touch through synthetic pointer input).
+    3. M2 clipboard: formatting and images are built; copied files remain.
+    4. M3 input fidelity: built (touch, pen, relative mouse; keys and Keyboard Lock were in place); device runs.
     5. M4 drive mapping (decision record first; Windows Cloud Files and the File System Access API).
-    6. M5 sound for trusted connections; M6 webcam (Windows 11 virtual camera); microphone, USB, smart card and serial
-       wait for the owner's driver-signing decision.
-    7. M7 single-application windows.
+    6. M5 sound: built (#263), needs a listening run. M6 webcam (Windows 11 virtual camera); microphone, USB, smart
+       card and serial wait for the owner's driver-signing decision.
+    7. M7: one application window is built (#262); several desktops at once only on Windows Server or Linux.
     8. M8 stage 4b, the network broker behind a flag, then the review (4c) and default on (4d).
     9. M10 Android screen-off, and the device runs in the testing queue (including R04, R24, R32 and R35 from the
        Codex review).
