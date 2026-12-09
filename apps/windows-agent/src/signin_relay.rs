@@ -27,6 +27,42 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
     "beacon-ui-tree-v1",
 ];
 
+/// The computer's sound (roadmap M5): its own lane after the feature lanes, opened only when the viewer asks.
+pub(crate) const SOUND_LABEL: &str = "beacon-sound-v1";
+const SOUND_LANE: u8 = FEATURE_LABELS.len() as u8 + 1;
+
+/// A request to the running relay's sound lane: a viewer channel to attach (Some) or close it (None).
+type SoundRequest = Option<Arc<dyn DataChannel>>;
+/// The running relay's sound requests, while a relay runs.
+static SOUND: std::sync::Mutex<Option<mpsc::Sender<SoundRequest>>> = std::sync::Mutex::new(None);
+
+/// Whether a relay is running to carry sound.
+pub(crate) fn sound_available() -> bool {
+    SOUND.lock().is_ok_and(|sound| sound.is_some())
+}
+
+/// Hands the viewer's sound channel to the running relay (false if none is running).
+pub(crate) fn attach_sound(channel: Arc<dyn DataChannel>) -> bool {
+    SOUND
+        .lock()
+        .ok()
+        .and_then(|sound| {
+            sound
+                .as_ref()
+                .map(|sender| sender.try_send(Some(channel)).is_ok())
+        })
+        .unwrap_or(false)
+}
+
+/// Asks the running relay to close the sound lane (the owner's side stops capturing).
+pub(crate) fn detach_sound() {
+    if let Ok(sound) = SOUND.lock() {
+        if let Some(sender) = sound.as_ref() {
+            let _ = sender.try_send(None);
+        }
+    }
+}
+
 /// The running relay's control lane, for messages the worker itself sends the owner's side (privacy mode's input
 /// block). None while there is no relay.
 static CONTROL: std::sync::Mutex<Option<mpsc::Sender<serde_json::Value>>> =
@@ -212,14 +248,25 @@ pub(crate) async fn run(
             }
         });
     }
+    // The sound lane, once the viewer asks for it: its channel, for the owner's packets to go out on.
+    let sound_slot: Arc<std::sync::Mutex<Option<Arc<dyn DataChannel>>>> = Arc::default();
+    let (sound_requests, mut sound_wanted) = mpsc::channel::<SoundRequest>(2);
+    if let Ok(mut sound) = SOUND.lock() {
+        *sound = Some(sound_requests);
+    }
     // Owner to viewer.
+    let reader_sound = sound_slot.clone();
     let reader_channels = channels.clone();
     let reader_from_owner = from_owner.clone();
     let reader = tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame(&mut input).await {
+            let sound = (frame.channel == SOUND_LANE)
+                .then(|| reader_sound.lock().ok().and_then(|slot| slot.clone()))
+                .flatten();
             let Some(channel) = (frame.channel as usize)
                 .checked_sub(1)
                 .and_then(|index| reader_channels.get(index))
+                .or(sound.as_ref())
             else {
                 // Lane 0 from the owner's side: permission options and decisions, for the viewer's signaling.
                 if frame.channel == 0 && frame.kind == Kind::Text {
@@ -255,6 +302,7 @@ pub(crate) async fn run(
     let mut alive = tokio::time::interval(Duration::from_secs(1));
     alive.tick().await;
     // Why the relay ended, for the diagnostic log (no content).
+    let mut sound_requests_open = true;
     let reason = loop {
         if let Err(error) = scope.authorize() {
             break format!("authority: {error}");
@@ -266,6 +314,35 @@ pub(crate) async fn run(
             _ = alive.tick() => {
                 if control(serde_json::json!({"type":"alive"})).await.is_err() {
                     break "could not write to the owner's side".to_owned();
+                }
+            }
+            wanted = sound_wanted.recv(), if sound_requests_open => {
+                // No sender any more (another relay took over): stop listening rather than wake on every turn.
+                sound_requests_open = wanted.is_some();
+                let current = sound_slot.lock().ok().and_then(|mut slot| slot.take());
+                if let Some(old) = current {
+                    let _ = old.close().await;
+                }
+                if let Some(Some(channel)) = wanted {
+                    if let Ok(mut slot) = sound_slot.lock() {
+                        *slot = Some(channel.clone());
+                    }
+                    // Viewer to owner: its opening and closing (it sends nothing else).
+                    let writer = writer.clone();
+                    tokio::spawn(async move {
+                        while let Some(event) = channel.poll().await {
+                            let kind = match event {
+                                DataChannelEvent::OnOpen => Kind::Open,
+                                DataChannelEvent::OnClose | DataChannelEvent::OnError => Kind::Close,
+                                _ => continue,
+                            };
+                            let closing = kind == Kind::Close;
+                            let mut out = writer.lock().await;
+                            if write_frame(&mut *out, SOUND_LANE, kind, &[]).await.is_err() || closing {
+                                break;
+                            }
+                        }
+                    });
                 }
             }
             step = to_owner.recv() => {
@@ -282,6 +359,13 @@ pub(crate) async fn run(
     let _ = writer.lock().await.shutdown().await;
     for channel in channels {
         let _ = channel.close().await;
+    }
+    if let Ok(mut sound) = SOUND.lock() {
+        *sound = None;
+    }
+    let current = sound_slot.lock().ok().and_then(|mut slot| slot.take());
+    if let Some(sound) = current {
+        let _ = sound.close().await;
     }
     reader.abort();
     set_control(None);

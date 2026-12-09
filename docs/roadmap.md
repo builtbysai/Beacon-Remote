@@ -150,6 +150,7 @@ result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move 
 | Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                               |
 | Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                       |
 | Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up |
+| Sound                             | The lab laptop and headphones              | Sound on, play a video on the owner's desktop: it is heard in the viewer, in step with the picture; Sound off, pause or Stop: silence at once                                                                                                                   |
 | One window                        | The lab laptop                             | Windows, pick Notepad: only Notepad is shown and clicks land in it; move and resize it: the picture follows; minimise it: the whole screen comes back                                                                                                           |
 | Relative mouse                    | The lab laptop                             | Lock mouse, then look around in a 3D program or game: the view turns with the mouse without the pointer hitting the screen edge; Esc frees it                                                                                                                   |
 | Pen                               | A tablet or 2-in-1 with a stylus           | Draw in a paint program on the owner's desktop: pressure changes the line, the eraser end erases, the barrel button right-clicks, hovering shows the pen cursor; Stop leaves nothing pressed                                                                    |
@@ -217,7 +218,11 @@ pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel
 Windows Cloud Files on the remote side (no driver, contents fetched on demand over the files channel), the browser's
 File System Access API on the viewer's side (Chrome and Edge). Needs its own decision record first.
 
-**M5. Sound.** The owner's trusted connections get the computer's sound (on by default, with a switch), Opus at 20 ms
+**M5. Sound.** Built December 8 (unit-tested, needs a listening run): on the owner's desktop a Sound button turns
+the computer's sound on; the worker opens a `beacon-sound-v1` channel (unordered, no retransmits) as a seventh relay
+lane, the owner's session program captures the speakers by loopback as 20 ms Opus (ADR 0044) while the lane is open,
+not paused and not muted, and the viewer decodes it with WebCodecs and plays it about 60 ms behind, skipping ahead
+rather than playing late. Still open: the viewer's microphone (needs a signed driver). The owner's trusted connections get the computer's sound (on by default, with a switch), Opus at 20 ms
 frames, in sync with the picture, following the default device. The viewer's microphone on Windows waits for driver
 signing (owner decision below).
 
