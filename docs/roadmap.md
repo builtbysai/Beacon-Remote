@@ -133,7 +133,9 @@ Kept current as work lands, so a new session can continue without the chat histo
        an enterprise policy or a camera grant in the lab's own Chrome profile), then intra refresh and the 16 ms pause
        after each frame.
     2. M9 design pass and audit (Codex), against design/DIRECTION.md.
-    3. M2 clipboard: formatting and images are built; copied files remain.
+    3. M2 clipboard: built (formatting, images, and files sent from the viewer land on the computer's clipboard to
+       paste in Explorer); device runs. Files copied on the computer to the viewer remain (browsers cannot put
+       files on the viewer's clipboard; a download is the way).
     4. M3 input fidelity: built (touch, pen, relative mouse; keys and Keyboard Lock were in place); device runs.
     5. M4 drive mapping (decision record first; Windows Cloud Files and the File System Access API).
     6. M5 sound: built (#263), needs a listening run. M6 webcam (Windows 11 virtual camera); microphone, USB, smart

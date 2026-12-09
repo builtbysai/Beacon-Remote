@@ -372,9 +372,25 @@ export function SignInView({
   const sendFiles = async (list: FileList | null) => {
     const sender = files.current;
     if (!sender || !list) return;
+    let sent = 0;
     for (const file of Array.from(list)) {
       if ((await sender.send(file)) !== "done") break;
+      sent++;
     }
+    // Roadmap M2: what was sent is also on the computer's clipboard, ready to paste in Explorer (unless clipboard
+    // sharing is off there).
+    const client = clipboard.current;
+    if (sent > 0 && client?.files && clipMode !== "off")
+      await client
+        .writeFiles(sent)
+        .then(() =>
+          setClipStatus(
+            sent === 1
+              ? "Sent. The file is on the computer's clipboard: paste it in a folder there."
+              : `Sent. The ${sent} files are on the computer's clipboard: paste them in a folder there.`,
+          ),
+        )
+        .catch(() => undefined);
   };
   const [status, setStatus] = useState("Connecting to Windows sign-in…"),
     [ended, setEnded] = useState(false),

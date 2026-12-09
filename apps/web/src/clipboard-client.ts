@@ -73,6 +73,8 @@ export class ClipboardClient {
   private queue: Pending[] = [];
   /** The computer said it moves images (newer computers only). */
   private computerImages = false;
+  /** The computer can put files it just received on its clipboard (newer computers only). */
+  private computerFiles = false;
   /** An image arriving in pieces: whether it answers a read or was pushed, and what has come so far. */
   private incoming: {
     size: number;
@@ -99,6 +101,7 @@ export class ClipboardClient {
     // Messages the computer sends on its own never answer a request.
     if (reply.type === "mode") {
       this.computerImages = reply.images === true;
+      this.computerFiles = reply.files === true;
       if (typeof reply.mode === "string" && modes.includes(reply.mode))
         this.events.mode(reply.mode as ClipboardMode, reply.approved === true);
       return;
@@ -211,6 +214,22 @@ export class ClipboardClient {
     );
     if (reply.type !== "written")
       throw new Error("The computer did not confirm the clipboard was set.");
+  }
+
+  /** Whether this computer can put files it just received on its clipboard. */
+  get files(): boolean {
+    return this.computerFiles;
+  }
+
+  /** Puts the last `count` files the computer received from this page on its clipboard (to paste in Explorer). */
+  async writeFiles(count: number): Promise<void> {
+    if (!this.computerFiles)
+      throw new Error("This computer cannot do that yet.");
+    const reply = await this.run({ op: "write-files", count });
+    if (reply.type !== "written-files")
+      throw new Error(
+        "The computer did not confirm the files are on its clipboard.",
+      );
   }
 
   /** Whether this computer and this page can move images. */

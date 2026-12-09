@@ -329,6 +329,7 @@ impl Incoming {
         fs::rename(&self.part, &self.target)?;
         self.done = true;
         mark_from_internet(&self.target);
+        note_received(&self.target);
         Ok(self.final_name())
     }
 }
@@ -351,6 +352,38 @@ fn mark_from_internet(path: &Path) {
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     let _ = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+/// Files received in the last while (roadmap M2): pasted files go on the clipboard from here, so a viewer can only
+/// name files it has just sent, never any other path.
+static RECEIVED: std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>> =
+    std::sync::Mutex::new(Vec::new());
+/// How long a received file may still be put on the clipboard.
+pub const PASTE_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn note_received(path: &Path) {
+    if let Ok(mut received) = RECEIVED.lock() {
+        received.retain(|(_, at)| at.elapsed() < PASTE_WINDOW);
+        received.push((path.to_path_buf(), std::time::Instant::now()));
+        let excess = received.len().saturating_sub(64);
+        received.drain(..excess);
+    }
+}
+
+/// The newest `count` files received within `PASTE_WINDOW` that still exist, oldest first; empty if there are fewer.
+pub fn recently_received(count: usize) -> Vec<PathBuf> {
+    let Ok(received) = RECEIVED.lock() else {
+        return Vec::new();
+    };
+    let fresh: Vec<PathBuf> = received
+        .iter()
+        .filter(|(path, at)| at.elapsed() < PASTE_WINDOW && path.is_file())
+        .map(|(path, _)| path.clone())
+        .collect();
+    if count == 0 || count > fresh.len() {
+        return Vec::new();
+    }
+    fresh[fresh.len() - count..].to_vec()
 }
 
 /// A short line for the sharing window: what is arriving or just arrived. Written by the transfer task,
