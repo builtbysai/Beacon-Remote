@@ -220,7 +220,7 @@ Keyboard Lock in full screen for Alt+Tab, the Windows key and Ctrl+W; Pointer Lo
 pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel. Checked against the
 [input matrix](input-acceptance-matrix.md).
 
-**M4. Drive mapping.** A folder picked on the viewer's computer appears as a drive letter on the remote computer:
+**M4. Drive mapping.** Designed December 8 in [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md) (proposed): A folder picked on the viewer's computer appears as a drive letter on the remote computer:
 Windows Cloud Files on the remote side (no driver, contents fetched on demand over the files channel), the browser's
 File System Access API on the viewer's side (Chrome and Edge). Needs its own decision record first.
 
