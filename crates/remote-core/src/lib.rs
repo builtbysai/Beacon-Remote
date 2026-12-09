@@ -158,6 +158,34 @@ pub enum Input {
     KeepAlive,
     // Asks the computer to send back its clipboard text. Reads only; it never changes it.
     ClipboardRead,
+    /// Real touch (roadmap M3): every finger currently on the viewer's screen, as Windows needs each frame to carry
+    /// all of them. Only sent to a computer that offers it (`touch` in its display message).
+    Touch {
+        #[serde(rename = "displayId")]
+        display_id: String,
+        contacts: Vec<TouchContact>,
+    },
+}
+
+/// Most fingers in one touch frame (what Windows' synthetic touch device is created for).
+pub const MAX_TOUCH_CONTACTS: usize = 10;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TouchContact {
+    /// 0..MAX_TOUCH_CONTACTS, stable while the finger stays down.
+    pub id: u8,
+    pub x: u32,
+    pub y: u32,
+    pub phase: TouchPhase,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -180,6 +208,20 @@ impl Input {
             } => horizontal.abs_diff(0) <= 32767 && vertical.abs_diff(0) <= 32767,
             // Windows set-1 scan codes; E0 is supplied separately. Reject E1 and raw flags.
             Self::Key { scan_code, .. } => (1..=0x7f).contains(scan_code),
+            Self::Touch {
+                display_id,
+                contacts,
+            } => {
+                let mut seen = [false; MAX_TOUCH_CONTACTS];
+                !display_id.is_empty()
+                    && display_id.len() <= 80
+                    && !contacts.is_empty()
+                    && contacts.len() <= MAX_TOUCH_CONTACTS
+                    && contacts.iter().all(|contact| {
+                        let id = contact.id as usize;
+                        id < MAX_TOUCH_CONTACTS && !std::mem::replace(&mut seen[id], true)
+                    })
+            }
             Self::TypeText { text } => {
                 !text.is_empty()
                     && text.encode_utf16().count() <= 256

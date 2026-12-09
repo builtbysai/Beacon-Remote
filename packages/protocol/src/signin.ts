@@ -323,6 +323,8 @@ export const signinDisplay = z
     allMonitors: z.boolean().optional(),
     // This computer understands `all_monitors` (older ones end the connection on a message they do not know).
     canShowAll: z.literal(true).optional(),
+    // This computer takes real touch (`touch` input with every finger), not only the mouse (roadmap M3).
+    touch: z.literal(true).optional(),
   })
   .strict();
 // Why the computer is ending this connection, sent just before it does (so the viewer explains instead of waiting).

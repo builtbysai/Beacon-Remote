@@ -284,6 +284,26 @@ export const inputEnvelope = z
           action: z.enum(["back", "home", "recents", "notifications"]),
         })
         .strict(),
+      // Real touch: every finger on the viewer, for a computer that offers it (sign-in display `touch`).
+      z
+        .object({
+          type: z.literal("touch"),
+          displayId: z.string().min(1).max(80),
+          contacts: z
+            .array(
+              z
+                .object({
+                  id: z.number().int().min(0).max(9),
+                  x: z.number().int().nonnegative(),
+                  y: z.number().int().nonnegative(),
+                  phase: z.enum(["down", "move", "up"]),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(10),
+        })
+        .strict(),
       z.object({ type: z.literal("release_all") }).strict(),
       z.object({ type: z.literal("keep_alive") }).strict(),
       z.object({ type: z.literal("clipboard_read") }).strict(),

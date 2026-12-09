@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { RealTouch } from "../src/real-touch.js";
+import { signInInput } from "../src/signin-input.js";
+
+test("each change sends every finger, with stable ids", () => {
+  const touch = new RealTouch();
+  assert.deepEqual(touch.handle("down", 41, { x: 10, y: 20 }), [
+    { id: 0, x: 10, y: 20, phase: "down" },
+  ]);
+  assert.deepEqual(touch.handle("down", 42, { x: 50, y: 60 }), [
+    { id: 0, x: 10, y: 20, phase: "move" },
+    { id: 1, x: 50, y: 60, phase: "down" },
+  ]);
+  assert.deepEqual(touch.handle("move", 41, { x: 11, y: 21 }), [
+    { id: 0, x: 11, y: 21, phase: "move" },
+    { id: 1, x: 50, y: 60, phase: "move" },
+  ]);
+  assert.equal(touch.handle("move", 41, { x: 11, y: 21 }), null, "no change");
+  // Lifting the first frees id 0 for the next finger.
+  assert.deepEqual(touch.handle("up", 41, null), [
+    { id: 0, x: 11, y: 21, phase: "up" },
+    { id: 1, x: 50, y: 60, phase: "move" },
+  ]);
+  assert.deepEqual(touch.handle("down", 43, { x: 1, y: 2 }), [
+    { id: 1, x: 50, y: 60, phase: "move" },
+    { id: 0, x: 1, y: 2, phase: "down" },
+  ]);
+  assert.equal(
+    touch.handle("move", 99, { x: 1, y: 1 }),
+    null,
+    "unknown finger",
+  );
+});
+
+test("an eleventh finger is ignored", () => {
+  const touch = new RealTouch();
+  for (let finger = 0; finger < 10; finger++)
+    assert.ok(touch.handle("down", finger, { x: finger, y: finger }));
+  assert.equal(touch.handle("down", 10, { x: 0, y: 0 }), null);
+});
+
+test("a touch frame is accepted as sign-in input", () => {
+  const body = signInInput(
+    {
+      leaseId: "11111111-1111-4111-8111-111111111111",
+      instanceId: "22222222-2222-4222-8222-222222222222",
+      consoleSessionId: 1,
+      live: () => true,
+    },
+    1,
+    {
+      type: "touch",
+      displayId: "display-1",
+      contacts: [{ id: 0, x: 1, y: 2, phase: "down" }],
+    },
+  );
+  assert.equal(JSON.parse(body).input.type, "touch");
+});

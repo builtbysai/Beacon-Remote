@@ -5,10 +5,10 @@ use crate::{
     signin_scope::{self, SignInScope, TICKS_PER_MILLISECOND as T},
     HostError,
 };
-use beacon_remote_core::{Display, Input, MouseButton};
+use beacon_remote_core::{Display, Input, MouseButton, TouchPhase, MAX_TOUCH_CONTACTS};
 use serde::Deserialize;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     os::windows::io::AsRawHandle,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -178,6 +178,13 @@ impl Layout {
             )?,
         ))
     }
+    /// A picture pixel as a screen position in physical pixels (synthetic touch takes these, not the mouse's range).
+    fn screen(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
+        if x >= self.width || y >= self.height {
+            return Err(rejected());
+        }
+        Ok((self.left + x as i32, self.top + y as i32))
+    }
     fn display(&self) -> Display {
         Display {
             id: crate::signin_capture::DISPLAY.into(),
@@ -201,9 +208,21 @@ fn axis(pixel: i64, size: i32) -> Result<i32, HostError> {
 /// input to the next changed frame.
 pub(crate) static LAST_INPUT: std::sync::Mutex<Option<std::time::Instant>> =
     std::sync::Mutex::new(None);
+/// One touch frame for Windows: every finger in contact (or lifting), at screen pixels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TouchFrame {
+    count: usize,
+    contacts: [(u8, i32, i32, TouchPhase); MAX_TOUCH_CONTACTS],
+}
+impl TouchFrame {
+    fn contacts(&self) -> &[(u8, i32, i32, TouchPhase)] {
+        &self.contacts[..self.count]
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Event {
     Pointer(i32, i32),
+    Touch(TouchFrame),
     Button(MouseButton, bool),
     Scroll(i32, bool),
     Scan(u16, bool, bool),
@@ -237,12 +256,77 @@ impl Gate for SignInScope {
 /// starts nothing, and Windows keeps one button and key state for the whole session, so dropping it would leave a
 /// button pressed (a stuck drag) on the desktop now shown. Anything else was aimed at the old desktop and is dropped.
 fn delivered_across_a_switch(event: Event) -> bool {
-    matches!(
-        event,
-        Event::Button(_, false) | Event::Scan(_, _, false) | Event::Unicode(_, false)
-    )
+    match event {
+        Event::Button(_, false) | Event::Scan(_, _, false) | Event::Unicode(_, false) => true,
+        // Lifting every finger is a release too.
+        Event::Touch(frame) => frame
+            .contacts()
+            .iter()
+            .all(|contact| contact.3 == TouchPhase::Up),
+        _ => false,
+    }
 }
-struct WindowsSink;
+/// Windows' input, and the synthetic touch device once a viewer touches (created on first use, Windows 10 1809+).
+struct WindowsSink {
+    touch: isize,
+}
+impl Drop for WindowsSink {
+    fn drop(&mut self) {
+        if self.touch != 0 {
+            unsafe {
+                windows_sys::Win32::UI::Controls::DestroySyntheticPointerDevice(self.touch as _)
+            };
+        }
+    }
+}
+impl WindowsSink {
+    fn touch(&mut self, frame: &TouchFrame) -> Result<(), HostError> {
+        use windows_sys::Win32::UI::{
+            Controls::{CreateSyntheticPointerDevice, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO},
+            Input::Pointer::*,
+        };
+        if self.touch == 0 {
+            let device = unsafe {
+                CreateSyntheticPointerDevice(
+                    PT_TOUCH,
+                    MAX_TOUCH_CONTACTS as u32,
+                    POINTER_FEEDBACK_DEFAULT,
+                )
+            };
+            if device.is_null() {
+                return Err(rejected());
+            }
+            self.touch = device as isize;
+        }
+        let mut infos = [POINTER_TYPE_INFO::default(); MAX_TOUCH_CONTACTS];
+        for (info, &(id, x, y, phase)) in infos.iter_mut().zip(frame.contacts()) {
+            let mut touch = POINTER_TOUCH_INFO::default();
+            touch.pointerInfo.pointerType = PT_TOUCH;
+            touch.pointerInfo.pointerId = u32::from(id);
+            touch.pointerInfo.ptPixelLocation = POINT { x, y };
+            touch.pointerInfo.pointerFlags = match phase {
+                TouchPhase::Down => {
+                    POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                }
+                TouchPhase::Move => {
+                    POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                }
+                TouchPhase::Up => POINTER_FLAG_UP,
+            };
+            touch.touchFlags = TOUCH_FLAG_NONE;
+            touch.touchMask = TOUCH_MASK_NONE;
+            info.r#type = PT_TOUCH;
+            info.Anonymous.touchInfo = touch;
+        }
+        if unsafe {
+            InjectSyntheticPointerInput(self.touch as _, infos.as_ptr(), frame.count as u32)
+        } == 0
+        {
+            return Err(rejected());
+        }
+        Ok(())
+    }
+}
 impl Sink for WindowsSink {
     fn layout(&self) -> Result<Layout, HostError> {
         Layout::read()
@@ -260,6 +344,10 @@ impl Sink for WindowsSink {
         {
             return Ok(());
         }
+        if let Event::Touch(frame) = event {
+            let _dpi = Dpi::physical()?;
+            return self.touch(&frame);
+        }
         let mut input = INPUT::default();
         let _dpi = if matches!(event, Event::Pointer(..)) {
             Some(Dpi::physical()?)
@@ -267,6 +355,7 @@ impl Sink for WindowsSink {
             None
         };
         match event {
+            Event::Touch(_) => unreachable!("sent above"),
             Event::Pointer(x, y) => {
                 input.r#type = INPUT_MOUSE;
                 input.Anonymous.mi = MOUSEINPUT {
@@ -337,6 +426,8 @@ struct Tracked<S: Sink> {
     modifiers: BTreeSet<(u16, bool)>,
     buttons: BTreeSet<MouseButton>,
     unicode: BTreeSet<u16>,
+    /// Fingers in contact and where each last was (screen pixels): lifted on release like held keys.
+    touches: BTreeMap<u8, (i32, i32)>,
     sequence: u64,
     activity: u64,
     ended: Option<u64>,
@@ -352,13 +443,17 @@ impl<S: Sink> Tracked<S> {
             modifiers: BTreeSet::new(),
             buttons: BTreeSet::new(),
             unicode: BTreeSet::new(),
+            touches: BTreeMap::new(),
             sequence: 0,
             activity: now,
             ended: None,
         })
     }
     fn held(&self) -> bool {
-        !self.keys.is_empty() || !self.buttons.is_empty() || !self.unicode.is_empty()
+        !self.keys.is_empty()
+            || !self.buttons.is_empty()
+            || !self.unicode.is_empty()
+            || !self.touches.is_empty()
     }
     fn release(&mut self) {
         // Remembered modifiers are only a note for the next key; a release forgets them even when nothing can be sent.
@@ -377,6 +472,20 @@ impl<S: Sink> Tracked<S> {
         self.unicode.retain(|&unit| {
             !self.gate.cleanup() || self.sink.send(Event::Unicode(unit, false)).is_err()
         });
+        // Every finger still down is lifted in one frame (Windows needs them together).
+        if !self.touches.is_empty() && self.gate.cleanup() {
+            let mut frame = TouchFrame {
+                count: 0,
+                contacts: [(0, 0, 0, TouchPhase::Up); MAX_TOUCH_CONTACTS],
+            };
+            for (&id, &(x, y)) in &self.touches {
+                frame.contacts[frame.count] = (id, x, y, TouchPhase::Up);
+                frame.count += 1;
+            }
+            if self.sink.send(Event::Touch(frame)).is_ok() {
+                self.touches.clear();
+            }
+        }
     }
     fn end(&mut self, now: u64) {
         self.ended.get_or_insert(now);
@@ -390,10 +499,13 @@ impl<S: Sink> Tracked<S> {
         self.sink.send(event)?;
         // For the latency trace: when a key or button went down (what an application acts on; its release and
         // pointer moves are not paired with a picture change). The first one not yet answered by a frame is kept.
-        if matches!(
-            event,
-            Event::Button(_, true) | Event::Scan(_, _, true) | Event::Unicode(_, true)
-        ) {
+        let touched = matches!(event, Event::Touch(frame) if frame.contacts().iter().any(|c| c.3 == TouchPhase::Down));
+        if touched
+            || matches!(
+                event,
+                Event::Button(_, true) | Event::Scan(_, _, true) | Event::Unicode(_, true)
+            )
+        {
             if let Ok(mut last) = LAST_INPUT.lock() {
                 last.get_or_insert_with(std::time::Instant::now);
             }
@@ -523,6 +635,52 @@ impl<S: Sink> Tracked<S> {
                 }
                 Input::KeepAlive => (),
                 Input::ClipboardRead => return Err(rejected()),
+                Input::Touch {
+                    display_id,
+                    contacts,
+                } => {
+                    if display_id != crate::signin_capture::DISPLAY {
+                        return Err(rejected());
+                    }
+                    // The frame must agree with what is held: a new finger goes down, a known one moves or lifts,
+                    // and every finger still down is in the frame (Windows needs them all, every time).
+                    let mut frame = TouchFrame {
+                        count: 0,
+                        contacts: [(0, 0, 0, TouchPhase::Up); MAX_TOUCH_CONTACTS],
+                    };
+                    for contact in contacts {
+                        let known = self.touches.contains_key(&contact.id);
+                        if known == (contact.phase == TouchPhase::Down) {
+                            return Err(rejected());
+                        }
+                        let (x, y) = self.layout.screen(contact.x, contact.y)?;
+                        frame.contacts[frame.count] = (contact.id, x, y, contact.phase);
+                        frame.count += 1;
+                    }
+                    if self
+                        .touches
+                        .keys()
+                        .any(|id| !contacts.iter().any(|contact| contact.id == *id))
+                    {
+                        return Err(rejected());
+                    }
+                    for &(id, x, y, phase) in frame.contacts() {
+                        if phase == TouchPhase::Up {
+                            self.touches.remove(&id);
+                        } else {
+                            self.touches.insert(id, (x, y));
+                        }
+                    }
+                    if let Err(error) = self.live_send(Event::Touch(frame)) {
+                        // Not delivered: fingers that just went down are not held; known ones stay to be lifted.
+                        for &(id, _, _, phase) in frame.contacts() {
+                            if phase == TouchPhase::Down {
+                                self.touches.remove(&id);
+                            }
+                        }
+                        return Err(error);
+                    }
+                }
             }
             Ok(())
         })();
@@ -631,7 +789,7 @@ impl SignInInput {
     fn start_inner(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         scope.authorize()?;
         let state = Arc::new(Mutex::new(Tracked::new(
-            WindowsSink,
+            WindowsSink { touch: 0 },
             scope.clone(),
             signin_scope::tick(),
         )?));
@@ -907,6 +1065,87 @@ mod tests {
             down: true,
         }
     }
+    fn touch(contacts: &[(u8, u32, u32, &str)]) -> Input {
+        serde_json::from_value(serde_json::json!({
+            "type": "touch",
+            "displayId": crate::signin_capture::DISPLAY,
+            "contacts": contacts.iter().map(|(id, x, y, phase)| serde_json::json!({"id": id, "x": x, "y": y, "phase": phase})).collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+    fn touch_events(state: &Tracked<TestSink>) -> Vec<Vec<(u8, i32, i32, TouchPhase)>> {
+        state
+            .sink
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                Event::Touch(frame) => Some(frame.contacts().to_vec()),
+                _ => None,
+            })
+            .collect()
+    }
+    #[test]
+    fn touch_frames_follow_the_fingers_held_and_are_lifted_on_release() {
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &touch(&[(0, 10, 20, "down")]), 1001)
+            .unwrap();
+        state
+            .process(
+                2,
+                &touch(&[(0, 12, 22, "move"), (1, 100, 200, "down")]),
+                1002,
+            )
+            .unwrap();
+        assert!(state.held());
+        // A release lifts both fingers in one frame, at their last positions (screen pixels: left/top are 0 here).
+        state.process(3, &Input::ReleaseAll, 1003).unwrap();
+        assert!(!state.held());
+        let frames = touch_events(&state);
+        assert_eq!(
+            frames.last().unwrap(),
+            &vec![(0, 12, 22, TouchPhase::Up), (1, 100, 200, TouchPhase::Up)]
+        );
+    }
+    #[test]
+    fn a_touch_frame_that_disagrees_with_the_fingers_held_ends_input() {
+        // Moving a finger that never went down.
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(3, 1, 1, "move")]), 1001)
+            .is_err());
+        // Putting down a finger that is already down.
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &touch(&[(0, 1, 1, "down")]), 1001)
+            .unwrap();
+        assert!(state
+            .process(2, &touch(&[(0, 1, 1, "down")]), 1002)
+            .is_err());
+        // Leaving out a finger that is still down (Windows needs every finger in every frame).
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &touch(&[(0, 1, 1, "down"), (1, 5, 5, "down")]), 1001)
+            .unwrap();
+        assert!(state
+            .process(2, &touch(&[(0, 2, 2, "move")]), 1002)
+            .is_err());
+        // Off the picture, a repeated id, or too many fingers.
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(0, 1920, 0, "down")]), 1001)
+            .is_err());
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(0, 1, 1, "down"), (0, 2, 2, "down")]), 1001)
+            .is_err());
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(10, 1, 1, "down")]), 1001)
+            .is_err());
+    }
     #[test]
     fn across_a_desktop_switch_only_releases_are_delivered() {
         use super::{delivered_across_a_switch, Event};
@@ -914,12 +1153,20 @@ mod tests {
         assert!(delivered_across_a_switch(Event::Button(button, false)));
         assert!(delivered_across_a_switch(Event::Scan(0x1c, false, false)));
         assert!(delivered_across_a_switch(Event::Unicode(0x41, false)));
+        assert!(delivered_across_a_switch(Event::Touch(super::TouchFrame {
+            count: 2,
+            contacts: [(0, 1, 1, TouchPhase::Up); MAX_TOUCH_CONTACTS],
+        })));
         for aimed in [
             Event::Button(button, true),
             Event::Scan(0x1c, false, true),
             Event::Unicode(0x41, true),
             Event::Pointer(10, 10),
             Event::Scroll(120, false),
+            Event::Touch(super::TouchFrame {
+                count: 1,
+                contacts: [(0, 1, 1, TouchPhase::Down); MAX_TOUCH_CONTACTS],
+            }),
         ] {
             assert!(!delivered_across_a_switch(aimed));
         }

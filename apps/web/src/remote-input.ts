@@ -4,6 +4,7 @@ import { pasteSteps, type PasteInput } from "./paste.js";
 import { lockScreenShape } from "./lock-screen.js";
 import { TouchPad, type TouchAction, type TouchMode } from "./touch-input.js";
 import { inputLatency } from "./input-latency.js";
+import { RealTouch } from "./real-touch.js";
 import {
   signInInput,
   signInDisplay,
@@ -248,6 +249,8 @@ export function attachRemoteInput(
   // Every monitor at once (ADR 0068): the computer draws the pointer into the picture, so none is drawn here.
   let pictureCursor = false;
   let canShowAll = false;
+  // The computer takes real touch (fingers as Windows touch input).
+  let canTouch = false;
   const showCursor = () => {
     if (pictureCursor && element.style) {
       ++cursorGeneration;
@@ -396,6 +399,7 @@ export function attachRemoteInput(
     held.clear();
     synthetic.clear();
     touchPad?.release();
+    realTouch.clear();
     fingers.clear();
     pending = null;
     cancelAnimationFrame(frame);
@@ -436,9 +440,27 @@ export function attachRemoteInput(
       }
     }
   };
+  // Direct touch on a computer that takes real touch: fingers, not the mouse.
+  const realTouch = new RealTouch();
   const touch =
     (kind: "down" | "move" | "up" | "cancel") => (event: PointerEvent) => {
       if (event.pointerType === "mouse" || !display) return;
+      if (signIn && canTouch && touchMode() === "direct") {
+        event.preventDefault();
+        if (kind === "down") element.focus();
+        const point = physicalPoint(
+          event.clientX,
+          event.clientY,
+          element.getBoundingClientRect(),
+          element.videoWidth,
+          element.videoHeight,
+          display.width,
+          display.height,
+        );
+        const contacts = realTouch.handle(kind, event.pointerId, point);
+        if (contacts) send({ type: "touch", displayId: display.id, contacts });
+        return;
+      }
       if (!touchPad) {
         touchPad = new TouchPad({
           mode: touchMode,
@@ -1025,6 +1047,7 @@ export function attachRemoteInput(
       encoded = { width: next.encodedWidth, height: next.encodedHeight };
       display = next;
       canShowAll = next.canShowAll === true;
+      canTouch = next.touch === true;
       // Every monitor at once: the pointer is in the picture; this page marks the mouse with a small crosshair.
       pictureCursor = next.allMonitors === true;
       if (next.monitors !== undefined)
