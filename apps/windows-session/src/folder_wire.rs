@@ -2,7 +2,12 @@
 //! the viewer answers. Requests (text, computer to viewer): `{"op":"list","id","path"}` and
 //! `{"op":"read","id","path","offset","length"}`. Answers (viewer to computer): a list as text
 //! `{"id","entries":[{"name","dir","size","modified"}]}` or `{"id","error"}`, and a read as binary pieces: 4-byte id,
-//! 8-byte offset (both big-endian), then the bytes. Every answer is untrusted: this module checks names, sizes and
+//! 8-byte offset (both big-endian), then the bytes.
+//!
+//! Read-write (only when the viewer announced `{"op":"share","write":true}` on opening): `{"op":"write","id","path","size"}`,
+//! then the file as binary pieces from the computer in the same format, then `{"op":"commit","id"}`;
+//! `{"op":"delete","id","path"}`, `{"op":"rename","id","path","to"}` (same folder) and `{"op":"mkdir","id","path"}`.
+//! Each is answered `{"id","done":true}` or `{"id","error"}`. Every answer is untrusted: this module checks names, sizes and
 //! ranges before anything reaches the file system.
 use serde::Deserialize;
 
@@ -50,6 +55,43 @@ pub fn valid_path(path: &[String]) -> bool {
 pub fn list_request(id: u32, path: &[String]) -> String {
     serde_json::json!({"op": "list", "id": id, "path": path}).to_string()
 }
+/// A write's pieces, its commit, and the other changes (read-write shares only).
+pub fn write_request(id: u32, path: &[String], size: u64) -> String {
+    serde_json::json!({"op": "write", "id": id, "path": path, "size": size}).to_string()
+}
+pub fn commit_request(id: u32) -> String {
+    serde_json::json!({"op": "commit", "id": id}).to_string()
+}
+pub fn delete_request(id: u32, path: &[String]) -> String {
+    serde_json::json!({"op": "delete", "id": id, "path": path}).to_string()
+}
+pub fn rename_request(id: u32, path: &[String], to: &str) -> String {
+    serde_json::json!({"op": "rename", "id": id, "path": path, "to": to}).to_string()
+}
+pub fn mkdir_request(id: u32, path: &[String]) -> String {
+    serde_json::json!({"op": "mkdir", "id": id, "path": path}).to_string()
+}
+/// One piece of a file being written: id, offset, bytes (at most `MAX_PIECE`).
+pub fn piece(id: u32, offset: u64, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(PIECE_HEADER + bytes.len());
+    out.extend_from_slice(&id.to_be_bytes());
+    out.extend_from_slice(&offset.to_be_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// The viewer's first message on the lane: whether the computer may change files there.
+pub fn parse_share(text: &str) -> Option<bool> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Share {
+        op: String,
+        write: bool,
+    }
+    let share: Share = serde_json::from_str(text).ok()?;
+    (share.op == "share").then_some(share.write)
+}
+
 pub fn read_request(id: u32, path: &[String], offset: u64, length: u64) -> String {
     serde_json::json!({"op": "read", "id": id, "path": path, "offset": offset, "length": length.min(MAX_READ)})
         .to_string()
@@ -68,6 +110,7 @@ pub struct Entry {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
     List { id: u32, entries: Vec<Entry> },
+    Done { id: u32 },
     Error { id: u32, error: String },
 }
 
@@ -77,6 +120,7 @@ struct RawAnswer {
     id: u32,
     entries: Option<Vec<Entry>>,
     error: Option<String>,
+    done: Option<bool>,
 }
 
 /// A text answer from the viewer, checked: a list keeps only valid names (folders with size 0, files within
@@ -86,8 +130,9 @@ pub fn parse_answer(text: &str) -> Option<Answer> {
         return None;
     }
     let raw: RawAnswer = serde_json::from_str(text).ok()?;
-    match (raw.entries, raw.error) {
-        (Some(entries), None) => {
+    match (raw.entries, raw.error, raw.done) {
+        (None, None, Some(true)) => Some(Answer::Done { id: raw.id }),
+        (Some(entries), None, None) => {
             let mut seen = std::collections::HashSet::new();
             let entries = entries
                 .into_iter()
@@ -104,7 +149,7 @@ pub fn parse_answer(text: &str) -> Option<Answer> {
                 entries,
             })
         }
-        (None, Some(error))
+        (None, Some(error), None)
             if matches!(error.as_str(), "missing" | "denied" | "invalid" | "busy") =>
         {
             Some(Answer::Error { id: raw.id, error })
@@ -174,6 +219,33 @@ mod tests {
             None
         );
         assert_eq!(parse_answer(r#"{"id":1,"entries":[],"extra":1}"#), None);
+    }
+
+    #[test]
+    fn changes_have_the_documented_shape() {
+        assert_eq!(parse_share(r#"{"op":"share","write":true}"#), Some(true));
+        assert_eq!(parse_share(r#"{"op":"share","write":false}"#), Some(false));
+        assert_eq!(parse_share(r#"{"op":"share","write":1}"#), None);
+        assert_eq!(parse_share(r#"{"op":"list","write":true}"#), None);
+        assert_eq!(
+            parse_answer(r#"{"id":3,"done":true}"#),
+            Some(Answer::Done { id: 3 })
+        );
+        assert_eq!(parse_answer(r#"{"id":3,"done":false}"#), None);
+        assert_eq!(parse_answer(r#"{"id":3,"done":true,"error":"busy"}"#), None);
+        let path = vec!["a.txt".to_string()];
+        let write: serde_json::Value = serde_json::from_str(&write_request(2, &path, 9)).unwrap();
+        assert_eq!(
+            (write["op"].as_str(), write["size"].as_u64()),
+            (Some("write"), Some(9))
+        );
+        let rename: serde_json::Value =
+            serde_json::from_str(&rename_request(2, &path, "b.txt")).unwrap();
+        assert_eq!(rename["to"], "b.txt");
+        assert_eq!(
+            parse_piece(&piece(5, 64, b"xyz")),
+            Some((5, 64, &b"xyz"[..]))
+        );
     }
 
     #[test]

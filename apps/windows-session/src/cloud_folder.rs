@@ -1,6 +1,7 @@
 //! The viewer's folder as a drive on this computer (ADR 0072, roadmap M4), through Windows Cloud Files: a sync root
 //! under the owner's own profile whose placeholders Windows fills on demand by calling back here, and a drive letter
-//! for this logon session only. Read-only in this first version. No driver, nothing as SYSTEM; the sync root, its
+//! for this logon session only. Read-only unless the viewer allowed changes: then `folder_sync` sends what is saved
+//! here, and deletes and renames (same folder) are asked of the viewer before Windows makes them. No driver, nothing as SYSTEM; the sync root, its
 //! placeholders and the drive letter are removed when the share ends.
 //!
 //! Windows calls back on its own threads. Each callback asks the viewer through `Bridge` (the lane task answers) and
@@ -44,6 +45,32 @@ pub enum Job {
         length: u64,
         reply: SyncSender<Option<Vec<u8>>>,
     },
+    /// A change on the viewer (read-write shares only), answered true once the viewer made it.
+    Change {
+        change: Change,
+        reply: SyncSender<bool>,
+        /// How long the lane task may wait for the viewer.
+        wait: Duration,
+    },
+}
+
+/// What to change in the viewer's folder.
+pub enum Change {
+    Write {
+        path: Vec<String>,
+        bytes: Vec<u8>,
+    },
+    Delete {
+        path: Vec<String>,
+    },
+    /// A new name in the same folder.
+    Rename {
+        path: Vec<String>,
+        to: String,
+    },
+    Mkdir {
+        path: Vec<String>,
+    },
 }
 
 /// What the callbacks share: the way to the lane task, and the sync root's path as Windows reports it in callbacks
@@ -51,6 +78,8 @@ pub enum Job {
 struct Bridge {
     jobs: tokio::sync::mpsc::Sender<Job>,
     root_normalized: Vec<u16>,
+    /// The viewer allowed changes.
+    write: bool,
 }
 
 /// The connected share; dropping it ends it (disconnect, drive letter, unregister, placeholders).
@@ -59,6 +88,11 @@ pub struct CloudFolder {
     connection: CF_CONNECTION_KEY,
     letter: Option<[u16; 3]>,
     bridge: *mut Bridge,
+    /// Read-write: the thread sending what is saved here, and its stop.
+    sync: Option<(
+        std::thread::JoinHandle<()>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )>,
 }
 unsafe impl Send for CloudFolder {}
 
@@ -85,6 +119,14 @@ fn inside(root_normalized: &[u16], normalized: &[u16]) -> Option<Vec<String>> {
         .collect();
     (valid_path(&path) && (rest.is_empty() || rest.first() == Some(&(b'\\' as u16))))
         .then_some(path)
+}
+
+/// A rename that keeps its folder: same parent, a different name.
+fn same_folder(from: &[String], to: &[String]) -> bool {
+    !from.is_empty()
+        && from.len() == to.len()
+        && from[..from.len() - 1] == to[..to.len() - 1]
+        && from != to
 }
 
 /// The byte ranges to ask the viewer for, covering `offset..offset+length` (clipped to `size`) in reads of at most
@@ -116,7 +158,11 @@ pub fn ranges(offset: u64, length: u64, size: u64) -> Vec<(u64, u64)> {
 impl CloudFolder {
     /// Registers and connects the sync root at `root` (made empty first) and maps it to the first free drive letter
     /// from Z down. Callbacks reach the viewer through `jobs`.
-    pub fn start(root: &Path, jobs: tokio::sync::mpsc::Sender<Job>) -> windows::core::Result<Self> {
+    pub fn start(
+        root: &Path,
+        jobs: tokio::sync::mpsc::Sender<Job>,
+        write: bool,
+    ) -> windows::core::Result<Self> {
         let _ = Self::remove_root(root);
         std::fs::create_dir_all(root)
             .map_err(|_| windows::core::Error::from(HRESULT(0x8007_0005_u32 as i32)))?;
@@ -159,8 +205,10 @@ impl CloudFolder {
         // The root as Windows names it in callbacks: without the drive (for example \Users\...\Viewer folder).
         let text = root.to_string_lossy();
         let normalized = text.get(2..).unwrap_or("").to_owned();
+        let walker_jobs = jobs.clone();
         let bridge = Box::into_raw(Box::new(Bridge {
             jobs,
+            write,
             root_normalized: normalized.encode_utf16().collect(),
         }));
         let callbacks = [
@@ -203,11 +251,19 @@ impl CloudFolder {
             }
         };
         let letter = map_letter(&root_wide);
+        let sync = write.then(|| {
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            (
+                crate::folder_sync::start(root.to_path_buf(), walker_jobs, stop.clone()),
+                stop,
+            )
+        });
         Ok(Self {
             root: root.to_path_buf(),
             connection,
             letter,
             bridge,
+            sync,
         })
     }
 
@@ -231,6 +287,11 @@ impl CloudFolder {
 
 impl Drop for CloudFolder {
     fn drop(&mut self) {
+        // The lane task has already failed every waiting request, so the walker stops within moments.
+        if let Some((walker, stop)) = self.sync.take() {
+            stop.store(true, std::sync::atomic::Ordering::Release);
+            let _ = walker.join();
+        }
         unsafe {
             let _ = CfDisconnectSyncRoot(self.connection);
             drop(Box::from_raw(self.bridge));
@@ -301,6 +362,7 @@ unsafe extern "system" fn fetch_placeholders(
     _: *const CF_CALLBACK_PARAMETERS,
 ) {
     let info = unsafe { &*info };
+    let writable = unsafe { bridge(info) }.is_some_and(|bridge| bridge.write);
     let entries = unsafe { bridge(info) }.and_then(|bridge| {
         let path = inside(&bridge.root_normalized, &normalized(info))?;
         let (reply, answer) = sync_channel(1);
@@ -334,7 +396,12 @@ unsafe extern "system" fn fetch_placeholders(
                         FileAttributes: if entry.dir {
                             FILE_ATTRIBUTE_DIRECTORY.0
                         } else {
-                            FILE_ATTRIBUTE_NORMAL.0 | FILE_ATTRIBUTE_READONLY.0
+                            FILE_ATTRIBUTE_NORMAL.0
+                                | if writable {
+                                    0
+                                } else {
+                                    FILE_ATTRIBUTE_READONLY.0
+                                }
                         },
                     },
                     FileSize: if entry.dir { 0 } else { entry.size as i64 },
@@ -373,36 +440,89 @@ unsafe extern "system" fn fetch_placeholders(
     let _ = unsafe { CfExecute(&operation, &mut parameters) };
 }
 
-/// Someone at the computer is deleting a file or folder of the viewer's: refused, the share is read-only.
+/// Asks the viewer to make a change, waiting a bounded time (false if it did not).
+fn ask(bridge: &Bridge, change: Change) -> bool {
+    let (reply, answer) = sync_channel(1);
+    bridge
+        .jobs
+        .blocking_send(Job::Change {
+            change,
+            reply,
+            wait: ANSWER_WAIT,
+        })
+        .is_ok()
+        && answer.recv_timeout(ANSWER_WAIT).ok().unwrap_or(false)
+}
+
+/// Someone at the computer is deleting a file or folder of the viewer's: read-only shares refuse it; read-write ones
+/// delete it on the viewer first (a folder only once it is empty there).
 unsafe extern "system" fn refuse_delete(
     info: *const CF_CALLBACK_INFO,
     _: *const CF_CALLBACK_PARAMETERS,
 ) {
-    let operation = operation(unsafe { &*info }, CF_OPERATION_TYPE_ACK_DELETE);
+    let info = unsafe { &*info };
+    let allowed = unsafe { bridge(info) }.is_some_and(|bridge| {
+        bridge.write
+            && inside(&bridge.root_normalized, &normalized(info))
+                .filter(|path| !path.is_empty())
+                .is_some_and(|path| ask(bridge, Change::Delete { path }))
+    });
+    let operation = operation(info, CF_OPERATION_TYPE_ACK_DELETE);
     let mut parameters = CF_OPERATION_PARAMETERS {
         ParamSize: std::mem::size_of::<CF_OPERATION_PARAMETERS>() as u32,
         Anonymous: CF_OPERATION_PARAMETERS_0 {
             AckDelete: CF_OPERATION_PARAMETERS_0_7 {
                 Flags: CF_OPERATION_ACK_DELETE_FLAG_NONE,
-                CompletionStatus: STATUS_ACCESS_DENIED,
+                CompletionStatus: if allowed {
+                    NTSTATUS(0)
+                } else {
+                    STATUS_ACCESS_DENIED
+                },
             },
         },
     };
     let _ = unsafe { CfExecute(&operation, &mut parameters) };
 }
 
-/// Someone at the computer is renaming or moving a file or folder of the viewer's: refused, the share is read-only.
+/// Someone at the computer is renaming or moving a file or folder of the viewer's: read-only shares refuse it;
+/// read-write ones rename it on the viewer first if it keeps its folder (moves, also to the Recycle Bin, are refused:
+/// Explorer then offers to delete instead).
 unsafe extern "system" fn refuse_rename(
     info: *const CF_CALLBACK_INFO,
-    _: *const CF_CALLBACK_PARAMETERS,
+    parameters: *const CF_CALLBACK_PARAMETERS,
 ) {
-    let operation = operation(unsafe { &*info }, CF_OPERATION_TYPE_ACK_RENAME);
+    let info = unsafe { &*info };
+    let target = unsafe { (*parameters).Anonymous.Rename.TargetPath };
+    let allowed = unsafe { bridge(info) }.is_some_and(|bridge| {
+        let from = inside(&bridge.root_normalized, &normalized(info));
+        let to = (!target.is_null())
+            .then(|| inside(&bridge.root_normalized, unsafe { target.as_wide() }))
+            .flatten();
+        match (bridge.write, from, to) {
+            (true, Some(from), Some(mut to)) if same_folder(&from, &to) => {
+                let name = to.pop().unwrap_or_default();
+                ask(
+                    bridge,
+                    Change::Rename {
+                        path: from,
+                        to: name,
+                    },
+                )
+            }
+            _ => false,
+        }
+    });
+    let operation = operation(info, CF_OPERATION_TYPE_ACK_RENAME);
     let mut parameters = CF_OPERATION_PARAMETERS {
         ParamSize: std::mem::size_of::<CF_OPERATION_PARAMETERS>() as u32,
         Anonymous: CF_OPERATION_PARAMETERS_0 {
             AckRename: CF_OPERATION_PARAMETERS_0_6 {
                 Flags: CF_OPERATION_ACK_RENAME_FLAG_NONE,
-                CompletionStatus: STATUS_ACCESS_DENIED,
+                CompletionStatus: if allowed {
+                    NTSTATUS(0)
+                } else {
+                    STATUS_ACCESS_DENIED
+                },
             },
         },
     };
@@ -446,7 +566,7 @@ unsafe extern "system" fn fetch_data(
         };
         // The placeholder's identity is its name; its folder comes from where Windows found it.
         let mut path = inside(&bridge.root_normalized, &normalized(info))?;
-        if path.last().map(String::as_bytes) != Some(identity) {
+        if !bridge.write && path.last().map(String::as_bytes) != Some(identity) {
             return None;
         }
         Some((bridge, std::mem::take(&mut path)))
@@ -527,6 +647,129 @@ mod tests {
             inside(&root, &r"\Windows".encode_utf16().collect::<Vec<_>>()),
             None
         );
+    }
+
+    /// Runs a real sync root under the temporary folder against a viewer kept in memory: listing, reading, a new
+    /// file, a changed file, a rename and a delete. Ignored by default (it registers a sync root and maps a drive
+    /// letter for a few seconds); run with `cargo test -p beacon-remote-session cloud_folder -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_read_write_share_round_trips_on_this_computer() {
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+        let viewer: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::from([(
+            "hello.txt".to_string(),
+            b"hello from the viewer".to_vec(),
+        )])));
+        let (jobs, mut incoming) = tokio::sync::mpsc::channel::<Job>(16);
+        let answering = viewer.clone();
+        let changes = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = changes.clone();
+        std::thread::spawn(move || {
+            while let Some(job) = incoming.blocking_recv() {
+                let mut files = answering.lock().unwrap();
+                match job {
+                    Job::List { reply, .. } => {
+                        let entries = files
+                            .iter()
+                            .map(|(name, bytes)| Entry {
+                                name: name.clone(),
+                                dir: false,
+                                size: bytes.len() as u64,
+                                modified: 1,
+                            })
+                            .collect();
+                        let _ = reply.try_send(Some(entries));
+                    }
+                    Job::Read {
+                        path,
+                        offset,
+                        length,
+                        reply,
+                    } => {
+                        let bytes = files
+                            .get(&path.join("/"))
+                            .map(|b| b[offset as usize..(offset + length) as usize].to_vec());
+                        let _ = reply.try_send(bytes);
+                    }
+                    Job::Change { change, reply, .. } => {
+                        let note = match change {
+                            Change::Write { path, bytes } => {
+                                files.insert(path.join("/"), bytes);
+                                format!("write {}", path.join("/"))
+                            }
+                            Change::Delete { path } => {
+                                files.remove(&path.join("/"));
+                                format!("delete {}", path.join("/"))
+                            }
+                            Change::Rename { path, to } => {
+                                let bytes = files.remove(&path.join("/")).unwrap_or_default();
+                                files.insert(to.clone(), bytes);
+                                format!("rename {} {to}", path.join("/"))
+                            }
+                            Change::Mkdir { path } => format!("mkdir {}", path.join("/")),
+                        };
+                        seen.lock().unwrap().push(note);
+                        let _ = reply.try_send(true);
+                    }
+                }
+            }
+        });
+        let root = std::env::temp_dir().join(format!("beacon-folder-test-{}", std::process::id()));
+        let folder = CloudFolder::start(&root, jobs, true).expect("sync root");
+        let wait_for = |what: &str| {
+            for _ in 0..50 {
+                if changes.lock().unwrap().iter().any(|c| c == what) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            panic!("no {what:?}; saw {:?}", changes.lock().unwrap());
+        };
+        let names: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["hello.txt"]);
+        assert_eq!(
+            std::fs::read(root.join("hello.txt")).unwrap(),
+            b"hello from the viewer"
+        );
+        std::fs::write(root.join("new.txt"), b"made here").unwrap();
+        wait_for("write new.txt");
+        std::fs::write(root.join("hello.txt"), b"changed here").unwrap();
+        wait_for("write hello.txt");
+        assert_eq!(viewer.lock().unwrap()["hello.txt"], b"changed here");
+        std::thread::sleep(Duration::from_secs(3));
+        let writes = changes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.starts_with("write hello"))
+            .count();
+        assert_eq!(writes, 1, "sent once, then in step");
+        std::fs::rename(root.join("new.txt"), root.join("renamed.txt")).unwrap();
+        wait_for("rename new.txt renamed.txt");
+        std::fs::remove_file(root.join("renamed.txt")).unwrap();
+        wait_for("delete renamed.txt");
+        drop(folder);
+        assert!(!root.exists(), "the placeholders are gone");
+    }
+
+    #[test]
+    fn only_renames_in_the_same_folder_go_to_the_viewer() {
+        let p = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(same_folder(&p(&["a", "x.txt"]), &p(&["a", "y.txt"])));
+        assert!(
+            !same_folder(&p(&["a", "x.txt"]), &p(&["b", "x.txt"])),
+            "a move"
+        );
+        assert!(
+            !same_folder(&p(&["a", "x.txt"]), &p(&["x.txt"])),
+            "a move up"
+        );
+        assert!(!same_folder(&p(&["x.txt"]), &p(&["x.txt"])), "no change");
+        assert!(!same_folder(&p(&[]), &p(&[])), "the root itself");
     }
 
     #[test]
