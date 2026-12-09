@@ -16,6 +16,18 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all_monitors") }).strict(),
   // The viewer draws the pointer at its own mouse position (no round trip); the computer sends the shape instead.
   z.object({ type: z.literal("local_cursor"), on: z.boolean() }).strict(),
+  // ADR 0071: times this input channel; the computer answers `latency_pong` with the same id (only when the display
+  // message has `latencyPing`).
+  z
+    .object({
+      type: z.literal("latency_ping"),
+      id: z
+        .number()
+        .int()
+        .min(1)
+        .max(2 ** 31),
+    })
+    .strict(),
 ]);
 
 // Deliberately distinct from boot presence and ordinary desktop authorization.
@@ -325,6 +337,8 @@ export const signinDisplay = z
     canShowAll: z.literal(true).optional(),
     // This computer takes real touch (`touch` input with every finger), not only the mouse (roadmap M3).
     touch: z.literal(true).optional(),
+    // This computer answers `latency_ping` (ADR 0071).
+    latencyPing: z.literal(true).optional(),
   })
   .strict();
 // Why the computer is ending this connection, sent just before it does (so the viewer explains instead of waiting).

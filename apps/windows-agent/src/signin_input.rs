@@ -733,6 +733,10 @@ enum AttentionInput {
     LocalCursor {
         on: bool,
     },
+    /// ADR 0071: the viewer times this input channel; the worker answers at once with the same id.
+    LatencyPing {
+        id: u64,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -773,11 +777,17 @@ pub struct SignInInput {
     watchdog: Option<JoinHandle<()>>,
     /// The viewer switched monitors: the display message must be sent again.
     geometry_changed: bool,
+    /// A latency ping to answer (its id), sent by the input loop.
+    pong: Option<u64>,
 }
 impl SignInInput {
     /// Whether the display message must be sent again (a monitor switch); clears it.
     pub fn take_geometry_change(&mut self) -> bool {
         std::mem::take(&mut self.geometry_changed)
+    }
+    /// The latency ping to answer now, if one came in; clears it.
+    pub fn take_pong(&mut self) -> Option<u64> {
+        self.pong.take()
     }
     pub fn start(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let result = Self::start_inner(scope.clone());
@@ -819,6 +829,7 @@ impl SignInInput {
             state,
             cancel,
             geometry_changed: false,
+            pong: None,
             watchdog: Some(watchdog),
         })
     }
@@ -883,6 +894,15 @@ impl SignInInput {
                     }
                     state.layout = state.sink.layout()?;
                     self.geometry_changed = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::LatencyPing { id }) => {
+                    // Shares the input lane's replay sequence; nothing is injected.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    if *id == 0 || *id > (1 << 31) {
+                        return Err(rejected());
+                    }
+                    self.pong = Some(*id);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::LocalCursor { on }) => {
@@ -1271,6 +1291,18 @@ mod tests {
         assert!(serde_json::from_value::<Input>(attention["input"].clone()).is_err());
         attention["input"]["command"] = serde_json::json!("anything");
         assert!(Command::decode(&serde_json::to_vec(&attention).unwrap()).is_err());
+    }
+    #[test]
+    fn a_latency_ping_is_an_attention_input_with_an_id_and_nothing_else() {
+        let mut message = serde_json::json!({"version":1,"scope":"windows:sign-in","leaseId":uuid::Uuid::new_v4().to_string(),"instanceId":uuid::Uuid::new_v4().to_string(),"consoleSessionId":2,"sequence":1,"input":{"type":"latency_ping","id":7}});
+        assert!(matches!(
+            Command::decode(&serde_json::to_vec(&message).unwrap())
+                .unwrap()
+                .input,
+            SignInEvent::Attention(AttentionInput::LatencyPing { id: 7 })
+        ));
+        message["input"]["extra"] = serde_json::json!(1);
+        assert!(Command::decode(&serde_json::to_vec(&message).unwrap()).is_err());
     }
     #[test]
     fn idle_cleanup_releases_remote_state_without_restoring_or_extending_authority() {

@@ -251,6 +251,8 @@ export function attachRemoteInput(
   let canShowAll = false;
   // The computer takes real touch (fingers as Windows touch input).
   let canTouch = false;
+  // The computer answers latency pings on this channel (ADR 0071).
+  let canPing = false;
   const showCursor = () => {
     if (pictureCursor && element.style) {
       ++cursorGeneration;
@@ -348,7 +350,17 @@ export function attachRemoteInput(
   const latency = inputLatency(
     () => performance.now(),
     (id) => send({ type: "latency_ping", id }) !== undefined,
-    onInputLatency,
+    (milliseconds) => {
+      // The last samples, for the lab's latency run (numbers only).
+      if (milliseconds !== null) {
+        const samples = ((
+          globalThis as { __beaconInputRtt?: number[] }
+        ).__beaconInputRtt ??= []);
+        samples.push(milliseconds);
+        if (samples.length > 60) samples.shift();
+      }
+      onInputLatency(milliseconds);
+    },
   );
   // Ctrl+V types the viewer's clipboard on the computer, paced under the channel's rate limit.
   const held = new Set<number>();
@@ -1007,6 +1019,22 @@ export function attachRemoteInput(
         onFailure();
         return;
       }
+      // A latency ping answered (ADR 0071): only for this connection's lease, and only an id this page sent.
+      if (display && canPing && event.data.includes('"type":"latency_pong"')) {
+        let pong: { leaseId?: unknown; id?: unknown } | null;
+        try {
+          pong = JSON.parse(event.data);
+        } catch {
+          pong = null;
+        }
+        if (
+          !pong ||
+          pong.leaseId !== signIn.leaseId ||
+          !latency.receive(pong.id)
+        )
+          onFailure();
+        return;
+      }
       // The computer says why it is ending the connection: the view explains instead of waiting for a desktop.
       if (display && event.data.includes('"type":"ended"')) {
         const reason = signInEnded(event.data, signIn);
@@ -1048,6 +1076,7 @@ export function attachRemoteInput(
       display = next;
       canShowAll = next.canShowAll === true;
       canTouch = next.touch === true;
+      canPing = next.latencyPing === true;
       // Every monitor at once: the pointer is in the picture; this page marks the mouse with a small crosshair.
       pictureCursor = next.allMonitors === true;
       if (next.monitors !== undefined)
@@ -1406,7 +1435,7 @@ export function attachRemoteInput(
   document.addEventListener("visibilitychange", visibility);
   const heartbeat = setInterval(() => {
     send({ type: "keep_alive" });
-    latency.tick(android && !document.hidden);
+    latency.tick((android || (Boolean(signIn) && canPing)) && !document.hidden);
   }, 400);
   return () => {
     release();
