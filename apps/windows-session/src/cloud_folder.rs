@@ -192,7 +192,9 @@ impl CloudFolder {
                 PCWSTR(root_wide.as_ptr()),
                 callbacks.as_ptr(),
                 Some(bridge as *const _),
-                CF_CONNECT_FLAG_NONE,
+                // Without this, callbacks carry no path (NormalizedPath is empty): every read fails and every folder
+                // would list as the root.
+                CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH,
             )
         } {
             Ok(connection) => connection,
@@ -533,5 +535,108 @@ mod tests {
     fn times_are_windows_file_times() {
         assert_eq!(file_time(0), 116_444_736_000_000_000);
         assert_eq!(file_time(1), 116_444_736_000_010_000);
+    }
+
+    /// Runs a real read-only sync root under the temporary folder against a viewer kept in memory: the root and a
+    /// subfolder list their own contents, files at both levels read back, and deleting or renaming is refused.
+    /// Ignored by default (it registers a sync root and maps a drive letter for a few seconds); run with
+    /// `cargo test -p beacon-remote-session cloud_folder -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_read_only_share_lists_and_reads_on_this_computer() {
+        use std::collections::HashMap;
+        let viewer: HashMap<String, Vec<u8>> = HashMap::from([
+            ("hello.txt".to_string(), b"hello from the viewer".to_vec()),
+            ("docs/inner.txt".to_string(), b"inside a folder".to_vec()),
+        ]);
+        let (jobs, mut incoming) = tokio::sync::mpsc::channel::<Job>(16);
+        std::thread::spawn(move || {
+            while let Some(job) = incoming.blocking_recv() {
+                match job {
+                    Job::List { path, reply } => {
+                        // The direct children of the asked folder; a deeper file makes its folder a child.
+                        let prefix: String = path.iter().map(|p| format!("{p}/")).collect();
+                        let mut entries: Vec<Entry> = Vec::new();
+                        for (name, bytes) in &viewer {
+                            let Some(rest) = name.strip_prefix(&prefix) else {
+                                continue;
+                            };
+                            let (child, dir) = match rest.split_once('/') {
+                                Some((folder, _)) => (folder, true),
+                                None => (rest, false),
+                            };
+                            if !entries.iter().any(|e| e.name == child) {
+                                entries.push(Entry {
+                                    name: child.to_string(),
+                                    dir,
+                                    size: if dir { 0 } else { bytes.len() as u64 },
+                                    modified: 1,
+                                });
+                            }
+                        }
+                        let _ = reply.try_send(Some(entries));
+                    }
+                    Job::Read {
+                        path,
+                        offset,
+                        length,
+                        reply,
+                    } => {
+                        let bytes = viewer
+                            .get(&path.join("/"))
+                            .map(|b| b[offset as usize..(offset + length) as usize].to_vec());
+                        let _ = reply.try_send(bytes);
+                    }
+                }
+            }
+        });
+        let root = std::env::temp_dir().join(format!("beacon-folder-test-{}", std::process::id()));
+        let folder = CloudFolder::start(&root, jobs).expect("sync root");
+        // Cloud Files sends no callbacks for the provider's own file operations (that would re-enter it), so the
+        // files are touched by another process, as Explorer or an application would.
+        let outside = |script: String| -> Result<String, String> {
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .output()
+                .expect("powershell");
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).into_owned())
+            }
+        };
+        let at = |name: &str| root.join(name).to_string_lossy().replace('\'', "''");
+        let list = |name: &str| {
+            outside(format!(
+                "$ErrorActionPreference='Stop'; (Get-ChildItem -LiteralPath '{}' -Force | ForEach-Object Name) -join ','",
+                at(name)
+            ))
+            .unwrap()
+        };
+        assert_eq!(list(""), "docs,hello.txt");
+        assert_eq!(
+            list("docs"),
+            "inner.txt",
+            "a folder lists its own contents, not the root's"
+        );
+        let read = |name: &str| outside(format!("[IO.File]::ReadAllText('{}')", at(name)));
+        assert_eq!(read("hello.txt").unwrap(), "hello from the viewer");
+        assert_eq!(read(r"docs\inner.txt").unwrap(), "inside a folder");
+        assert!(
+            outside(format!("[IO.File]::Delete('{}')", at("hello.txt"))).is_err(),
+            "a delete is refused"
+        );
+        assert!(
+            outside(format!(
+                "[IO.File]::Move('{}', '{}')",
+                at("hello.txt"),
+                at("moved.txt")
+            ))
+            .is_err(),
+            "a rename is refused"
+        );
+        assert_eq!(list(""), "docs,hello.txt");
+        drop(folder);
+        assert!(!root.exists(), "the placeholders are gone");
     }
 }
