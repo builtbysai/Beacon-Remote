@@ -264,6 +264,7 @@ export function attachRemoteInput(
   let canSound = false;
   // The computer shows a shared folder as a drive (roadmap M4).
   let canFolder = false;
+  let canFolderWrite = false;
   let monitorIndex = 0;
   const locked = () =>
     typeof document !== "undefined" && document.pointerLockElement === element;
@@ -1159,6 +1160,14 @@ export function attachRemoteInput(
         canFolder = next.shareFolder === true;
         element.dispatchEvent(
           new CustomEvent("beacon-folder-offered", { detail: canFolder }),
+        );
+      }
+      if (canFolderWrite !== (next.shareFolderWrite === true)) {
+        canFolderWrite = next.shareFolderWrite === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-folder-write-offered", {
+            detail: canFolderWrite,
+          }),
         );
       }
       if (canSound !== (next.sound === true)) {

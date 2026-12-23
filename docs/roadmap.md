@@ -227,8 +227,11 @@ pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel
 
 **M4. Drive mapping.** Built December 8, read-only (unit-tested, needs a lab run): Share folder on the viewer
 (Chrome and Edge) shows that folder on the computer as a drive letter through Windows Cloud Files, files fetched only
-when opened, removed when sharing stops. Design: [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md). Next:
-read-write. The original plan: A folder picked on the viewer's computer appears as a drive letter on the remote computer:
+when opened, removed when sharing stops. Design: [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md). Until #271
+no file on the drive opened (callbacks had no path). Read-write is built on `feat/folder-write` (December 22, both
+sides; a local Cloud Files test and viewer unit tests, no lab or browser run): "Allow changes" under Share folder,
+offered when the computer advertises `shareFolderWrite`, asks the browser for read-write; saves, deletes, renames in
+one folder and new folders then reach the viewer. Next: a lab run with Chrome or Edge, then merge. The original plan: A folder picked on the viewer's computer appears as a drive letter on the remote computer:
 Windows Cloud Files on the remote side (no driver, contents fetched on demand over the files channel), the browser's
 File System Access API on the viewer's side (Chrome and Edge). Needs its own decision record first.
 

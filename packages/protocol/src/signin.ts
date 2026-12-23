@@ -359,6 +359,8 @@ export const signinDisplay = z
     sound: z.literal(true).optional(),
     // This computer shows a folder the viewer shares as a drive (`share_folder`, ADR 0072).
     shareFolder: z.literal(true).optional(),
+    // The shared folder can be read-write: the viewer's share message may allow changes (ADR 0072).
+    shareFolderWrite: z.literal(true).optional(),
     appWindow: z
       .number()
       .int()

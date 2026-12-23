@@ -3,7 +3,10 @@ import { test } from "node:test";
 import {
   FolderShare,
   MAX_READ,
+  MAX_WRITE,
+  parsePiece,
   parseRequest,
+  piece,
   validName,
 } from "../src/folder-share.js";
 
@@ -97,4 +100,230 @@ test("the shared folder answers lists and ranged reads, and says when something 
   assert.ok(
     texts.some((t) => t === JSON.stringify({ id: 3, error: "missing" })),
   );
+});
+
+// A writable in-memory folder with the browser's handle shape: writes go to a copy swapped in on close, removing a
+// folder that still has entries fails, and handles can be renamed with move().
+type Node = { kind: "file"; name: string; text: string } | MemoryFolder;
+type MemoryFolder = { kind: "directory"; name: string; children: Node[] };
+const memoryFile = (name: string, text: string): Node => ({
+  kind: "file",
+  name,
+  text,
+});
+const memoryFolder = (name: string, children: Node[]): MemoryFolder => ({
+  kind: "directory",
+  name,
+  children,
+});
+function handle(node: Node, parent: MemoryFolder | null): unknown {
+  const move = async (to: string) => {
+    if (!parent) throw new DOMException("", "InvalidModificationError");
+    node.name = to;
+  };
+  if (node.kind === "file")
+    return {
+      kind: "file",
+      name: node.name,
+      move,
+      getFile: async () => new File([node.text], node.name),
+      createWritable: async () => {
+        let copy = new Uint8Array(0);
+        return {
+          write: async (chunk: { position: number; data: Uint8Array }) => {
+            const end = chunk.position + chunk.data.length;
+            if (end > copy.length) {
+              const grown = new Uint8Array(end);
+              grown.set(copy);
+              copy = grown;
+            }
+            copy.set(chunk.data, chunk.position);
+          },
+          close: async () => {
+            node.text = new TextDecoder().decode(copy);
+          },
+          abort: async () => undefined,
+        };
+      },
+    };
+  const find = (name: string, kind: Node["kind"]) =>
+    node.children.find((c) => c.name === name && c.kind === kind);
+  return {
+    kind: "directory",
+    name: node.name,
+    move,
+    async *values() {
+      for (const child of node.children) yield handle(child, node);
+    },
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      let found = find(name, "directory");
+      if (!found && options?.create) {
+        found = memoryFolder(name, []);
+        node.children.push(found);
+      }
+      if (!found) throw new DOMException("", "NotFoundError");
+      return handle(found, node);
+    },
+    async getFileHandle(name: string, options?: { create?: boolean }) {
+      let found = find(name, "file");
+      if (!found && options?.create) {
+        found = memoryFile(name, "");
+        node.children.push(found);
+      }
+      if (!found) throw new DOMException("", "NotFoundError");
+      return handle(found, node);
+    },
+    async removeEntry(name: string) {
+      const found = node.children.find((c) => c.name === name);
+      if (!found) throw new DOMException("", "NotFoundError");
+      if (found.kind === "directory" && found.children.length)
+        throw new DOMException("", "InvalidModificationError");
+      node.children = node.children.filter((c) => c !== found);
+    },
+  };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const answers = (texts: string[]) =>
+  Object.fromEntries(
+    texts
+      .map((t) => JSON.parse(t))
+      .filter((a) => "id" in a)
+      .map((a) => [a.id, a.done ? "done" : a.error]),
+  );
+function share(root: MemoryFolder, write: boolean) {
+  const texts: string[] = [];
+  const folderShare = new FolderShare(
+    handle(root, null) as FileSystemDirectoryHandle,
+    { sendText: (text) => texts.push(text), sendBinary: () => undefined },
+    write,
+  );
+  return { folderShare, texts };
+}
+const text = (s: string) => new TextEncoder().encode(s);
+
+test("a read-only share says so first and refuses every change", async () => {
+  const root = memoryFolder("root", [
+    memoryFile("a.txt", "keep"),
+    memoryFolder("sub", []),
+  ]);
+  const { folderShare, texts } = share(root, false);
+  folderShare.start();
+  assert.deepEqual(JSON.parse(texts[0]!), { op: "share", write: false });
+  folderShare.receive('{"op":"write","id":1,"path":["a.txt"],"size":2}');
+  folderShare.receiveBinary(piece(1, 0, text("no")));
+  folderShare.receive('{"op":"commit","id":1}');
+  folderShare.receive('{"op":"delete","id":2,"path":["a.txt"]}');
+  folderShare.receive('{"op":"rename","id":3,"path":["a.txt"],"to":"b.txt"}');
+  folderShare.receive('{"op":"mkdir","id":4,"path":["new"]}');
+  await settle();
+  assert.deepEqual(answers(texts), {
+    1: "invalid",
+    2: "denied",
+    3: "denied",
+    4: "denied",
+  });
+  assert.deepEqual(
+    root.children.map((c) => c.name),
+    ["a.txt", "sub"],
+  );
+  assert.equal((root.children[0] as { text: string }).text, "keep");
+});
+
+test("a read-write share saves files the computer sends, and deletes, renames and makes folders", async () => {
+  const root = memoryFolder("root", [
+    memoryFile("a.txt", "old"),
+    memoryFolder("full", [memoryFile("x", "")]),
+  ]);
+  const { folderShare, texts } = share(root, true);
+  folderShare.start();
+  assert.deepEqual(JSON.parse(texts[0]!), { op: "share", write: true });
+  // A changed file in two pieces, and a new file in a new folder.
+  folderShare.receive('{"op":"write","id":1,"path":["a.txt"],"size":11}');
+  folderShare.receiveBinary(piece(1, 0, text("hello ")));
+  folderShare.receiveBinary(piece(1, 6, text("there")));
+  folderShare.receive('{"op":"commit","id":1}');
+  folderShare.receive('{"op":"mkdir","id":2,"path":["made"]}');
+  await settle();
+  folderShare.receive('{"op":"write","id":3,"path":["made","n.txt"],"size":0}');
+  folderShare.receive('{"op":"commit","id":3}');
+  folderShare.receive('{"op":"rename","id":4,"path":["a.txt"],"to":"b.txt"}');
+  folderShare.receive('{"op":"delete","id":5,"path":["full"]}');
+  await settle();
+  assert.deepEqual(answers(texts), {
+    1: "done",
+    2: "done",
+    3: "done",
+    4: "done",
+    5: "denied",
+  });
+  const b = root.children.find((c) => c.name === "b.txt") as { text: string };
+  assert.equal(b.text, "hello there");
+  const made = root.children.find((c) => c.name === "made") as MemoryFolder;
+  assert.deepEqual(
+    made.children.map((c) => c.name),
+    ["n.txt"],
+  );
+  assert.ok(
+    root.children.some((c) => c.name === "full"),
+    "a folder that is not empty here stays",
+  );
+  folderShare.receive('{"op":"delete","id":6,"path":["b.txt"]}');
+  await settle();
+  assert.equal(answers(texts)[6], "done");
+  assert.ok(!root.children.some((c) => c.name === "b.txt"));
+});
+
+test("a file that arrives out of order, short, or when sharing ends never replaces the one here", async () => {
+  const root = memoryFolder("root", [memoryFile("a.txt", "keep")]);
+  const { folderShare, texts } = share(root, true);
+  folderShare.receive('{"op":"write","id":1,"path":["a.txt"],"size":4}');
+  folderShare.receiveBinary(piece(1, 2, text("zz")));
+  folderShare.receive('{"op":"commit","id":1}');
+  folderShare.receive('{"op":"write","id":2,"path":["a.txt"],"size":4}');
+  folderShare.receiveBinary(piece(2, 0, text("zz")));
+  folderShare.receive('{"op":"commit","id":2}');
+  folderShare.receive('{"op":"write","id":3,"path":["a.txt"],"size":2}');
+  folderShare.receiveBinary(piece(3, 0, text("zzz")));
+  folderShare.receive('{"op":"commit","id":3}');
+  await settle();
+  assert.deepEqual(answers(texts), {
+    1: "invalid",
+    2: "invalid",
+    3: "invalid",
+  });
+  folderShare.receive('{"op":"write","id":4,"path":["a.txt"],"size":2}');
+  folderShare.receiveBinary(piece(4, 0, text("zz")));
+  folderShare.close();
+  folderShare.receive('{"op":"commit","id":4}');
+  await settle();
+  assert.equal((root.children[0] as { text: string }).text, "keep");
+});
+
+test("change requests are checked like the computer checks them", () => {
+  assert.deepEqual(
+    parseRequest('{"op":"write","id":1,"path":["a"],"size":3}'),
+    { op: "write", id: 1, path: ["a"], size: 3 },
+  );
+  assert.equal(
+    parseRequest(
+      JSON.stringify({ op: "write", id: 1, path: ["a"], size: MAX_WRITE + 1 }),
+    ),
+    null,
+  );
+  assert.equal(parseRequest('{"op":"write","id":1,"path":[],"size":3}'), null);
+  assert.equal(parseRequest('{"op":"delete","id":1,"path":[]}'), null);
+  assert.equal(
+    parseRequest('{"op":"rename","id":1,"path":["a"],"to":"b/c"}'),
+    null,
+  );
+  assert.equal(
+    parseRequest('{"op":"rename","id":1,"path":["a"],"to":".."}'),
+    null,
+  );
+  assert.deepEqual(parseRequest('{"op":"commit","id":7}'), {
+    op: "commit",
+    id: 7,
+  });
+  assert.equal(parsePiece(new ArrayBuffer(4)), null);
+  assert.deepEqual(parsePiece(piece(9, 3, text("ab")))?.offset, 3);
 });
