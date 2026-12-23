@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated December 4, 2026 (handoff refreshed; the December 1 session ended with both machines shut down). This is the one current plan. The previous, longer version (build logs, the November 27
+Updated December 8, 2026 (handoff refreshed after M4 and pasted files; no lab device was connected). This is the one current plan. The previous, longer version (build logs, the November 27
 review table, older milestones) is kept in [history](history/roadmap-2026-11-29-before-cleanup.md); earlier plans are in
 [roadmap history](history/roadmap-history.md). Do not copy status from history without checking it.
 
@@ -52,7 +52,8 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **Built December 4–8 (merged, unreleased, each needs a device run; see the testing queue):** clipboard formatting and
   images (#255, #257), larger messages on the sign-in connection (#255, a real bug: >4 KB lane messages stopped the
   relay), real touch (#258), the input ping (#259), pen (#260), relative mouse (#261), one application window (#262)
-  and the computer's sound (#263); security updates for `serde_json` (RUSTSEC-2026-0649/0650/0659), `serde` and
+  the computer's sound (#263), a viewer folder shown as a read-only drive on the computer (#266, M4, ADR 0072)
+  and sent files landing on the computer's clipboard (#267, M2); security updates for `serde_json` (RUSTSEC-2026-0649/0650/0659), `serde` and
   `pin-project-lite` (yanked). Every new capability is advertised by the computer in its display message first, so
   an older viewer never sees it; the website must still go out before installers that add display fields.
 - **In flight (December 1, end of session):** nothing half-done in code. **Production is still `9261047`.** Merged to
@@ -133,9 +134,12 @@ Kept current as work lands, so a new session can continue without the chat histo
        an enterprise policy or a camera grant in the lab's own Chrome profile), then intra refresh and the 16 ms pause
        after each frame.
     2. M9 design pass and audit (Codex), against design/DIRECTION.md.
-    3. M2 clipboard: formatting and images are built; copied files remain.
+    3. M2 clipboard: built (formatting, images, and files sent from the viewer land on the computer's clipboard to
+       paste in Explorer); device runs. Files copied on the computer to the viewer remain (browsers cannot put
+       files on the viewer's clipboard; a download is the way).
     4. M3 input fidelity: built (touch, pen, relative mouse; keys and Keyboard Lock were in place); device runs.
-    5. M4 drive mapping (decision record first; Windows Cloud Files and the File System Access API).
+    5. M4 drive mapping: read-only built (#266); device run, then read-write, the sharing banner line and the fetch
+       rate limit (ADR 0072).
     6. M5 sound: built (#263), needs a listening run. M6 webcam (Windows 11 virtual camera); microphone, USB, smart
        card and serial wait for the owner's driver-signing decision.
     7. M7: one application window is built (#262); several desktops at once only on Windows Server or Linux.
@@ -149,20 +153,20 @@ Kept current as work lands, so a new session can continue without the chat histo
 Built and unit-tested, waiting for a device run. Each line says what to run and what passing looks like; record the
 result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move the item up into "Where it stands".
 
-| What                              | Needs                                      | Run and expect                                                                                                                                                                                                                                                  |
-| --------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cold boot, automatic sign-in      | The lab laptop (reboots allowed, Dec 1)    | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                                                                                                                                          |
-| Pixel wakes the laptop            | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                                                                                                                                                  |
-| Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                               |
-| Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                       |
-| Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up |
-| Viewer folder as a drive          | The lab laptop and Chrome                  | Share folder, pick a folder with a large video and a document: a drive letter appears on the computer; open both (the video starts before it has all arrived); saving there is refused (read-only); Stop sharing: the drive and its files are gone              |
-| Sound                             | The lab laptop and headphones              | Sound on, play a video on the owner's desktop: it is heard in the viewer, in step with the picture; Sound off, pause or Stop: silence at once                                                                                                                   |
-| One window                        | The lab laptop                             | Windows, pick Notepad: only Notepad is shown and clicks land in it; move and resize it: the picture follows; minimise it: the whole screen comes back                                                                                                           |
-| Relative mouse                    | The lab laptop                             | Lock mouse, then look around in a 3D program or game: the view turns with the mouse without the pointer hitting the screen edge; Esc frees it                                                                                                                   |
-| Pen                               | A tablet or 2-in-1 with a stylus           | Draw in a paint program on the owner's desktop: pressure changes the line, the eraser end erases, the barrel button right-clicks, hovering shows the pen cursor; Stop leaves nothing pressed                                                                    |
-| Real touch                        | A touch-screen viewer (phone or tablet)    | Direct touch mode on the owner's desktop: tap, drag, two-finger pinch in a photo viewer and scroll in a browser behave as touch on Windows; lifting all fingers or Stop leaves nothing pressed                                                                  |
-| Physical checks                   | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                                                                                                                                      |
+| What                              | Needs                                      | Run and expect                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold boot, automatic sign-in      | The lab laptop (reboots allowed, Dec 1)    | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                                                                                                                                                                                                                                                                                               |
+| Pixel wakes the laptop            | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                                                                                                                                                                                                                                                                                                       |
+| Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                                                                                                                                                                                    |
+| Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                                                                                                                                                                            |
+| Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up                                                                                                                                                      |
+| Viewer folder as a drive          | The lab laptop and Chrome                  | Share folder, pick a folder with a large video and a document: a drive letter appears on the computer; open both (the video starts before it has all arrived); changing, deleting or renaming a file there is refused (read-only); check whether a new file can be saved there (Cloud Files cannot refuse it; it would stay on the computer only until sharing ends); Stop sharing: the drive and its files are gone |
+| Sound                             | The lab laptop and headphones              | Sound on, play a video on the owner's desktop: it is heard in the viewer, in step with the picture; Sound off, pause or Stop: silence at once                                                                                                                                                                                                                                                                        |
+| One window                        | The lab laptop                             | Windows, pick Notepad: only Notepad is shown and clicks land in it; move and resize it: the picture follows; minimise it: the whole screen comes back                                                                                                                                                                                                                                                                |
+| Relative mouse                    | The lab laptop                             | Lock mouse, then look around in a 3D program or game: the view turns with the mouse without the pointer hitting the screen edge; Esc frees it                                                                                                                                                                                                                                                                        |
+| Pen                               | A tablet or 2-in-1 with a stylus           | Draw in a paint program on the owner's desktop: pressure changes the line, the eraser end erases, the barrel button right-clicks, hovering shows the pen cursor; Stop leaves nothing pressed                                                                                                                                                                                                                         |
+| Real touch                        | A touch-screen viewer (phone or tablet)    | Direct touch mode on the owner's desktop: tap, drag, two-finger pinch in a photo viewer and scroll in a browser behave as touch on Windows; lifting all fingers or Stop leaves nothing pressed                                                                                                                                                                                                                       |
+| Physical checks                   | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                                                                                                                                                                                                                                                                                           |
 
 ## Plan (December 1, 2026)
 
@@ -204,7 +208,7 @@ sign-in connection carried data-channel messages of at most 4096 bytes, so a lar
 message failed and stopped the relay; it now allows Chrome's 256 KiB. Images (December 8): a copied picture
 moves as PNG in both directions and in Automatic mode, up to 1.5 MB; Windows gets "PNG" and a 32-bit CF_DIBV5
 (decoded by Windows Imaging Component) so programs that know only bitmaps paste it too; both sides advertise
-images first, so older versions never see them. Next: copied files. Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
+images first, so older versions never see them. Sent files (December 8): files sent from the viewer go on the computer's clipboard as `CF_HDROP` (#267). Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
 the files channel), in both directions, under the existing modes and local approval (ADR 0060); the browser side
 through the async clipboard API and paste events.
 
@@ -237,7 +241,9 @@ frames, in sync with the picture, following the default device. The viewer's mic
 signing (owner decision below).
 
 **M6. Devices.** Webcam first: the viewer's camera appears on the remote computer as a Windows 11 virtual camera
-(`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Microphone, USB, smart card and serial are
+(`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Design proposed December 22:
+[ADR 0073](decisions/0073-viewer-camera-as-a-virtual-camera.md) (a frame-source DLL in Windows' camera service fed
+through shared memory; three points to verify on Windows 11 before the build). Microphone, USB, smart card and serial are
 designed with the driver-signing decision.
 
 **M7. Independent sessions and applications.** Built December 8 (unit-tested, needs a device run): one

@@ -189,3 +189,23 @@ test("a page without an image handler does not ask for images", () => {
   client.hello();
   assert.deepEqual(JSON.parse(sent[0] ?? "null"), { op: "hello" });
 });
+
+test("files just sent go on the computer's clipboard only when it says it can", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const client = new ClipboardClient(
+    { open: true, send: (text) => sent.push(JSON.parse(text)) },
+    { mode: () => undefined, pushed: () => undefined },
+  );
+  await assert.rejects(
+    client.writeFiles(2),
+    "not before the computer offers it",
+  );
+  client.receive(
+    JSON.stringify({ type: "mode", mode: "auto", approved: true, files: true }),
+  );
+  assert.equal(client.files, true);
+  const writing = client.writeFiles(2);
+  assert.deepEqual(sent.at(-1), { op: "write-files", count: 2 });
+  client.receive(JSON.stringify({ type: "written-files", count: 2 }));
+  await writing;
+});

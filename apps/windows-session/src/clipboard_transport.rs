@@ -111,7 +111,7 @@ pub fn answer(
     };
     // A viewer may always ask what the setting is, so it can show the right state.
     if op == "hello" {
-        return json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags), "images": true});
+        return json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags), "images": true, "files": true});
     }
     if mode == Mode::Off {
         return refused("off");
@@ -143,6 +143,29 @@ pub fn answer(
                 .filter(|html| !html.is_empty() && html.len() <= MAX_HTML_BYTES);
             if write(text, html) {
                 json!({"type": "written", "chars": text.chars().count()})
+            } else {
+                refused("unavailable")
+            }
+        }
+        // Roadmap M2: the files the viewer just sent (pasted there) go on the clipboard, ready to paste in Explorer.
+        // Only files this computer received in the last two minutes can be named, by how many, never by path.
+        "write-files" => {
+            let count = value.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            if count == 0 || count > 64 {
+                return refused("invalid");
+            }
+            if !approved(mode, flags) {
+                return refused("needs-approval");
+            }
+            if !limiter.allow(now) {
+                return refused("too-fast");
+            }
+            let paths = crate::files::recently_received(count);
+            if paths.is_empty() {
+                return refused("unavailable");
+            }
+            if crate::clipboard_image::write_files(&paths) {
+                json!({"type": "written-files", "count": paths.len()})
             } else {
                 refused("unavailable")
             }
@@ -323,7 +346,7 @@ async fn run(
                 // A change of the setting is told to the viewer at once, so its buttons follow.
                 if announced != Some(mode) {
                     announced = Some(mode);
-                    send(&channel, &json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags), "images": true})).await?;
+                    send(&channel, &json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags), "images": true, "files": true})).await?;
                 }
                 // Automatic: a copy made here goes to the viewer, unless it is ours or marked protected.
                 let now_seq = crate::clipboard::sequence();
@@ -661,7 +684,7 @@ mod tests {
         let (reply, _) = ask(r#"{"op":"hello"}"#, Mode::Off, 0, false, &mut limiter, now);
         assert_eq!(
             reply,
-            json!({"type": "mode", "mode": "off", "approved": false, "images": true})
+            json!({"type": "mode", "mode": "off", "approved": false, "images": true, "files": true})
         );
     }
 
