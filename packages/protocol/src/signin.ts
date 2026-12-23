@@ -16,6 +16,32 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all_monitors") }).strict(),
   // The viewer draws the pointer at its own mouse position (no round trip); the computer sends the shape instead.
   z.object({ type: z.literal("local_cursor"), on: z.boolean() }).strict(),
+  // Roadmap M7: the owner's application windows (the computer answers `windows`), and showing one of them (only when
+  // the display message has `appWindows`).
+  z.object({ type: z.literal("list_windows") }).strict(),
+  // Roadmap M5: the computer's sound on or off (only when the display message has `sound`).
+  z.object({ type: z.literal("sound"), on: z.boolean() }).strict(),
+  // Roadmap M4: share a folder of this device as a drive on the computer (only when the display message has
+  // `shareFolder`).
+  z.object({ type: z.literal("share_folder"), on: z.boolean() }).strict(),
+  z
+    .object({
+      type: z.literal("select_window"),
+      id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
+  // ADR 0071: times this input channel; the computer answers `latency_pong` with the same id (only when the display
+  // message has `latencyPing`).
+  z
+    .object({
+      type: z.literal("latency_ping"),
+      id: z
+        .number()
+        .int()
+        .min(1)
+        .max(2 ** 31),
+    })
+    .strict(),
 ]);
 
 // Deliberately distinct from boot presence and ordinary desktop authorization.
@@ -323,6 +349,48 @@ export const signinDisplay = z
     allMonitors: z.boolean().optional(),
     // This computer understands `all_monitors` (older ones end the connection on a message they do not know).
     canShowAll: z.literal(true).optional(),
+    // This computer takes real touch (`touch` input with every finger), not only the mouse (roadmap M3).
+    touch: z.literal(true).optional(),
+    // This computer takes a pen (`pen` input with pressure, tilt, barrel and eraser).
+    pen: z.literal(true).optional(),
+    // This computer shows one application window on request (`list_windows`, `select_window`), and which one now.
+    appWindows: z.literal(true).optional(),
+    // This computer sends its sound on request (`sound`), on the `beacon-sound-v1` channel.
+    sound: z.literal(true).optional(),
+    // This computer shows a folder the viewer shares as a drive (`share_folder`, ADR 0072).
+    shareFolder: z.literal(true).optional(),
+    appWindow: z
+      .number()
+      .int()
+      .min(1)
+      .max(Number.MAX_SAFE_INTEGER)
+      .nullable()
+      .optional(),
+    // This computer takes relative mouse moves (`move_relative`, a locked pointer).
+    relativeMouse: z.literal(true).optional(),
+    // This computer answers `latency_ping` (ADR 0071).
+    latencyPing: z.literal(true).optional(),
+  })
+  .strict();
+// The owner's application windows, answering `list_windows` (titles only, at most 40).
+export const signinWindows = z
+  .object({
+    type: z.literal("windows"),
+    version: z.literal(1),
+    scope: z.literal("windows:sign-in"),
+    leaseId: z.string().uuid(),
+    instanceId: z.string().uuid(),
+    consoleSessionId: z.number().int().min(1).max(0xfffffffe),
+    windows: z
+      .array(
+        z
+          .object({
+            id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+            title: z.string().min(1).max(200),
+          })
+          .strict(),
+      )
+      .max(40),
   })
   .strict();
 // Why the computer is ending this connection, sent just before it does (so the viewer explains instead of waiting).

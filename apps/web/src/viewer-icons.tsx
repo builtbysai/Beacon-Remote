@@ -16,6 +16,9 @@ const paths: Record<string, string> = {
   fullscreen:
     "M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4",
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  // A mouse with a lock bar: the pointer is held in the picture.
+  pointerLock:
+    "M12 3a5 5 0 0 1 5 5v8a5 5 0 0 1-10 0V8a5 5 0 0 1 5-5zM12 3v6M7 9.5h10",
   sound:
     "M5 9.5h3L12 6v12l-4-3.5H5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11",
   mute: "M5 9.5h3L12 6v12l-4-3.5H5zM16 9.5l4 5M20 9.5l-4 5",

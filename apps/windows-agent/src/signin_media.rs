@@ -143,6 +143,29 @@ const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
 /// The viewer lost a keyframe and asked for a new one (PLI or FIR): the video loop sends one, at most every
 /// `KEYFRAME_GAP`, instead of leaving the picture frozen until the next periodic keyframe.
 static KEYFRAME_WANTED: AtomicBool = AtomicBool::new(false);
+/// Roadmap M5: the viewer asked for the computer's sound (on) or to stop it; `SOUND_CHANGED` says the peer loop has not
+/// acted on it yet.
+static SOUND_WANTED: AtomicBool = AtomicBool::new(false);
+static SOUND_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Roadmap M4: the viewer shares a folder as a drive (on) or stops; `FOLDER_CHANGED` as for sound.
+static FOLDER_WANTED: AtomicBool = AtomicBool::new(false);
+static FOLDER_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The viewer started or stopped sharing a folder.
+pub(crate) fn want_folder(on: bool) {
+    FOLDER_WANTED.store(on, Ordering::Release);
+    FOLDER_CHANGED.store(true, Ordering::Release);
+}
+/// The viewer turned the computer's sound on or off.
+pub(crate) fn want_sound(on: bool) {
+    SOUND_WANTED.store(on, Ordering::Release);
+    SOUND_CHANGED.store(true, Ordering::Release);
+}
+/// The largest data channel message on this connection (Chrome accepts up to 256 KiB).
+const MAX_MESSAGE: u32 = 256 * 1024;
+/// Room to receive a few of the largest messages at once.
+const RECEIVE_BUFFER: u32 = 1024 * 1024;
+/// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
+const SEND_BUFFER: usize = 1024 * 1024;
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
 /// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
@@ -771,7 +794,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
@@ -780,7 +803,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -807,7 +830,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                 checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -817,12 +840,23 @@ async fn input(
                 if rate.elapsed()>=Duration::from_secs(1){rate=Instant::now();messages=0;}
                 messages+=1;if messages>500{return Err(rejected());}
                 adapter.as_mut().ok_or_else(rejected)?.receive(message.data.to_vec())?;
+                // Roadmap M7: the owner's application windows, when asked (titles only, bounded).
+                if adapter.as_mut().ok_or_else(rejected)?.take_windows_asked() {
+                    let windows: Vec<_> = (if crate::signin_worker::continuing() && on_owner_desktop(&scope) {crate::signin_window::list()} else {Vec::new()}).into_iter().map(|(id, title)| serde_json::json!({"id":id,"title":title})).collect();
+                    let list=serde_json::json!({"type":"windows","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"windows":windows});
+                    checked(&scope,true,channel.send_text(&list.to_string())).await?;
+                }
+                // ADR 0071: a latency ping is answered at once, on the same channel.
+                if let Some(id)=adapter.as_mut().ok_or_else(rejected)?.take_pong() {
+                    let pong=serde_json::json!({"type":"latency_pong","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"id":id});
+                    checked(&scope,true,channel.send_text(&pong.to_string())).await?;
+                }
                 // A monitor switch: send the new monitor's geometry so the viewer maps the pointer to it.
                 if adapter.as_mut().ok_or_else(rejected)?.take_geometry_change() {
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
                 }
             },
@@ -901,16 +935,19 @@ fn configured_peer(
             RTCIceTransportPolicy::All
         })
         .build();
+    // Messages up to Chrome's own limit (256 KiB): the feature lanes relayed on this connection carry file chunks
+    // (64 KiB), clipboard (64 KiB) and print jobs, and each lane checks its own size; the input lane still refuses
+    // anything over 4096 bytes. At 4096 a larger message failed to send and stopped the relay.
     let settings = SettingEngineBuilder::new()
-        .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(4096))
-        .with_sctp_max_receive_buffer_size(64 * 1024)
+        .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(MAX_MESSAGE))
+        .with_sctp_max_receive_buffer_size(RECEIVE_BUFFER)
         .build();
     let builder = PeerConnectionBuilder::new()
         .with_configuration(config)
         .with_media_engine(engine)
         .with_interceptor_registry(registry)
         .with_setting_engine(settings)
-        .with_data_channel_send_buffer_limit(8192)
+        .with_data_channel_send_buffer_limit(SEND_BUFFER)
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(handler)
         // The WebRTC stack expands the wildcard into one socket per local interface, so each becomes a host candidate.
@@ -980,6 +1017,7 @@ async fn peer(
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
             let mut sent=0u64;
+            let mut payload_type=None;
             let mut input_to_sent=Vec::<u128>::new();let mut encoded_to_sent=Vec::<u128>::new();
             // Each sample's duration is the real time since the previous one, so RTP timestamps follow the actual frame
             // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
@@ -992,6 +1030,30 @@ async fn peer(
             let mut relay_replies=None::<mpsc::Receiver<Command>>;
             let mut tick=tokio::time::interval(Duration::from_millis(10));
             let result=async {loop {tokio::select! {biased;
+                // A finished frame goes out before the 10 ms housekeeping below (ADR 0071): it used to wait behind it.
+                packet=receiver.recv()=>{
+                    let packet=packet.ok_or_else(rejected)?;
+                    if let Err(error)=scope.authorize(){crate::signin_worker::trace(&format!("peer loop: authority check before sending failed: {error}"));return Err(error);}
+                    // The negotiated payload type does not change during the connection: read it once.
+                    let payload=match payload_type {Some(known)=>known,None=>{
+                        let parameters=checked(&scope,true,sender.get_parameters()).await?;
+                        let found=parameters.rtp_parameters.codecs.first().ok_or_else(rejected)?.payload_type;
+                        payload_type=Some(found);found
+                    }};
+                    // Bytes owns zeroizing storage, including while buffered in RTP.
+                    let pressed=packet.input;
+                    let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
+                    checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
+                    sent+=1;
+                    // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
+                    if let Some((input,encoded))=pressed {
+                        input_to_sent.push(input.elapsed().as_millis());encoded_to_sent.push(encoded.elapsed().as_millis());
+                        if encoded_to_sent.len()>=20 {encoded_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: encoded to sent (queue, packetising) median {} ms, p90 {} ms",encoded_to_sent[10],encoded_to_sent[18]));encoded_to_sent.clear();}
+                        if input_to_sent.len()>=20 {input_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: input to frame sent median {} ms, p90 {} ms",input_to_sent[10],input_to_sent[18]));input_to_sent.clear();}
+                    }
+                    if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
+                },
+
                 _=tick.tick()=>{
                     if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
@@ -1005,6 +1067,26 @@ async fn peer(
                         let (_,_,console)=scope.signaling_binding()?;
                         if crate::signin_worker::owner_desktop_console(console) && crate::signin_worker::locked_console()!=Some(console) {
                             relay_connect=Some(tokio::spawn(crate::signin_relay::prepare(console)));
+                        }
+                    }
+                    // Roadmap M5: the viewer's sound channel, only on request and only while the relay runs (the owner's
+                    // own desktop); unordered and without retransmits, so a lost packet never holds up the next ones.
+                    if relay_started && SOUND_CHANGED.swap(false,Ordering::AcqRel) {
+                        if SOUND_WANTED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
+                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Sound.label(),Some(RTCDataChannelInit{ordered:false,max_retransmits:Some(0),..Default::default()}))).await?;
+                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Sound,channel.clone()) {let _=channel.close().await;}
+                        } else {
+                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Sound);
+                        }
+                    }
+                    // Roadmap M4: the viewer's folder as a drive, only on request and only while the relay runs; ordered
+                    // and reliable (requests and answers must all arrive, in order).
+                    if relay_started && FOLDER_CHANGED.swap(false,Ordering::AcqRel) {
+                        if FOLDER_WANTED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
+                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Folder.label(),Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?;
+                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Folder,channel.clone()) {let _=channel.close().await;}
+                        } else {
+                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Folder);
                         }
                     }
                     if relay_connect.as_ref().is_some_and(|task|task.is_finished()) {
@@ -1067,24 +1149,6 @@ async fn peer(
                 candidate=candidate_receiver.recv()=>{
                     let candidate=candidate.ok_or_else(rejected)?;
                     signaling.send(Command::Candidate(Candidate{candidate:candidate.candidate,sdp_mid:candidate.sdp_mid,sdp_m_line_index:candidate.sdp_mline_index}))?;
-                },
-                packet=receiver.recv()=>{
-                    let packet=packet.ok_or_else(rejected)?;
-                    if let Err(error)=scope.authorize(){crate::signin_worker::trace(&format!("peer loop: authority check before sending failed: {error}"));return Err(error);}
-                    let parameters=checked(&scope,true,sender.get_parameters()).await?;
-                    let payload=parameters.rtp_parameters.codecs.first().ok_or_else(rejected)?.payload_type;
-                    // Bytes owns zeroizing storage, including while buffered in RTP.
-                    let pressed=packet.input;
-                    let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
-                    checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
-                    sent+=1;
-                    // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
-                    if let Some((input,encoded))=pressed {
-                        input_to_sent.push(input.elapsed().as_millis());encoded_to_sent.push(encoded.elapsed().as_millis());
-                        if encoded_to_sent.len()>=20 {encoded_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: encoded to sent (queue, packetising) median {} ms, p90 {} ms",encoded_to_sent[10],encoded_to_sent[18]));encoded_to_sent.clear();}
-                        if input_to_sent.len()>=20 {input_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: input to frame sent median {} ms, p90 {} ms",input_to_sent[10],input_to_sent[18]));input_to_sent.clear();}
-                    }
-                    if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
                 },
             }}}.await;
             scope.stop();
@@ -1405,7 +1469,10 @@ mod tests {
             assert!(offer.sdp.contains("a=sendonly"));
             assert!(offer.sdp.contains("H264/90000"));
             assert!(offer.sdp.contains("m=application "));
-            assert!(offer.sdp.contains("a=max-message-size:4096"));
+            // The connection allows the feature lanes up to Chrome limit; the input lane bounds itself to 4096 bytes.
+            assert!(offer
+                .sdp
+                .contains(&format!("a=max-message-size:{MAX_MESSAGE}")));
             assert!(!offer.sdp.contains("m=audio "));
             assert!(!offer.sdp.contains("VP8/"));
             pc.close().await.unwrap();

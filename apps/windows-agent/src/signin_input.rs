@@ -5,10 +5,10 @@ use crate::{
     signin_scope::{self, SignInScope, TICKS_PER_MILLISECOND as T},
     HostError,
 };
-use beacon_remote_core::{Display, Input, MouseButton};
+use beacon_remote_core::{Display, Input, MouseButton, PenPhase, TouchPhase, MAX_TOUCH_CONTACTS};
 use serde::Deserialize;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     os::windows::io::AsRawHandle,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -132,8 +132,8 @@ impl Layout {
         {
             return Err(rejected());
         }
-        layout.pointer(0, 0)?;
-        layout.pointer(layout.width - 1, layout.height - 1)?;
+        layout.monitor_pointer(0, 0)?;
+        layout.monitor_pointer(layout.width - 1, layout.height - 1)?;
         Ok(layout)
     }
     /// Every monitor at once: the whole virtual screen, in physical pixels (the caller made this thread DPI-aware), the
@@ -163,7 +163,23 @@ impl Layout {
         layout.pointer(layout.width - 1, layout.height - 1)?;
         Ok(layout)
     }
+    /// The shown window's crop, when one is shown on this monitor (roadmap M7): input lands inside it.
+    fn crop(&self, x: u32, y: u32) -> Result<(u32, u32), HostError> {
+        match crate::signin_window::crop().filter(|_| self.monitor != 0) {
+            Some((left, top, width, height)) => {
+                if x >= width || y >= height {
+                    return Err(rejected());
+                }
+                Ok((left as u32 + x, top as u32 + y))
+            }
+            None => Ok((x, y)),
+        }
+    }
     fn pointer(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
+        let (x, y) = self.crop(x, y)?;
+        self.monitor_pointer(x, y)
+    }
+    fn monitor_pointer(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
         if x >= self.width || y >= self.height {
             return Err(rejected());
         }
@@ -178,11 +194,25 @@ impl Layout {
             )?,
         ))
     }
+    /// A picture pixel as a screen position in physical pixels (synthetic touch takes these, not the mouse's range).
+    fn screen(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
+        let (x, y) = self.crop(x, y)?;
+        if x >= self.width || y >= self.height {
+            return Err(rejected());
+        }
+        Ok((self.left + x as i32, self.top + y as i32))
+    }
     fn display(&self) -> Display {
+        // One window shown: the viewer's picture is that window.
+        let (width, height) = crate::signin_window::crop()
+            .filter(|_| self.monitor != 0)
+            .map_or((self.width, self.height), |(_, _, width, height)| {
+                (width, height)
+            });
         Display {
             id: crate::signin_capture::DISPLAY.into(),
-            width: self.width,
-            height: self.height,
+            width,
+            height,
             origin_x: self.left,
             origin_y: self.top,
             scale: 1.0,
@@ -201,9 +231,43 @@ fn axis(pixel: i64, size: i32) -> Result<i32, HostError> {
 /// input to the next changed frame.
 pub(crate) static LAST_INPUT: std::sync::Mutex<Option<std::time::Instant>> =
     std::sync::Mutex::new(None);
+/// One touch frame for Windows: every finger in contact (or lifting), at screen pixels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TouchFrame {
+    count: usize,
+    contacts: [(u8, i32, i32, TouchPhase); MAX_TOUCH_CONTACTS],
+}
+impl TouchFrame {
+    fn contacts(&self) -> &[(u8, i32, i32, TouchPhase)] {
+        &self.contacts[..self.count]
+    }
+}
+/// One pen event for Windows, at screen pixels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PenEvent {
+    x: i32,
+    y: i32,
+    phase: PenPhase,
+    pressure: u16,
+    tilt_x: i8,
+    tilt_y: i8,
+    barrel: bool,
+    eraser: bool,
+}
+/// Where the pen is: out of range, above the screen, or touching it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PenState {
+    Away,
+    Hovering,
+    Touching,
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Event {
     Pointer(i32, i32),
+    /// A relative mouse move (a locked pointer).
+    Relative(i32, i32),
+    Touch(TouchFrame),
+    Pen(PenEvent),
     Button(MouseButton, bool),
     Scroll(i32, bool),
     Scan(u16, bool, bool),
@@ -237,12 +301,131 @@ impl Gate for SignInScope {
 /// starts nothing, and Windows keeps one button and key state for the whole session, so dropping it would leave a
 /// button pressed (a stuck drag) on the desktop now shown. Anything else was aimed at the old desktop and is dropped.
 fn delivered_across_a_switch(event: Event) -> bool {
-    matches!(
-        event,
-        Event::Button(_, false) | Event::Scan(_, _, false) | Event::Unicode(_, false)
-    )
+    match event {
+        Event::Button(_, false) | Event::Scan(_, _, false) | Event::Unicode(_, false) => true,
+        // Lifting the pen or taking it away is a release too.
+        Event::Pen(pen) => matches!(pen.phase, PenPhase::Up | PenPhase::Leave),
+        // Lifting every finger is a release too.
+        Event::Touch(frame) => frame
+            .contacts()
+            .iter()
+            .all(|contact| contact.3 == TouchPhase::Up),
+        _ => false,
+    }
 }
-struct WindowsSink;
+/// Windows' input, and the synthetic touch and pen devices once a viewer uses them (created on first use, Windows 10
+/// 1809+).
+struct WindowsSink {
+    touch: isize,
+    pen: isize,
+}
+impl Drop for WindowsSink {
+    fn drop(&mut self) {
+        for device in [self.touch, self.pen] {
+            if device != 0 {
+                unsafe {
+                    windows_sys::Win32::UI::Controls::DestroySyntheticPointerDevice(device as _)
+                };
+            }
+        }
+    }
+}
+impl WindowsSink {
+    fn pen(&mut self, pen: &PenEvent) -> Result<(), HostError> {
+        use windows_sys::Win32::UI::{
+            Controls::{CreateSyntheticPointerDevice, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO},
+            Input::Pointer::*,
+        };
+        if self.pen == 0 {
+            let device =
+                unsafe { CreateSyntheticPointerDevice(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT) };
+            if device.is_null() {
+                return Err(rejected());
+            }
+            self.pen = device as isize;
+        }
+        let touching = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_FIRSTBUTTON;
+        let mut flags = match pen.phase {
+            PenPhase::Hover => POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE,
+            PenPhase::Down => POINTER_FLAG_DOWN | touching,
+            PenPhase::Move => POINTER_FLAG_UPDATE | touching,
+            PenPhase::Up => POINTER_FLAG_UP | POINTER_FLAG_INRANGE,
+            PenPhase::Leave => POINTER_FLAG_UPDATE,
+        };
+        let mut pen_flags = PEN_FLAG_NONE;
+        if pen.barrel {
+            flags |= POINTER_FLAG_SECONDBUTTON;
+            pen_flags |= PEN_FLAG_BARREL;
+        }
+        if pen.eraser {
+            pen_flags |= PEN_FLAG_ERASER | PEN_FLAG_INVERTED;
+        }
+        let mut info = POINTER_PEN_INFO::default();
+        info.pointerInfo.pointerType = PT_PEN;
+        info.pointerInfo.pointerId = 0;
+        info.pointerInfo.ptPixelLocation = POINT { x: pen.x, y: pen.y };
+        info.pointerInfo.pointerFlags = flags;
+        info.penFlags = pen_flags;
+        info.penMask = PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y;
+        info.pressure = u32::from(pen.pressure);
+        info.tiltX = i32::from(pen.tilt_x);
+        info.tiltY = i32::from(pen.tilt_y);
+        let typed = POINTER_TYPE_INFO {
+            r#type: PT_PEN,
+            Anonymous: windows_sys::Win32::UI::Controls::POINTER_TYPE_INFO_0 { penInfo: info },
+        };
+        if unsafe { InjectSyntheticPointerInput(self.pen as _, &typed, 1) } == 0 {
+            return Err(rejected());
+        }
+        Ok(())
+    }
+    fn touch(&mut self, frame: &TouchFrame) -> Result<(), HostError> {
+        use windows_sys::Win32::UI::{
+            Controls::{CreateSyntheticPointerDevice, POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO},
+            Input::Pointer::*,
+        };
+        if self.touch == 0 {
+            let device = unsafe {
+                CreateSyntheticPointerDevice(
+                    PT_TOUCH,
+                    MAX_TOUCH_CONTACTS as u32,
+                    POINTER_FEEDBACK_DEFAULT,
+                )
+            };
+            if device.is_null() {
+                return Err(rejected());
+            }
+            self.touch = device as isize;
+        }
+        let mut infos = [POINTER_TYPE_INFO::default(); MAX_TOUCH_CONTACTS];
+        for (info, &(id, x, y, phase)) in infos.iter_mut().zip(frame.contacts()) {
+            let mut touch = POINTER_TOUCH_INFO::default();
+            touch.pointerInfo.pointerType = PT_TOUCH;
+            touch.pointerInfo.pointerId = u32::from(id);
+            touch.pointerInfo.ptPixelLocation = POINT { x, y };
+            touch.pointerInfo.pointerFlags = match phase {
+                TouchPhase::Down => {
+                    POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                }
+                TouchPhase::Move => {
+                    POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                }
+                TouchPhase::Up => POINTER_FLAG_UP,
+            };
+            touch.touchFlags = TOUCH_FLAG_NONE;
+            touch.touchMask = TOUCH_MASK_NONE;
+            info.r#type = PT_TOUCH;
+            info.Anonymous.touchInfo = touch;
+        }
+        if unsafe {
+            InjectSyntheticPointerInput(self.touch as _, infos.as_ptr(), frame.count as u32)
+        } == 0
+        {
+            return Err(rejected());
+        }
+        Ok(())
+    }
+}
 impl Sink for WindowsSink {
     fn layout(&self) -> Result<Layout, HostError> {
         Layout::read()
@@ -260,6 +443,14 @@ impl Sink for WindowsSink {
         {
             return Ok(());
         }
+        if let Event::Touch(frame) = event {
+            let _dpi = Dpi::physical()?;
+            return self.touch(&frame);
+        }
+        if let Event::Pen(pen) = event {
+            let _dpi = Dpi::physical()?;
+            return self.pen(&pen);
+        }
         let mut input = INPUT::default();
         let _dpi = if matches!(event, Event::Pointer(..)) {
             Some(Dpi::physical()?)
@@ -267,6 +458,16 @@ impl Sink for WindowsSink {
             None
         };
         match event {
+            Event::Touch(_) | Event::Pen(_) => unreachable!("sent above"),
+            Event::Relative(dx, dy) => {
+                input.r#type = INPUT_MOUSE;
+                input.Anonymous.mi = MOUSEINPUT {
+                    dx,
+                    dy,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    ..Default::default()
+                };
+            }
             Event::Pointer(x, y) => {
                 input.r#type = INPUT_MOUSE;
                 input.Anonymous.mi = MOUSEINPUT {
@@ -337,6 +538,10 @@ struct Tracked<S: Sink> {
     modifiers: BTreeSet<(u16, bool)>,
     buttons: BTreeSet<MouseButton>,
     unicode: BTreeSet<u16>,
+    /// Fingers in contact and where each last was (screen pixels): lifted on release like held keys.
+    touches: BTreeMap<u8, (i32, i32)>,
+    /// The pen and where it last was: lifted and taken away on release.
+    pen: (PenState, i32, i32),
     sequence: u64,
     activity: u64,
     ended: Option<u64>,
@@ -352,13 +557,19 @@ impl<S: Sink> Tracked<S> {
             modifiers: BTreeSet::new(),
             buttons: BTreeSet::new(),
             unicode: BTreeSet::new(),
+            touches: BTreeMap::new(),
+            pen: (PenState::Away, 0, 0),
             sequence: 0,
             activity: now,
             ended: None,
         })
     }
     fn held(&self) -> bool {
-        !self.keys.is_empty() || !self.buttons.is_empty() || !self.unicode.is_empty()
+        !self.keys.is_empty()
+            || !self.buttons.is_empty()
+            || !self.unicode.is_empty()
+            || !self.touches.is_empty()
+            || self.pen.0 != PenState::Away
     }
     fn release(&mut self) {
         // Remembered modifiers are only a note for the next key; a release forgets them even when nothing can be sent.
@@ -377,6 +588,46 @@ impl<S: Sink> Tracked<S> {
         self.unicode.retain(|&unit| {
             !self.gate.cleanup() || self.sink.send(Event::Unicode(unit, false)).is_err()
         });
+        // Every finger still down is lifted in one frame (Windows needs them together).
+        if !self.touches.is_empty() && self.gate.cleanup() {
+            let mut frame = TouchFrame {
+                count: 0,
+                contacts: [(0, 0, 0, TouchPhase::Up); MAX_TOUCH_CONTACTS],
+            };
+            for (&id, &(x, y)) in &self.touches {
+                frame.contacts[frame.count] = (id, x, y, TouchPhase::Up);
+                frame.count += 1;
+            }
+            if self.sink.send(Event::Touch(frame)).is_ok() {
+                self.touches.clear();
+            }
+        }
+        // The pen is lifted if touching, then taken out of range.
+        let (state, x, y) = self.pen;
+        let pen = |phase| {
+            Event::Pen(PenEvent {
+                x,
+                y,
+                phase,
+                pressure: 0,
+                tilt_x: 0,
+                tilt_y: 0,
+                barrel: false,
+                eraser: false,
+            })
+        };
+        if state == PenState::Touching
+            && self.gate.cleanup()
+            && self.sink.send(pen(PenPhase::Up)).is_ok()
+        {
+            self.pen.0 = PenState::Hovering;
+        }
+        if self.pen.0 == PenState::Hovering
+            && self.gate.cleanup()
+            && self.sink.send(pen(PenPhase::Leave)).is_ok()
+        {
+            self.pen.0 = PenState::Away;
+        }
     }
     fn end(&mut self, now: u64) {
         self.ended.get_or_insert(now);
@@ -390,10 +641,14 @@ impl<S: Sink> Tracked<S> {
         self.sink.send(event)?;
         // For the latency trace: when a key or button went down (what an application acts on; its release and
         // pointer moves are not paired with a picture change). The first one not yet answered by a frame is kept.
-        if matches!(
-            event,
-            Event::Button(_, true) | Event::Scan(_, _, true) | Event::Unicode(_, true)
-        ) {
+        let touched = matches!(event, Event::Touch(frame) if frame.contacts().iter().any(|c| c.3 == TouchPhase::Down))
+            || matches!(event, Event::Pen(pen) if pen.phase == PenPhase::Down);
+        if touched
+            || matches!(
+                event,
+                Event::Button(_, true) | Event::Scan(_, _, true) | Event::Unicode(_, true)
+            )
+        {
             if let Ok(mut last) = LAST_INPUT.lock() {
                 last.get_or_insert_with(std::time::Instant::now);
             }
@@ -523,6 +778,104 @@ impl<S: Sink> Tracked<S> {
                 }
                 Input::KeepAlive => (),
                 Input::ClipboardRead => return Err(rejected()),
+                Input::MoveRelative { dx, dy } => {
+                    self.live_send(Event::Relative(*dx, *dy))?;
+                }
+                Input::Pen {
+                    display_id,
+                    x,
+                    y,
+                    phase,
+                    pressure,
+                    tilt_x,
+                    tilt_y,
+                    barrel,
+                    eraser,
+                } => {
+                    if display_id != crate::signin_capture::DISPLAY {
+                        return Err(rejected());
+                    }
+                    // Each step follows from where the pen is: it goes down from above the screen (or straight from
+                    // out of range), moves and lifts while touching, and leaves when not touching.
+                    let next = match (self.pen.0, phase) {
+                        (PenState::Away | PenState::Hovering, PenPhase::Hover) => {
+                            PenState::Hovering
+                        }
+                        (PenState::Away | PenState::Hovering, PenPhase::Down) => PenState::Touching,
+                        (PenState::Touching, PenPhase::Move) => PenState::Touching,
+                        (PenState::Touching, PenPhase::Up) => PenState::Hovering,
+                        (PenState::Hovering, PenPhase::Leave) => PenState::Away,
+                        _ => return Err(rejected()),
+                    };
+                    let (sx, sy) = self.layout.screen(*x, *y)?;
+                    let event = PenEvent {
+                        x: sx,
+                        y: sy,
+                        phase: *phase,
+                        pressure: if matches!(phase, PenPhase::Down | PenPhase::Move) {
+                            *pressure
+                        } else {
+                            0
+                        },
+                        tilt_x: *tilt_x,
+                        tilt_y: *tilt_y,
+                        barrel: *barrel,
+                        eraser: *eraser,
+                    };
+                    let before = self.pen;
+                    self.pen = (next, sx, sy);
+                    if let Err(error) = self.live_send(Event::Pen(event)) {
+                        // Not delivered: the pen is where it was.
+                        self.pen = before;
+                        return Err(error);
+                    }
+                }
+                Input::Touch {
+                    display_id,
+                    contacts,
+                } => {
+                    if display_id != crate::signin_capture::DISPLAY {
+                        return Err(rejected());
+                    }
+                    // The frame must agree with what is held: a new finger goes down, a known one moves or lifts,
+                    // and every finger still down is in the frame (Windows needs them all, every time).
+                    let mut frame = TouchFrame {
+                        count: 0,
+                        contacts: [(0, 0, 0, TouchPhase::Up); MAX_TOUCH_CONTACTS],
+                    };
+                    for contact in contacts {
+                        let known = self.touches.contains_key(&contact.id);
+                        if known == (contact.phase == TouchPhase::Down) {
+                            return Err(rejected());
+                        }
+                        let (x, y) = self.layout.screen(contact.x, contact.y)?;
+                        frame.contacts[frame.count] = (contact.id, x, y, contact.phase);
+                        frame.count += 1;
+                    }
+                    if self
+                        .touches
+                        .keys()
+                        .any(|id| !contacts.iter().any(|contact| contact.id == *id))
+                    {
+                        return Err(rejected());
+                    }
+                    for &(id, x, y, phase) in frame.contacts() {
+                        if phase == TouchPhase::Up {
+                            self.touches.remove(&id);
+                        } else {
+                            self.touches.insert(id, (x, y));
+                        }
+                    }
+                    if let Err(error) = self.live_send(Event::Touch(frame)) {
+                        // Not delivered: fingers that just went down are not held; known ones stay to be lifted.
+                        for &(id, _, _, phase) in frame.contacts() {
+                            if phase == TouchPhase::Down {
+                                self.touches.remove(&id);
+                            }
+                        }
+                        return Err(error);
+                    }
+                }
             }
             Ok(())
         })();
@@ -575,6 +928,24 @@ enum AttentionInput {
     LocalCursor {
         on: bool,
     },
+    /// ADR 0071: the viewer times this input channel; the worker answers at once with the same id.
+    LatencyPing {
+        id: u64,
+    },
+    /// Roadmap M5: the computer's sound on (the worker opens its lane) or off.
+    Sound {
+        on: bool,
+    },
+    /// Roadmap M4: the viewer shares a folder as a drive (the worker opens its lane) or stops.
+    ShareFolder {
+        on: bool,
+    },
+    /// Roadmap M7: the owner's application windows, to pick one.
+    ListWindows {},
+    /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
+    SelectWindow {
+        id: i64,
+    },
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -615,11 +986,23 @@ pub struct SignInInput {
     watchdog: Option<JoinHandle<()>>,
     /// The viewer switched monitors: the display message must be sent again.
     geometry_changed: bool,
+    /// A latency ping to answer (its id), sent by the input loop.
+    pong: Option<u64>,
+    /// The viewer asked for the window list; the input loop sends it.
+    windows_asked: bool,
 }
 impl SignInInput {
     /// Whether the display message must be sent again (a monitor switch); clears it.
     pub fn take_geometry_change(&mut self) -> bool {
         std::mem::take(&mut self.geometry_changed)
+    }
+    /// The latency ping to answer now, if one came in; clears it.
+    pub fn take_pong(&mut self) -> Option<u64> {
+        self.pong.take()
+    }
+    /// Whether the window list must be sent; clears it.
+    pub fn take_windows_asked(&mut self) -> bool {
+        std::mem::take(&mut self.windows_asked)
     }
     pub fn start(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let result = Self::start_inner(scope.clone());
@@ -631,7 +1014,7 @@ impl SignInInput {
     fn start_inner(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         scope.authorize()?;
         let state = Arc::new(Mutex::new(Tracked::new(
-            WindowsSink,
+            WindowsSink { touch: 0, pen: 0 },
             scope.clone(),
             signin_scope::tick(),
         )?));
@@ -661,6 +1044,8 @@ impl SignInInput {
             state,
             cancel,
             geometry_changed: false,
+            pong: None,
+            windows_asked: false,
             watchdog: Some(watchdog),
         })
     }
@@ -725,6 +1110,48 @@ impl SignInInput {
                     }
                     state.layout = state.sink.layout()?;
                     self.geometry_changed = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::ShareFolder { on }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_folder(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Sound { on }) => {
+                    // Only where the sound goes changes; nothing is injected.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_sound(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::ListWindows {}) => {
+                    // Answered everywhere (an empty list away from the owner's desktop), so a viewer asking early is not
+                    // cut off.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    self.windows_asked = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::SelectWindow { id }) => {
+                    // As a monitor switch: nothing held crosses over; then capture and input follow the window. A window
+                    // that closed since the list was sent is simply not shown (the connection carries on).
+                    state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
+                    if *id <= 0 {
+                        return Err(rejected());
+                    }
+                    if crate::signin_worker::continuing()
+                        && crate::signin_capture::show_window(*id as isize)
+                    {
+                        state.layout = state.sink.layout()?;
+                    }
+                    self.geometry_changed = true;
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::LatencyPing { id }) => {
+                    // Shares the input lane's replay sequence; nothing is injected.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    if *id == 0 || *id > (1 << 31) {
+                        return Err(rejected());
+                    }
+                    self.pong = Some(*id);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::LocalCursor { on }) => {
@@ -907,6 +1334,173 @@ mod tests {
             down: true,
         }
     }
+    fn touch(contacts: &[(u8, u32, u32, &str)]) -> Input {
+        serde_json::from_value(serde_json::json!({
+            "type": "touch",
+            "displayId": crate::signin_capture::DISPLAY,
+            "contacts": contacts.iter().map(|(id, x, y, phase)| serde_json::json!({"id": id, "x": x, "y": y, "phase": phase})).collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+    fn touch_events(state: &Tracked<TestSink>) -> Vec<Vec<(u8, i32, i32, TouchPhase)>> {
+        state
+            .sink
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                Event::Touch(frame) => Some(frame.contacts().to_vec()),
+                _ => None,
+            })
+            .collect()
+    }
+    #[test]
+    fn touch_frames_follow_the_fingers_held_and_are_lifted_on_release() {
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &touch(&[(0, 10, 20, "down")]), 1001)
+            .unwrap();
+        state
+            .process(
+                2,
+                &touch(&[(0, 12, 22, "move"), (1, 100, 200, "down")]),
+                1002,
+            )
+            .unwrap();
+        assert!(state.held());
+        // A release lifts both fingers in one frame, at their last positions (screen pixels: left/top are 0 here).
+        state.process(3, &Input::ReleaseAll, 1003).unwrap();
+        assert!(!state.held());
+        let frames = touch_events(&state);
+        assert_eq!(
+            frames.last().unwrap(),
+            &vec![(0, 12, 22, TouchPhase::Up), (1, 100, 200, TouchPhase::Up)]
+        );
+    }
+    fn pen(x: u32, y: u32, phase: &str, pressure: u16) -> Input {
+        serde_json::from_value(serde_json::json!({
+            "type": "pen", "displayId": crate::signin_capture::DISPLAY, "x": x, "y": y, "phase": phase,
+            "pressure": pressure, "tiltX": 0, "tiltY": 0, "barrel": false, "eraser": false,
+        }))
+        .unwrap()
+    }
+    fn pen_phases(state: &Tracked<TestSink>) -> Vec<(PenPhase, u16)> {
+        state
+            .sink
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                Event::Pen(pen) => Some((pen.phase, pen.pressure)),
+                _ => None,
+            })
+            .collect()
+    }
+    #[test]
+    fn a_relative_move_is_sent_as_is_and_an_empty_or_huge_one_ends_input() {
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &Input::MoveRelative { dx: 12, dy: -7 }, 1001)
+            .unwrap();
+        assert!(state
+            .sink
+            .events
+            .lock()
+            .unwrap()
+            .contains(&Event::Relative(12, -7)));
+        assert!(state
+            .process(2, &Input::MoveRelative { dx: 0, dy: 0 }, 1002)
+            .is_err());
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &Input::MoveRelative { dx: 5000, dy: 0 }, 1001)
+            .is_err());
+    }
+    #[test]
+    fn a_pen_hovers_touches_and_is_lifted_and_taken_away_on_release() {
+        let (mut state, _gate) = fixture();
+        state.process(1, &pen(5, 5, "hover", 0), 1001).unwrap();
+        state.process(2, &pen(6, 6, "down", 512), 1002).unwrap();
+        state.process(3, &pen(7, 7, "move", 900), 1003).unwrap();
+        assert!(state.held());
+        state.process(4, &Input::ReleaseAll, 1004).unwrap();
+        assert!(!state.held());
+        assert_eq!(
+            pen_phases(&state),
+            vec![
+                (PenPhase::Hover, 0),
+                (PenPhase::Down, 512),
+                (PenPhase::Move, 900),
+                (PenPhase::Up, 0),
+                (PenPhase::Leave, 0)
+            ]
+        );
+    }
+    #[test]
+    fn a_pen_step_that_does_not_follow_ends_input() {
+        for (first, then) in [
+            ("move", None),
+            ("up", None),
+            ("leave", None),
+            ("down", Some("down")),
+            ("down", Some("leave")),
+        ] {
+            let (mut state, _gate) = fixture();
+            let first_ok = state.process(1, &pen(1, 1, first, 1), 1001).is_ok();
+            match then {
+                None => assert!(!first_ok, "{first} first"),
+                Some(next) => {
+                    assert!(first_ok);
+                    assert!(
+                        state.process(2, &pen(1, 1, next, 1), 1002).is_err(),
+                        "{first} then {next}"
+                    );
+                }
+            }
+        }
+        // Pressure beyond Windows' range is refused as invalid input.
+        let (mut state, _gate) = fixture();
+        assert!(state.process(1, &pen(1, 1, "down", 2000), 1001).is_err());
+    }
+    #[test]
+    fn a_touch_frame_that_disagrees_with_the_fingers_held_ends_input() {
+        // Moving a finger that never went down.
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(3, 1, 1, "move")]), 1001)
+            .is_err());
+        // Putting down a finger that is already down.
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &touch(&[(0, 1, 1, "down")]), 1001)
+            .unwrap();
+        assert!(state
+            .process(2, &touch(&[(0, 1, 1, "down")]), 1002)
+            .is_err());
+        // Leaving out a finger that is still down (Windows needs every finger in every frame).
+        let (mut state, _gate) = fixture();
+        state
+            .process(1, &touch(&[(0, 1, 1, "down"), (1, 5, 5, "down")]), 1001)
+            .unwrap();
+        assert!(state
+            .process(2, &touch(&[(0, 2, 2, "move")]), 1002)
+            .is_err());
+        // Off the picture, a repeated id, or too many fingers.
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(0, 1920, 0, "down")]), 1001)
+            .is_err());
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(0, 1, 1, "down"), (0, 2, 2, "down")]), 1001)
+            .is_err());
+        let (mut state, _gate) = fixture();
+        assert!(state
+            .process(1, &touch(&[(10, 1, 1, "down")]), 1001)
+            .is_err());
+    }
     #[test]
     fn across_a_desktop_switch_only_releases_are_delivered() {
         use super::{delivered_across_a_switch, Event};
@@ -914,12 +1508,21 @@ mod tests {
         assert!(delivered_across_a_switch(Event::Button(button, false)));
         assert!(delivered_across_a_switch(Event::Scan(0x1c, false, false)));
         assert!(delivered_across_a_switch(Event::Unicode(0x41, false)));
+        assert!(delivered_across_a_switch(Event::Touch(super::TouchFrame {
+            count: 2,
+            contacts: [(0, 1, 1, TouchPhase::Up); MAX_TOUCH_CONTACTS],
+        })));
         for aimed in [
             Event::Button(button, true),
             Event::Scan(0x1c, false, true),
             Event::Unicode(0x41, true),
             Event::Pointer(10, 10),
+            Event::Relative(5, -5),
             Event::Scroll(120, false),
+            Event::Touch(super::TouchFrame {
+                count: 1,
+                contacts: [(0, 1, 1, TouchPhase::Down); MAX_TOUCH_CONTACTS],
+            }),
         ] {
             assert!(!delivered_across_a_switch(aimed));
         }
@@ -1024,6 +1627,18 @@ mod tests {
         assert!(serde_json::from_value::<Input>(attention["input"].clone()).is_err());
         attention["input"]["command"] = serde_json::json!("anything");
         assert!(Command::decode(&serde_json::to_vec(&attention).unwrap()).is_err());
+    }
+    #[test]
+    fn a_latency_ping_is_an_attention_input_with_an_id_and_nothing_else() {
+        let mut message = serde_json::json!({"version":1,"scope":"windows:sign-in","leaseId":uuid::Uuid::new_v4().to_string(),"instanceId":uuid::Uuid::new_v4().to_string(),"consoleSessionId":2,"sequence":1,"input":{"type":"latency_ping","id":7}});
+        assert!(matches!(
+            Command::decode(&serde_json::to_vec(&message).unwrap())
+                .unwrap()
+                .input,
+            SignInEvent::Attention(AttentionInput::LatencyPing { id: 7 })
+        ));
+        message["input"]["extra"] = serde_json::json!(1);
+        assert!(Command::decode(&serde_json::to_vec(&message).unwrap()).is_err());
     }
     #[test]
     fn idle_cleanup_releases_remote_state_without_restoring_or_extending_authority() {

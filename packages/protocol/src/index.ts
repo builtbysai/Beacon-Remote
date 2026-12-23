@@ -284,6 +284,49 @@ export const inputEnvelope = z
           action: z.enum(["back", "home", "recents", "notifications"]),
         })
         .strict(),
+      // A locked pointer's movement, for a computer that offers it (sign-in display `relativeMouse`).
+      z
+        .object({
+          type: z.literal("move_relative"),
+          dx: z.number().int().min(-4096).max(4096),
+          dy: z.number().int().min(-4096).max(4096),
+        })
+        .strict(),
+      // A pen, for a computer that offers it (sign-in display `pen`).
+      z
+        .object({
+          type: z.literal("pen"),
+          displayId: z.string().min(1).max(80),
+          x: z.number().int().nonnegative(),
+          y: z.number().int().nonnegative(),
+          phase: z.enum(["hover", "down", "move", "up", "leave"]),
+          pressure: z.number().int().min(0).max(1024),
+          tiltX: z.number().int().min(-90).max(90),
+          tiltY: z.number().int().min(-90).max(90),
+          barrel: z.boolean(),
+          eraser: z.boolean(),
+        })
+        .strict(),
+      // Real touch: every finger on the viewer, for a computer that offers it (sign-in display `touch`).
+      z
+        .object({
+          type: z.literal("touch"),
+          displayId: z.string().min(1).max(80),
+          contacts: z
+            .array(
+              z
+                .object({
+                  id: z.number().int().min(0).max(9),
+                  x: z.number().int().nonnegative(),
+                  y: z.number().int().nonnegative(),
+                  phase: z.enum(["down", "move", "up"]),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(10),
+        })
+        .strict(),
       z.object({ type: z.literal("release_all") }).strict(),
       z.object({ type: z.literal("keep_alive") }).strict(),
       z.object({ type: z.literal("clipboard_read") }).strict(),

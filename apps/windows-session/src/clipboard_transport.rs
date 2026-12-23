@@ -5,7 +5,7 @@
 //! program that made it marked it as protected.
 
 use crate::channel::Channel;
-use crate::clipboard::{ClipboardText, Mode, MAX_WRITE_CHARS};
+use crate::clipboard::{ClipboardText, Mode, MAX_HTML_BYTES, MAX_WRITE_CHARS};
 use crate::files_transport::CLIPBOARD_BIT;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -13,8 +13,25 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use webrtc::data_channel::DataChannelEvent;
 
-/// Largest message accepted: 8,000 characters is at most 32,000 bytes of UTF-8, plus the envelope.
+/// Largest message accepted: 8,000 characters is at most 32,000 bytes of UTF-8, plus formatted text
+/// (`MAX_HTML_BYTES`) and the envelope.
 pub const MAX_MESSAGE: usize = 64 * 1024;
+/// Formatted text goes with a reply only while the whole reply stays under this (the text always goes).
+const MAX_REPLY_CONTENT: usize = 56 * 1024;
+
+/// The clipboard as a reply or push: the text, and its formatted version when both fit in one message.
+fn clipboard_reply(clip: &ClipboardText, auto: bool) -> Value {
+    let mut reply = json!({"type": "clipboard", "text": clip.text, "truncated": clip.truncated});
+    if let Some(html) = clip.html.as_deref() {
+        if html.len() <= MAX_HTML_BYTES && clip.text.len() + html.len() <= MAX_REPLY_CONTENT {
+            reply["html"] = json!(html);
+        }
+    }
+    if auto {
+        reply["auto"] = json!(true);
+    }
+    reply
+}
 
 /// One write or read a second and thirty a minute; more is refused, and the channel stays open.
 pub struct Limiter {
@@ -76,7 +93,7 @@ pub fn answer(
     message: &[u8],
     context: &Context,
     limiter: &mut Limiter,
-    write: impl FnOnce(&str) -> bool,
+    write: impl FnOnce(&str, Option<&str>) -> bool,
     read: impl FnOnce() -> Option<ClipboardText>,
 ) -> Value {
     let Context {
@@ -94,7 +111,7 @@ pub fn answer(
     };
     // A viewer may always ask what the setting is, so it can show the right state.
     if op == "hello" {
-        return json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags)});
+        return json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags), "images": true, "files": true});
     }
     if mode == Mode::Off {
         return refused("off");
@@ -119,8 +136,36 @@ pub fn answer(
             if !limiter.allow(now) {
                 return refused("too-fast");
             }
-            if write(text) {
+            // Formatted text is optional: one that is too large or not a string is left out, the text still goes.
+            let html = value
+                .get("html")
+                .and_then(Value::as_str)
+                .filter(|html| !html.is_empty() && html.len() <= MAX_HTML_BYTES);
+            if write(text, html) {
                 json!({"type": "written", "chars": text.chars().count()})
+            } else {
+                refused("unavailable")
+            }
+        }
+        // Roadmap M2: the files the viewer just sent (pasted there) go on the clipboard, ready to paste in Explorer.
+        // Only files this computer received in the last two minutes can be named, by how many, never by path.
+        "write-files" => {
+            let count = value.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            if count == 0 || count > 64 {
+                return refused("invalid");
+            }
+            if !approved(mode, flags) {
+                return refused("needs-approval");
+            }
+            if !limiter.allow(now) {
+                return refused("too-fast");
+            }
+            let paths = crate::files::recently_received(count);
+            if paths.is_empty() {
+                return refused("unavailable");
+            }
+            if crate::clipboard_image::write_files(&paths) {
+                json!({"type": "written-files", "count": paths.len()})
             } else {
                 refused("unavailable")
             }
@@ -130,9 +175,7 @@ pub fn answer(
                 return refused("too-fast");
             }
             match read() {
-                Some(clip) => {
-                    json!({"type": "clipboard", "text": clip.text, "truncated": clip.truncated})
-                }
+                Some(clip) => clipboard_reply(&clip, false),
                 None => {
                     json!({"type": "clipboard", "text": "", "truncated": false, "unavailable": true})
                 }
@@ -140,6 +183,111 @@ pub fn answer(
         }
         _ => refused("invalid"),
     }
+}
+
+/// Base64 characters of image per message (well under `MAX_MESSAGE` with the envelope).
+pub const IMAGE_PART: usize = 48_000;
+
+/// An image a viewer is sending, piece by piece.
+pub struct IncomingImage {
+    size: usize,
+    data: Vec<u8>,
+}
+
+/// Answers a viewer's image message (`write-image` starts one with its size, `image-part` continues it; `more`
+/// false ends it). The mode, control and approval are checked on the first piece; the declared size is enforced on
+/// every piece. Returns a reply only for the last piece or the first refusal; pieces in between, and pieces after a
+/// refusal, are not answered.
+pub fn image_message(
+    value: &Value,
+    context: &Context,
+    incoming: &mut Option<IncomingImage>,
+    limiter: &mut Limiter,
+    write: impl FnOnce(&[u8]) -> bool,
+) -> Option<Value> {
+    use base64::Engine;
+    let op = value.get("op").and_then(Value::as_str)?;
+    let refuse = |incoming: &mut Option<IncomingImage>, reason: &str| {
+        *incoming = None;
+        Some(refused(reason))
+    };
+    // A piece of an image that was refused or never started is ignored: the viewer has had its one answer.
+    if op == "image-part" && incoming.is_none() {
+        return None;
+    }
+    if op != "write-image" && op != "image-part" {
+        return refuse(incoming, "invalid");
+    }
+    if context.mode == Mode::Off {
+        return refuse(incoming, "off");
+    }
+    if context.paused {
+        return refuse(incoming, "paused");
+    }
+    if !context.control {
+        return refuse(incoming, "needs-control");
+    }
+    if op == "write-image" {
+        let size = value.get("size").and_then(Value::as_u64).unwrap_or(0) as usize;
+        if size == 0 || size > crate::clipboard_image::MAX_IMAGE_BYTES {
+            return refuse(incoming, "too-long");
+        }
+        if !approved(context.mode, context.flags) {
+            return refuse(incoming, "needs-approval");
+        }
+        if !limiter.allow(context.now) {
+            return refuse(incoming, "too-fast");
+        }
+        *incoming = Some(IncomingImage {
+            size,
+            data: Vec::with_capacity(size),
+        });
+    }
+    let Some(part) = value
+        .get("data")
+        .and_then(Value::as_str)
+        .filter(|part| part.len() <= IMAGE_PART)
+        .and_then(|part| base64::engine::general_purpose::STANDARD.decode(part).ok())
+    else {
+        return refuse(incoming, "invalid");
+    };
+    let image = incoming.as_mut()?;
+    if image.data.len() + part.len() > image.size {
+        return refuse(incoming, "invalid");
+    }
+    image.data.extend_from_slice(&part);
+    if value.get("more").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let image = incoming.take()?;
+    if image.data.len() != image.size {
+        return Some(refused("invalid"));
+    }
+    Some(if write(&image.data) {
+        json!({"type": "written-image", "bytes": image.size})
+    } else {
+        refused("unavailable")
+    })
+}
+
+/// A PNG as the messages that carry it: a clipboard message announcing it, then its pieces.
+pub fn image_messages(png: &[u8], auto: bool) -> Vec<Value> {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+    let mut header = json!({"type": "clipboard", "text": "", "truncated": false, "image": {"mime": "image/png", "size": png.len()}});
+    if auto {
+        header["auto"] = json!(true);
+    }
+    let mut out = vec![header];
+    let pieces = encoded.len().div_ceil(IMAGE_PART).max(1);
+    for index in 0..pieces {
+        let start = index * IMAGE_PART;
+        let end = (start + IMAGE_PART).min(encoded.len());
+        out.push(
+            json!({"type": "image-part", "data": &encoded[start..end], "more": index + 1 < pieces}),
+        );
+    }
+    out
 }
 
 pub fn start(
@@ -182,6 +330,9 @@ async fn run(
     let mut announced: Option<Mode> = None;
     let mut seen = crate::clipboard::sequence();
     let mut own = None::<u32>;
+    // The viewer said it understands images (an older one would take image pieces for replies).
+    let mut viewer_images = false;
+    let mut incoming = None::<IncomingImage>;
     loop {
         tokio::select! {
             _ = tick.tick() => {
@@ -195,17 +346,24 @@ async fn run(
                 // A change of the setting is told to the viewer at once, so its buttons follow.
                 if announced != Some(mode) {
                     announced = Some(mode);
-                    send(&channel, &json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags)})).await?;
+                    send(&channel, &json!({"type": "mode", "mode": mode.as_str(), "approved": approved(mode, flags), "images": true, "files": true})).await?;
                 }
                 // Automatic: a copy made here goes to the viewer, unless it is ours or marked protected.
                 let now_seq = crate::clipboard::sequence();
                 if now_seq != seen {
                     seen = now_seq;
                     if mode == Mode::Auto && !crate::pause::is_paused() && own != Some(now_seq) && !crate::clipboard::protected() {
-                        if let Some(clip) = crate::clipboard::read_text() {
-                            if !clip.text.is_empty() {
-                                send(&channel, &json!({"type": "clipboard", "text": clip.text, "truncated": clip.truncated, "auto": true})).await?;
+                        match crate::clipboard::read_text() {
+                            Some(clip) if !clip.text.is_empty() => send(&channel, &clipboard_reply(&clip, true)).await?,
+                            // No text: an image, if the viewer can take one.
+                            _ if viewer_images => {
+                                if let Some(png) = crate::clipboard_image::read_png() {
+                                    for message in image_messages(&png, true) {
+                                        send(&channel, &message).await?;
+                                    }
+                                }
                             }
+                            _ => {}
                         }
                     }
                 }
@@ -219,6 +377,40 @@ async fn run(
                         return Err(());
                     }
                     let mode = crate::clipboard::mode();
+                    let parsed = serde_json::from_slice::<Value>(&message.data[..]).ok();
+                    let op = parsed.as_ref().and_then(|value| value.get("op")).and_then(Value::as_str).unwrap_or("");
+                    if op == "hello" && parsed.as_ref().and_then(|value| value.get("images")).and_then(Value::as_bool) == Some(true) {
+                        viewer_images = true;
+                    }
+                    if op == "write-image" || op == "image-part" {
+                        let mut wrote_image = false;
+                        let reply = image_message(
+                            parsed.as_ref().unwrap_or(&Value::Null),
+                            &Context {
+                                mode,
+                                flags,
+                                paused: crate::pause::is_paused(),
+                                control: control.load(Ordering::Acquire),
+                                now: Instant::now(),
+                            },
+                            &mut incoming,
+                            &mut limiter,
+                            |png| {
+                                wrote_image = crate::clipboard_image::write_png(png);
+                                wrote_image
+                            },
+                        );
+                        if wrote_image {
+                            own = Some(crate::clipboard::sequence());
+                            seen = crate::clipboard::sequence();
+                            crate::clipboard::note_write();
+                            println!("A viewer set an image on the clipboard.");
+                        }
+                        if let Some(reply) = reply {
+                            send(&channel, &reply).await?;
+                        }
+                        continue;
+                    }
                     let mut wrote = false;
                     let reply = answer(
                         &message.data[..],
@@ -230,8 +422,8 @@ async fn run(
                             now: Instant::now(),
                         },
                         &mut limiter,
-                        |text| {
-                            let ok = crate::clipboard::write_text(text);
+                        |text, html| {
+                            let ok = crate::clipboard::write_text_html(text, html);
                             wrote = ok;
                             ok
                         },
@@ -243,6 +435,17 @@ async fn run(
                         seen = crate::clipboard::sequence();
                         crate::clipboard::note_write();
                         println!("A viewer set the clipboard.");
+                    }
+                    // A read with no text on the clipboard: its image instead, when the viewer can take one.
+                    let no_text = reply.get("type").and_then(Value::as_str) == Some("clipboard")
+                        && reply.get("text").and_then(Value::as_str).is_some_and(str::is_empty);
+                    if op == "read" && no_text && viewer_images {
+                        if let Some(png) = crate::clipboard_image::read_png() {
+                            for message in image_messages(&png, false) {
+                                send(&channel, &message).await?;
+                            }
+                            continue;
+                        }
                     }
                     send(&channel, &reply).await?;
                 }
@@ -268,6 +471,7 @@ mod tests {
     ) -> (Value, Option<String>) {
         let flags = AtomicU8::new(bits);
         let mut written = None;
+        let mut written_html = None::<String>;
         let reply = answer(
             message.as_bytes(),
             &Context {
@@ -278,18 +482,194 @@ mod tests {
                 now,
             },
             limiter,
-            |text| {
+            |text, html| {
                 written = Some(text.to_string());
+                written_html = html.map(str::to_string);
                 true
             },
             || {
                 Some(ClipboardText {
                     text: "from the computer".into(),
                     truncated: false,
+                    html: Some("<b>from</b> the computer".into()),
                 })
             },
         );
         (reply, written)
+    }
+
+    #[test]
+    fn an_image_arrives_in_pieces_and_is_written_once_whole() {
+        use base64::Engine;
+        let now = Instant::now();
+        let mut limiter = Limiter::new(now);
+        let flags = AtomicU8::new(CLIPBOARD_BIT);
+        let context = Context {
+            mode: Mode::Button,
+            flags: &flags,
+            paused: false,
+            control: true,
+            now,
+        };
+        let png = vec![7u8; 100];
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
+        let mut incoming = None;
+        let first = json!({"op": "write-image", "size": 100, "data": &encoded[..60], "more": true});
+        assert_eq!(
+            image_message(&first, &context, &mut incoming, &mut limiter, |_| panic!(
+                "not yet"
+            )),
+            None
+        );
+        let mut written = Vec::new();
+        let last = json!({"op": "image-part", "data": &encoded[60..], "more": false});
+        let reply = image_message(&last, &context, &mut incoming, &mut limiter, |bytes| {
+            written = bytes.to_vec();
+            true
+        });
+        assert_eq!(reply, Some(json!({"type": "written-image", "bytes": 100})));
+        assert_eq!(written, png);
+        assert!(incoming.is_none());
+    }
+
+    #[test]
+    fn images_follow_the_mode_approval_and_declared_size() {
+        use base64::Engine;
+        let now = Instant::now();
+        let flags = AtomicU8::new(0);
+        let data = base64::engine::general_purpose::STANDARD.encode([1u8; 10]);
+        let start = json!({"op": "write-image", "size": 10, "data": data, "more": false});
+        let try_with = |mode, control| {
+            let mut limiter = Limiter::new(now);
+            let context = Context {
+                mode,
+                flags: &flags,
+                paused: false,
+                control,
+                now,
+            };
+            image_message(&start, &context, &mut None, &mut limiter, |_| {
+                panic!("must not write")
+            })
+        };
+        assert_eq!(try_with(Mode::Off, true), Some(refused("off")));
+        assert_eq!(
+            try_with(Mode::Button, false),
+            Some(refused("needs-control"))
+        );
+        assert_eq!(
+            try_with(Mode::Button, true),
+            Some(refused("needs-approval"))
+        );
+        // Larger than declared, a piece with nothing started, and an oversize declaration are refused.
+        let approved_flags = AtomicU8::new(CLIPBOARD_BIT);
+        let context = Context {
+            mode: Mode::Button,
+            flags: &approved_flags,
+            paused: false,
+            control: true,
+            now,
+        };
+        let mut limiter = Limiter::new(now);
+        let mut incoming = None;
+        let liar = json!({"op": "write-image", "size": 5, "data": data, "more": false});
+        assert_eq!(
+            image_message(&liar, &context, &mut incoming, &mut limiter, |_| panic!()),
+            Some(refused("invalid"))
+        );
+        let stray = json!({"op": "image-part", "data": data, "more": false});
+        assert_eq!(
+            image_message(&stray, &context, &mut incoming, &mut limiter, |_| panic!()),
+            None
+        );
+        let huge = json!({"op": "write-image", "size": crate::clipboard_image::MAX_IMAGE_BYTES + 1, "data": "", "more": false});
+        assert_eq!(
+            image_message(&huge, &context, &mut incoming, &mut limiter, |_| panic!()),
+            Some(refused("too-long"))
+        );
+    }
+
+    #[test]
+    fn an_image_is_sent_as_a_header_and_pieces_that_rebuild_it() {
+        use base64::Engine;
+        let png: Vec<u8> = (0..(IMAGE_PART * 2)).map(|i| i as u8).collect();
+        let messages = image_messages(&png, true);
+        assert_eq!(messages[0]["image"]["size"], png.len());
+        assert_eq!(messages[0]["auto"], true);
+        let joined: String = messages[1..]
+            .iter()
+            .map(|m| m["data"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(joined)
+                .unwrap(),
+            png
+        );
+        assert_eq!(messages.last().unwrap()["more"], false);
+        assert!(messages[1..messages.len() - 1]
+            .iter()
+            .all(|m| m["more"] == true));
+        assert!(messages.iter().all(|m| m.to_string().len() < MAX_MESSAGE));
+    }
+
+    #[test]
+    fn formatted_text_goes_with_the_text_both_ways_and_is_dropped_when_too_large() {
+        let now = Instant::now();
+        let mut limiter = Limiter::new(now);
+        let (reply, _) = ask(
+            r#"{"op":"read"}"#,
+            Mode::Button,
+            CLIPBOARD_BIT,
+            false,
+            &mut limiter,
+            now,
+        );
+        assert_eq!(reply["html"], "<b>from</b> the computer");
+        // A write carries its formatting to the clipboard; an oversize one is left out and the text still goes.
+        let flags = AtomicU8::new(CLIPBOARD_BIT);
+        let context = |at| Context {
+            mode: Mode::Button,
+            flags: &flags,
+            paused: false,
+            control: true,
+            now: at,
+        };
+        let mut seen = None;
+        answer(
+            br#"{"op":"write","text":"hi","html":"<i>hi</i>"}"#,
+            &context(now + Duration::from_secs(2)),
+            &mut limiter,
+            |_, html| {
+                seen = html.map(str::to_string);
+                true
+            },
+            || None,
+        );
+        assert_eq!(seen.as_deref(), Some("<i>hi</i>"));
+        let big = format!(
+            r#"{{"op":"write","text":"hi","html":"{}"}}"#,
+            "x".repeat(MAX_HTML_BYTES + 1)
+        );
+        let mut wrote_text = false;
+        answer(
+            big.as_bytes(),
+            &context(now + Duration::from_secs(4)),
+            &mut limiter,
+            |text, html| {
+                wrote_text = text == "hi" && html.is_none();
+                true
+            },
+            || None,
+        );
+        assert!(wrote_text);
+        // A reply that would be too large keeps the text and leaves the formatting out.
+        let long = ClipboardText {
+            text: "y".repeat(40 * 1024),
+            truncated: false,
+            html: Some("z".repeat(20 * 1024)),
+        };
+        assert!(clipboard_reply(&long, true).get("html").is_none());
     }
 
     #[test]
@@ -304,7 +684,7 @@ mod tests {
         let (reply, _) = ask(r#"{"op":"hello"}"#, Mode::Off, 0, false, &mut limiter, now);
         assert_eq!(
             reply,
-            json!({"type": "mode", "mode": "off", "approved": false})
+            json!({"type": "mode", "mode": "off", "approved": false, "images": true, "files": true})
         );
     }
 
@@ -366,7 +746,7 @@ mod tests {
                     now,
                 },
                 &mut limiter,
-                |_| panic!("must not write"),
+                |_, _| panic!("must not write"),
                 || panic!("must not read"),
             );
             assert_eq!(reply, refused("needs-control"));
@@ -405,7 +785,7 @@ mod tests {
         );
         assert_eq!(
             reply,
-            json!({"type": "clipboard", "text": "from the computer", "truncated": false})
+            json!({"type": "clipboard", "text": "from the computer", "truncated": false, "html": "<b>from</b> the computer"})
         );
     }
 

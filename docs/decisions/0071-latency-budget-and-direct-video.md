@@ -39,12 +39,15 @@ keystroke to picture is **143 ms median, best 92 ms** on the same path: the netw
 internet path) plus the computer's 45 ms (19 ms waiting for capture, 18 ms conversion and encode, 6 ms to send) plus
 the viewer's decode and display. Comparisons with RDP or VNC must use the same target window.
 
-Since then (December 1, same path, `--fast-target`): capture waits for Windows' next frame instead of polling, and the
+Since then (December 1, same path, `--fast-target`): capture waits for Windows' next frame instead of polling, the
 owner's desktop is converted to NV12 on the graphics card (D3D11 video processor, BT.601 studio range; only NV12 is
-read back). The computer's part went from 45 to **32 ms** (press to captured 18, captured to encoded **6** from 19,
-encoded to sent 7) and keystroke to picture to **127 ms median, p90 202 ms** with a 45 ms round trip. Next: the
-16 ms pause after each frame, the send queue, and the same-network measurement (Chrome hides its local addresses
-behind mDNS names, so the lab's cable path is not used yet).
+read back), and the send loop serves a finished frame before its housekeeping. The computer's part went from 45 to
+**34 ms** (press to captured 18, captured to encoded **6–10** from 19, encoded to sent **4** from 7); keystroke to
+picture **127–128 ms median**, p90 202–221 ms, with a 45–49 ms round trip. In the viewer the direct path takes 1 ms to
+decode and 6 ms to put the frame on screen, so about 35–40 ms remain between the keystroke and the frame reaching the
+page beyond the round trip and the computer's part. The WebRTC library adds no pacer (NACK, receive-side TWCC and
+reports only). Next: an input ping on the sign-in connection to measure the input's own one-way time, then the
+same-network measurement (Chrome hides its local addresses behind mDNS names, so the lab's cable is not used yet).
 
 ## Decision: the order of work
 

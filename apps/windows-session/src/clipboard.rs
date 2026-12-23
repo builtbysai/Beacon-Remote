@@ -1,4 +1,5 @@
-//! The interactive user's clipboard text (ADR 0060). Text only and bounded. What a viewer may do is set by the person
+//! The interactive user's clipboard (ADR 0060): text, and formatted text as Windows' "HTML Format" beside it (M2),
+//! both bounded. What a viewer may do is set by the person
 //! at this computer in the host window (Off, Button only or Automatic), kept in `clipboard-mode.txt` beside the other
 //! local settings and read afresh, so a change applies to the session in progress.
 use std::time::{Duration, Instant};
@@ -22,6 +23,60 @@ pub const MAX_WRITE_CHARS: usize = 8_000;
 pub struct ClipboardText {
     pub text: String,
     pub truncated: bool,
+    /// The same content as formatted text (an HTML fragment), when the program that copied it offered one and it fits.
+    pub html: Option<String>,
+}
+
+/// Bytes of formatted text sent or accepted at most; larger formatting is left out and the plain text still goes.
+pub const MAX_HTML_BYTES: usize = 24 * 1024;
+
+/// Windows' "HTML Format": a header with byte offsets, then a document whose fragment is the copied content.
+pub fn html_document(fragment: &str) -> Vec<u8> {
+    // Every offset is written with ten digits, so the header's length does not depend on them.
+    let header_length = "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n".len();
+    let before = "<html><body>\r\n<!--StartFragment-->";
+    let after = "<!--EndFragment-->\r\n</body>\r\n</html>";
+    let start_html = header_length;
+    let start_fragment = start_html + before.len();
+    let end_fragment = start_fragment + fragment.len();
+    let end_html = end_fragment + after.len();
+    let header = format!(
+        "Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\nStartFragment:{start_fragment:010}\r\nEndFragment:{end_fragment:010}\r\n"
+    );
+    let mut out = Vec::with_capacity(end_html);
+    out.extend_from_slice(header.as_bytes());
+    out.extend_from_slice(before.as_bytes());
+    out.extend_from_slice(fragment.as_bytes());
+    out.extend_from_slice(after.as_bytes());
+    out
+}
+
+/// The copied fragment from Windows' "HTML Format", or None if the header or its offsets do not hold up.
+pub fn html_fragment(document: &[u8]) -> Option<String> {
+    let header_end = document.len().min(512);
+    let header = std::str::from_utf8(&document[..header_end])
+        .ok()
+        .or_else(|| {
+            // The header is ASCII; a cut inside a later UTF-8 character is fine.
+            let valid = std::str::from_utf8(&document[..header_end])
+                .err()?
+                .valid_up_to();
+            std::str::from_utf8(&document[..valid]).ok()
+        })?;
+    let offset = |name: &str| -> Option<usize> {
+        let at = header.find(name)? + name.len();
+        let digits: String = header[at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().ok()
+    };
+    let start = offset("StartFragment:")?;
+    let end = offset("EndFragment:")?;
+    if start > end || end > document.len() {
+        return None;
+    }
+    String::from_utf8(document[start..end].to_vec()).ok()
 }
 
 /// What the person at this computer allows (ADR 0060).
@@ -186,16 +241,67 @@ pub fn read_text() -> Option<ClipboardText> {
                 Some(ClipboardText {
                     text: String::from_utf16_lossy(&units),
                     truncated,
+                    html: None,
                 })
             }
         };
+        let mut result = result;
+        // The formatted version, when there is one and it fits (never more than `MAX_HTML_BYTES`).
+        if let Some(clip) = result.as_mut() {
+            clip.html = read_html_locked();
+        }
         CloseClipboard();
         result
     }
 }
 
-/// Replaces the clipboard with this text. The caller has already checked the mode, the approval and the length.
-pub fn write_text(text: &str) -> bool {
+/// Reads "HTML Format" while the clipboard is open.
+unsafe fn read_html_locked() -> Option<String> {
+    let handle = unsafe { GetClipboardData(format("HTML Format")) };
+    if handle.is_null() {
+        return None;
+    }
+    let global = handle as HGLOBAL;
+    let size = unsafe { GlobalSize(global) };
+    // A document far larger than the fragment we would send is not worth copying.
+    if size == 0 || size > 4 * MAX_HTML_BYTES + 4096 {
+        return None;
+    }
+    let pointer = unsafe { GlobalLock(global) } as *const u8;
+    if pointer.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(pointer, size) }.to_vec();
+    unsafe { GlobalUnlock(global) };
+    let end = bytes
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(bytes.len());
+    html_fragment(&bytes[..end])
+        .filter(|fragment| !fragment.is_empty() && fragment.len() <= MAX_HTML_BYTES)
+}
+
+/// Global memory holding these bytes, for the clipboard to own once set.
+unsafe fn global_with(bytes: &[u8]) -> Option<HGLOBAL> {
+    let global = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
+    if global.is_null() {
+        return None;
+    }
+    let pointer = unsafe { GlobalLock(global) } as *mut u8;
+    if pointer.is_null() {
+        unsafe { GlobalFree(global) };
+        return None;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
+        GlobalUnlock(global);
+    }
+    Some(global)
+}
+
+/// Replaces the clipboard with this text and, when given, the same content formatted (an HTML fragment). The caller
+/// has already checked the mode, the approval and both lengths.
+pub fn write_text_html(text: &str, html: Option<&str>) -> bool {
     let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes = units.len() * 2;
     unsafe {
@@ -221,6 +327,18 @@ pub fn write_text(text: &str) -> bool {
         if !ok {
             GlobalFree(global);
         }
+        // The formatted version is extra: if it cannot be set, the plain text still is.
+        if ok {
+            if let Some(fragment) = html.filter(|fragment| fragment.len() <= MAX_HTML_BYTES) {
+                let mut document = html_document(fragment);
+                document.push(0);
+                if let Some(formatted) = global_with(&document) {
+                    if SetClipboardData(format("HTML Format"), formatted as _).is_null() {
+                        GlobalFree(formatted);
+                    }
+                }
+            }
+        }
         CloseClipboard();
         ok
     }
@@ -229,6 +347,41 @@ pub fn write_text(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn formatted_text_round_trips_through_windows_html_format() {
+        let fragment = "<b>Bold</b> and <i>ünïcödé</i> 🙂";
+        let document = html_document(fragment);
+        let text = String::from_utf8(document.clone()).unwrap();
+        assert!(text.starts_with("Version:0.9\r\nStartHTML:"));
+        assert_eq!(html_fragment(&document).as_deref(), Some(fragment));
+        // The offsets point at the fragment exactly.
+        let start: usize = text
+            ["Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:".len()..]
+            [..10]
+            .parse()
+            .unwrap();
+        assert!(text[start..].starts_with("<b>Bold</b>"));
+    }
+    #[test]
+    fn a_broken_html_header_gives_no_fragment() {
+        assert_eq!(
+            html_fragment(b"Version:0.9\r\nStartFragment:0000000050\r\nEndFragment:0000000010\r\n"),
+            None
+        );
+        assert_eq!(
+            html_fragment(b"Version:0.9\r\nStartFragment:0000000000\r\nEndFragment:0000999999\r\n"),
+            None
+        );
+        assert_eq!(html_fragment(b"no header at all"), None);
+        // A fragment as another program writes it (Chrome's own header, different spacing).
+        let chrome = b"Version:0.9\r\nStartHTML:0000000105\r\nEndHTML:0000000155\r\nStartFragment:0000000141\r\nEndFragment:0000000146\r\n<html><body>\r\n<!--StartFragment-->hello<!--EndFragment-->\r\n</body>\r\n</html>";
+        let start = std::str::from_utf8(chrome).unwrap().find("hello").unwrap();
+        let fixed = std::str::from_utf8(chrome)
+            .unwrap()
+            .replace("0000000141", &format!("{start:010}"))
+            .replace("0000000146", &format!("{:010}", start + 5));
+        assert_eq!(html_fragment(fixed.as_bytes()).as_deref(), Some("hello"));
+    }
 
     #[test]
     fn an_unknown_or_missing_setting_is_button_only() {

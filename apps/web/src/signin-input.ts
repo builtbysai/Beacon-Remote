@@ -6,6 +6,7 @@ import {
   signinAttentionResult,
   signinCursor,
   signinEnded,
+  signinWindows,
   type SignInContext,
 } from "@beacon-remote/protocol";
 
@@ -51,6 +52,22 @@ export function signInDisplay(raw: string, scope: SignInContext) {
   }
 }
 /** Why the computer is ending this connection, or null when the message is not one for this scope. */
+/** The computer's list of the owner's application windows, for this lease only. */
+export function signInWindows(raw: string, scope: SignInContext) {
+  try {
+    if (raw.length > 32_768 || !raw.includes('"type":"windows"')) return null;
+    const parsed = signinWindows.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    return parsed.data.leaseId === scope.leaseId &&
+      parsed.data.instanceId === scope.instanceId &&
+      parsed.data.consoleSessionId === scope.consoleSessionId
+      ? parsed.data.windows
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function signInEnded(raw: string, scope: SignInContext) {
   try {
     if (raw.length > 1024 || !raw.includes('"type":"ended"')) return null;

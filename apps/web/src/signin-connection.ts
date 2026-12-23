@@ -5,6 +5,8 @@ import {
 } from "@beacon-remote/protocol";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
+import { SoundPlayer } from "./sound-player.js";
+import { FolderShare } from "./folder-share.js";
 import {
   DirectVideo,
   directVideoSupported,
@@ -104,6 +106,14 @@ export class SignInConnection {
   private readonly encoded = directVideoSupported();
   private direct: DirectVideo | null = null;
   private directStream: MediaStream | null = null;
+  /** Roadmap M5: the page asked for the computer's sound, with the AudioContext made on that click, and its player. */
+  private soundContext: AudioContext | null = null;
+  private sound: SoundPlayer | null = null;
+  /** Roadmap M4: the folder this page shares as a drive, what to tell the page about it, and its server. */
+  private folderRoot: FileSystemDirectoryHandle | null = null;
+  private folderStatus:
+    ((status: { letter: string | null } | "unavailable") => void) | null = null;
+  private folder: FolderShare | null = null;
   private serial = Promise.resolve();
   private pending = 0;
   private bytes = 0;
@@ -327,6 +337,49 @@ export class SignInConnection {
       };
       peer.ondatachannel = (event) => {
         const channel = event.channel;
+        // Roadmap M4: the folder channel, only after this page shared a folder (ordered and reliable).
+        if (
+          channel.label === "beacon-folder-v1" &&
+          this.live() &&
+          this.folderRoot &&
+          !this.folder &&
+          channel.ordered &&
+          channel.maxPacketLifeTime === null &&
+          channel.maxRetransmits === null &&
+          channel.protocol === ""
+        ) {
+          channel.binaryType = "arraybuffer";
+          const share = new FolderShare(this.folderRoot, {
+            sendText: (text) => {
+              if (channel.readyState === "open") channel.send(text);
+            },
+            sendBinary: (data) => {
+              if (channel.readyState === "open") channel.send(data);
+            },
+          });
+          if (this.folderStatus) share.onStatus = this.folderStatus;
+          channel.onmessage = (message) => {
+            if (typeof message.data === "string") share.receive(message.data);
+          };
+          channel.onclose = () => share.close();
+          this.folder = share;
+          return;
+        }
+        // Roadmap M5: the sound channel, only after this page asked for it (unordered, no retransmits).
+        if (
+          channel.label === "beacon-sound-v1" &&
+          this.live() &&
+          this.soundContext &&
+          !this.sound &&
+          !channel.ordered &&
+          channel.maxRetransmits === 0 &&
+          channel.protocol === ""
+        ) {
+          this.sound = new SoundPlayer(channel, this.soundContext, () => {
+            this.sound = null;
+          });
+          return;
+        }
         // ADR 0068 stage 2: once the console connection is on the owner's desktop, the worker opens the feature
         // channels (each label once, ordered and reliable) after its input channel. Anything else still ends it.
         if (
@@ -423,6 +476,27 @@ export class SignInConnection {
         : new MediaStream([this.track]),
     );
   }
+  /** The person shared a folder (picked on that click) or stopped sharing it. */
+  expectFolder(
+    root: FileSystemDirectoryHandle | null,
+    status:
+      ((status: { letter: string | null } | "unavailable") => void) | null,
+  ) {
+    this.folderRoot = root;
+    this.folderStatus = status;
+    if (!root) {
+      this.folder?.close();
+      this.folder = null;
+    }
+  }
+  /** The person turned the computer's sound on (with the AudioContext made on that click) or off. */
+  expectSound(context: AudioContext | null) {
+    this.soundContext = context;
+    if (!context) {
+      this.sound?.close();
+      this.sound = null;
+    }
+  }
   /** Sends a permission request or cancel; only once the connection carries the feature tools. */
   permission(command: SignInPermissionCommand) {
     if (!this.features.size || !this.callbacks.permission) return;
@@ -464,6 +538,9 @@ export class SignInConnection {
       () => this.disposeInput?.(),
       () => this.channel?.close(),
       () => this.direct?.close(),
+      () => this.sound?.close(),
+      () => this.folder?.close(),
+      () => void this.soundContext?.close(),
       () => this.track?.stop(),
       () => this.peer?.close(),
       () => this.socket?.close(),

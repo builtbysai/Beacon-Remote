@@ -4,11 +4,13 @@ import { pasteSteps, type PasteInput } from "./paste.js";
 import { lockScreenShape } from "./lock-screen.js";
 import { TouchPad, type TouchAction, type TouchMode } from "./touch-input.js";
 import { inputLatency } from "./input-latency.js";
+import { PenTracker, RealTouch } from "./real-touch.js";
 import {
   signInInput,
   signInDisplay,
   signInCursor,
   signInEnded,
+  signInWindows,
   signInAttentionReply,
   type SignInInputScope,
 } from "./signin-input.js";
@@ -248,6 +250,23 @@ export function attachRemoteInput(
   // Every monitor at once (ADR 0068): the computer draws the pointer into the picture, so none is drawn here.
   let pictureCursor = false;
   let canShowAll = false;
+  // The computer takes real touch (fingers as Windows touch input).
+  let canTouch = false;
+  // The computer answers latency pings on this channel (ADR 0071).
+  let canPing = false;
+  // The computer takes a pen (pressure, tilt, barrel, eraser).
+  let canPen = false;
+  // The computer takes relative mouse moves (a locked pointer, for games and 3D programs).
+  let canRelative = false;
+  // The computer shows one application window on request (roadmap M7), and the monitor shown before it.
+  let canWindows = false;
+  // The computer sends its sound on request (roadmap M5).
+  let canSound = false;
+  // The computer shows a shared folder as a drive (roadmap M4).
+  let canFolder = false;
+  let monitorIndex = 0;
+  const locked = () =>
+    typeof document !== "undefined" && document.pointerLockElement === element;
   const showCursor = () => {
     if (pictureCursor && element.style) {
       ++cursorGeneration;
@@ -345,7 +364,17 @@ export function attachRemoteInput(
   const latency = inputLatency(
     () => performance.now(),
     (id) => send({ type: "latency_ping", id }) !== undefined,
-    onInputLatency,
+    (milliseconds) => {
+      // The last samples, for the lab's latency run (numbers only).
+      if (milliseconds !== null) {
+        const samples = ((
+          globalThis as { __beaconInputRtt?: number[] }
+        ).__beaconInputRtt ??= []);
+        samples.push(milliseconds);
+        if (samples.length > 60) samples.shift();
+      }
+      onInputLatency(milliseconds);
+    },
   );
   // Ctrl+V types the viewer's clipboard on the computer, paced under the channel's rate limit.
   const held = new Set<number>();
@@ -396,6 +425,8 @@ export function attachRemoteInput(
     held.clear();
     synthetic.clear();
     touchPad?.release();
+    realTouch.clear();
+    penTracker.clear();
     fingers.clear();
     pending = null;
     cancelAnimationFrame(frame);
@@ -404,6 +435,21 @@ export function attachRemoteInput(
   };
   const move = (event: PointerEvent) => {
     if (!display) return false;
+    // A locked pointer moves by how far the mouse moved, not to where it is (the page's pointer stays put).
+    if (signIn && canRelative && locked()) {
+      const dx = Math.round(event.movementX);
+      const dy = Math.round(event.movementY);
+      if (!dx && !dy) return true;
+      if (pending?.type !== "move_relative") {
+        flush();
+        pending = { type: "move_relative", dx: 0, dy: 0 };
+      }
+      const clamp = (value: number) => Math.max(-4096, Math.min(4096, value));
+      pending.dx = clamp(Number(pending.dx) + dx);
+      pending.dy = clamp(Number(pending.dy) + dy);
+      if (!frame) frame = requestAnimationFrame(flush);
+      return true;
+    }
     const point = physicalPoint(
       event.clientX,
       event.clientY,
@@ -436,9 +482,61 @@ export function attachRemoteInput(
       }
     }
   };
+  // Direct touch on a computer that takes real touch: fingers, not the mouse.
+  const realTouch = new RealTouch();
+  // A pen on a computer that takes one: the pen, not the mouse (whatever the touch mode).
+  const penTracker = new PenTracker();
+  const pen = (kind: "down" | "move" | "up" | "leave", event: PointerEvent) => {
+    if (!display) return;
+    event.preventDefault();
+    if (kind === "down") element.focus();
+    const point = physicalPoint(
+      event.clientX,
+      event.clientY,
+      element.getBoundingClientRect(),
+      element.videoWidth,
+      element.videoHeight,
+      display.width,
+      display.height,
+    );
+    const steps = penTracker.handle(
+      kind,
+      (event.buttons & 1) !== 0,
+      point
+        ? {
+            ...point,
+            pressure: event.pressure,
+            tiltX: event.tiltX,
+            tiltY: event.tiltY,
+            barrel: (event.buttons & 2) !== 0,
+            eraser: (event.buttons & 32) !== 0,
+          }
+        : null,
+    );
+    for (const step of steps)
+      send({ type: "pen", displayId: display.id, ...step });
+  };
+  const penInUse = (event: PointerEvent) =>
+    event.pointerType === "pen" && Boolean(signIn) && canPen;
   const touch =
     (kind: "down" | "move" | "up" | "cancel") => (event: PointerEvent) => {
       if (event.pointerType === "mouse" || !display) return;
+      if (signIn && canTouch && touchMode() === "direct") {
+        event.preventDefault();
+        if (kind === "down") element.focus();
+        const point = physicalPoint(
+          event.clientX,
+          event.clientY,
+          element.getBoundingClientRect(),
+          element.videoWidth,
+          element.videoHeight,
+          display.width,
+          display.height,
+        );
+        const contacts = realTouch.handle(kind, event.pointerId, point);
+        if (contacts) send({ type: "touch", displayId: display.id, contacts });
+        return;
+      }
       if (!touchPad) {
         touchPad = new TouchPad({
           mode: touchMode,
@@ -985,6 +1083,34 @@ export function attachRemoteInput(
         onFailure();
         return;
       }
+      // The owner's application windows, answering this page's request (roadmap M7).
+      if (display && canWindows && event.data.includes('"type":"windows"')) {
+        const windows = signInWindows(event.data, signIn);
+        if (!windows) {
+          onFailure();
+          return;
+        }
+        element.dispatchEvent(
+          new CustomEvent("beacon-window-list", { detail: windows }),
+        );
+        return;
+      }
+      // A latency ping answered (ADR 0071): only for this connection's lease, and only an id this page sent.
+      if (display && canPing && event.data.includes('"type":"latency_pong"')) {
+        let pong: { leaseId?: unknown; id?: unknown } | null;
+        try {
+          pong = JSON.parse(event.data);
+        } catch {
+          pong = null;
+        }
+        if (
+          !pong ||
+          pong.leaseId !== signIn.leaseId ||
+          !latency.receive(pong.id)
+        )
+          onFailure();
+        return;
+      }
       // The computer says why it is ending the connection: the view explains instead of waiting for a desktop.
       if (display && event.data.includes('"type":"ended"')) {
         const reason = signInEnded(event.data, signIn);
@@ -1025,6 +1151,34 @@ export function attachRemoteInput(
       encoded = { width: next.encodedWidth, height: next.encodedHeight };
       display = next;
       canShowAll = next.canShowAll === true;
+      canTouch = next.touch === true;
+      canPing = next.latencyPing === true;
+      canPen = next.pen === true;
+      canWindows = next.appWindows === true;
+      if (canFolder !== (next.shareFolder === true)) {
+        canFolder = next.shareFolder === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-folder-offered", { detail: canFolder }),
+        );
+      }
+      if (canSound !== (next.sound === true)) {
+        canSound = next.sound === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-sound-offered", { detail: canSound }),
+        );
+      }
+      if (next.appWindow == null) monitorIndex = next.monitor ?? 0;
+      element.dispatchEvent(
+        new CustomEvent("beacon-app-windows", {
+          detail: { offered: canWindows, shown: next.appWindow ?? null },
+        }),
+      );
+      if (canRelative !== (next.relativeMouse === true)) {
+        canRelative = next.relativeMouse === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-relative-mouse", { detail: canRelative }),
+        );
+      }
       // Every monitor at once: the pointer is in the picture; this page marks the mouse with a small crosshair.
       pictureCursor = next.allMonitors === true;
       if (next.monitors !== undefined)
@@ -1242,13 +1396,33 @@ export function attachRemoteInput(
   };
   channel.onerror = onFailure;
   const pointerMove = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? move(event) : touchMove(event);
+    penInUse(event)
+      ? pen("move", event)
+      : event.pointerType === "mouse"
+        ? move(event)
+        : touchMove(event);
   const pointerDown = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? down(event) : touchDown(event);
+    penInUse(event)
+      ? pen("down", event)
+      : event.pointerType === "mouse"
+        ? down(event)
+        : touchDown(event);
   const pointerUp = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? up(event) : touchUp(event);
+    penInUse(event)
+      ? pen("up", event)
+      : event.pointerType === "mouse"
+        ? up(event)
+        : touchUp(event);
   const pointerCancel = (event: PointerEvent) =>
-    event.pointerType === "mouse" ? release() : touchCancel(event);
+    penInUse(event)
+      ? pen("leave", event)
+      : event.pointerType === "mouse"
+        ? release()
+        : touchCancel(event);
+  // A pen moving out of range over the picture.
+  const pointerLeave = (event: PointerEvent) => {
+    if (penInUse(event)) pen("leave", event);
+  };
   // A touch pointer is captured implicitly and "loses" capture on every lift; only a mouse
   // losing capture means the button state is unknown.
   const lostCapture = (event: PointerEvent) => {
@@ -1264,6 +1438,7 @@ export function attachRemoteInput(
   element.addEventListener("pointerdown", pointerDown);
   element.addEventListener("pointerup", pointerUp);
   element.addEventListener("pointercancel", pointerCancel);
+  element.addEventListener("pointerleave", pointerLeave);
   element.addEventListener("lostpointercapture", lostCapture);
   element.addEventListener("wheel", wheel, { passive: false });
   element.addEventListener("keydown", key);
@@ -1320,6 +1495,50 @@ export function attachRemoteInput(
     send({ type: "select_monitor", index });
   };
   element.addEventListener("beacon-monitor", selectMonitor);
+  // Lock or free the pointer (the button; Esc frees it too, by the browser's own rule).
+  const pointerLock = (event: Event) => {
+    if (!signIn || !canRelative) return;
+    if ((event as CustomEvent).detail === true) {
+      const request = element.requestPointerLock as unknown as (options?: {
+        unadjustedMovement?: boolean;
+      }) => Promise<void> | void;
+      Promise.resolve(
+        request.call(element, { unadjustedMovement: true }),
+      ).catch(() =>
+        Promise.resolve(request.call(element)).catch(() => undefined),
+      );
+    } else if (locked()) document.exitPointerLock();
+  };
+  element.addEventListener("beacon-pointer-lock", pointerLock);
+  // Roadmap M7: ask for the window list, show one window, or go back to the whole screen.
+  const appWindow = (event: Event) => {
+    const detail = (event as CustomEvent).detail as unknown;
+    if (!signIn || !canWindows) return;
+    if (detail === "list") send({ type: "list_windows" });
+    else if (detail === "screen") {
+      release();
+      send({ type: "select_monitor", index: monitorIndex });
+    } else if (Number.isSafeInteger(detail) && (detail as number) > 0) {
+      release();
+      send({ type: "select_window", id: detail });
+    }
+  };
+  element.addEventListener("beacon-window", appWindow);
+  // Roadmap M5: the computer's sound on or off.
+  const sound = (event: Event) => {
+    if (signIn && canSound)
+      send({ type: "sound", on: (event as CustomEvent).detail === true });
+  };
+  element.addEventListener("beacon-sound", sound);
+  // Roadmap M4: share a folder as a drive, or stop.
+  const shareFolder = (event: Event) => {
+    if (signIn && canFolder)
+      send({
+        type: "share_folder",
+        on: (event as CustomEvent).detail === true,
+      });
+  };
+  element.addEventListener("beacon-share-folder", shareFolder);
   element.addEventListener("beacon-nav", navigate);
   element.addEventListener("beacon-clipboard-read", requestClipboard);
   element.addEventListener("beacon-clipboard-write", pushClipboardByButton);
@@ -1383,7 +1602,7 @@ export function attachRemoteInput(
   document.addEventListener("visibilitychange", visibility);
   const heartbeat = setInterval(() => {
     send({ type: "keep_alive" });
-    latency.tick(android && !document.hidden);
+    latency.tick((android || (Boolean(signIn) && canPing)) && !document.hidden);
   }, 400);
   return () => {
     release();
@@ -1407,6 +1626,7 @@ export function attachRemoteInput(
     element.removeEventListener("pointerdown", pointerDown);
     element.removeEventListener("pointerup", pointerUp);
     element.removeEventListener("pointercancel", pointerCancel);
+    element.removeEventListener("pointerleave", pointerLeave);
     element.removeEventListener("lostpointercapture", lostCapture);
     element.removeEventListener("wheel", wheel);
     element.removeEventListener("keydown", key);
@@ -1421,6 +1641,11 @@ export function attachRemoteInput(
     element.removeEventListener("resize", askLocalCursor);
     if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
+    element.removeEventListener("beacon-pointer-lock", pointerLock);
+    element.removeEventListener("beacon-window", appWindow);
+    element.removeEventListener("beacon-sound", sound);
+    element.removeEventListener("beacon-share-folder", shareFolder);
+    if (locked()) document.exitPointerLock();
     element.removeEventListener("beacon-nav", navigate);
     element.removeEventListener("beacon-clipboard-read", requestClipboard);
     element.removeEventListener(

@@ -17,6 +17,22 @@ export const directVideoStats = {
 };
 (globalThis as { __beaconDirectVideo?: unknown }).__beaconDirectVideo =
   directVideoStats;
+/** When each recent frame was received and decoded (by its timestamp), for the lab's latency run; times only. */
+const frameTimes = new Map<number, { received: number; decoded?: number }>();
+(globalThis as { __beaconDirectTimes?: unknown }).__beaconDirectTimes =
+  frameTimes;
+const noteTime = (timestamp: number, field: "received" | "decoded") => {
+  if (field === "received") {
+    frameTimes.set(timestamp, { received: performance.now() });
+    if (frameTimes.size > 240) {
+      const oldest = frameTimes.keys().next().value;
+      if (oldest !== undefined) frameTimes.delete(oldest);
+    }
+  } else {
+    const entry = frameTimes.get(timestamp);
+    if (entry) entry.decoded = performance.now();
+  }
+};
 
 type Generator = MediaStreamTrack & {
   writable: WritableStream<VideoFrame>;
@@ -147,6 +163,7 @@ export class DirectVideo {
       return;
     }
     try {
+      noteTime(frame.timestamp, "received");
       // The chunk copies the bytes, so the frame can be passed on to the browser unchanged.
       decoder.decode(
         new EncodedVideoChunk({
@@ -162,6 +179,7 @@ export class DirectVideo {
 
   private show(frame: VideoFrame) {
     directVideoStats.decoded += 1;
+    noteTime(frame.timestamp, "decoded");
     const writer = this.writer;
     if (this.closed || !writer || !this.generator) {
       frame.close();

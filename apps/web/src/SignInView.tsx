@@ -1,3 +1,8 @@
+import { soundSupported } from "./sound-player.js";
+import {
+  readLocalClipboard,
+  writeLocalClipboard,
+} from "./clipboard-formats.js";
 import { useEffect, useRef, useState } from "react";
 import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
@@ -273,12 +278,29 @@ export function SignInView({
     const client = clipboard.current;
     if (!client) return;
     let text: string;
+    let html: string | undefined;
+    let image: Blob | undefined;
     try {
-      text = await navigator.clipboard.readText();
+      ({ text, html, image } = await readLocalClipboard());
     } catch {
       setClipStatus(
         "Allow clipboard access in your browser to send your clipboard.",
       );
+      return;
+    }
+    if (!text && image) {
+      if (!client.images) {
+        setClipStatus(
+          "This computer cannot take images yet. Update Beacon Remote on it.",
+        );
+        return;
+      }
+      try {
+        await client.writeImage(image);
+        setClipStatus("Sent your image to the computer.");
+      } catch (error) {
+        clipboardRefused(error);
+      }
       return;
     }
     if (!text) {
@@ -290,7 +312,7 @@ export function SignInView({
       return;
     }
     try {
-      await client.write(text);
+      await client.write(text, html);
       setClipStatus("Sent your clipboard to the computer.");
     } catch (error) {
       clipboardRefused(error);
@@ -304,9 +326,15 @@ export function SignInView({
     const push = () => {
       const client = clipboard.current;
       if (!client || document.hidden || !navigator.clipboard?.readText) return;
-      void navigator.clipboard
-        .readText()
-        .then((text) => {
+      void readLocalClipboard()
+        .then(({ text, html, image }) => {
+          // A copied image goes too, once (its size tells this copy from the last one).
+          if (!text && image && client.images) {
+            const key = `image:${image.size}`;
+            if (key === lastPushed.current) return;
+            lastPushed.current = key;
+            return client.writeImage(image);
+          }
           if (
             !text ||
             text === lastPushed.current ||
@@ -314,7 +342,7 @@ export function SignInView({
           )
             return;
           lastPushed.current = text;
-          return client.write(text);
+          return client.write(text, html);
         })
         .catch(() => {});
     };
@@ -326,8 +354,12 @@ export function SignInView({
     const client = clipboard.current;
     if (!client) return;
     try {
-      const { text, truncated } = await client.read();
-      await navigator.clipboard.writeText(text);
+      const { text, truncated, html, image } = await client.read();
+      await writeLocalClipboard({ text, html, image });
+      if (image) {
+        setClipStatus("Copied the computer's image.");
+        return;
+      }
       setClipStatus(
         truncated
           ? "Copied the start of the computer's clipboard (it was too long to copy in full)."
@@ -340,9 +372,25 @@ export function SignInView({
   const sendFiles = async (list: FileList | null) => {
     const sender = files.current;
     if (!sender || !list) return;
+    let sent = 0;
     for (const file of Array.from(list)) {
       if ((await sender.send(file)) !== "done") break;
+      sent++;
     }
+    // Roadmap M2: what was sent is also on the computer's clipboard, ready to paste in Explorer (unless clipboard
+    // sharing is off there).
+    const client = clipboard.current;
+    if (sent > 0 && client?.files && clipMode !== "off")
+      await client
+        .writeFiles(sent)
+        .then(() =>
+          setClipStatus(
+            sent === 1
+              ? "Sent. The file is on the computer's clipboard: paste it in a folder there."
+              : `Sent. The ${sent} files are on the computer's clipboard: paste them in a folder there.`,
+          ),
+        )
+        .catch(() => undefined);
   };
   const [status, setStatus] = useState("Connecting to Windows sign-in…"),
     [ended, setEnded] = useState(false),
@@ -355,6 +403,134 @@ export function SignInView({
       video.current?.focus({ preventScroll: true });
   }, [input, picture, ended]);
   const [fullscreen, setFullscreen] = useState(false);
+  // The computer takes relative mouse moves, and whether the pointer is locked in the picture now.
+  const [relativeMouse, setRelativeMouse] = useState(false);
+  // Roadmap M7: one application window instead of the whole screen.
+  const [appWindows, setAppWindows] = useState<{
+    offered: boolean;
+    shown: number | null;
+  }>({ offered: false, shown: null });
+  const [windowList, setWindowList] = useState<
+    { id: number; title: string }[] | null
+  >(null);
+  const [windowPicker, setWindowPicker] = useState(false);
+  // Roadmap M5: the computer offers its sound, and whether it is on.
+  const [soundOffered, setSoundOffered] = useState(false);
+  const [soundOn, setSoundOn] = useState(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setSoundOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-sound-offered", offered);
+    return () => element.removeEventListener("beacon-sound-offered", offered);
+  }, []);
+  // Roadmap M4: a folder of this device shared as a drive on the computer.
+  const [folderOffered, setFolderOffered] = useState(false);
+  const [sharedFolder, setSharedFolder] = useState<string | null>(null);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setFolderOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-folder-offered", offered);
+    return () => element.removeEventListener("beacon-folder-offered", offered);
+  }, []);
+  const toggleFolder = async () => {
+    if (sharedFolder !== null) {
+      connection.current?.expectFolder(null, null);
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-share-folder", { detail: false }),
+      );
+      setSharedFolder(null);
+      setStatus("Your folder is no longer shared.");
+      return;
+    }
+    const picker = (
+      window as Window & {
+        showDirectoryPicker?: (options?: {
+          mode?: "read";
+        }) => Promise<FileSystemDirectoryHandle>;
+      }
+    ).showDirectoryPicker;
+    if (!picker) {
+      setStatus("Sharing a folder needs Chrome or Edge.");
+      return;
+    }
+    let root: FileSystemDirectoryHandle;
+    try {
+      root = await picker({ mode: "read" });
+    } catch {
+      return; // The person closed the picker.
+    }
+    connection.current?.expectFolder(root, (status) => {
+      if (status === "unavailable") {
+        setSharedFolder(null);
+        setStatus("The computer could not show your folder as a drive.");
+      } else
+        setStatus(
+          `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (read-only).`,
+        );
+    });
+    video.current?.dispatchEvent(
+      new CustomEvent("beacon-share-folder", { detail: true }),
+    );
+    setSharedFolder(root.name);
+  };
+  const toggleSound = () => {
+    const on = !soundOn;
+    // Browsers start sound only from a click: the context is made here and handed to the connection.
+    const context = on && soundSupported() ? new AudioContext() : null;
+    if (on && !context) {
+      setStatus("This browser cannot play the computer's sound.");
+      return;
+    }
+    connection.current?.expectSound(context);
+    video.current?.dispatchEvent(
+      new CustomEvent("beacon-sound", { detail: on }),
+    );
+    setSoundOn(on);
+  };
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setAppWindows(
+        (event as CustomEvent).detail as {
+          offered: boolean;
+          shown: number | null;
+        },
+      );
+    const listed = (event: Event) =>
+      setWindowList(
+        (event as CustomEvent).detail as { id: number; title: string }[],
+      );
+    element.addEventListener("beacon-app-windows", offered);
+    element.addEventListener("beacon-window-list", listed);
+    return () => {
+      element.removeEventListener("beacon-app-windows", offered);
+      element.removeEventListener("beacon-window-list", listed);
+    };
+  }, []);
+  const chooseWindow = (detail: number | "screen") => {
+    setWindowPicker(false);
+    video.current?.dispatchEvent(new CustomEvent("beacon-window", { detail }));
+  };
+  const [pointerLocked, setPointerLocked] = useState(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setRelativeMouse((event as CustomEvent).detail === true);
+    const changed = () =>
+      setPointerLocked(document.pointerLockElement === element);
+    element.addEventListener("beacon-relative-mouse", offered);
+    document.addEventListener("pointerlockchange", changed);
+    return () => {
+      element.removeEventListener("beacon-relative-mouse", offered);
+      document.removeEventListener("pointerlockchange", changed);
+    };
+  }, []);
   const [attentionPending, setAttentionPending] = useState(false);
   // Windows puts an idle password prompt away after a short while; the view raises it again and reconnects, as a
   // person at the keyboard would by pressing a key, a few times per opening.
@@ -600,10 +776,19 @@ export function SignInView({
                   if (!disposed) setClipMode(mode);
                 },
                 // Automatic copies need the page focused; a failed copy is simply skipped.
-                pushed: (text) => {
+                // Images the computer copied (Automatic): remembered like text, so they are not sent straight back.
+                pushedImage: (png) => {
+                  lastPushed.current = `image:${png.size}`;
+                  if (navigator.clipboard)
+                    void writeLocalClipboard({ text: "", image: png }).catch(
+                      () => {},
+                    );
+                },
+                pushed: (text, _truncated, html) => {
                   // Remember it, so coming back to the page does not send the same text straight back.
                   lastPushed.current = text;
-                  void navigator.clipboard?.writeText(text).catch(() => {});
+                  if (navigator.clipboard)
+                    void writeLocalClipboard({ text, html }).catch(() => {});
                 },
               },
             );
@@ -1010,6 +1195,67 @@ export function SignInView({
                     <span>{monitorLabel(monitors)}</span>
                   </button>
                 )}
+                {appWindows.offered && showingDesktop && (
+                  <div className="rail-window-picker">
+                    <button
+                      type="button"
+                      className="rail-button"
+                      aria-expanded={windowPicker}
+                      aria-pressed={appWindows.shown !== null}
+                      title="Show one window of the computer instead of the whole screen"
+                      onClick={() => {
+                        const opening = !windowPicker;
+                        setWindowPicker(opening);
+                        if (opening) {
+                          setWindowList(null);
+                          video.current?.dispatchEvent(
+                            new CustomEvent("beacon-window", {
+                              detail: "list",
+                            }),
+                          );
+                        }
+                      }}
+                    >
+                      <ViewerIcon name="panel" />
+                      <span>
+                        {appWindows.shown !== null ? "One window" : "Windows"}
+                      </span>
+                    </button>
+                    {windowPicker && (
+                      <div className="rail-window-list" role="menu">
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={appWindows.shown === null}
+                          onClick={() => chooseWindow("screen")}
+                        >
+                          Whole screen
+                        </button>
+                        {windowList === null ? (
+                          <p className="rail-window-note">
+                            Looking for windows…
+                          </p>
+                        ) : windowList.length === 0 ? (
+                          <p className="rail-window-note">
+                            No windows to show.
+                          </p>
+                        ) : (
+                          windowList.map((window) => (
+                            <button
+                              key={window.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={appWindows.shown === window.id}
+                              onClick={() => chooseWindow(window.id)}
+                            >
+                              {window.title}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {showingDesktop && (
                   <button
                     type="button"
@@ -1089,6 +1335,58 @@ export function SignInView({
                 )}
                 <span className="rail-rule" aria-hidden="true" />
               </>
+            )}
+            {folderOffered && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={sharedFolder !== null}
+                title={
+                  sharedFolder !== null
+                    ? `Stop sharing "${sharedFolder}"`
+                    : "Show a folder of this device as a drive on the computer (read-only)"
+                }
+                onClick={() => void toggleFolder()}
+              >
+                <ViewerIcon name="file" />
+                <span>
+                  {sharedFolder !== null ? "Stop sharing" : "Share folder"}
+                </span>
+              </button>
+            )}
+            {soundOffered && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={soundOn}
+                title={
+                  soundOn
+                    ? "Stop the computer's sound"
+                    : "Hear the computer's sound"
+                }
+                onClick={toggleSound}
+              >
+                <ViewerIcon name={soundOn ? "sound" : "mute"} />
+                <span>{soundOn ? "Sound on" : "Sound off"}</span>
+              </button>
+            )}
+            {relativeMouse && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={pointerLocked}
+                title="Hold the pointer in the picture for games and 3D programs. Esc lets it go."
+                onClick={() =>
+                  video.current?.dispatchEvent(
+                    new CustomEvent("beacon-pointer-lock", {
+                      detail: !pointerLocked,
+                    }),
+                  )
+                }
+              >
+                <ViewerIcon name="pointerLock" />
+                <span>{pointerLocked ? "Free mouse" : "Lock mouse"}</span>
+              </button>
             )}
             <button
               type="button"

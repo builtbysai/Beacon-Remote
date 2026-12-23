@@ -27,6 +27,59 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
     "beacon-ui-tree-v1",
 ];
 
+/// Lanes opened only when the viewer asks, after the feature lanes: the computer's sound (roadmap M5) and the viewer's
+/// folder as a drive (roadmap M4, ADR 0072).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LateLane {
+    Sound,
+    Folder,
+}
+impl LateLane {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            LateLane::Sound => "beacon-sound-v1",
+            LateLane::Folder => "beacon-folder-v1",
+        }
+    }
+    fn number(self) -> u8 {
+        FEATURE_LABELS.len() as u8
+            + match self {
+                LateLane::Sound => 1,
+                LateLane::Folder => 2,
+            }
+    }
+}
+
+/// A request to the running relay: attach the viewer's channel for a late lane (Some) or close it (None).
+type LateRequest = (LateLane, Option<Arc<dyn DataChannel>>);
+/// The running relay's late-lane requests, while a relay runs.
+static LATE: std::sync::Mutex<Option<mpsc::Sender<LateRequest>>> = std::sync::Mutex::new(None);
+
+/// Whether a relay is running to carry a late lane.
+pub(crate) fn late_available() -> bool {
+    LATE.lock().is_ok_and(|late| late.is_some())
+}
+
+/// Hands the viewer's channel for a late lane to the running relay (false if none is running).
+pub(crate) fn attach_late(lane: LateLane, channel: Arc<dyn DataChannel>) -> bool {
+    LATE.lock()
+        .ok()
+        .and_then(|late| {
+            late.as_ref()
+                .map(|sender| sender.try_send((lane, Some(channel))).is_ok())
+        })
+        .unwrap_or(false)
+}
+
+/// Asks the running relay to close a late lane (the owner's side stops what it was doing for it).
+pub(crate) fn detach_late(lane: LateLane) {
+    if let Ok(late) = LATE.lock() {
+        if let Some(sender) = late.as_ref() {
+            let _ = sender.try_send((lane, None));
+        }
+    }
+}
+
 /// The running relay's control lane, for messages the worker itself sends the owner's side (privacy mode's input
 /// block). None while there is no relay.
 static CONTROL: std::sync::Mutex<Option<mpsc::Sender<serde_json::Value>>> =
@@ -212,14 +265,27 @@ pub(crate) async fn run(
             }
         });
     }
+    // The late lanes the viewer asked for: their channels, for the owner's messages to go out on.
+    let late_slots: Arc<std::sync::Mutex<std::collections::HashMap<u8, Arc<dyn DataChannel>>>> =
+        Arc::default();
+    let (late_requests, mut late_wanted) = mpsc::channel::<LateRequest>(4);
+    if let Ok(mut late) = LATE.lock() {
+        *late = Some(late_requests);
+    }
     // Owner to viewer.
+    let reader_late = late_slots.clone();
     let reader_channels = channels.clone();
     let reader_from_owner = from_owner.clone();
     let reader = tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame(&mut input).await {
+            let late = reader_late
+                .lock()
+                .ok()
+                .and_then(|slots| slots.get(&frame.channel).cloned());
             let Some(channel) = (frame.channel as usize)
                 .checked_sub(1)
                 .and_then(|index| reader_channels.get(index))
+                .or(late.as_ref())
             else {
                 // Lane 0 from the owner's side: permission options and decisions, for the viewer's signaling.
                 if frame.channel == 0 && frame.kind == Kind::Text {
@@ -255,6 +321,7 @@ pub(crate) async fn run(
     let mut alive = tokio::time::interval(Duration::from_secs(1));
     alive.tick().await;
     // Why the relay ended, for the diagnostic log (no content).
+    let mut late_requests_open = true;
     let reason = loop {
         if let Err(error) = scope.authorize() {
             break format!("authority: {error}");
@@ -266,6 +333,41 @@ pub(crate) async fn run(
             _ = alive.tick() => {
                 if control(serde_json::json!({"type":"alive"})).await.is_err() {
                     break "could not write to the owner's side".to_owned();
+                }
+            }
+            wanted = late_wanted.recv(), if late_requests_open => {
+                // No sender any more (another relay took over): stop listening rather than wake on every turn.
+                late_requests_open = wanted.is_some();
+                let Some((lane, channel)) = wanted else { continue };
+                let number = lane.number();
+                let current = late_slots.lock().ok().and_then(|mut slots| slots.remove(&number));
+                if let Some(old) = current {
+                    let _ = old.close().await;
+                }
+                if let Some(channel) = channel {
+                    if let Ok(mut slots) = late_slots.lock() {
+                        slots.insert(number, channel.clone());
+                    }
+                    // Viewer to owner, as for the feature lanes: opening, messages and closing.
+                    let writer = writer.clone();
+                    tokio::spawn(async move {
+                        while let Some(event) = channel.poll().await {
+                            let (kind, payload) = match event {
+                                DataChannelEvent::OnOpen => (Kind::Open, Vec::new()),
+                                DataChannelEvent::OnMessage(message) => (
+                                    if message.is_string { Kind::Text } else { Kind::Binary },
+                                    message.data.to_vec(),
+                                ),
+                                DataChannelEvent::OnClose | DataChannelEvent::OnError => (Kind::Close, Vec::new()),
+                                _ => continue,
+                            };
+                            let closing = kind == Kind::Close;
+                            let mut out = writer.lock().await;
+                            if write_frame(&mut *out, number, kind, &payload).await.is_err() || closing {
+                                break;
+                            }
+                        }
+                    });
                 }
             }
             step = to_owner.recv() => {
@@ -281,6 +383,16 @@ pub(crate) async fn run(
     let _ = from_owner.try_send(Command::permission_options(Vec::new()));
     let _ = writer.lock().await.shutdown().await;
     for channel in channels {
+        let _ = channel.close().await;
+    }
+    if let Ok(mut late) = LATE.lock() {
+        *late = None;
+    }
+    let current: Vec<_> = late_slots
+        .lock()
+        .map(|mut slots| slots.drain().map(|(_, c)| c).collect())
+        .unwrap_or_default();
+    for channel in current {
         let _ = channel.close().await;
     }
     reader.abort();

@@ -945,3 +945,53 @@
   padding: 0 0.75rem;
   cursor: pointer;
 }
+
+/* Roadmap M7: the list of the computer's windows beside the rail. */
+.live-view .rail-window-picker {
+  position: relative;
+}
+.live-view .rail-window-list {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+  max-width: 320px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+  background: var(--v-panel, var(--v-bg));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+}
+.live-view .rail-window-list button {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v-text);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-view .rail-window-list button:hover,
+.live-view .rail-window-list button:focus-visible {
+  background: var(--v-hover);
+}
+.live-view .rail-window-list button[aria-checked="true"] {
+  color: var(--v-accent);
+  font-weight: 600;
+}
+.live-view .rail-window-note {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--v-muted);
+}

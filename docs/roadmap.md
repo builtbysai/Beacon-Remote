@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated December 1, 2026. This is the one current plan. The previous, longer version (build logs, the November 27
+Updated December 8, 2026 (handoff refreshed after M4 and pasted files; no lab device was connected). This is the one current plan. The previous, longer version (build logs, the November 27
 review table, older milestones) is kept in [history](history/roadmap-2026-11-29-before-cleanup.md); earlier plans are in
 [roadmap history](history/roadmap-history.md). Do not copy status from history without checking it.
 
@@ -49,11 +49,54 @@ Kept current as work lands, so a new session can continue without the chat histo
 - **Lab:** `scripts/lab/` (tunnel keeper, `lab-development.ts` test server, `Invoke-LabCycle.ps1`, `e2e.mjs` and its
   flags). The test account is BeaconTest; `e2e.mjs` types its password only when Windows has its tile selected. The
   owner's own account is on the same laptop: never type the owner's PIN or password, and never act in their session.
-- **In flight:** nothing half-done. Live in production: `9261047` (keyframe on request, native resolution, all monitors, first-picture
-  keyframe, wake long poll) with its installer. Merged but not released to devices: stage 4a (`broker_wire.rs`, unused)
-  and the Android update/network change (needs a Pixel run, then a new APK; see the testing queue). The lab laptop has
-  three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`).
-- **Lab measurements:** `e2e.mjs --timeline` (Connect to picture, step by step), `--latency` (keystroke to picture),
+- **Built December 4–8 (merged, unreleased, each needs a device run; see the testing queue):** clipboard formatting and
+  images (#255, #257), larger messages on the sign-in connection (#255, a real bug: >4 KB lane messages stopped the
+  relay), real touch (#258), the input ping (#259), pen (#260), relative mouse (#261), one application window (#262)
+  the computer's sound (#263), a viewer folder shown as a read-only drive on the computer (#266, M4, ADR 0072)
+  and sent files landing on the computer's clipboard (#267, M2); security updates for `serde_json` (RUSTSEC-2026-0649/0650/0659), `serde` and
+  `pin-project-lite` (yanked). Every new capability is advertised by the computer in its display message first, so
+  an older viewer never sees it; the website must still go out before installers that add display fields.
+- **In flight (December 1, end of session):** nothing half-done in code. **Production is still `9261047`.** Merged to
+  `main` but **not released** (website, server or installer):
+  - **Security pins** in `pnpm-workspace.yaml`: `ws` 8.23.0 (GHSA-37g9-w4hg-h9qr, memory exhaustion through
+    automatic pongs; it reaches the live server's WebSocket signaling through `@fastify/websocket`, so production is
+    exposed until the next deploy) and `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, MCP tool only). `ws` 8.23.1 is
+    deliberately not used: its stricter `Sec-WebSocket-Version` parsing made four backend WebSocket tests get 400.
+    **Deploy policy (owner, December 1 evening):** get every roadmap item working first, then deploy everything
+    together. The `ws` exposure on the live server is accepted until then; the standing approval to deploy stands for
+    that final release.
+  - **Latency work (ADR 0071, M1):** the direct video path in the viewer (`apps/web/src/direct-video.ts`, wired in
+    `signin-connection.ts`; Chrome and Edge only, off with `localStorage` `beacon-direct-video=off`); capture waits for
+    the next frame (`signin_capture.rs`, `FRAME_WAIT_MS`); colour conversion on the graphics card
+    (`apps/windows-agent/src/signin_gpu.rs`); the threaded processor conversion (`apps/windows-session/src/pixels.rs`,
+    tested bit-identical to the old one); the send loop serving frames first; per-step latency traces. None of these
+    add protocol fields, so website and installer can go out in either order (otherwise: website first).
+  - Earlier and still unreleased: stage 4a (`broker_wire.rs`, unused) and the Android update/network change (needs a
+    Pixel run, then a new APK; see the testing queue).
+  - Lab laptop: three monitors attached (an SSH session reports one screen; ask the viewer, `--monitors`). BeaconTest is
+    signed in and runs the latest `main` agent. The helper tasks under the owner's account (`BeaconLabAgent`,
+    `BeaconLabAgent-watch`) existed before December 1 and were only re-registered unchanged by a mistaken
+    `lab.mjs install`. This session's tunnel keeper and lab test server were stopped at its end: start them again as
+    described under Lab.
+  - Build output: `dist/` holds about 320 lab installers from the iterations (ignored by git); keep the newest per
+    commit if space is needed, and never delete without looking.
+- **Codex review (R01–R36, November 27):** checked December 1 against the archived table in
+  [history](history/roadmap-2026-11-29-before-cleanup.md): every item is fixed in code. Four still need a device or
+  configuration check, not code: R04 (recovery window, verified in source only), R24 (input acceptance matrix written;
+  device runs open), R32 (per-monitor DPI in the host window; check on a mixed-DPI setup) and R35 (TCP/TLS relay for
+  browsers built; needs a relay configured).
+- **For the design pass and audit (Codex, from December 1):** the owner asked for a full design pass, frontend polish
+  and an audit next (plan item M9). Start from [design/DIRECTION.md](../design/DIRECTION.md) and the screens in
+  `apps/web/src` (`SignInView.tsx` is the live viewer, `LiveView.tsx` the older attended viewer), the Windows host
+  window (`apps/windows-host`), the Android app and the installer. Code most worth a second pair of eyes, newest first:
+  `signin_gpu.rs` (unsafe D3D11 video processor code, the COM reference held in `D3D11_VIDEO_PROCESSOR_STREAM`, the
+  mapped NV12 read), the capture wait in `signin_capture.rs` (a blocking `AcquireNextFrame` delays a stop by up to
+  8 ms), `direct-video.ts` (encoded streams are requested at peer creation; once requested, frames flow only while
+  the pipe runs), and the peer loop's arm order in `signin_media.rs` (frames before housekeeping; a steady frame
+  stream must not starve the authority checks). Keep the boundaries in "Working boundaries" below.
+- **Lab measurements:** `e2e.mjs --timeline` (Connect to picture, step by step), `--latency` (keystroke to picture,
+  with the computer's and the viewer's steps; add `--fast-target` to type into a window that redraws at once instead of
+  Notepad, and `--no-direct` to compare the browser's own video path),
   `--sharpness` (crispness of a still screen over 8 s), `--monitors` (each monitor, then all).
 - **Android builds:** `apps/android-host`, run `sh ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug` through
   Git Bash with `JAVA_HOME` = Android Studio's `jbr` folder (not its `bin`) and `ANDROID_HOME` = the user's
@@ -74,20 +117,56 @@ Kept current as work lands, so a new session can continue without the chat histo
   for WebCodecs). The lab session is minted when `lab-development.ts` starts; the doctor says when it has expired.
 - **Version skew:** the viewer's display schema is strict, so a computer that sends a field the deployed website does
   not know ends every connection. Release the website before installers that add fields.
-- **Next to build:** the plan below, M1 first.
+- **Start of the next session (state on December 4):**
+  - **Power and lab:** both machines were shut down on December 1 (19:09). Power the lab laptop on; after Windows starts,
+    run `node scripts/lab/doctor.mjs`, `e2e.mjs --boot` (sign-in screen reachable), `e2e.mjs --from-signin` (signs
+    BeaconTest in; typed only when its tile is selected), then
+    `ssh beacon-surfiena-link schtasks /Run /TN BeaconLabAgent-BeaconTest`. Start the tunnel keeper
+    (`node scripts/lab/tunnel.mjs keep`) and the lab test server (`lab-development.ts` with
+    `LAB_SCHEMA=lab_dev_934cb4410046418bae7b8e3d64932e9d`) as background jobs. The laptop runs the latest `main` agent.
+  - **Open Dependabot PRs:** #226 (`ws` 8.23.1) is superseded on purpose: `pnpm-workspace.yaml` pins `ws` 8.23.0
+    because 8.23.1 failed four backend WebSocket tests; close it with that note, or take it only with a test fix.
+    #222 (`zip` 9.8), #223 (`zeroize`), #224 (TypeScript 6), #225 (`bytes`), #227 (`@types/node`): check each
+    with the four CI checks; TypeScript 6 is a major version and may need code changes.
+  - **Work, in order** (nothing is deployed until all of it works):
+    1. M1 latency: run the input ping in the lab (built, #259) to split the 35–40 ms still unaccounted for, the
+       same-network measurement (Chrome 158 hides local addresses behind mDNS names; try
+       an enterprise policy or a camera grant in the lab's own Chrome profile), then intra refresh and the 16 ms pause
+       after each frame.
+    2. M9 design pass and audit (Codex), against design/DIRECTION.md.
+    3. M2 clipboard: built (formatting, images, and files sent from the viewer land on the computer's clipboard to
+       paste in Explorer); device runs. Files copied on the computer to the viewer remain (browsers cannot put
+       files on the viewer's clipboard; a download is the way).
+    4. M3 input fidelity: built (touch, pen, relative mouse; keys and Keyboard Lock were in place); device runs.
+    5. M4 drive mapping: read-only built (#266); device run, then read-write, the sharing banner line and the fetch
+       rate limit (ADR 0072).
+    6. M5 sound: built (#263), needs a listening run. M6 webcam (Windows 11 virtual camera); microphone, USB, smart
+       card and serial wait for the owner's driver-signing decision.
+    7. M7: one application window is built (#262); several desktops at once only on Windows Server or Linux.
+    8. M8 stage 4b, the network broker behind a flag, then the review (4c) and default on (4d).
+    9. M10 Android screen-off, and the device runs in the testing queue (including R04, R24, R32 and R35 from the
+       Codex review).
+    10. Then one release: website and server, then installers and the Android app, per [deployment.md](deployment.md).
 
 ## Testing queue
 
 Built and unit-tested, waiting for a device run. Each line says what to run and what passing looks like; record the
 result in [testing-remaining.md](history/testing-ledger-2026-11-30.md) and move the item up into "Where it stands".
 
-| What                         | Needs                                      | Run and expect                                                                                                                            |
-| ---------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Cold boot, automatic sign-in | The lab laptop (reboots allowed, Dec 1)    | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                    |
-| Pixel wakes the laptop       | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                            |
-| Android update and network   | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds         |
-| Keyframe on request          | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once |
-| Physical checks              | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                |
+| What                              | Needs                                      | Run and expect                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold boot, automatic sign-in      | The lab laptop (reboots allowed, Dec 1)    | `shutdown /g` with BeaconTest signed in; Connect reaches its desktop on one connection                                                                                                                                                                                                                                                                                                                               |
+| Pixel wakes the laptop            | The new phone build installed on the Pixel | Laptop asleep; Wake from the phone; the laptop answers Connect                                                                                                                                                                                                                                                                                                                                                       |
+| Android update and network        | The Pixel with this build                  | Update the app while available: it is available again without opening it. Switch Wi-Fi off and on: available again within seconds                                                                                                                                                                                                                                                                                    |
+| Keyframe on request               | A lossy link (e.g. clumsy on the lab PC)   | Drop a few % of packets during `--latency`: the laptop log shows `keyframe sent on the viewer's request` and the picture recovers at once                                                                                                                                                                                                                                                                            |
+| Clipboard formatting, large lanes | The lab laptop                             | Copy formatted text (Word or a web page) and a screenshot on each side: both paste on the other (the image in Paint and in a browser); copy 10 KB of text from the laptop and send a 1 MB file over the one connection: both arrive and the connection stays up                                                                                                                                                      |
+| Viewer folder as a drive          | The lab laptop and Chrome                  | Share folder, pick a folder with a large video and a document: a drive letter appears on the computer; open both (the video starts before it has all arrived); changing, deleting or renaming a file there is refused (read-only); check whether a new file can be saved there (Cloud Files cannot refuse it; it would stay on the computer only until sharing ends); Stop sharing: the drive and its files are gone |
+| Sound                             | The lab laptop and headphones              | Sound on, play a video on the owner's desktop: it is heard in the viewer, in step with the picture; Sound off, pause or Stop: silence at once                                                                                                                                                                                                                                                                        |
+| One window                        | The lab laptop                             | Windows, pick Notepad: only Notepad is shown and clicks land in it; move and resize it: the picture follows; minimise it: the whole screen comes back                                                                                                                                                                                                                                                                |
+| Relative mouse                    | The lab laptop                             | Lock mouse, then look around in a 3D program or game: the view turns with the mouse without the pointer hitting the screen edge; Esc frees it                                                                                                                                                                                                                                                                        |
+| Pen                               | A tablet or 2-in-1 with a stylus           | Draw in a paint program on the owner's desktop: pressure changes the line, the eraser end erases, the barrel button right-clicks, hovering shows the pen cursor; Stop leaves nothing pressed                                                                                                                                                                                                                         |
+| Real touch                        | A touch-screen viewer (phone or tablet)    | Direct touch mode on the owner's desktop: tap, drag, two-finger pinch in a photo viewer and scroll in a browser behave as touch on Windows; lifting all fingers or Stop leaves nothing pressed                                                                                                                                                                                                                       |
+| Physical checks                   | The owner at the laptop                    | Audio by ear, a wired Wake-on-LAN machine, a screen reader                                                                                                                                                                                                                                                                                                                                                           |
 
 ## Plan (December 1, 2026)
 
@@ -110,8 +189,11 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
 2. Done: the direct video path in Chrome and Edge (encoded frames from the receiver, decoded with WebCodecs, no jitter
    buffer); the ordinary track is the fallback. Not yet released.
 3. Done: colour conversion on the graphics card for the owner's desktop (processor conversion threaded otherwise),
-   capture waits for Windows' next frame. The computer's part is 32 ms; fast-target keystroke to picture 127 ms median
-   (p90 202 ms) on a 45 ms round trip. Next: the 16 ms pause after each frame, the send queue, intra refresh.
+   capture waits for Windows' next frame, a finished frame is sent before housekeeping. The computer's part is 34 ms;
+   the viewer's 7 ms (decode 1, to screen 6); fast-target keystroke to picture 127 ms median on a 45 ms round trip.
+   The input ping is built (December 8): the computer offers `latencyPing`, the viewer times the input channel every
+   2 s, and `e2e.mjs --latency` prints its round trip next to the network's; the next lab run splits the ~35–40 ms
+   still unaccounted for. Then intra refresh and the 16 ms pause after each frame.
 4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). Open: measure the same
    network path in the lab (Chrome 158 hides local addresses behind mDNS names, so `--cable` still takes the internet).
 5. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).
@@ -119,28 +201,56 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
 7. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).
 8. Also: Connect to picture (3.1 s): start the encoder before the peer connects, send the lease with the wake.
 
-**M2. Clipboard formats.** Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
+**M2. Clipboard formats.** Built December 4 (unit-tested, needs a device run): formatted text. Windows' "HTML Format"
+is read and written beside the text in both directions and in Automatic mode (up to 24 KB of formatting; larger
+formatting is left out and the text still goes; older viewers and computers ignore the extra field). Also fixed: the
+sign-in connection carried data-channel messages of at most 4096 bytes, so a larger clipboard, file or print
+message failed and stopped the relay; it now allows Chrome's 256 KiB. Images (December 8): a copied picture
+moves as PNG in both directions and in Automatic mode, up to 1.5 MB; Windows gets "PNG" and a 32-bit CF_DIBV5
+(decoded by Windows Imaging Component) so programs that know only bitmaps paste it too; both sides advertise
+images first, so older versions never see them. Sent files (December 8): files sent from the viewer go on the computer's clipboard as `CF_HDROP` (#267). Windows reads and writes HTML, RTF, images (`CF_DIBV5`/PNG) and files (`CF_HDROP`, through
 the files channel), in both directions, under the existing modes and local approval (ADR 0060); the browser side
 through the async clipboard API and paste events.
 
-**M3. Input fidelity.** Physical keys (`code` to scan code) so the remote layout, AltGr and dead keys behave as local;
+**M3. Input fidelity.** Built December 8 (unit-tested, needs a touch-screen device run): real touch. With direct
+touch on a computer that offers it (`touch` in its display message), each finger on the viewer is a finger on the
+computer, through Windows' synthetic touch device (up to 10, every finger in every frame, lifted on release and
+across a desktop switch). Already in place: physical keys by scan code (so AltGr and dead keys follow the
+computer's layout) and Keyboard Lock in full screen. Pen (December 8): a stylus on the viewer is a Windows pen with
+pressure (0–1024), tilt, hover, the barrel button and the eraser, on a computer that offers `pen`; lifted and taken
+out of range on release. Relative mouse (December 8): "Lock mouse" holds the pointer in the picture (Pointer Lock,
+raw movement) and sends how far it moved, for games and 3D programs, on a computer that offers `relativeMouse`; Esc
+frees it. Physical keys (`code` to scan code) so the remote layout, AltGr and dead keys behave as local;
 Keyboard Lock in full screen for Alt+Tab, the Windows key and Ctrl+W; Pointer Lock with raw movement; pen with
 pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel. Checked against the
 [input matrix](input-acceptance-matrix.md).
 
-**M4. Drive mapping.** A folder picked on the viewer's computer appears as a drive letter on the remote computer:
+**M4. Drive mapping.** Built December 8, read-only (unit-tested, needs a lab run): Share folder on the viewer
+(Chrome and Edge) shows that folder on the computer as a drive letter through Windows Cloud Files, files fetched only
+when opened, removed when sharing stops. Design: [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md). Next:
+read-write. The original plan: A folder picked on the viewer's computer appears as a drive letter on the remote computer:
 Windows Cloud Files on the remote side (no driver, contents fetched on demand over the files channel), the browser's
 File System Access API on the viewer's side (Chrome and Edge). Needs its own decision record first.
 
-**M5. Sound.** The owner's trusted connections get the computer's sound (on by default, with a switch), Opus at 20 ms
+**M5. Sound.** Built December 8 (unit-tested, needs a listening run): on the owner's desktop a Sound button turns
+the computer's sound on; the worker opens a `beacon-sound-v1` channel (unordered, no retransmits) as a seventh relay
+lane, the owner's session program captures the speakers by loopback as 20 ms Opus (ADR 0044) while the lane is open,
+not paused and not muted, and the viewer decodes it with WebCodecs and plays it about 60 ms behind, skipping ahead
+rather than playing late. Still open: the viewer's microphone (needs a signed driver). The owner's trusted connections get the computer's sound (on by default, with a switch), Opus at 20 ms
 frames, in sync with the picture, following the default device. The viewer's microphone on Windows waits for driver
 signing (owner decision below).
 
 **M6. Devices.** Webcam first: the viewer's camera appears on the remote computer as a Windows 11 virtual camera
-(`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Microphone, USB, smart card and serial are
+(`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Design proposed December 22:
+[ADR 0073](decisions/0073-viewer-camera-as-a-virtual-camera.md) (a frame-source DLL in Windows' camera service fed
+through shared memory; three points to verify on Windows 11 before the build). Microphone, USB, smart card and serial are
 designed with the driver-signing decision.
 
-**M7. Independent sessions and applications.** Stream a single application window (RemoteApp-style, any Windows
+**M7. Independent sessions and applications.** Built December 8 (unit-tested, needs a device run): one
+application window. On the owner's desktop, "Windows" lists the owner's application windows (titles only, at most
+40); choosing one brings it to the front and shows only it, cropped from its monitor and following it as it moves, with
+the pointer mapped into it; "Whole screen" goes back. A window that closes or is minimised falls back to the whole
+monitor. Stream a single application window (RemoteApp-style, any Windows
 edition); reattach after a drop gets a test; several desktops at once only on Windows Server with Remote Desktop
 licences (ADR 0051) or on the Linux host, never by patching Windows.
 

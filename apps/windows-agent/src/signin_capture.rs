@@ -118,6 +118,20 @@ pub(crate) fn show_monitor(index: usize) -> bool {
         return false;
     };
     let value = if index == 0 { 0 } else { handle };
+    crate::signin_window::clear();
+    SHOWN_MONITOR.store(value, std::sync::atomic::Ordering::Release);
+    MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    true
+}
+
+/// Shows one application window (roadmap M7): its monitor, cropped to it. False if it is not one the owner could pick
+/// now (closed, minimised, another session's).
+pub(crate) fn show_window(handle: isize) -> bool {
+    let Some(monitor) = crate::signin_window::show(handle) else {
+        return false;
+    };
+    let main = monitors().first().copied();
+    let value = if Some(monitor) == main { 0 } else { monitor };
     SHOWN_MONITOR.store(value, std::sync::atomic::Ordering::Release);
     MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     true
@@ -136,6 +150,7 @@ pub(crate) fn show_all_monitors() -> bool {
     if monitors().len() < 2 {
         return false;
     }
+    crate::signin_window::clear();
     SHOWN_MONITOR.store(ALL_MONITORS, std::sync::atomic::Ordering::Release);
     MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     true
@@ -148,6 +163,7 @@ pub(crate) fn showing_all() -> bool {
 
 /// Back to the main monitor (the connection ended).
 pub(crate) fn reset_monitor() {
+    crate::signin_window::clear();
     if SHOWN_MONITOR.swap(0, std::sync::atomic::Ordering::AcqRel) != 0 {
         MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
@@ -773,8 +789,10 @@ impl SignInCapture {
             self.scope.authorize()?;
             let inner = self.inner.as_mut().ok_or("Sign-in capture ended")?;
             // Straight to NV12 on the graphics card when the viewer draws the pointer (nothing to draw into the picture).
+            // (Not while one window is shown: the card would hand over the whole monitor.)
             let nv12 = (inner.viewer_cursor
-                && LOCAL_CURSOR.load(std::sync::atomic::Ordering::Acquire))
+                && LOCAL_CURSOR.load(std::sync::atomic::Ordering::Acquire)
+                && crate::signin_window::shown().is_none())
             .then(wanted_nv12)
             .flatten();
             let Some((mut pixels, width, height, masked, converted)) =
@@ -838,6 +856,24 @@ impl SignInCapture {
                 inner.cursor.compose(&mut pixels, width, height)?;
             }
             let (cursor_visible, cursor_x, cursor_y) = inner.cursor.state();
+            // One application window (roadmap M7): cut it out of the monitor, following it as it moves; when it has
+            // gone (closed, minimised, another monitor), back to the whole monitor.
+            let (mut width, mut height) = (width, height);
+            if crate::signin_window::shown().is_some() && !converted {
+                match matches!(inner.rotation, Rotation::Identity)
+                    .then(|| crate::signin_window::bounds(width, height))
+                    .flatten()
+                {
+                    Some(crop) => {
+                        let cut = Zeroizing::new(crate::signin_window::cut(&pixels, width, crop));
+                        pixels.zeroize();
+                        pixels = cut;
+                        width = crop.2;
+                        height = crop.3;
+                    }
+                    None => crate::signin_window::clear(),
+                }
+            }
             self.scope.authorize()?;
             Ok(Some(SignInFrame {
                 image: Snapshot {

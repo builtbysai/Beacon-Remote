@@ -7,7 +7,13 @@ mod channel;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
+mod clipboard_image;
+#[cfg(windows)]
 mod clipboard_transport;
+#[cfg(windows)]
+mod cloud_folder;
+#[cfg(windows)]
+mod folder_transport;
 #[cfg(windows)]
 use beacon_remote_session::{
     drive_exec, drive_map, drive_wire, encoder, pixels, print_session, print_submit,
@@ -35,6 +41,8 @@ mod print_transport;
 #[cfg(any(windows, test))]
 mod relay_host;
 mod renewal;
+#[cfg(windows)]
+mod sound_transport;
 #[cfg(windows)]
 mod ui_bridge;
 mod ui_tree_transport;

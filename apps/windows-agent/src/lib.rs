@@ -58,6 +58,8 @@ pub mod signin_settings;
 #[cfg(windows)]
 pub mod signin_signaling;
 #[cfg(windows)]
+mod signin_window;
+#[cfg(windows)]
 mod signin_worker;
 pub mod support;
 pub mod support_supervisor;
