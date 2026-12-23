@@ -244,7 +244,9 @@ frames, in sync with the picture, following the default device. The viewer's mic
 signing (owner decision below).
 
 **M6. Devices.** Webcam first: the viewer's camera appears on the remote computer as a Windows 11 virtual camera
-(`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Microphone, USB, smart card and serial are
+(`MFCreateVirtualCamera`, no driver), with its own consent and Stop. Design proposed December 22:
+[ADR 0073](decisions/0073-viewer-camera-as-a-virtual-camera.md) (a frame-source DLL in Windows' camera service fed
+through shared memory; three points to verify on Windows 11 before the build). Microphone, USB, smart card and serial are
 designed with the driver-signing decision.
 
 **M7. Independent sessions and applications.** Built December 8 (unit-tested, needs a device run): one
