@@ -4,6 +4,10 @@
 
 #[cfg(windows)]
 pub mod availability;
+/// ADR 0069 stage 4b: starting the network broker sandboxed, and its pipe (not used yet).
+#[cfg(windows)]
+#[allow(dead_code)]
+pub mod broker_sandbox;
 /// ADR 0069 stage 4a: the frames between the desktop worker and the network broker (not used yet).
 #[allow(dead_code)]
 pub mod broker_wire;

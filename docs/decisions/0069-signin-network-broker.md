@@ -1,6 +1,17 @@
 # 0069: A low-privilege network broker for the one connection (ADR 0068 stage 4)
 
-Status: proposed November 30, 2026. Design only: nothing here is built. It needs the owner's approval and, before it
+Status: proposed November 30, 2026. Stage 4a (the wire) is built and unused. Stage 4b, slice 1 (December 23,
+`broker_sandbox.rs`, unused): the broker starts in the AppContainer `BeaconRemote.NetworkBroker` with only
+`internetClient`, in a kill-on-close job (one process, no child processes, no outside USER handles, clipboard or
+system settings), on a desktop of its own unnamed window station, with an environment made for it; its pipe is
+single-instance, ACL'd to it and checked by process id. A local test runs the real sandbox and measures what it
+reaches: its pipe only (not the console's desktops or window station, the account's files, other pipes, or starting a
+process). Found on the way: Windows grants every AppContainer the interactive `Default` desktop of `WinSta0`, so a
+private desktop on `WinSta0` alone left the console's desktop open to the broker with every right but switching; a
+window station of its own is required (rule 3). Still open for 4b: deriving the broker from a low-privilege service
+identity rather than the worker's token (needs the lab), the launcher's brief switch of its own window station
+(Windows makes desktops only in the caller's station), the wire's 256 KiB lane limit and keyframe and signaling
+frames, the broker itself and the worker's side behind the flag. It needs the owner's approval and, before it
 ships, the security review that [0063](0063-system-session-attach-threat-model.md) and the roadmap already require for
 the SYSTEM worker.
 
