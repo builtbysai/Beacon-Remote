@@ -881,11 +881,15 @@ mod tests {
                             .map(|b| b[offset as usize..(offset + length) as usize].to_vec());
                         let _ = reply.try_send(bytes);
                     }
+                    // A read-only share never asks for changes; if it did, the viewer would refuse.
+                    Job::Change { reply, .. } => {
+                        let _ = reply.try_send(false);
+                    }
                 }
             }
         });
         let root = std::env::temp_dir().join(format!("beacon-folder-test-{}", std::process::id()));
-        let folder = CloudFolder::start(&root, jobs).expect("sync root");
+        let folder = CloudFolder::start(&root, jobs, false).expect("sync root");
         // Cloud Files sends no callbacks for the provider's own file operations (that would re-enter it), so the
         // files are touched by another process, as Explorer or an application would.
         let outside = |script: String| -> Result<String, String> {
