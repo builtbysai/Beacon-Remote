@@ -138,8 +138,8 @@ Kept current as work lands, so a new session can continue without the chat histo
        paste in Explorer); device runs. Files copied on the computer to the viewer remain (browsers cannot put
        files on the viewer's clipboard; a download is the way).
     4. M3 input fidelity: built (touch, pen, relative mouse; keys and Keyboard Lock were in place); device runs.
-    5. M4 drive mapping: read-only built (#266); device run, then read-write, the sharing banner line and the fetch
-       rate limit (ADR 0072).
+    5. M4 drive mapping: read-only built (#266), with the sharing banner line and the four-request limit (#269) and
+       the file-path fix (#271); read-write is on `feat/folder-write`. Device run, then merge read-write (ADR 0072).
     6. M5 sound: built (#263), needs a listening run. M6 webcam (Windows 11 virtual camera); microphone, USB, smart
        card and serial wait for the owner's driver-signing decision.
     7. M7: one application window is built (#262); several desktops at once only on Windows Server or Linux.
