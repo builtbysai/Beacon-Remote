@@ -240,7 +240,9 @@ impl CloudFolder {
                 PCWSTR(root_wide.as_ptr()),
                 callbacks.as_ptr(),
                 Some(bridge as *const _),
-                CF_CONNECT_FLAG_NONE,
+                // Without this, callbacks carry no path (NormalizedPath is empty): every read fails and every folder
+                // would list as the root.
+                CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH,
             )
         } {
             Ok(connection) => connection,
@@ -657,10 +659,10 @@ mod tests {
     fn a_read_write_share_round_trips_on_this_computer() {
         use std::collections::HashMap;
         use std::sync::{Arc, Mutex};
-        let viewer: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::from([(
-            "hello.txt".to_string(),
-            b"hello from the viewer".to_vec(),
-        )])));
+        let viewer: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::from([
+            ("hello.txt".to_string(), b"hello from the viewer".to_vec()),
+            ("docs/inner.txt".to_string(), b"inside a folder".to_vec()),
+        ])));
         let (jobs, mut incoming) = tokio::sync::mpsc::channel::<Job>(16);
         let answering = viewer.clone();
         let changes = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -669,16 +671,27 @@ mod tests {
             while let Some(job) = incoming.blocking_recv() {
                 let mut files = answering.lock().unwrap();
                 match job {
-                    Job::List { reply, .. } => {
-                        let entries = files
-                            .iter()
-                            .map(|(name, bytes)| Entry {
-                                name: name.clone(),
-                                dir: false,
-                                size: bytes.len() as u64,
-                                modified: 1,
-                            })
-                            .collect();
+                    Job::List { path, reply } => {
+                        // The direct children of the asked folder; a deeper file makes its folder a child.
+                        let prefix: String = path.iter().map(|p| format!("{p}/")).collect();
+                        let mut entries: Vec<Entry> = Vec::new();
+                        for (name, bytes) in files.iter() {
+                            let Some(rest) = name.strip_prefix(&prefix) else {
+                                continue;
+                            };
+                            let (child, dir) = match rest.split_once('/') {
+                                Some((folder, _)) => (folder, true),
+                                None => (rest, false),
+                            };
+                            if !entries.iter().any(|e| e.name == child) {
+                                entries.push(Entry {
+                                    name: child.to_string(),
+                                    dir,
+                                    size: if dir { 0 } else { bytes.len() as u64 },
+                                    modified: 1,
+                                });
+                            }
+                        }
                         let _ = reply.try_send(Some(entries));
                     }
                     Job::Read {
@@ -726,18 +739,54 @@ mod tests {
             }
             panic!("no {what:?}; saw {:?}", changes.lock().unwrap());
         };
-        let names: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(names, ["hello.txt"]);
+        // Cloud Files sends no callbacks for the provider's own file operations (that would re-enter it), so the
+        // files are touched by another process, as Explorer or an application would.
+        let outside = |script: String| {
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .output()
+                .expect("powershell");
+            assert!(
+                out.status.success(),
+                "{script}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let at = |name: &str| root.join(name).to_string_lossy().replace('\'', "''");
+        let names = outside(format!(
+            "(Get-ChildItem -LiteralPath '{}' -Force | ForEach-Object Name) -join ','",
+            root.to_string_lossy().replace('\'', "''")
+        ));
+        assert_eq!(names, "docs,hello.txt");
+        // A folder lists its own contents, not the root's (callbacks need the full path to tell them apart).
         assert_eq!(
-            std::fs::read(root.join("hello.txt")).unwrap(),
-            b"hello from the viewer"
+            outside(format!(
+                "(Get-ChildItem -LiteralPath '{}' | ForEach-Object Name) -join ','",
+                at("docs")
+            )),
+            "inner.txt"
         );
-        std::fs::write(root.join("new.txt"), b"made here").unwrap();
+        assert_eq!(
+            outside(format!(
+                "[IO.File]::ReadAllText('{}')",
+                at(r"docs\inner.txt")
+            )),
+            "inside a folder"
+        );
+        assert_eq!(
+            outside(format!("[IO.File]::ReadAllText('{}')", at("hello.txt"))),
+            "hello from the viewer"
+        );
+        outside(format!(
+            "[IO.File]::WriteAllText('{}', 'made here')",
+            at("new.txt")
+        ));
         wait_for("write new.txt");
-        std::fs::write(root.join("hello.txt"), b"changed here").unwrap();
+        outside(format!(
+            "[IO.File]::WriteAllText('{}', 'changed here')",
+            at("hello.txt")
+        ));
         wait_for("write hello.txt");
         assert_eq!(viewer.lock().unwrap()["hello.txt"], b"changed here");
         std::thread::sleep(Duration::from_secs(3));
@@ -748,9 +797,13 @@ mod tests {
             .filter(|c| c.starts_with("write hello"))
             .count();
         assert_eq!(writes, 1, "sent once, then in step");
-        std::fs::rename(root.join("new.txt"), root.join("renamed.txt")).unwrap();
+        outside(format!(
+            "[IO.File]::Move('{}', '{}')",
+            at("new.txt"),
+            at("renamed.txt")
+        ));
         wait_for("rename new.txt renamed.txt");
-        std::fs::remove_file(root.join("renamed.txt")).unwrap();
+        outside(format!("[IO.File]::Delete('{}')", at("renamed.txt")));
         wait_for("delete renamed.txt");
         drop(folder);
         assert!(!root.exists(), "the placeholders are gone");
