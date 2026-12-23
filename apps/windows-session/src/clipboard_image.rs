@@ -304,6 +304,58 @@ pub fn write_png(png: &[u8]) -> bool {
     }
 }
 
+/// `CF_HDROP` for these files: a `DROPFILES` header (wide names) then the paths, each ending in a zero, and a final
+/// zero. Paths must be absolute and exist (the caller took them from what was just received).
+pub fn drop_files(paths: &[std::path::PathBuf]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&20u32.to_le_bytes()); // pFiles: the names follow the 20-byte header
+    out.extend_from_slice(&0i32.to_le_bytes()); // pt.x
+    out.extend_from_slice(&0i32.to_le_bytes()); // pt.y
+    out.extend_from_slice(&0u32.to_le_bytes()); // fNC
+    out.extend_from_slice(&1u32.to_le_bytes()); // fWide
+    for path in paths {
+        for unit in path.as_os_str().to_string_lossy().encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out.extend_from_slice(&[0, 0]);
+    }
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+/// Puts these files on the clipboard as a copy (Explorer pastes them). False if the clipboard is busy.
+pub fn write_files(paths: &[std::path::PathBuf]) -> bool {
+    const CF_HDROP: u32 = 15;
+    let Some(list) = global_with(&drop_files(paths)) else {
+        return false;
+    };
+    // "Preferred DropEffect": copy, not move (the files stay where they were received).
+    let effect = global_with(&1u32.to_le_bytes());
+    if !open() {
+        unsafe {
+            GlobalFree(list);
+            if let Some(effect) = effect {
+                GlobalFree(effect);
+            }
+        }
+        return false;
+    }
+    unsafe {
+        EmptyClipboard();
+        let set = !SetClipboardData(CF_HDROP, list as _).is_null();
+        if !set {
+            GlobalFree(list);
+        }
+        if let Some(effect) = effect {
+            if SetClipboardData(format("Preferred DropEffect"), effect as _).is_null() {
+                GlobalFree(effect);
+            }
+        }
+        CloseClipboard();
+        set
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +371,22 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_file_list_is_a_dropfiles_header_and_zero_ended_wide_paths() {
+        let list = drop_files(&[
+            std::path::PathBuf::from(r"C:\a.txt"),
+            std::path::PathBuf::from(r"C:\é.png"),
+        ]);
+        assert_eq!(&list[..4], &20u32.to_le_bytes());
+        assert_eq!(&list[16..20], &1u32.to_le_bytes(), "wide names");
+        let units: Vec<u16> = list[20..]
+            .chunks(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let text = String::from_utf16(&units).unwrap();
+        assert_eq!(text, "C:\\a.txt\0C:\\é.png\0\0");
     }
 
     #[test]

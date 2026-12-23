@@ -11,6 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use webrtc::data_channel::DataChannelEvent;
 
+/// Requests waiting on the viewer at once.
+const IN_FLIGHT: usize = 4;
+
 /// A request still waiting for the viewer.
 enum Waiting {
     List(SyncSender<Option<Vec<Entry>>>, Instant),
@@ -79,6 +82,7 @@ pub fn start(
                             Ok(Ok(started)) => {
                                 let letter = started.letter();
                                 println!("The viewer's folder is connected as {}.", letter.as_deref().unwrap_or("a folder"));
+                                crate::files::set_folder(Some(letter.clone().unwrap_or_else(|| "a folder".to_owned())));
                                 let ready = serde_json::json!({"op": "ready", "letter": letter});
                                 let _ = lane.send_text(&ready.to_string()).await;
                                 folder = Some(started);
@@ -134,7 +138,9 @@ pub fn start(
                     Some(DataChannelEvent::OnClose | DataChannelEvent::OnError) | None => break,
                     Some(_) => {}
                 },
-                job = incoming.recv() => {
+                // At most four requests wait on the viewer (ADR 0072); the rest stay queued, so one large file cannot
+                // flood the lane while Explorer lists a folder.
+                job = incoming.recv(), if waiting.len() < IN_FLIGHT => {
                     let Some(job) = job else { break };
                     let id = next_id;
                     next_id = next_id.wrapping_add(1).max(1);
@@ -182,5 +188,6 @@ pub fn start(
             let _ = tokio::task::spawn_blocking(move || drop(folder)).await;
             println!("The viewer's folder was disconnected.");
         }
+        crate::files::set_folder(None);
     })
 }
