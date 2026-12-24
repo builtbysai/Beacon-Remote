@@ -118,8 +118,13 @@ pub fn start(
         loop {
             tokio::select! {
                 _ = tick.tick() => {
+                    // Paused, or control lapsed: this share ends and the viewer is told. It may share again afterwards.
                     if !authority.live() {
-                        break;
+                        if let Some(ended) = share.take() {
+                            ended.end().await;
+                            let _ = lane.close().await;
+                        }
+                        continue;
                     }
                     // Answers that never came: the waiting side has given up already; tell it so and forget them.
                     if let Some(share) = share.as_mut() {
