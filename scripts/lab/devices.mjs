@@ -1,0 +1,143 @@
+// The viewer's own devices on the computer, for e2e.mjs --devices: sound off and on again, a folder shared, stopped and
+// another shared on the same connection, saving into a read-write one, and the camera. Uses the lab browser's private
+// storage as the folders and Chrome's test pattern as the camera, so nothing of this computer's is shared or filmed.
+//
+// `look(script)` runs PowerShell in the test account's own session and returns what it printed.
+const OPFS = `
+  window.__labFolder = async (name) => (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true });
+  window.__labWrite = async (folder, file, text) => {
+    const handle = await (await __labFolder(folder)).getFileHandle(file, { create: true });
+    const out = await handle.createWritable(); await out.write(text); await out.close(); return true;
+  };
+  window.__labRead = async (folder, file) => {
+    try { return await (await (await (await __labFolder(folder)).getFileHandle(file)).getFile()).text(); } catch { return null; }
+  };
+  window.showDirectoryPicker = () => __labFolder(window.__labPick);
+  true`;
+
+export async function checkDevices({
+  evaluate,
+  until,
+  pause,
+  mark,
+  look,
+  cameraTool,
+}) {
+  const button = (label) =>
+    `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+  const has = (label) => evaluate(`Boolean(${button(label)})`);
+  const click = (label) => evaluate(`(${button(label)}.click(), true)`);
+  const said = () =>
+    evaluate(
+      `[...document.querySelectorAll(".viewer-status")].map((p) => p.textContent.trim()).filter(Boolean).join(" | ")`,
+    );
+  const wait = (what, test, seconds = 20) =>
+    until(what, test, seconds).catch(async (error) => {
+      throw new Error(
+        `${error.message} (viewer said: ${(await said().catch(() => "")) || "nothing"})`,
+      );
+    });
+
+  await wait("the Sound button", () => has("Sound off"));
+  for (const round of ["on", "on again"]) {
+    await click("Sound off");
+    await wait(`sound ${round}`, () => has("Sound on"));
+    await pause(1500);
+    if (!(await has("Sound on")))
+      throw new Error(`Sound ${round} did not last`);
+    await click("Sound on");
+    await wait("sound off", () => has("Sound off"));
+    await pause(500);
+  }
+  mark("sound: on, off, on again and off");
+
+  await evaluate(OPFS);
+  const share = async (folder, text) => {
+    await evaluate(
+      `__labWrite(${JSON.stringify(folder)}, "hello.txt", ${JSON.stringify(text)})`,
+    );
+    await evaluate(`(window.__labPick = ${JSON.stringify(folder)}, true)`);
+    await click("Share folder");
+    let letter;
+    await wait(`"${folder}" to be on the computer`, async () => {
+      letter = (await said()).match(
+        new RegExp(`"${folder}" is on the computer as ([A-Z]):?`),
+      )?.[1];
+      return Boolean(letter);
+    });
+    const read = await look(`Get-Content -Raw '${letter}:\\hello.txt'`);
+    if (read.trim() !== text)
+      throw new Error(`${folder}: the computer read ${JSON.stringify(read)}`);
+    return letter;
+  };
+  const stop = async (letter) => {
+    await click("Stop sharing");
+    await wait("sharing to stop", () => has("Share folder"));
+    await wait(`drive ${letter} to go`, async () =>
+      (await look(`Test-Path '${letter}:\\hello.txt'`)).includes("False"),
+    );
+  };
+  await stop(await share("first", "from the first folder"));
+  mark("folder: the first was read on the computer and went away");
+
+  const changes = `document.querySelector('.signin-view input[aria-label="Let the computer change files here"]')`;
+  const writable = await evaluate(`Boolean(${changes})`);
+  if (writable) await evaluate(`(${changes}.click(), true)`);
+  const letter = await share("second", "from the second folder");
+  mark("folder: a second was shared on the same connection and read");
+  if (writable) {
+    await look(
+      `Set-Content -NoNewline '${letter}:\\hello.txt' 'changed there'; New-Item -ItemType Directory '${letter}:\\made' | Out-Null; Set-Content -NoNewline '${letter}:\\new.txt' 'new there'; Rename-Item '${letter}:\\new.txt' 'renamed.txt'`,
+    );
+    const saved = (file) =>
+      evaluate(`__labRead("second", ${JSON.stringify(file)})`);
+    await wait(
+      "the computer's changes in the viewer's folder",
+      async () =>
+        (await saved("hello.txt")) === "changed there" &&
+        (await saved("renamed.txt")) === "new there" &&
+        (await saved("new.txt")) === null,
+      40,
+    );
+    await look(`Remove-Item '${letter}:\\renamed.txt'`);
+    await wait(
+      "the deletion in the viewer's folder",
+      async () => (await saved("renamed.txt")) === null,
+    );
+    mark("folder: a save, a new file, a rename and a deletion came back");
+  } else mark("folder: read-write is not offered; skipped");
+  await stop(letter);
+
+  // The camera, as a program on the computer finds and opens it.
+  if (!cameraTool || !(await has("Camera off"))) {
+    mark("camera: not offered; skipped");
+    return;
+  }
+  const see = async (seconds) =>
+    JSON.parse((await look(`& '${cameraTool}' ${seconds}`)).trim());
+  const listed = (seen) =>
+    seen.cameras.some((name) => name.startsWith("Beacon Remote camera"));
+  if (listed(await see(1)))
+    throw new Error("The camera is there before it is on");
+  for (const round of ["on", "on again"]) {
+    await click("Camera off");
+    await wait(`camera ${round}`, () => has("Camera on"));
+    let seen;
+    // The first look may start before the first picture has crossed.
+    await wait(
+      "the viewer's picture on the computer",
+      async () => {
+        seen = await see(4);
+        return listed(seen) && seen.contrast > 60;
+      },
+      60,
+    );
+    mark(
+      `camera ${round}: ${(seen.pictures / seen.seconds).toFixed(0)} pictures a second on the computer`,
+    );
+    await click("Camera on");
+    await wait("camera off", () => has("Camera off"));
+    await wait("the camera to go", async () => !listed(await see(1)), 30);
+  }
+  mark("camera: gone from the computer when off");
+}

@@ -59,6 +59,8 @@ export async function openViewer({
   // permission). The lab's only shared network with the laptop is a direct cable that is not this PC's default route,
   // so without this the lab measures an internet round trip two computers on one network would not take.
   allInterfaces = false,
+  // Chrome's own moving test pattern as the camera, with no question asked; never a real camera.
+  testCamera = false,
 }) {
   const profile = mkdtempSync(join(tmpdir(), "beacon-viewer-"));
   const chrome = spawn(
@@ -77,6 +79,12 @@ export async function openViewer({
             "--force-webrtc-ip-handling-policy=default_public_and_private_interfaces",
             // Real host addresses instead of random .local names, which the computer's WebRTC stack cannot resolve.
             "--disable-features=WebRtcHideLocalIpsWithMdns",
+          ]
+        : []),
+      ...(testCamera
+        ? [
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
           ]
         : []),
       "about:blank",

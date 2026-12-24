@@ -9,6 +9,8 @@
 // the owner's clipboard approval and cancels it (with --approve it waits for a person to click Allow on the laptop and
 // then sends); --relock locks again from the desktop; --shot FILE saves the viewer page as a PNG at the end.
 //
+// --devices: sound, shared folders and the camera (devices.mjs); LAB_CAMERA_TOOL is a built see_camera.exe.
+//
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
 import { execFile } from "node:child_process";
@@ -18,6 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { openViewer } from "../acceptance/viewer.mjs";
+import { checkDevices } from "./devices.mjs";
 
 const exec = promisify(execFile);
 const state = process.env.REMOTE_DEV_STATE_DIR;
@@ -90,6 +93,7 @@ const viewer = await openViewer({
   headless: !headed,
   // --cable: let the lab browser use the direct cable, as two computers on one network would.
   allInterfaces: process.argv.includes("--cable"),
+  testCamera: process.argv.includes("--devices"),
 });
 let result = "fail";
 try {
@@ -813,6 +817,38 @@ try {
     if (!landed.stdout.includes("True"))
       throw new Error("The file did not arrive in the owner's Downloads");
     mark("file arrived in the owner's Downloads\\Beacon Remote");
+  }
+  if (process.argv.includes("--devices")) {
+    const folder = process.env.LAB_REMOTE_ROOT;
+    // Runs PowerShell in the test account's own session, where its drives and cameras are, and returns the output.
+    const look = async (script) => {
+      const out = `${folder}/look-${Date.now()}.txt`;
+      const wrapped = `$ProgressPreference='SilentlyContinue'; $o = try { & { ${script} } *>&1 | Out-String } catch { "$_" }; [IO.File]::WriteAllText('${out}.part', $o); Move-Item '${out}.part' '${out}'`;
+      await lab(
+        "launch",
+        "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        "-NoProfile",
+        "-WindowStyle",
+        "Hidden",
+        "-EncodedCommand",
+        Buffer.from(wrapped, "utf16le").toString("base64"),
+      );
+      const { stdout } = await exec(
+        "ssh",
+        [
+          host,
+          `powershell -NoProfile -Command "$e=(Get-Date).AddSeconds(60); while(-not (Test-Path '${out}') -and (Get-Date) -lt $e){Start-Sleep -Milliseconds 200}; [Convert]::ToBase64String([IO.File]::ReadAllBytes('${out}')); Remove-Item '${out}'"`,
+        ],
+        { windowsHide: true },
+      );
+      return Buffer.from(stdout.trim(), "base64").toString("utf8");
+    };
+    let cameraTool;
+    if (process.env.LAB_CAMERA_TOOL) {
+      cameraTool = `${folder}/see_camera.exe`;
+      await lab("put", process.env.LAB_CAMERA_TOOL, cameraTool);
+    }
+    await checkDevices({ evaluate, until, pause, mark, look, cameraTool });
   }
   if (process.argv.includes("--drive")) {
     // Stage 2 (ADR 0068): the shared folder over the same connection. A person at the laptop clicks Allow and picks a
