@@ -65,3 +65,12 @@ test("another account on the console ends the wait at once, settle time or not",
   );
   assert.ok(Date.now() - started < 400);
 });
+
+test("a computer that is still starting is waited for, whatever it last reported", async () => {
+  // Stale from before the restart, then nothing yet, then the sign-in screen.
+  computer(signedIn, { ...signedIn, state: "unavailable" }, signIn);
+  assert.equal(
+    await wakeSignIn("m", new AbortController().signal, 10_000, 10_000),
+    true,
+  );
+});

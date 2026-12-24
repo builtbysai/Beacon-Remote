@@ -114,6 +114,8 @@ export class SignInConnection {
   private folderStatus:
     ((status: { letter: string | null } | "unavailable") => void) | null = null;
   private folder: FolderShare | null = null;
+  /** The person allowed the computer to change files there (and the browser granted read-write). */
+  private folderWrite = false;
   private serial = Promise.resolve();
   private pending = 0;
   private bytes = 0;
@@ -349,18 +351,27 @@ export class SignInConnection {
           channel.protocol === ""
         ) {
           channel.binaryType = "arraybuffer";
-          const share = new FolderShare(this.folderRoot, {
-            sendText: (text) => {
-              if (channel.readyState === "open") channel.send(text);
+          const share = new FolderShare(
+            this.folderRoot,
+            {
+              sendText: (text) => {
+                if (channel.readyState === "open") channel.send(text);
+              },
+              sendBinary: (data) => {
+                if (channel.readyState === "open") channel.send(data);
+              },
             },
-            sendBinary: (data) => {
-              if (channel.readyState === "open") channel.send(data);
-            },
-          });
+            this.folderWrite,
+          );
           if (this.folderStatus) share.onStatus = this.folderStatus;
           channel.onmessage = (message) => {
             if (typeof message.data === "string") share.receive(message.data);
+            else if (message.data instanceof ArrayBuffer)
+              share.receiveBinary(message.data);
           };
+          // The share message goes first: the computer shows the drive only after it.
+          if (channel.readyState === "open") share.start();
+          else channel.onopen = () => share.start();
           channel.onclose = () => share.close();
           this.folder = share;
           return;
@@ -481,9 +492,11 @@ export class SignInConnection {
     root: FileSystemDirectoryHandle | null,
     status:
       ((status: { letter: string | null } | "unavailable") => void) | null,
+    write = false,
   ) {
     this.folderRoot = root;
     this.folderStatus = status;
+    this.folderWrite = root !== null && write;
     if (!root) {
       this.folder?.close();
       this.folder = null;
