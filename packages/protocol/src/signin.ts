@@ -21,6 +21,8 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("list_windows") }).strict(),
   // Roadmap M5: the computer's sound on or off (only when the display message has `sound`).
   z.object({ type: z.literal("sound"), on: z.boolean() }).strict(),
+  // Roadmap M6: the viewer's camera on or off (only when the display message has `camera`, ADR 0073).
+  z.object({ type: z.literal("camera"), on: z.boolean() }).strict(),
   // Roadmap M4: share a folder of this device as a drive on the computer (only when the display message has
   // `shareFolder`).
   z.object({ type: z.literal("share_folder"), on: z.boolean() }).strict(),
@@ -359,6 +361,8 @@ export const signinDisplay = z
     sound: z.literal(true).optional(),
     // This computer shows a folder the viewer shares as a drive (`share_folder`, ADR 0072).
     shareFolder: z.literal(true).optional(),
+    // This computer can show the viewer's camera as its own (`camera`), on the `beacon-camera-v1` channel (ADR 0073).
+    camera: z.literal(true).optional(),
     appWindow: z
       .number()
       .int()

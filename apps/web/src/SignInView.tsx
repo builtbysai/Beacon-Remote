@@ -1,4 +1,5 @@
 import { soundSupported } from "./sound-player.js";
+import { cameraSupported, openCamera } from "./camera-sender.js";
 import {
   readLocalClipboard,
   writeLocalClipboard,
@@ -425,6 +426,58 @@ export function SignInView({
     element.addEventListener("beacon-sound-offered", offered);
     return () => element.removeEventListener("beacon-sound-offered", offered);
   }, []);
+  // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
+  const [cameraOffered, setCameraOffered] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const cameraAsking = useRef(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setCameraOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-camera-offered", offered);
+    return () => element.removeEventListener("beacon-camera-offered", offered);
+  }, []);
+  const toggleCamera = async () => {
+    const tell = (on: boolean) =>
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-camera", { detail: on }),
+      );
+    if (cameraOn) {
+      connection.current?.expectCamera(null);
+      tell(false);
+      setCameraOn(false);
+      return;
+    }
+    if (!cameraSupported()) {
+      setStatus("Using your camera needs Chrome or Edge.");
+      return;
+    }
+    const active = connection.current;
+    if (!active || cameraAsking.current) return;
+    cameraAsking.current = true;
+    let stream: MediaStream;
+    try {
+      stream = await openCamera();
+    } catch {
+      setStatus("The browser did not give access to your camera.");
+      return;
+    } finally {
+      cameraAsking.current = false;
+    }
+    // The browser's question can take a while: the connection may have changed meanwhile.
+    if (connection.current !== active) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    active.expectCamera(stream, () => {
+      tell(false);
+      setCameraOn(false);
+      setStatus("Your camera is off.");
+    });
+    tell(true);
+    setCameraOn(true);
+  };
   // Roadmap M4: a folder of this device shared as a drive on the computer.
   const [folderOffered, setFolderOffered] = useState(false);
   const [sharedFolder, setSharedFolder] = useState<string | null>(null);
@@ -1352,6 +1405,22 @@ export function SignInView({
                 <span>
                   {sharedFolder !== null ? "Stop sharing" : "Share folder"}
                 </span>
+              </button>
+            )}
+            {cameraOffered && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={cameraOn}
+                title={
+                  cameraOn
+                    ? "Turn your camera off"
+                    : "Use this device's camera on the computer"
+                }
+                onClick={() => void toggleCamera()}
+              >
+                <ViewerIcon name="camera" />
+                <span>{cameraOn ? "Camera on" : "Camera off"}</span>
               </button>
             )}
             {soundOffered && input && (

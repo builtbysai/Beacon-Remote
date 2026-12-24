@@ -150,6 +150,33 @@ static SOUND_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Roadmap M4: the viewer shares a folder as a drive (on) or stops; `FOLDER_CHANGED` as for sound.
 static FOLDER_WANTED: AtomicBool = AtomicBool::new(false);
 static FOLDER_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Roadmap M6 (ADR 0073): the viewer turned its camera on or off; `CAMERA_CHANGED` as for sound. `CAMERA_OFFERED` is the
+/// owner's side saying this computer can show it, `CAMERA_ON` that its lane is open (the notice says so).
+static CAMERA_WANTED: AtomicBool = AtomicBool::new(false);
+static CAMERA_CHANGED: AtomicBool = AtomicBool::new(false);
+static CAMERA_OFFERED: AtomicBool = AtomicBool::new(false);
+static CAMERA_ON: AtomicBool = AtomicBool::new(false);
+/// The viewer turned its camera on or off.
+pub(crate) fn want_camera(on: bool) {
+    CAMERA_WANTED.store(on, Ordering::Release);
+    CAMERA_CHANGED.store(true, Ordering::Release);
+}
+pub(crate) fn offer_camera(available: bool) {
+    CAMERA_OFFERED.store(available, Ordering::Release);
+}
+pub(crate) fn camera_on(on: bool) {
+    CAMERA_ON.store(on, Ordering::Release);
+}
+pub(crate) fn camera_is_on() -> bool {
+    CAMERA_ON.load(Ordering::Acquire)
+}
+/// The display message, with `camera` only where the computer can show one (viewers refuse fields they do not know).
+fn with_camera(mut display: serde_json::Value, offered: bool) -> serde_json::Value {
+    if offered {
+        display["camera"] = true.into();
+    }
+    display
+}
 /// The viewer started or stopped sharing a folder.
 pub(crate) fn want_folder(on: bool) {
     FOLDER_WANTED.store(on, Ordering::Release);
@@ -774,6 +801,7 @@ async fn input(
     let mut desktop_checked = Instant::now();
     // The encoded size the viewer was last told: it checks every picture against it.
     let mut sent_size = encoded_size();
+    let mut sent_camera = false;
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{
             // Another account signed in on this console: say so before ending, so the viewer does not wait for a
@@ -795,16 +823,17 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
                         "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                    checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
-                } else if monitors_announced && encoded_size()!=sent_size {
-                    // The picture's size changed (the screen's own resolution, another monitor): say so again.
+                } else if monitors_announced && (encoded_size()!=sent_size || CAMERA_OFFERED.load(Ordering::Acquire)!=sent_camera) {
+                    // The picture's size (the screen's own resolution, another monitor) or the camera offer changed: say so again.
+                    sent_camera=CAMERA_OFFERED.load(Ordering::Acquire);
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
                         "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                    checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
                 sent_size=encoded_size();
             }
@@ -831,7 +860,7 @@ async fn input(
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
                     "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
             Some(DataChannelEvent::OnMessage(message))=>{
@@ -857,7 +886,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
                         "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                    checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
             },
             Some(DataChannelEvent::OnClose|DataChannelEvent::OnError)|None=>return Err(rejected()),
@@ -1077,6 +1106,16 @@ async fn peer(
                             if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Sound,channel.clone()) {let _=channel.close().await;}
                         } else {
                             crate::signin_relay::detach_late(crate::signin_relay::LateLane::Sound);
+                        }
+                    }
+                    // Roadmap M6 (ADR 0073): the viewer's camera, only on request and only where the owner's side offers it;
+                    // unordered and without retransmits (the next keyframe repairs a loss).
+                    if relay_started && CAMERA_CHANGED.swap(false,Ordering::AcqRel) {
+                        if CAMERA_WANTED.load(Ordering::Acquire) && CAMERA_OFFERED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
+                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Camera.label(),Some(RTCDataChannelInit{ordered:false,max_retransmits:Some(0),..Default::default()}))).await?;
+                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Camera,channel.clone()) {let _=channel.close().await;}
+                        } else {
+                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Camera);
                         }
                     }
                     // Roadmap M4: the viewer's folder as a drive, only on request and only while the relay runs; ordered

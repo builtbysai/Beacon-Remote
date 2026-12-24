@@ -35,7 +35,10 @@ pub const LANE_UI_TREE: usize = 5;
 pub const LANE_SOUND: usize = 6;
 /// The viewer's folder as a drive (roadmap M4, ADR 0072): opened by the worker only when the viewer shares one.
 pub const LANE_FOLDER: usize = 7;
-pub const LANES: u8 = 8;
+/// The viewer's camera (roadmap M6, ADR 0073): opened by the worker only when the viewer turns it on, and only where
+/// this side said it can show one.
+pub const LANE_CAMERA: usize = 8;
+pub const LANES: u8 = 9;
 
 /// The owner's standing local choices for files and recording, as a trusted desktop session starts with. Who is
 /// connected and the session id arrive in the worker's first control message (`start`).
@@ -190,6 +193,10 @@ where
     // Sound is not one of the permission-gated tools: it is the owner's own connection and starts only on request.
     let sound = crate::sound_transport::start(lanes[LANE_SOUND].clone(), authority());
     let folder = crate::folder_transport::start(lanes[LANE_FOLDER].clone(), authority());
+    let screen = crate::camera_transport::screen();
+    let camera = screen.clone().map(|screen| {
+        crate::camera_transport::start(lanes[LANE_CAMERA].clone(), authority(), screen)
+    });
     let allows = |scope: LiveScope, extras: u8| {
         let lane = match scope {
             LiveScope::Files => LANE_FILES,
@@ -212,6 +219,7 @@ where
     let mut advertised: Option<Vec<&'static str>> = None;
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let result: Result<(), Error> = async {
+        tell(&control, json!({"type":"camera","available":screen.is_some()})).await?;
         loop {
             tokio::select! {
                 _ = tick.tick() => {
@@ -304,6 +312,9 @@ where
     }
     let _ = tokio::time::timeout(Duration::from_secs(2), sound).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), folder).await;
+    if let Some(camera) = camera {
+        let _ = tokio::time::timeout(Duration::from_secs(3), camera).await;
+    }
     result
 }
 

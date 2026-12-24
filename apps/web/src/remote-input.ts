@@ -264,6 +264,8 @@ export function attachRemoteInput(
   let canSound = false;
   // The computer shows a shared folder as a drive (roadmap M4).
   let canFolder = false;
+  // The computer can show this device's camera as its own (roadmap M6).
+  let canCamera = false;
   let monitorIndex = 0;
   const locked = () =>
     typeof document !== "undefined" && document.pointerLockElement === element;
@@ -1161,6 +1163,12 @@ export function attachRemoteInput(
           new CustomEvent("beacon-folder-offered", { detail: canFolder }),
         );
       }
+      if (canCamera !== (next.camera === true)) {
+        canCamera = next.camera === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-camera-offered", { detail: canCamera }),
+        );
+      }
       if (canSound !== (next.sound === true)) {
         canSound = next.sound === true;
         element.dispatchEvent(
@@ -1530,6 +1538,12 @@ export function attachRemoteInput(
       send({ type: "sound", on: (event as CustomEvent).detail === true });
   };
   element.addEventListener("beacon-sound", sound);
+  // Roadmap M6: this device's camera on or off.
+  const camera = (event: Event) => {
+    if (signIn && canCamera)
+      send({ type: "camera", on: (event as CustomEvent).detail === true });
+  };
+  element.addEventListener("beacon-camera", camera);
   // Roadmap M4: share a folder as a drive, or stop.
   const shareFolder = (event: Event) => {
     if (signIn && canFolder)
@@ -1644,6 +1658,12 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-pointer-lock", pointerLock);
     element.removeEventListener("beacon-window", appWindow);
     element.removeEventListener("beacon-sound", sound);
+    element.removeEventListener("beacon-camera", camera);
+    // The next connection may be to a computer that has no camera to offer.
+    if (canCamera)
+      element.dispatchEvent(
+        new CustomEvent("beacon-camera-offered", { detail: false }),
+      );
     element.removeEventListener("beacon-share-folder", shareFolder);
     if (locked()) document.exitPointerLock();
     element.removeEventListener("beacon-nav", navigate);

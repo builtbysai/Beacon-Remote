@@ -1,8 +1,9 @@
 # 0073: The viewer's camera as a camera on the computer (roadmap M6)
 
-Status: accepted December 23, 2026. Built so far, not connected to anything yet: the frame format on both sides, the
-browser's camera and encoder, and decoding on the computer. H.264 Baseline only; the VP8 fallback is left out until a
-browser needs it. Still to build: the lane, the virtual camera and its DLL, the button and the banner. The owner approved device redirection in the parity plan
+Status: accepted December 23, 2026. Built so far: the browser's camera, encoder and Camera button, the
+`beacon-camera-v1` lane, putting frames together and decoding them on the computer, and the line in the notice. The
+computer does not offer the camera yet, so nobody sees the button. Still to build: the virtual camera and its DLL, with
+the shared memory between them. H.264 Baseline only; the VP8 fallback is left out until a browser needs it. The owner approved device redirection in the parity plan
 ("Webcam ... Build first", [rdp-vnc-parity-roadmap.md](../rdp-vnc-parity-roadmap.md)); this record says how, so the
 build can start from an agreed design. Points marked **verify** must be confirmed on Windows 11 before code depends
 on them.
@@ -52,6 +53,11 @@ connection ends.
    the computer says "Your viewer's camera is on" with Stop, and the viewer shows a lit Camera button. Off, Stop,
    pause, a lease that is not renewed or the connection ending stops the browser's camera, closes the lane and
    releases the virtual camera at once.
+
+The owner's session program says whether it can show a camera (`{"type":"camera","available":…}` on the relay's
+control lane); the worker adds `camera` to the display message only then, and opens the lane only when the viewer
+asks. The website must be deployed before an installer that offers the camera, because an older viewer refuses a
+display message with a field it does not know.
 
 ## Why this way
 
