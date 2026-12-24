@@ -428,13 +428,22 @@ export function SignInView({
   // Roadmap M4: a folder of this device shared as a drive on the computer.
   const [folderOffered, setFolderOffered] = useState(false);
   const [sharedFolder, setSharedFolder] = useState<string | null>(null);
+  // Read-write only when the computer offers it and the person ticks the box before picking (ADR 0072).
+  const [folderWriteOffered, setFolderWriteOffered] = useState(false);
+  const [allowFolderChanges, setAllowFolderChanges] = useState(false);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
     const offered = (event: Event) =>
       setFolderOffered((event as CustomEvent).detail === true);
+    const writeOffered = (event: Event) =>
+      setFolderWriteOffered((event as CustomEvent).detail === true);
     element.addEventListener("beacon-folder-offered", offered);
-    return () => element.removeEventListener("beacon-folder-offered", offered);
+    element.addEventListener("beacon-folder-write-offered", writeOffered);
+    return () => {
+      element.removeEventListener("beacon-folder-offered", offered);
+      element.removeEventListener("beacon-folder-write-offered", writeOffered);
+    };
   }, []);
   const toggleFolder = async () => {
     if (sharedFolder !== null) {
@@ -449,7 +458,7 @@ export function SignInView({
     const picker = (
       window as Window & {
         showDirectoryPicker?: (options?: {
-          mode?: "read";
+          mode?: "read" | "readwrite";
         }) => Promise<FileSystemDirectoryHandle>;
       }
     ).showDirectoryPicker;
@@ -457,21 +466,29 @@ export function SignInView({
       setStatus("Sharing a folder needs Chrome or Edge.");
       return;
     }
+    // Asking for read-write makes the browser confirm it with its own prompt: a second consent the computer
+    // cannot get around.
+    const write = folderWriteOffered && allowFolderChanges;
     let root: FileSystemDirectoryHandle;
     try {
-      root = await picker({ mode: "read" });
+      root = await picker({ mode: write ? "readwrite" : "read" });
     } catch {
-      return; // The person closed the picker.
+      return; // The person closed the picker or refused changes.
     }
-    connection.current?.expectFolder(root, (status) => {
-      if (status === "unavailable") {
-        setSharedFolder(null);
-        setStatus("The computer could not show your folder as a drive.");
-      } else
-        setStatus(
-          `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (read-only).`,
-        );
-    });
+    const kind = write ? "the computer can change files in it" : "read-only";
+    connection.current?.expectFolder(
+      root,
+      (status) => {
+        if (status === "unavailable") {
+          setSharedFolder(null);
+          setStatus("The computer could not show your folder as a drive.");
+        } else
+          setStatus(
+            `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (${kind}).`,
+          );
+      },
+      write,
+    );
     video.current?.dispatchEvent(
       new CustomEvent("beacon-share-folder", { detail: true }),
     );
@@ -1344,7 +1361,9 @@ export function SignInView({
                 title={
                   sharedFolder !== null
                     ? `Stop sharing "${sharedFolder}"`
-                    : "Show a folder of this device as a drive on the computer (read-only)"
+                    : allowFolderChanges && folderWriteOffered
+                      ? "Show a folder of this device as a drive on the computer, which can change files in it"
+                      : "Show a folder of this device as a drive on the computer (read-only)"
                 }
                 onClick={() => void toggleFolder()}
               >
@@ -1354,6 +1373,25 @@ export function SignInView({
                 </span>
               </button>
             )}
+            {folderOffered &&
+              folderWriteOffered &&
+              input &&
+              sharedFolder === null && (
+                <label
+                  className="rail-option"
+                  title="Let the computer change files here"
+                >
+                  <input
+                    type="checkbox"
+                    checked={allowFolderChanges}
+                    aria-label="Let the computer change files here"
+                    onChange={(event) =>
+                      setAllowFolderChanges(event.currentTarget.checked)
+                    }
+                  />
+                  <span>Allow changes</span>
+                </label>
+              )}
             {soundOffered && input && (
               <button
                 type="button"
