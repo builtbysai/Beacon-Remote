@@ -258,7 +258,8 @@ licences (ADR 0051) or on the Linux host, never by patching Windows.
 (`apps/windows-agent/src/broker_wire.rs`), is built. 4b, the sandboxed launch
 (`broker_sandbox.rs`, December 23) and the broker process with the worker's side (`broker.rs`, `broker_link.rs`,
 December 24), is built behind the off-by-default `network-broker` feature and locally tested (see ADR 0069's status).
-Still open in 4b: lab runs of every path with the broker (`Build-DevelopmentHost.ps1 -SignInMedia -NetworkBroker`). 4c: the review
+Locked and restarted sign-in to the desktop runs with it on the lab VM since December 24. Still open in 4b: lab runs of
+the other paths with the broker (`Build-DevelopmentHost.ps1 -SignInMedia -NetworkBroker`). 4c: the review
 (handle and token walk-through, refusal tests, an external reviewer's sign-off). 4d: default on, the in-process path
 removed. 4d needs the review; nothing makes the broker the default before it.
 

@@ -11,12 +11,19 @@ private desktop on `WinSta0` alone left the console's desktop open to the broker
 window station of its own is required (rule 3). Slice 2
 (December 24, builds with the `network-broker` feature only): the broker (`broker.rs`, the agent started as
 `network-broker`), the worker's side (`broker_link.rs`) and the lane interface both paths share (`signin_lane.rs`). The
-worker starts the broker before any of its threads uses a desktop and hands it the lease with a signed proof, never the
+service starts the broker and hands its pipe to the worker, which gives it the lease with a signed proof, never the
 key. Each lane has its own 1 MiB window in each direction and video its own of two frames, so an unread lane holds up
 only itself; anything outside a window, an unopened lane or an unexpected frame ends the connection. Tested locally with
 a real viewer peer and signaling socket (input, video, all lanes, reopening, permissions, Stop) and with a misbehaving
-broker; the sandbox test also shows the internet reached and this computer's own loopback refused. Not yet run as SYSTEM
-or on a real console. Still open for 4b: that lab run; deriving the broker from a low-privilege service identity rather
+broker; the sandbox test also shows the internet reached and this computer's own loopback refused. First run as
+SYSTEM on a real console on December 24 (lab VM, clean Windows 11, a direct connection over a network Windows calls
+public): from the sign-in screen after a restart to the desktop on one connection, as fast as in process. That run
+changed four things. The worker may not start processes, and keeps that limit: the service starts the broker, keeps its
+job, moves the pipe into the worker and names the two handles once on their private channel; a worker built for the
+broker never falls back to networking itself. SYSTEM's unnamed window station is the one its services share, so the
+service names a new one. The container may read that station's security (`READ_CONTROL`), without which Windows ends it
+while loading. It starts detached, because a hidden console would be a second process. Still open for 4b: the other
+lab runs (unlocked Connect, files, UAC, another user, Stop and Disable); deriving the broker from a low-privilege service identity rather
 than the worker's token; whether `internetClient` is enough to reach a viewer on the same network when Windows calls
 that network private (if not, `privateNetworkClientServer` is needed for the direct path, a decision for the review);
 and a server on loopback, as in the lab, needs Windows' loopback exemption for the container. It needs the owner's approval and, before it

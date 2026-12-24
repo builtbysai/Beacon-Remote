@@ -30,8 +30,8 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        GetLastError, LocalFree, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, HANDLE,
-        INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+        DuplicateHandle, GetLastError, LocalFree, DUPLICATE_SAME_ACCESS, ERROR_IO_PENDING,
+        ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
     },
     Security::{
         Authorization::{
@@ -72,8 +72,9 @@ use windows_sys::Win32::{
             CreateEventW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
             GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread,
             UpdateProcThreadAttribute, WaitForMultipleObjects, WaitForSingleObject,
-            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+            CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS,
             EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
             PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_JOB_LIST,
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTUPINFOEXW,
         },
@@ -93,8 +94,9 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const ENABLED: u32 = 4;
 /// `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`: the broker may not start processes.
 const NO_CHILD_PROCESS: u32 = 1;
-/// `WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS`: what a process needs from the window station it runs in.
-const STATION_RUN: u32 = 0x0002 | 0x0020;
+/// `WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS | READ_CONTROL`: what a process needs from the window station it
+/// runs in. Without the last one Windows ends it while loading (0xC0000142) when a service starts it.
+const STATION_RUN: u32 = 0x0002 | 0x0020 | 0x0002_0000;
 /// `WINSTA_ALL_ACCESS` for the launcher, which makes the station and its desktop.
 const STATION_ALL: u32 = 0x037F;
 /// `DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_CREATEMENU | DESKTOP_WRITEOBJECTS`: what a process needs to
@@ -431,17 +433,77 @@ impl Drop for Attributes {
 }
 
 /// A running broker and its pipe. Dropping it closes the pipe and the job, which ends the broker.
+///
+/// The service starts it and gives the pipe to the sign-in worker (`hand_to`), which may start no process itself; the
+/// service keeps the job, so the broker ends with the worker it was started for.
 pub struct Broker {
     pipe: Option<OwnedHandle>,
     pub pid: u32,
     process: OwnedHandle,
-    _job: OwnedHandle,
+    _job: Option<OwnedHandle>,
     // Dropped after the job (which ends the broker): its desktop, then its window station.
-    _desktop: Desktop,
-    _station: Station,
+    _desktop: Option<Desktop>,
+    _station: Option<Station>,
+}
+
+/// What the worker received: handles that are already its own, named by their values in that process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handed {
+    pub pipe: u64,
+    pub process: u64,
+    pub pid: u32,
 }
 
 impl Broker {
+    /// Moves the pipe into `worker` (this process keeps no end of it) and lets it see when the broker exits.
+    pub fn hand_to(&mut self, worker: &OwnedHandle) -> Result<Handed, HostError> {
+        let pipe = self
+            .pipe
+            .take()
+            .ok_or("The broker's pipe is already in use")?;
+        let copy = |source: &OwnedHandle, access: u32, options: u32| {
+            let mut target = null_mut();
+            if unsafe {
+                DuplicateHandle(
+                    GetCurrentProcess(),
+                    source.as_raw_handle(),
+                    worker.as_raw_handle(),
+                    &mut target,
+                    access,
+                    0,
+                    options,
+                )
+            } == 0
+            {
+                return Err(failed("handing it to the worker"));
+            }
+            Ok(target as u64)
+        };
+        // `pipe` closes here once the worker has its copy.
+        Ok(Handed {
+            pipe: copy(&pipe, 0, DUPLICATE_SAME_ACCESS)?,
+            process: copy(
+                &self.process,
+                PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+            )?,
+            pid: self.pid,
+        })
+    }
+    /// The worker's side of `hand_to`.
+    ///
+    /// # Safety
+    /// The values must come from `hand_to` for this process, and be used once.
+    pub unsafe fn received(handed: Handed) -> Result<Self, HostError> {
+        Ok(Self {
+            pipe: Some(owned(handed.pipe as HANDLE)?),
+            pid: handed.pid,
+            process: owned(handed.process as HANDLE)?,
+            _job: None,
+            _desktop: None,
+            _station: None,
+        })
+    }
     /// The worker's end of the pipe, once (inside a Tokio runtime).
     pub fn take_pipe(
         &mut self,
@@ -465,6 +527,23 @@ impl Broker {
 /// The broker's whole environment: Windows' own folder, the profile folders, its pipe's name and anything named in
 /// `extra`; nothing else of the worker's environment.
 fn environment(pipe: &str, extra: &[(&str, &str)]) -> Vec<u16> {
+    let kept = kept_environment(|name| std::env::var(name).ok());
+    let mut block: Vec<u16> = Vec::new();
+    for (name, value) in kept
+        .iter()
+        .map(|(n, v)| (*n, v.as_str()))
+        .chain(std::iter::once(("BEACON_BROKER_PIPE", pipe)))
+        .chain(extra.iter().copied())
+    {
+        block.extend(format!("{name}={value}").encode_utf16());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+/// The variables passed on, from what this process has (`read`).
+fn kept_environment(read: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
     // Windows' folder, and the profile folders: creating an AppContainer process rewrites these to the container's
     // own folders and fails ("environment option not found") without them. Paths only, no secret.
     const KEPT: [&str; 7] = [
@@ -476,26 +555,22 @@ fn environment(pipe: &str, extra: &[(&str, &str)]) -> Vec<u16> {
         "TEMP",
         "TMP",
     ];
-    let mut block: Vec<u16> = Vec::new();
-    let kept: Vec<(String, String)> = KEPT
-        .iter()
-        .filter_map(|name| {
-            std::env::var(name)
-                .ok()
-                .map(|value| ((*name).to_owned(), value))
+    // The sign-in worker itself is started with Windows' folders only, so the profile folders are filled in with
+    // SYSTEM's. The broker cannot open those, and Windows replaces the ones it uses with the container's own.
+    let windows = read("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let profile = format!(r"{windows}\System32\config\systemprofile");
+    KEPT.iter()
+        .map(|&name| {
+            let value = read(name).unwrap_or_else(|| match name {
+                "SystemRoot" | "windir" => windows.clone(),
+                "USERPROFILE" => profile.clone(),
+                "APPDATA" => format!(r"{profile}\AppData\Roaming"),
+                "LOCALAPPDATA" => format!(r"{profile}\AppData\Local"),
+                _ => format!(r"{profile}\AppData\Local\Temp"),
+            });
+            (name, value)
         })
-        .collect();
-    for (name, value) in kept
-        .iter()
-        .map(|(n, v)| (n.as_str(), v.as_str()))
-        .chain(std::iter::once(("BEACON_BROKER_PIPE", pipe)))
-        .chain(extra.iter().copied())
-    {
-        block.extend(format!("{name}={value}").encode_utf16());
-        block.push(0);
-    }
-    block.push(0);
-    block
+        .collect()
 }
 
 /// Waits for the broker to open `pipe`: false if it exited or did not within `CONNECT_WAIT`.
@@ -561,8 +636,21 @@ pub fn launch(
 
     let station_descriptor = Descriptor::new(&station_sddl(&account, &container_text))?;
     let station_sa = station_descriptor.attributes();
-    // Unnamed: Windows names it (creating a named one is refused to an ordinary account).
-    let station = unsafe { CreateWindowStationW(null(), 0, STATION_ALL, &station_sa) };
+    // Without a name Windows uses the logon session's, which for SYSTEM is the station every SYSTEM service shares:
+    // the service names its own. An ordinary account (the tests) may not name one, and gets a fresh one without.
+    let station_wide = wide(&format!("BeaconBroker-{suffix}"));
+    let station = unsafe {
+        CreateWindowStationW(
+            if account == "S-1-5-18" {
+                station_wide.as_ptr()
+            } else {
+                null()
+            },
+            0,
+            STATION_ALL,
+            &station_sa,
+        )
+    };
     if station.is_null() {
         return Err(failed("creating its window station"));
     }
@@ -628,8 +716,10 @@ pub fn launch(
             null(),
             null(),
             0,
+            // Detached, not CREATE_NO_WINDOW: a hidden console is a process of its own, which the broker may not start
+            // (Windows then ends it while loading, 0xC0000142).
             EXTENDED_STARTUPINFO_PRESENT
-                | CREATE_NO_WINDOW
+                | DETACHED_PROCESS
                 | CREATE_SUSPENDED
                 | CREATE_UNICODE_ENVIRONMENT,
             block.as_ptr().cast(),
@@ -670,9 +760,9 @@ pub fn launch(
         pipe: Some(pipe),
         pid,
         process,
-        _job: job,
-        _desktop: desktop,
-        _station: station,
+        _job: Some(job),
+        _desktop: Some(desktop),
+        _station: Some(station),
     })
 }
 
@@ -688,10 +778,29 @@ pub fn pipe_from_environment() -> Result<String, HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_with_only_windows_folders_still_names_the_profile_folders() {
+        // The sign-in worker's environment; without these Windows refuses to start a container (error 203).
+        let kept = kept_environment(|name| {
+            ["SystemRoot", "windir"]
+                .contains(&name)
+                .then(|| r"D:\Windows".into())
+        });
+        let value = |name| kept.iter().find(|(n, _)| *n == name).unwrap().1.as_str();
+        assert_eq!(
+            value("LOCALAPPDATA"),
+            r"D:\Windows\System32\config\systemprofile\AppData\Local"
+        );
+        for name in ["USERPROFILE", "APPDATA", "TEMP", "TMP"] {
+            assert!(value(name).starts_with(r"D:\Windows\System32\config\systemprofile"));
+        }
+    }
     use std::io::Write;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, GENERIC_READ},
         Storage::FileSystem::{CreateFileW, OPEN_EXISTING},
+        System::Threading::{OpenProcess, PROCESS_DUP_HANDLE},
     };
 
     /// A test folder removed even when the test fails; retried for up to 10 s while the exiting broker (or a virus
@@ -728,7 +837,10 @@ mod tests {
         assert!(desktop.contains("(A;;0x87;;;S-1-15-2-1-2-3)"), "{desktop}");
         assert!(Descriptor::new(&desktop).is_ok());
         let station = station_sddl("S-1-5-18", "S-1-15-2-1-2-3");
-        assert!(station.contains("(A;;0x22;;;S-1-15-2-1-2-3)"), "{station}");
+        assert!(
+            station.contains("(A;;0x20022;;;S-1-15-2-1-2-3)"),
+            "{station}"
+        );
         assert!(Descriptor::new(&station).is_ok());
     }
 
@@ -902,10 +1014,19 @@ mod tests {
             ],
         );
         let mut broker = broker.expect("broker started and connected");
+        // Handed over as the service does it, here to this same process.
+        let this =
+            owned(unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, std::process::id()) }).unwrap();
+        let handed = broker.hand_to(&this).unwrap();
+        assert!(
+            broker.take_pipe().is_err(),
+            "the service keeps no end of it"
+        );
+        let mut received = unsafe { Broker::received(handed) }.unwrap();
         let mut line = String::new();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             use tokio::io::{AsyncBufReadExt, BufReader};
-            BufReader::new(broker.take_pipe().unwrap())
+            BufReader::new(received.take_pipe().unwrap())
                 .read_line(&mut line)
                 .await
                 .unwrap()
@@ -913,7 +1034,13 @@ mod tests {
         let report: serde_json::Value = serde_json::from_str(&line).expect("a report");
         eprintln!("broker reach: {report}");
         drop(other);
+        // The service's job ends the broker, and the worker's side sees it.
         drop(broker);
+        assert_eq!(
+            unsafe { WaitForSingleObject(received.process.as_raw_handle(), 5000) },
+            0
+        );
+        assert!(received.exited());
         assert_eq!(
             report["defaultDesktop"], false,
             "the console's desktop: {report}"
@@ -926,6 +1053,26 @@ mod tests {
         assert_eq!(report["userFile"], false, "the account's own files");
         assert_eq!(report["otherPipe"], false, "a pipe not granted to it");
         assert_eq!(report["childProcess"], false, "starting a process");
+    }
+
+    /// The built agent itself: a console program, unlike this one. `BEACON_BROKER_PROGRAM` names it.
+    #[test]
+    #[ignore]
+    fn the_agent_starts_in_the_sandbox() {
+        let Ok(built) = std::env::var("BEACON_BROKER_PROGRAM") else {
+            return;
+        };
+        let scratch = Scratch::new("agent");
+        let program = scratch.0.join("beacon-remote-agent.exe");
+        std::fs::copy(built, &program).unwrap();
+        let granted = std::process::Command::new("icacls")
+            .arg(&program)
+            .args(["/grant", "*S-1-15-2-1:(RX)"])
+            .output()
+            .unwrap();
+        assert!(granted.status.success());
+        let broker = launch(&program, &["network-broker"], &[]).expect("started and connected");
+        assert!(!broker.exited(), "it waits for its first message");
     }
 
     /// Only the broker opening its pipe counts: here it exits without connecting, which ends the wait at once.

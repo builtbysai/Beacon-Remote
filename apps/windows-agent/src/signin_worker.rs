@@ -742,6 +742,8 @@ pub(crate) struct Worker {
     continued: Option<(String, String)>,
     /// The Continue message (with the lease and the controller) has gone to the worker.
     continue_sent: bool,
+    /// ADR 0069 stage 4b: kept for its job, which ends the broker with this worker.
+    broker: Option<crate::broker_sandbox::Broker>,
     /// Started for the owner's unlocked desktop on a viewer's request (stage 3), and when.
     attached_at: Option<Instant>,
 }
@@ -1038,6 +1040,17 @@ impl Worker {
         }
         let process = owned(info.hProcess)?;
         let thread = owned(info.hThread)?;
+        // ADR 0069 stage 4b: its network side, started here because the worker may not start processes. The worker is
+        // still suspended and in its job, so a failure here ends it before it ran.
+        let broker = if cfg!(feature = "network-broker") {
+            Some(crate::broker_sandbox::launch(
+                &executable,
+                &["network-broker"],
+                &[],
+            )?)
+        } else {
+            None
+        };
         let mut worker = Self {
             process,
             token,
@@ -1059,6 +1072,7 @@ impl Worker {
             attached_at: attached.as_ref().map(|_| Instant::now()),
             continued: attached.clone(),
             continue_sent: false,
+            broker,
         };
         if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
             return Err(std::io::Error::last_os_error().into());
@@ -1103,6 +1117,17 @@ impl Worker {
             || challenge != worker.instance
         {
             return Err("Unexpected sign-in worker handshake".into());
+        }
+        if let Some(broker) = &mut worker.broker {
+            let handed = broker.hand_to(&worker.process)?;
+            channel.send(
+                &SignInMessage::Broker {
+                    pipe: handed.pipe,
+                    process: handed.process,
+                    pid: handed.pid,
+                },
+                Duration::from_millis(500),
+            )?;
         }
         worker.public_key = worker_public_key;
         worker.channel = Some(channel);
@@ -1591,15 +1616,9 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
             service_id,
         )
     })?;
-    // ADR 0069 stage 4b: started here, before any thread of this process uses a desktop (making the broker's own desktop
-    // switches this process's window station for a moment), so it is ready when a lease arrives.
-    let mut broker = if cfg!(feature = "network-broker") {
-        let broker = crate::broker_sandbox::launch(&executable, &["network-broker"], &[])?;
-        step(machine, "network broker started");
-        Some(broker)
-    } else {
-        None
-    };
+    // ADR 0069 stage 4b: the service starts it (this process may start none) and hands it over after `Ready`.
+    let mut broker: Option<crate::broker_sandbox::Broker> = None;
+    let mut broker_received = false;
     let mut channel = SignInChannel::connect(&arguments[6], service.as_handle(), console)?;
     step(machine, "channel connected");
     let mut indicator = crate::signin_indicator::Indicator::show(machine, console)?;
@@ -1778,6 +1797,22 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                         .attention
                         .finish(sequence, outcome, crate::signin_scope::tick())?;
                 }
+                SignInMessage::Broker { pipe, process, pid } => {
+                    // Once, before any lease, and only in a build that uses it.
+                    if !cfg!(feature = "network-broker") || broker_received || scope.0.is_some() {
+                        return Err("Unexpected network broker".into());
+                    }
+                    broker_received = true;
+                    // The service on the authenticated channel placed exactly these handles in this process.
+                    broker = Some(unsafe {
+                        crate::broker_sandbox::Broker::received(crate::broker_sandbox::Handed {
+                            pipe,
+                            process,
+                            pid,
+                        })
+                    }?);
+                    step(machine, "network broker received");
+                }
                 SignInMessage::Continue {
                     lease_id,
                     console_session_id,
@@ -1851,6 +1886,9 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                             let start =
                                 crate::signin_signaling::broker_start(machine, &active, key)?;
                             crate::signin_media::SignInMedia::start_brokered(broker, start, active)?
+                        } else if cfg!(feature = "network-broker") {
+                            // Never quietly fall back to networking in this SYSTEM process.
+                            return Err("The network broker was not handed over".into());
                         } else {
                             let signaling = crate::signin_signaling::SignInSignaling::start(
                                 machine,
@@ -2389,6 +2427,7 @@ mod tests {
             retire_detail: String::new(),
             continued: None,
             continue_sent: false,
+            broker: None,
             attached_at: None,
         }
     }
