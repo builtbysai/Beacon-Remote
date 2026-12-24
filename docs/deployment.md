@@ -1,5 +1,18 @@
 # Deployment gates
 
+December 24 (backend, web and Windows downloads): `3a25d373893f211ab18d56eddb78841094d66fb3` (main after PR #275:
+clean Windows runtime, lower latency, Connect waits for a starting computer, read-write folders, the viewer's camera,
+keys reach a UAC prompt; the network broker is in the source but not in this build) is the current Remote production
+release, one connection on. Backup first (success); rollback tags `rollback-9261047`; no new migration, verify passed,
+`/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed.
+The backend was stopped for a minute or two longer than needed: `docker compose run` read the rest of a script piped
+over SSH as its own input. Give each compose command `</dev/null`, or copy the script over first. Downloads:
+`BeaconRemoteSetup-3a25d373.exe` (SHA-256 `fe953011…`) with its update zip. On the lab VM this exact build passed
+locked and unlocked Connect; `b2aa968a`, the same source, also passed a declined UAC prompt, sound, folder, camera and
+latency (75 ms median, software encoder). Not run: the self-update from `92610474`, and any physical computer. The
+Android host is still `BeaconRemoteHost-92610474.apk`: PR #282's change waits for a run on the Pixel. Previous manifest
+kept as `manifest.json.92610474`.
+
 November 30 (backend, web and downloads): `926104746a8aa1994dce486d0d9dcd2b482a6424` (main after PR #245: keyframe
 requests answered; also stage 4a's unused wire module and the Android update/network change, not yet in an APK) is the
 current Remote production release, one connection on. Backup first (success); rollback tags `rollback-ff5372a`;
