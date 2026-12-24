@@ -63,15 +63,31 @@ const INTERVAL: Duration = Duration::from_millis(40);
 const SMOOTH_FPS: u32 = 60;
 const SMOOTH_BITRATE: u32 = 8_000_000;
 const SMOOTH_INTERVAL: Duration = Duration::from_millis(16);
-/// The time since the previous sample, within one fast frame and one second (the first is one sign-in interval).
+/// The time since the previous sample, up to one second (the first is one sign-in interval). Frames may leave closer
+/// together than the usual interval (see `Pacer`); their timestamps say so, or they would run ahead of the clock.
 fn sample_duration(last: &mut Option<Instant>) -> Duration {
     let now = Instant::now();
     let duration = last
         .map(|previous| now.saturating_duration_since(previous))
         .unwrap_or(INTERVAL)
-        .clamp(SMOOTH_INTERVAL, Duration::from_secs(1));
+        .clamp(Duration::from_millis(1), Duration::from_secs(1));
     *last = Some(now);
     duration
+}
+/// Keeps the average frame rate at the tier's, but lets a frame after a quiet moment be followed at once: the change a
+/// key press makes used to wait up to a whole interval if anything (a blinking caret) had just been sent.
+#[derive(Default)]
+struct Pacer {
+    /// When the frames sent so far would have ended at exactly the tier's rate.
+    paid: Option<Instant>,
+}
+impl Pacer {
+    /// One frame was sent; how long to wait before the next.
+    fn sent(&mut self, now: Instant, interval: Duration) -> Duration {
+        let paid = self.paid.map_or(now, |paid| paid.max(now)) + interval;
+        self.paid = Some(paid);
+        paid.saturating_duration_since(now + interval)
+    }
 }
 /// Whether the connection is showing the owner's unlocked desktop now (ADR 0068): the 60 fps tier is for that. The
 /// sign-in screen keeps the calmer tier, whose first Full HD frames reach the viewer sooner.
@@ -454,12 +470,12 @@ fn video(
     let desktop = on_owner_desktop(&scope);
     let (fps, bitrate, _) = tier(desktop);
     let mut size = encode_size(capture.frame_size(), desktop);
-    let mut encoder = match Encoder::new(size.0, size.1, fps, bitrate_for(bitrate, size)) {
+    let mut encoder = match Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size)) {
         Ok(encoder) if encoder.is_hardware() || size == (WIDTH, HEIGHT) => encoder,
         // The screen's own size is for a graphics-card encoder; software keeps Full HD.
         Ok(_) => {
             size = (WIDTH, HEIGHT);
-            Encoder::new(WIDTH, HEIGHT, fps, bitrate)?
+            Encoder::on_request(WIDTH, HEIGHT, fps, bitrate)?
         }
         Err(error) => {
             crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
@@ -522,6 +538,7 @@ fn frames(
     let mut capture_to_encoded = Vec::<u128>::new();
     let mut keyframe_sent = None::<Instant>;
     let mut keyframes_asked = 0u32;
+    let mut pacer = Pacer::default();
     loop {
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
@@ -536,7 +553,8 @@ fn frames(
         if wanted != smooth {
             let (fps, bitrate, _) = tier(wanted);
             let next = encode_size(source, wanted);
-            if let Ok(fresh) = Encoder::new(next.0, next.1, fps, bitrate_for(bitrate, next)) {
+            if let Ok(fresh) = Encoder::on_request(next.0, next.1, fps, bitrate_for(bitrate, next))
+            {
                 if !wanted || fresh.is_hardware() {
                     replace_encoder(encoder, retired_encoder, fresh);
                     if next != size {
@@ -566,7 +584,6 @@ fn frames(
             continue;
         }
         backed_up = None;
-        let started = Instant::now();
         // At the screen's own size the graphics card can hand over NV12 directly (ADR 0071).
         crate::signin_capture::want_nv12((source == Some(size)).then_some(size));
         let captured = match capture.next_frame() {
@@ -590,7 +607,7 @@ fn frames(
             let next = encode_size(source, smooth);
             if next != size {
                 let (fps, bitrate, _) = tier(smooth);
-                let fresh = Encoder::new(next.0, next.1, fps, bitrate_for(bitrate, next))?;
+                let fresh = Encoder::on_request(next.0, next.1, fps, bitrate_for(bitrate, next))?;
                 replace_encoder(encoder, retired_encoder, fresh);
                 resize(&mut nv12, &mut size, next);
                 index = 0;
@@ -658,7 +675,7 @@ fn frames(
                     "video: hardware encoder failed: {error}; switching to software"
                 ));
                 scope.authorize()?;
-                let software = Encoder::software(WIDTH, HEIGHT, FPS, BITRATE)?;
+                let software = Encoder::software_on_request(WIDTH, HEIGHT, FPS, BITRATE)?;
                 // Release the failed transform after capture teardown so a slow
                 // driver cannot block acknowledgement of the desktop handoff.
                 *retired_encoder = Some(std::mem::replace(encoder, software));
@@ -747,13 +764,14 @@ fn frames(
             // Part of a frame could not be queued. A fresh encoder starts with a keyframe, so the picture recovers on
             // the next frame. The old one is released after capture teardown, like a failed graphics encoder.
             let (fps, bitrate, _) = tier(smooth);
-            let fresh = Encoder::new(size.0, size.1, fps, bitrate_for(bitrate, size))?;
+            let fresh = Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size))?;
             replace_encoder(encoder, retired_encoder, fresh);
             index = 0;
             continue;
         }
         index = index.checked_add(1).ok_or_else(rejected)?;
-        if let Some(delay) = interval.checked_sub(started.elapsed()) {
+        let delay = pacer.sent(Instant::now(), interval);
+        if !delay.is_zero() {
             thread::sleep(delay);
         }
     }
@@ -1496,11 +1514,30 @@ mod tests {
         }
     }
     #[test]
+    fn a_frame_after_a_quiet_moment_is_followed_at_once_but_the_rate_holds() {
+        let interval = Duration::from_millis(16);
+        let mut pacer = super::Pacer::default();
+        let mut now = Instant::now();
+        // A caret blinks, then a key is pressed: no wait after the first frame, a whole one after the second.
+        assert_eq!(pacer.sent(now, interval), Duration::ZERO);
+        assert_eq!(pacer.sent(now, interval), interval);
+        // A screen that always has something new still gets the tier's rate.
+        let from = now;
+        for _ in 0..100 {
+            now += pacer.sent(now, interval);
+        }
+        assert!(now - from >= interval * 100);
+        // However long it was quiet, only one frame comes early.
+        now += Duration::from_secs(10);
+        assert_eq!(pacer.sent(now, interval), Duration::ZERO);
+        assert_eq!(pacer.sent(now, interval), interval);
+    }
+    #[test]
     fn sample_timestamps_follow_the_real_frame_rate() {
         let mut last = None;
         assert_eq!(super::sample_duration(&mut last), super::INTERVAL);
-        // Back to back: never shorter than one fast frame.
-        assert_eq!(super::sample_duration(&mut last), super::SMOOTH_INTERVAL);
+        // Back to back: the timestamp still moves on, but not ahead of the clock by a whole frame.
+        assert!(super::sample_duration(&mut last) < super::SMOOTH_INTERVAL);
         last = Some(Instant::now() - Duration::from_millis(33));
         let measured = super::sample_duration(&mut last);
         assert!(measured >= Duration::from_millis(33) && measured < Duration::from_millis(60));
