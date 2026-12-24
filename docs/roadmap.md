@@ -268,6 +268,9 @@ accessibility (keyboard, screen reader, zoom, contrast) and touch; screenshots b
 Starts once M1–M3 have changed the viewer, so it is polished once.
 
 **M10. Android.** Built Nov 30 and waiting for the Pixel: availability after an app update and after a network change.
+Built December 24, waiting for the Pixel: fast sharing no longer reads pictures back from the graphics chip for a
+diagnostic that is off; without fast sharing, screenshots run at 2.9 a second instead of 2.4–2.5 (emulator; Android
+allows 3).
 Then what the viewer sees while the phone's screen is off, and the background limits.
 
 ## Later stages

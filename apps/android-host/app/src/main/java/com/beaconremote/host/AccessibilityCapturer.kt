@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import androidx.annotation.RequiresApi
 import java.util.concurrent.Executors
@@ -15,6 +16,13 @@ import org.webrtc.JavaI420Buffer
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoFrame
+
+/** Android takes one screenshot per service every 333 ms (1000 ms before Android 12) and refuses any sooner; a little is added for its own clock. */
+private const val SCREENSHOT_INTERVAL_MS = 340L
+private const val SCREENSHOT_RETRY_MS = 40L
+
+/** How long to wait before the next screenshot, when the last was asked for at [askedAt]. */
+internal fun untilNextScreenshot(askedAt: Long, now: Long): Long = (askedAt + SCREENSHOT_INTERVAL_MS - now).coerceIn(0L, SCREENSHOT_INTERVAL_MS)
 
 /** Opted-in, low-frame-rate administration. No MediaProjection token or lock-screen workaround. */
 @RequiresApi(Build.VERSION_CODES.R)
@@ -63,6 +71,7 @@ class AccessibilityCapturer(
         // Paused, detached, or without a fresh lease: don't even ask Android for pixels.
         if (!allowed()) { handler.postDelayed({ capture(epoch) }, 500); return }
         val service = ControlService.instance ?: return
+        val askedAt = SystemClock.elapsedRealtime()
         var completed = false
         val timeout = Runnable {
             if (!completed && running && epoch == generation) { completed = true; failed("Screen access did not respond") }
@@ -90,7 +99,9 @@ class AccessibilityCapturer(
                                     }
                                 }
                             }
-                            if (running && epoch == generation) handler.post { capture(epoch) }
+                            if (running && epoch == generation) {
+                                handler.postDelayed({ capture(epoch) }, untilNextScreenshot(askedAt, SystemClock.elapsedRealtime()))
+                            }
                         }
                     } catch (_: RejectedExecutionException) {
                         result.hardwareBuffer.close()
@@ -101,7 +112,7 @@ class AccessibilityCapturer(
                     completed = true; handler.removeCallbacks(timeout)
                     if (!running || epoch != generation) return
                     if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
-                        handler.postDelayed({ capture(epoch) }, 120)
+                        handler.postDelayed({ capture(epoch) }, SCREENSHOT_RETRY_MS)
                     } else { failed("This screen cannot be shared (protected content or permission unavailable)") }
                 }
             })
