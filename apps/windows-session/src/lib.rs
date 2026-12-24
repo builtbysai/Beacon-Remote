@@ -2,6 +2,9 @@
 //! each caller; this library never captures a screen or injects input.
 #[cfg(windows)]
 pub mod attach_policy;
+#[cfg(windows)]
+pub mod camera_decode;
+pub mod camera_wire;
 pub mod display_layout;
 pub mod drive_exec;
 pub mod drive_map;
