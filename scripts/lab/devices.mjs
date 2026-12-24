@@ -136,6 +136,34 @@ export async function checkDevices({
     seen.cameras.some((name) => name.startsWith("Beacon Remote camera"));
   if (listed(await see(1)))
     throw new Error("The camera is there before it is on");
+  // Why a camera ended, as the page saw it (it only tells the person that it is off).
+  await evaluate(`(() => {
+    const start = performance.now();
+    const said = (window.__labCamera = []);
+    const say = (text) => said.push(Math.round(performance.now() - start) + " ms " + text);
+    const Encoder = window.VideoEncoder;
+    window.VideoEncoder = class extends Encoder {
+      constructor(init) {
+        super({ output: init.output, error: (error) => { say("encoder failed: " + error); init.error(error); } });
+        say("encoder made");
+      }
+    };
+    const close = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, "onclose");
+    Object.defineProperty(RTCDataChannel.prototype, "onclose", { ...close, set(handler) {
+      if (this.label !== "beacon-camera-v1" || !handler) return close.set.call(this, handler);
+      say("channel " + this.readyState);
+      close.set.call(this, (event) => { say("channel closed by the computer"); handler(event); });
+    } });
+    const media = navigator.mediaDevices;
+    const ask = media.getUserMedia.bind(media);
+    media.getUserMedia = async (wanted) => {
+      const stream = await ask(wanted);
+      say("camera given");
+      for (const track of stream.getVideoTracks()) track.addEventListener("ended", () => say("camera taken away"));
+      return stream;
+    };
+    return true;
+  })()`);
   for (const round of ["on", "on again"]) {
     await click("Camera off");
     await wait(`camera ${round}`, () => has("Camera on"));
@@ -148,7 +176,11 @@ export async function checkDevices({
         return listed(seen) && seen.contrast > 60;
       },
       60,
-    );
+    ).catch(async (error) => {
+      throw new Error(
+        `${error.message}; the page: ${await evaluate(`__labCamera.join(", ")`)}; the computer: ${JSON.stringify(seen)}`,
+      );
+    });
     mark(
       `camera ${round}: ${(seen.pictures / seen.seconds).toFixed(0)} pictures a second on the computer`,
     );
