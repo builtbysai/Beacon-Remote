@@ -10,7 +10,7 @@ use std::sync::Arc;
 use windows::{
     core::Interface,
     Win32::{
-        Foundation::HMODULE,
+        Foundation::{HMODULE, LUID},
         Graphics::{
             Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0},
             Direct3D11::*,
@@ -48,6 +48,71 @@ static WANT_NV12: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 pub(crate) fn want_nv12(size: Option<(u32, u32)>) {
     let packed = size.map_or(0, |(w, h)| (u64::from(w) << 32) | u64::from(h));
     WANT_NV12.store(packed, std::sync::atomic::Ordering::Release);
+}
+/// The graphics device whose encoder takes the picture without it leaving the card (its address, only compared), or 0.
+static WANT_ON_CARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) fn want_on_card(device: Option<&ID3D11Device>) {
+    let address = device.map_or(0, |device| device.as_raw() as usize);
+    WANT_ON_CARD.store(address, std::sync::atomic::Ordering::Release);
+}
+thread_local! {
+    /// The graphics device of the last capture on this thread: opening the screen again (a monitor switch, a UAC prompt,
+    /// the lock screen) keeps it, so the encoder working on it stays usable.
+    static CARD: std::cell::RefCell<Option<(LUID, ID3D11Device, ID3D11DeviceContext)>> =
+        const { std::cell::RefCell::new(None) };
+}
+/// The graphics device for the monitor shown now, for an encoder on it. Nothing of the screen is opened or read.
+pub(crate) fn card() -> Option<ID3D11Device> {
+    card_of(&primary().ok()?.adapter)
+        .ok()
+        .map(|(device, _)| device)
+}
+fn card_of(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), HostError> {
+    let luid = unsafe { adapter.GetDesc1()? }.AdapterLuid;
+    let kept = CARD.with_borrow(|card| {
+        card.as_ref()
+            .filter(|(of, device, _)| {
+                *of == luid && unsafe { device.GetDeviceRemovedReason() }.is_ok()
+            })
+            .map(|(_, device, context)| (device.clone(), context.clone()))
+    });
+    if let Some(kept) = kept {
+        return Ok(kept);
+    }
+    let mut device = None;
+    let mut context = None;
+    // Video support lets the graphics card convert the picture for the encoder (ADR 0071); a driver without it
+    // still captures, converting on the processor.
+    let create = |flags,
+                  device: &mut Option<ID3D11Device>,
+                  context: &mut Option<ID3D11DeviceContext>| unsafe {
+        D3D11CreateDevice(
+            adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            flags,
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(device),
+            None,
+            Some(context),
+        )
+    };
+    if create(
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+        &mut device,
+        &mut context,
+    )
+    .is_err()
+    {
+        device = None;
+        context = None;
+        create(D3D11_CREATE_DEVICE_BGRA_SUPPORT, &mut device, &mut context)?;
+    }
+    let device = device.ok_or("Missing sign-in graphics device")?;
+    let context = context.ok_or("Missing sign-in graphics context")?;
+    CARD.set(Some((luid, device.clone(), context.clone())));
+    Ok((device, context))
 }
 fn wanted_nv12() -> Option<(u32, u32)> {
     let packed = WANT_NV12.load(std::sync::atomic::Ordering::Acquire);
@@ -275,7 +340,14 @@ type Place = (u32, u32, u32, u32);
 /// A monitor's upright picture, its width and height, and whether protected content was masked out.
 /// A monitor's picture, its size, whether protected content was masked, and whether it is NV12 already (converted on
 /// the graphics card at the size the encoder asked for) rather than BGRA.
-type Grabbed = (Zeroizing<Vec<u8>>, u32, u32, bool, bool);
+type Grabbed = (
+    Zeroizing<Vec<u8>>,
+    u32,
+    u32,
+    bool,
+    bool,
+    Option<ID3D11Texture2D>,
+);
 /// Where each monitor goes on the combined picture: its rectangle relative to the virtual screen, shrunk by one scale
 /// so the whole fits `ALL_MAX_WIDTH` x `ALL_MAX_HEIGHT`. Returns the canvas size and each placement.
 pub(crate) fn combined_layout(rects: &[(i32, i32, i32, i32)]) -> Option<((u32, u32), Vec<Place>)> {
@@ -388,6 +460,8 @@ pub struct SignInFrame {
     /// BGRA, or NV12 at the encoder's size when `nv12` is set.
     pub image: Snapshot,
     pub nv12: bool,
+    /// The same picture as an NV12 texture for the encoder on this graphics card; `image` then holds no pixels.
+    pub(crate) texture: Option<ID3D11Texture2D>,
     pub cursor_visible: bool,
     pub cursor_x: i32,
     pub cursor_y: i32,
@@ -547,38 +621,7 @@ impl SignInCapture {
             ..
         } = chosen;
         scope.authorize()?;
-        let mut device = None;
-        let mut context = None;
-        // Video support lets the graphics card convert the picture for the encoder (ADR 0071); a driver without it
-        // still captures, converting on the processor.
-        let create = |flags,
-                      device: &mut Option<ID3D11Device>,
-                      context: &mut Option<ID3D11DeviceContext>| unsafe {
-            D3D11CreateDevice(
-                &adapter,
-                D3D_DRIVER_TYPE_UNKNOWN,
-                HMODULE::default(),
-                flags,
-                Some(&[D3D_FEATURE_LEVEL_11_0]),
-                D3D11_SDK_VERSION,
-                Some(device),
-                None,
-                Some(context),
-            )
-        };
-        if create(
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-            &mut device,
-            &mut context,
-        )
-        .is_err()
-        {
-            device = None;
-            context = None;
-            create(D3D11_CREATE_DEVICE_BGRA_SUPPORT, &mut device, &mut context)?;
-        }
-        let device = device.ok_or("Missing sign-in graphics device")?;
-        let context = context.ok_or("Missing sign-in graphics context")?;
+        let (device, context) = card_of(&adapter)?;
         scope.authorize()?;
         let duplication = unsafe { output.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)? };
         scope.authorize()?;
@@ -710,7 +753,7 @@ impl SignInCapture {
         let all = self.all.as_mut().ok_or("Sign-in capture ended")?;
         for part in &mut all.parts {
             scope.authorize()?;
-            if let Some((pixels, width, height, masked, _)) =
+            if let Some((pixels, width, height, masked, ..)) =
                 grab(&mut part.device, &scope, 0, None)?
             {
                 part.picture = Some((pixels, width, height));
@@ -780,6 +823,7 @@ impl SignInCapture {
             cursor_x,
             cursor_y,
             nv12: false,
+            texture: None,
             protected_content_masked: all.parts.iter().any(|part| part.masked),
         }))
     }
@@ -795,7 +839,7 @@ impl SignInCapture {
                 && crate::signin_window::shown().is_none())
             .then(wanted_nv12)
             .flatten();
-            let Some((mut pixels, width, height, masked, converted)) =
+            let Some((mut pixels, width, height, masked, converted, texture)) =
                 grab(inner, &self.scope, FRAME_WAIT_MS, nv12)?
             else {
                 return Ok(None);
@@ -883,6 +927,7 @@ impl SignInCapture {
                     bgra: std::mem::take(&mut *pixels),
                 },
                 nv12: converted,
+                texture,
                 cursor_visible,
                 cursor_x,
                 cursor_y,
@@ -991,12 +1036,21 @@ fn grab(
             }
             if let Some(converter) = inner.converter.as_ref() {
                 scope.authorize()?;
-                match converter.convert(&texture) {
-                    Ok(planes) => {
+                let on_card = WANT_ON_CARD.load(std::sync::atomic::Ordering::Acquire)
+                    == inner.device.as_raw() as usize;
+                let converted = converter.convert(&texture).and_then(|converted| {
+                    Ok(if on_card {
+                        (Zeroizing::default(), Some(converted))
+                    } else {
+                        (converter.read(&converted)?, None)
+                    })
+                });
+                match converted {
+                    Ok((planes, on_card)) => {
                         update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
                         let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
                         acquired.finish()?;
-                        return Ok(Some((planes, size.0, size.1, masked, true)));
+                        return Ok(Some((planes, size.0, size.1, masked, true, on_card)));
                     }
                     Err(error) => {
                         inner.gpu_failed = true;
@@ -1066,13 +1120,25 @@ fn grab(
         return Err("Missing mapped sign-in frame".into());
     }
     let source = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), length) };
-    let pixels = signin_pixels::normalize(
-        source,
-        inner.raw_width,
-        inner.raw_height,
-        mapped.RowPitch,
-        inner.rotation,
-    )?;
+    // Without a card that converts: straight from the mapped picture when nothing else needs it (the rows are packed).
+    let direct = nv12.filter(|size| {
+        matches!(inner.rotation, Rotation::Identity)
+            && *size == (width, height)
+            && mapped.RowPitch == width * 4
+    });
+    let pixels = if direct.is_some() {
+        let mut planes = Zeroizing::new(vec![0u8; width as usize * height as usize * 3 / 2]);
+        beacon_remote_session::pixels::nv12(source, width, height, &mut planes, width, height)?;
+        planes
+    } else {
+        signin_pixels::normalize(
+            source,
+            inner.raw_width,
+            inner.raw_height,
+            mapped.RowPitch,
+            inner.rotation,
+        )?
+    };
     drop(unmap);
     let acquired = inner
         .pending
@@ -1081,7 +1147,14 @@ fn grab(
     update_cursor(&inner.duplication, &acquired.info, &mut inner.cursor)?;
     let masked = acquired.info.ProtectedContentMaskedOut.as_bool();
     acquired.finish()?;
-    Ok(Some((pixels, width, height, masked, false)))
+    Ok(Some((
+        pixels,
+        width,
+        height,
+        masked,
+        direct.is_some(),
+        None,
+    )))
 }
 impl Drop for SignInCapture {
     fn drop(&mut self) {

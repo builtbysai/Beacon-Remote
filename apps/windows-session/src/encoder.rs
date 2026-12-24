@@ -6,6 +6,10 @@ use std::{
 use windows::{
     core::Interface,
     Win32::{
+        Graphics::{
+            Direct3D11::*,
+            Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC},
+        },
         Media::MediaFoundation::*,
         System::{Com::*, Variant::VARIANT},
     },
@@ -46,6 +50,15 @@ pub struct EncodedFrame {
     pub timestamp: i64,
 }
 
+/// What an encoder that reads textures works on.
+struct Graphics {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    /// Where a picture that is in memory goes on its way to the card: written here, then copied to the second.
+    upload: Option<(ID3D11Texture2D, ID3D11Texture2D)>,
+    _manager: IMFDXGIDeviceManager,
+}
+
 pub struct Encoder {
     transform: IMFTransform,
     // Set for a hardware (asynchronous) transform: its work is driven by events, not by polling output.
@@ -57,6 +70,8 @@ pub struct Encoder {
     /// The next frame must be a keyframe: a hardware encoder's own first keyframe went out with its proof-of-life
     /// frames, which nobody receives, and a viewer can show nothing until a keyframe arrives.
     keyframe_next: bool,
+    /// Set for an encoder that takes its pictures as textures of this graphics device.
+    graphics: Option<Graphics>,
     // COM objects above are dropped before shutting down the runtime.
     _runtime: Runtime,
 }
@@ -74,6 +89,28 @@ impl Encoder {
         Self::open(width, height, fps, bitrate, REQUESTED_KEYFRAME_SECONDS)
     }
 
+    /// The graphics card's encoder reading NV12 textures of `device` (`encode_texture`), so a picture made on the card
+    /// is never copied out to memory and back. An error where the card's encoder cannot do that.
+    pub fn on_device(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+    ) -> Result<Self, Error> {
+        if std::env::var_os("BEACON_SOFTWARE_ENCODER").is_some() {
+            return Err("software encoding was asked for".into());
+        }
+        Self::hardware(
+            width,
+            height,
+            fps,
+            bitrate,
+            REQUESTED_KEYFRAME_SECONDS,
+            Some(device),
+        )
+    }
+
     fn open(
         width: u32,
         height: u32,
@@ -82,7 +119,7 @@ impl Encoder {
         keyframe_seconds: u32,
     ) -> Result<Self, Error> {
         if std::env::var_os("BEACON_SOFTWARE_ENCODER").is_none() {
-            match Self::hardware(width, height, fps, bitrate, keyframe_seconds) {
+            match Self::hardware(width, height, fps, bitrate, keyframe_seconds, None) {
                 Ok(encoder) => return Ok(encoder),
                 Err(error) => {
                     println!("Hardware H.264 encoder unavailable ({error}); using software.")
@@ -160,6 +197,7 @@ impl Encoder {
             height,
             fps,
             keyframe_next: false,
+            graphics: None,
             _runtime: runtime,
         })
     }
@@ -171,9 +209,11 @@ impl Encoder {
         fps: u32,
         bitrate: u32,
         keyframe_seconds: u32,
+        device: Option<&ID3D11Device>,
     ) -> Result<Self, Error> {
         Self::check(width, height, fps, bitrate)?;
         let runtime = Runtime::start()?;
+        let manager = device.map(device_manager).transpose()?;
         let input_type = MFT_REGISTER_TYPE_INFO {
             guidMajorType: MFMediaType_Video,
             guidSubtype: MFVideoFormat_NV12,
@@ -200,7 +240,15 @@ impl Encoder {
             for activation in std::slice::from_raw_parts_mut(pointer, count as usize) {
                 if let Some(activation) = activation.take() {
                     if found.is_none() {
-                        found = activation.ActivateObject::<IMFTransform>().ok();
+                        found = activation
+                            .ActivateObject::<IMFTransform>()
+                            .ok()
+                            // With two graphics cards, the one whose encoder takes pictures of `device`.
+                            .filter(|transform| {
+                                manager.as_ref().is_none_or(|manager| {
+                                    takes_textures(transform, manager).unwrap_or(false)
+                                })
+                            });
                     }
                 }
             }
@@ -241,6 +289,17 @@ impl Encoder {
             height,
             fps,
             keyframe_next: false,
+            graphics: device
+                .zip(manager)
+                .map(|(device, manager)| -> Result<_, Error> {
+                    Ok(Graphics {
+                        device: device.clone(),
+                        context: unsafe { device.GetImmediateContext()? },
+                        upload: None,
+                        _manager: manager,
+                    })
+                })
+                .transpose()?,
             _runtime: runtime,
         };
         // Proof of life: a few blank frames must come back as H.264 promptly, or this device is not used.
@@ -255,6 +314,11 @@ impl Encoder {
         // Its keyframe went out with the blank frames: the first real frame starts the picture instead.
         encoder.keyframe_next = true;
         Ok(encoder)
+    }
+
+    /// The graphics device whose textures `encode_texture` takes.
+    pub fn device(&self) -> Option<&ID3D11Device> {
+        self.graphics.as_ref().map(|graphics| &graphics.device)
     }
 
     pub fn is_hardware(&self) -> bool {
@@ -323,6 +387,10 @@ impl Encoder {
         if nv12.len() as u64 != required || index > i64::MAX as u64 / 10_000_000 {
             return Err("Invalid frame length or timestamp".into());
         }
+        if let Some(graphics) = self.graphics.as_mut() {
+            let texture = graphics.upload(nv12, self.width, self.height)?;
+            return self.encode_texture(&texture, index);
+        }
         unsafe {
             let buffer = MFCreateMemoryBuffer(nv12.len() as u32)?;
             let mut pointer = std::ptr::null_mut();
@@ -331,8 +399,35 @@ impl Encoder {
             std::ptr::copy_nonoverlapping(nv12.as_ptr(), pointer, nv12.len());
             buffer.Unlock()?;
             buffer.SetCurrentLength(nv12.len() as u32)?;
+            self.submit(&buffer, index)
+        }
+    }
+
+    /// Encodes an NV12 texture of the device given to `on_device`, at the encoder's size. It returns once the frame is
+    /// encoded, or after 40 ms without an answer; the caller must not draw into the texture while a frame is owed.
+    pub fn encode_texture(
+        &mut self,
+        nv12: &ID3D11Texture2D,
+        index: u64,
+    ) -> Result<Vec<EncodedFrame>, Error> {
+        if self.graphics.is_none() || index > i64::MAX as u64 / 10_000_000 {
+            return Err("This encoder takes no textures".into());
+        }
+        unsafe {
+            let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, nv12, 0, false)?;
+            buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
+            self.submit(&buffer, index)
+        }
+    }
+
+    unsafe fn submit(
+        &mut self,
+        buffer: &IMFMediaBuffer,
+        index: u64,
+    ) -> Result<Vec<EncodedFrame>, Error> {
+        unsafe {
             let sample = MFCreateSample()?;
-            sample.AddBuffer(&buffer)?;
+            sample.AddBuffer(buffer)?;
             sample.SetSampleTime(index as i64 * 10_000_000 / i64::from(self.fps))?;
             sample.SetSampleDuration(10_000_000 / i64::from(self.fps))?;
             if std::mem::take(&mut self.keyframe_next) {
@@ -449,6 +544,94 @@ impl Encoder {
             }
             Ok(Some(EncodedFrame { bytes, timestamp }))
         }
+    }
+}
+
+fn device_manager(device: &ID3D11Device) -> Result<IMFDXGIDeviceManager, Error> {
+    unsafe {
+        // The encoder works on its own threads.
+        let _ = device
+            .GetImmediateContext()?
+            .cast::<ID3D11Multithread>()?
+            .SetMultithreadProtected(true);
+        let (mut token, mut manager) = (0, None);
+        MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+        let manager: IMFDXGIDeviceManager = manager.ok_or("no graphics device manager")?;
+        manager.ResetDevice(device, token)?;
+        Ok(manager)
+    }
+}
+/// Hands the graphics device to an encoder; false (or an error) when it takes no textures, or not this device's.
+fn takes_textures(transform: &IMFTransform, manager: &IMFDXGIDeviceManager) -> Result<bool, Error> {
+    unsafe {
+        let attributes = transform.GetAttributes()?;
+        attributes.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+        if attributes.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or(0) == 0 {
+            return Ok(false);
+        }
+        transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+    }
+    Ok(true)
+}
+impl Graphics {
+    /// Puts a packed NV12 picture on the card.
+    fn upload(&mut self, nv12: &[u8], width: u32, height: u32) -> Result<ID3D11Texture2D, Error> {
+        if self.upload.is_none() {
+            let make = |usage, bind: i32, cpu: i32| -> Result<ID3D11Texture2D, Error> {
+                let mut texture = None;
+                unsafe {
+                    self.device.CreateTexture2D(
+                        &D3D11_TEXTURE2D_DESC {
+                            Width: width,
+                            Height: height,
+                            MipLevels: 1,
+                            ArraySize: 1,
+                            Format: DXGI_FORMAT_NV12,
+                            SampleDesc: DXGI_SAMPLE_DESC {
+                                Count: 1,
+                                Quality: 0,
+                            },
+                            Usage: usage,
+                            BindFlags: bind as u32,
+                            CPUAccessFlags: cpu as u32,
+                            MiscFlags: 0,
+                        },
+                        None,
+                        Some(&mut texture),
+                    )?
+                };
+                Ok(texture.ok_or("no upload texture")?)
+            };
+            self.upload = Some((
+                make(D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_WRITE.0)?,
+                make(D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET.0, 0)?,
+            ));
+        }
+        let (staging, target) = self.upload.as_ref().ok_or("no upload texture")?;
+        let (width, rows) = (width as usize, (height + height / 2) as usize);
+        if nv12.len() != width * rows {
+            return Err("Invalid frame length".into());
+        }
+        unsafe {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(staging, 0, D3D11_MAP_WRITE, 0, Some(&mut mapped))?;
+            let pitch = mapped.RowPitch as usize;
+            let usable = !mapped.pData.is_null() && pitch >= width;
+            if usable {
+                // Luma rows, then the interleaved chroma rows with the same pitch.
+                for (row, line) in nv12.chunks_exact(width).enumerate() {
+                    let to = mapped.pData.cast::<u8>().add(row * pitch);
+                    std::ptr::copy_nonoverlapping(line.as_ptr(), to, width);
+                }
+            }
+            self.context.Unmap(staging, 0);
+            if !usable {
+                return Err("The upload texture could not be written".into());
+            }
+            self.context.CopyResource(target, staging);
+        }
+        Ok(target.clone())
     }
 }
 
@@ -610,6 +793,26 @@ mod tests {
     fn a_graphics_card_encoder_sends_keyframes_only_when_asked() {
         let mut encoder = Encoder::on_request(320, 240, 30, 500_000).unwrap();
         assert!(encoder.is_hardware());
+        assert_eq!(keyframes(&mut encoder, 50), [0, 50]);
+        // And when it works on textures of a device, here filled from memory.
+        let mut device = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+                Default::default(),
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let device = device.unwrap();
+        let mut encoder = Encoder::on_device(&device, 320, 240, 30, 500_000).unwrap();
+        assert_eq!(encoder.device(), Some(&device));
         assert_eq!(keyframes(&mut encoder, 50), [0, 50]);
     }
 }
