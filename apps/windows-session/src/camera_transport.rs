@@ -24,10 +24,18 @@ pub trait Screen {
 /// Makes the camera, on the thread that will use it.
 pub type OpenScreen = Arc<dyn Fn() -> Result<Box<dyn Screen>, Error> + Send + Sync>;
 
-/// This computer's virtual camera, or None where there is none. Not built yet (ADR 0073, points 1 and 2), so no computer
-/// offers the camera to a viewer.
+impl Screen for beacon_camera_source::add::Camera {
+    fn show(&mut self, width: u16, height: u16, nv12: &[u8]) -> Result<(), Error> {
+        beacon_camera_source::add::Camera::show(self, width.into(), height.into(), nv12);
+        Ok(())
+    }
+}
+/// This computer's virtual camera, or None where there is none: Windows 10, or not registered by the installer.
 pub fn screen() -> Option<OpenScreen> {
-    None
+    beacon_camera_source::add::available().then(|| {
+        Arc::new(|| Ok(Box::new(beacon_camera_source::add::Camera::add()?) as Box<dyn Screen>))
+            as OpenScreen
+    })
 }
 
 /// The lane's messages turned into pictures.
