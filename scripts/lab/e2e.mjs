@@ -1056,9 +1056,18 @@ try {
         g.drawImage(v, 0, 0, 32, 18);
         return [...g.getImageData(0, 0, 32, 18).data];
       })()`);
-    const difference = (a, b) =>
-      a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
-    const desktop = await thumbnail();
+    // How bright the left edge is. Windows dims the whole screen behind its prompt; a window opening on the desktop
+    // (Beacon's own, after a sign-in) changes the picture too, but not that.
+    const brightness = (picture) => {
+      let sum = 0;
+      for (let y = 0; y < 17; y++)
+        for (let x = 0; x < 6; x++)
+          for (let c = 0; c < 3; c++) sum += picture[(y * 32 + x) * 4 + c];
+      return sum / (17 * 6 * 3);
+    };
+    const desktop = brightness(await thumbnail());
+    if (desktop < 20)
+      throw new Error("The desktop is too dark to tell when Windows dims it");
     await lab(
       "launch",
       "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
@@ -1068,18 +1077,18 @@ try {
       "-Command",
       "Start-Process cmd.exe -ArgumentList '/k title BeaconUAC' -Verb RunAs",
     );
-    let changed = 0;
+    let dimmed = 1;
     await until(
       "the UAC prompt in the view",
       async () => {
-        changed = difference(desktop, await thumbnail());
-        return changed > 8;
+        dimmed = brightness(await thumbnail()) / desktop;
+        return dimmed < 0.7;
       },
-      20,
+      30,
     );
     await pause(1500);
     mark(
-      `uac: the prompt shows in the view (picture changed by ${changed.toFixed(1)})`,
+      `uac: the prompt shows in the view (the screen behind it at ${Math.round(dimmed * 100)}% brightness)`,
     );
     const shotAt = process.argv.indexOf("--uac-shot");
     if (shotAt > 0) {
@@ -1123,7 +1132,7 @@ try {
         });
       await until(
         "the desktop after declining",
-        async () => difference(desktop, await thumbnail()) < 8,
+        async () => brightness(await thumbnail()) / desktop > 0.9,
         20,
       );
       const windows = (await lab("windows")).stdout;
