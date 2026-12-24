@@ -254,7 +254,7 @@ New-Item -ItemType Directory -Force `$ssh | Out-Null
 icacls `$ssh /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-11:(OI)(CI)RX'
 Set-Content "`$ssh\administrators_authorized_keys" 'from="$hostAddress" $publicKey' -Encoding ascii
 icacls "`$ssh\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:F'
-Set-Content "`$ssh\sshd_config" @('ListenAddress $guestAddress', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'AllowUsers beaconlab', 'Subsystem sftp sftp-server.exe', 'AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys') -Encoding ascii
+Set-Content "`$ssh\sshd_config" @('ListenAddress $guestAddress', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'AllowUsers beaconlab', 'Subsystem sftp "C:/Program Files/OpenSSH/sftp-server.exe"', 'AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys') -Encoding ascii
 & 'C:\Program Files\OpenSSH\ssh-keygen.exe' -A
 Get-ChildItem `$ssh -Filter 'ssh_host_*_key' | ForEach-Object { icacls `$_.FullName /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:F' }
 New-NetFirewallRule -Name BeaconLab-ssh -DisplayName 'Beacon lab SSH' -Direction Inbound -Protocol TCP -LocalPort 22 -RemoteAddress $hostAddress -Action Allow -Profile Any

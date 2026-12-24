@@ -90,7 +90,7 @@ Use key presses (`key e c h o ...`), not text insertion, which the viewer does n
 
 Stand-ins for when the devices are away. A pass here is recorded as an emulated run, never as a device result.
 
-**A virtual Windows computer** (`New-LabVm.ps1`, not run yet as of December 23, 2026). Needs Hyper-V, a Windows 11
+**A virtual Windows computer** (`New-LabVm.ps1`, first created on December 24, 2026). Needs Hyper-V, a Windows 11
 Pro or Enterprise image, and one elevated run. It has a private network to this computer only, one SSH key, an
 administrator (`BeaconLab`) and a standard account to test (`BeaconTest`). Add an alias to `~/.ssh/config`:
 
@@ -105,7 +105,8 @@ Host beacon-lab-vm
 then use the same scripts with `LAB_HOST=beacon-lab-vm`, `LAB_COMPUTER` (its name in Beacon) and `LAB_ACCOUNT_FILE`
 (`remote/lab/vm/test-account.json` under the private root).
 
-Run `setup-vm.sh` once after `-Create`: it signs `BeaconTest` in for the first time, then installs, pairs and sets up
+After `-Create`, run `activate-vm.sh` once (the evaluation starts out expired and would shut the machine down every
+hour; this lets it reach Microsoft's activation servers only, then closes that path). Then run `setup-vm.sh` once: it signs `BeaconTest` in for the first time, then installs, pairs and sets up
 unattended access with the product's own commands. It has not been run yet either.
 
 **This computer** (`this-pc.mjs`): a disposable host on this desktop and a headless Chrome beside it, for the

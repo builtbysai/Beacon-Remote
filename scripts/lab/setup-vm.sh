@@ -49,7 +49,7 @@ fi
 admin '
   $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
   Set-ItemProperty $key AutoAdminLogon "0"
-  Remove-ItemProperty $key DefaultPassword -ErrorAction SilentlyContinue'
+  if ((Get-Item $key).GetValueNames() -contains "DefaultPassword") { Remove-ItemProperty $key DefaultPassword }'
 
 admin 'New-Item -ItemType Directory -Force C:\Users\BeaconTest\BeaconLab, C:\Users\BeaconLab\BeaconLab | Out-Null'
 scp -q scripts/lab/lab-agent.ps1 scripts/lab/Setup-LabProfile.ps1 "$HOST:C:/Users/BeaconTest/BeaconLab/"
