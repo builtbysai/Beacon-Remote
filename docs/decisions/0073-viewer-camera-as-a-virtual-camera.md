@@ -1,6 +1,8 @@
 # 0073: The viewer's camera as a camera on the computer (roadmap M6)
 
-Status: proposed December 22, 2026. Nothing is built. The owner approved device redirection in the parity plan
+Status: accepted December 23, 2026. Built so far, not connected to anything yet: the frame format on both sides, the
+browser's camera and encoder, and decoding on the computer. H.264 Baseline only; the VP8 fallback is left out until a
+browser needs it. Still to build: the lane, the virtual camera and its DLL, the button and the banner. The owner approved device redirection in the parity plan
 ("Webcam ... Build first", [rdp-vnc-parity-roadmap.md](../rdp-vnc-parity-roadmap.md)); this record says how, so the
 build can start from an agreed design. Points marked **verify** must be confirmed on Windows 11 before code depends
 on them.

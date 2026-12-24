@@ -14,9 +14,9 @@ use windows::{
 type Error = Box<dyn std::error::Error + Send + Sync>;
 const MAX_PACKET: u32 = 4 * 1024 * 1024;
 
-struct Runtime;
+pub(crate) struct Runtime;
 impl Runtime {
-    fn start() -> Result<Self, Error> {
+    pub(crate) fn start() -> Result<Self, Error> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
@@ -399,7 +399,7 @@ impl Encoder {
     }
 }
 
-unsafe fn media_type(
+pub(crate) unsafe fn media_type(
     width: u32,
     height: u32,
     fps: u32,
