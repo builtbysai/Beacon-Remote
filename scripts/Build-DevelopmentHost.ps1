@@ -12,7 +12,7 @@ Push-Location $root
 try {
     $commit = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') { throw 'Git build identity unavailable' }
-    $nativeChanges = & git status --porcelain -- apps/windows-agent apps/windows-session apps/windows-setup crates Cargo.toml Cargo.lock .cargo packaging/windows-development packaging/windows-trust scripts/Build-DevelopmentHost.ps1 scripts/Beacon-Signing.ps1 scripts/Native-Toolchain.ps1 scripts/Test-RemoteCi.ps1 scripts/Test-NativeRuntime.ps1
+    $nativeChanges = & git status --porcelain -- apps/windows-agent apps/windows-camera apps/windows-session apps/windows-setup crates Cargo.toml Cargo.lock .cargo packaging/windows-development packaging/windows-trust scripts/Build-DevelopmentHost.ps1 scripts/Beacon-Signing.ps1 scripts/Native-Toolchain.ps1 scripts/Test-RemoteCi.ps1 scripts/Test-NativeRuntime.ps1
     if ($nativeChanges) { throw 'Commit and validate native changes before packaging exact-commit binaries' }
     $variant = if ($SignInMedia) { '-signin-media' } else { '' }
     $output = Join-Path $root "dist\BeaconRemoteDevelopment-$($commit.Substring(0, 8))$variant"
@@ -20,6 +20,18 @@ try {
     # Keep the compiler available for the installer build after native CI restores its caller environment.
     . (Join-Path $PSScriptRoot 'Native-Toolchain.ps1')
     Initialize-BeaconNativeToolchain
+    $signingScript = Join-Path $PSScriptRoot 'Beacon-Signing.ps1'
+    $signed = [bool]$env:BEACON_SIGNING_PFX -or (Test-Path -LiteralPath (Join-Path $(if ($env:BEACON_PRIVATE_DIR) { $env:BEACON_PRIVATE_DIR } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\Beacon-Secrets')) }) 'remote\signing\windows\beacon-remote-codesign.pfx'))
+    if (-not $signed -and $RequireSigning) { throw 'No signing certificate (run scripts\Beacon-Signing.ps1 -Action New)' }
+    # The viewer's camera (ADR 0073) travels inside the agent, so it is built and signed first. Windows' camera service
+    # loads it, so the C runtime goes inside it rather than being looked for on the computer.
+    & cargo rustc -p beacon-camera-source --release --lib --locked --crate-type cdylib '--' -C target-feature=+crt-static
+    if ($LASTEXITCODE -ne 0) { throw 'Camera build failed' }
+    $camera = Join-Path "$output-camera" 'beacon_camera_source.dll'
+    New-Item -ItemType Directory -Path "$output-camera" -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root 'target\release\beacon_camera_source.dll') -Destination $camera -Force
+    if ($signed) { & $signingScript -Action Sign -Path $camera }
+    $env:BEACON_CAMERA_DLL = $camera
     # Build both endpoint binaries from this exact native source before copying.
     & (Join-Path $PSScriptRoot 'Test-RemoteCi.ps1') -NativeOnly -SignInMedia:$SignInMedia
     $buildInfo = & (Join-Path $root 'target\release\beacon-remote-agent.exe') build-info | ConvertFrom-Json
@@ -34,9 +46,6 @@ try {
     foreach ($name in @('Install.ps1', 'Uninstall.ps1', 'README.txt')) { Copy-Item -LiteralPath (Join-Path $root "packaging\windows-development\$name") -Destination $output }
     # Sign with Beacon Remote's own certificate (ADR 0035) before anything is hashed, so the update feed's SHA-256
     # and the installer carry the signed files. The key comes from the secrets folder or BEACON_SIGNING_PFX.
-    $signingScript = Join-Path $PSScriptRoot 'Beacon-Signing.ps1'
-    $signed = [bool]$env:BEACON_SIGNING_PFX -or (Test-Path -LiteralPath (Join-Path $(if ($env:BEACON_PRIVATE_DIR) { $env:BEACON_PRIVATE_DIR } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\Beacon-Secrets')) }) 'remote\signing\windows\beacon-remote-codesign.pfx'))
-    if (-not $signed -and $RequireSigning) { throw 'No signing certificate (run scripts\Beacon-Signing.ps1 -Action New)' }
     $trust = "$output-trust"
     if ($signed) {
         $toSign = @($names + @('Install.ps1', 'Uninstall.ps1')) | ForEach-Object { Join-Path $output $_ }
@@ -66,4 +75,4 @@ try {
         Write-Host "Unsigned installer: $setup (create a certificate with scripts\Beacon-Signing.ps1 -Action New)"
     }
     Write-Host "Internal development package: $output.zip"
-} finally { Pop-Location }
+} finally { Remove-Item Env:BEACON_CAMERA_DLL -ErrorAction SilentlyContinue; Pop-Location }

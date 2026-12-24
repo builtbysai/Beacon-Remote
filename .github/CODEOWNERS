@@ -4,5 +4,6 @@
 /apps/backend/src/ @builtbysai
 /apps/windows-agent/ @builtbysai
 /apps/windows-session/ @builtbysai
+/apps/windows-camera/ @builtbysai
 /crates/remote-core/ @builtbysai
 /SECURITY.md @builtbysai

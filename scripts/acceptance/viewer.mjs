@@ -59,6 +59,8 @@ export async function openViewer({
   // permission). The lab's only shared network with the laptop is a direct cable that is not this PC's default route,
   // so without this the lab measures an internet round trip two computers on one network would not take.
   allInterfaces = false,
+  // Chrome's own moving test pattern as the camera, with no question asked; never a real camera.
+  testCamera = false,
 }) {
   const profile = mkdtempSync(join(tmpdir(), "beacon-viewer-"));
   const chrome = spawn(
@@ -74,9 +76,16 @@ export async function openViewer({
       "--window-size=1280,900",
       ...(allInterfaces
         ? [
-            "--force-webrtc-ip-handling-policy=default_public_and_private_interfaces",
             // Real host addresses instead of random .local names, which the computer's WebRTC stack cannot resolve.
             "--disable-features=WebRtcHideLocalIpsWithMdns",
+          ]
+        : []),
+      // Chrome (159) ignores its old switch for this: it offers every interface only to a page that has used a
+      // microphone or camera, so allInterfaces opens the made-up one below.
+      ...(testCamera || allInterfaces
+        ? [
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
           ]
         : []),
       "about:blank",
@@ -202,6 +211,10 @@ export async function openViewer({
       goto: async (url) => {
         await send("Page.navigate", { url });
         await new Promise((done) => setTimeout(done, 2500));
+        if (allInterfaces)
+          await evaluate(
+            `navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => { window.__madeUpMicrophone = stream; }), true`,
+          );
       },
       evaluate,
       // Clicks the first visible button or link whose text is exactly `text`; false if there is none.

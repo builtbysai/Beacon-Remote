@@ -19,9 +19,9 @@ const KEYFRAME_SECONDS: u32 = 1;
 /// The same for a connection that sends one whenever its viewer asks: only a safety net.
 const REQUESTED_KEYFRAME_SECONDS: u32 = 60;
 
-struct Runtime;
+pub(crate) struct Runtime;
 impl Runtime {
-    fn start() -> Result<Self, Error> {
+    pub(crate) fn start() -> Result<Self, Error> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
@@ -452,7 +452,7 @@ impl Encoder {
     }
 }
 
-unsafe fn media_type(
+pub(crate) unsafe fn media_type(
     width: u32,
     height: u32,
     fps: u32,

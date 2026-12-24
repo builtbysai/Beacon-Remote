@@ -9,15 +9,18 @@
 // the owner's clipboard approval and cancels it (with --approve it waits for a person to click Allow on the laptop and
 // then sends); --relock locks again from the desktop; --shot FILE saves the viewer page as a PNG at the end.
 //
+// --devices: sound, shared folders and the camera (devices.mjs); LAB_CAMERA_TOOL is a built see_camera.exe.
+//
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { openViewer } from "../acceptance/viewer.mjs";
+import { checkDevices } from "./devices.mjs";
 
 const exec = promisify(execFile);
 const state = process.env.REMOTE_DEV_STATE_DIR;
@@ -29,6 +32,9 @@ if (!state || !secrets || !process.env.LAB_REMOTE_ROOT || !signinLog) {
   );
   process.exit(2);
 }
+// Another test computer (the virtual one, New-LabVm.ps1): its SSH alias, its name in Beacon and its account file.
+const host = process.env.LAB_HOST ?? "beacon-surfiena-link";
+const computer = process.env.LAB_COMPUTER ?? "SURFIENA-TEST";
 const headed = process.argv.includes("--headed");
 const session = JSON.parse(
   await readFile(join(state, "lab-development", "session.json"), "utf8"),
@@ -37,7 +43,8 @@ const session = JSON.parse(
 const password = JSON.parse(
   (
     await readFile(
-      join(secrets, "remote", "lab", "surfiena-test-account.json"),
+      process.env.LAB_ACCOUNT_FILE ??
+        join(secrets, "remote", "lab", "surfiena-test-account.json"),
       "utf8",
     )
   ).replace(/^\uFEFF/, ""),
@@ -86,6 +93,7 @@ const viewer = await openViewer({
   headless: !headed,
   // --cable: let the lab browser use the direct cable, as two computers on one network would.
   allInterfaces: process.argv.includes("--cable"),
+  testCamera: process.argv.includes("--devices"),
 });
 let result = "fail";
 try {
@@ -117,7 +125,8 @@ try {
   await goto(`${session.origin}/#computers`);
   await until(
     "the computer list",
-    () => evaluate(`document.body.innerText.includes("SURFIENA-TEST")`),
+    () =>
+      evaluate(`document.body.innerText.includes(${JSON.stringify(computer)})`),
     20,
   );
   if (!(await clickText("Connect"))) throw new Error("No Connect button");
@@ -235,7 +244,7 @@ try {
       const { stdout: selected } = await exec(
         "ssh",
         [
-          "beacon-surfiena-link",
+          host,
           `powershell -NoProfile -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`,
         ],
         { windowsHide: true },
@@ -800,7 +809,7 @@ try {
     const landed = await exec(
       "ssh",
       [
-        "beacon-surfiena-link",
+        host,
         `powershell -NoProfile -Command "Test-Path 'C:\\Users\\BeaconTest\\Downloads\\Beacon Remote\\${name}'"`,
       ],
       { windowsHide: true },
@@ -808,6 +817,45 @@ try {
     if (!landed.stdout.includes("True"))
       throw new Error("The file did not arrive in the owner's Downloads");
     mark("file arrived in the owner's Downloads\\Beacon Remote");
+  }
+  if (process.argv.includes("--devices")) {
+    const folder = process.env.LAB_REMOTE_ROOT;
+    // Runs PowerShell in the test account's own session, where its drives and cameras are, and returns the output.
+    const look = async (script) => {
+      const out = `${folder}/look-${Date.now()}.txt`;
+      const wrapped = `$ProgressPreference='SilentlyContinue'; $o = try { & { ${script} } *>&1 | Out-String } catch { "$_" }; [IO.File]::WriteAllText('${out}.part', $o); Move-Item '${out}.part' '${out}'`;
+      // As a file: the lab helper does not take a command line this long.
+      const sent = join(tmpdir(), `beacon-look-${Date.now()}.ps1`);
+      await writeFile(sent, `\uFEFF${wrapped}`);
+      await lab("put", sent, `${out}.ps1`);
+      await rm(sent);
+      await lab(
+        "launch",
+        "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        "-NoProfile",
+        "-WindowStyle",
+        "Hidden",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        `${out}.ps1`,
+      );
+      const { stdout } = await exec(
+        "ssh",
+        [
+          host,
+          `powershell -NoProfile -Command "$e=(Get-Date).AddSeconds(60); while(-not (Test-Path '${out}') -and (Get-Date) -lt $e){Start-Sleep -Milliseconds 200}; [Convert]::ToBase64String([IO.File]::ReadAllBytes('${out}')); Remove-Item '${out}','${out}.ps1'"`,
+        ],
+        { windowsHide: true },
+      );
+      return Buffer.from(stdout.trim(), "base64").toString("utf8");
+    };
+    let cameraTool;
+    if (process.env.LAB_CAMERA_TOOL) {
+      cameraTool = `${folder}/see_camera.exe`;
+      await lab("put", process.env.LAB_CAMERA_TOOL, cameraTool);
+    }
+    await checkDevices({ evaluate, until, pause, mark, look, cameraTool });
   }
   if (process.argv.includes("--drive")) {
     // Stage 2 (ADR 0068): the shared folder over the same connection. A person at the laptop clicks Allow and picks a
@@ -1008,9 +1056,18 @@ try {
         g.drawImage(v, 0, 0, 32, 18);
         return [...g.getImageData(0, 0, 32, 18).data];
       })()`);
-    const difference = (a, b) =>
-      a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
-    const desktop = await thumbnail();
+    // How bright the left edge is. Windows dims the whole screen behind its prompt; a window opening on the desktop
+    // (Beacon's own, after a sign-in) changes the picture too, but not that.
+    const brightness = (picture) => {
+      let sum = 0;
+      for (let y = 0; y < 17; y++)
+        for (let x = 0; x < 6; x++)
+          for (let c = 0; c < 3; c++) sum += picture[(y * 32 + x) * 4 + c];
+      return sum / (17 * 6 * 3);
+    };
+    const desktop = brightness(await thumbnail());
+    if (desktop < 20)
+      throw new Error("The desktop is too dark to tell when Windows dims it");
     await lab(
       "launch",
       "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
@@ -1020,18 +1077,18 @@ try {
       "-Command",
       "Start-Process cmd.exe -ArgumentList '/k title BeaconUAC' -Verb RunAs",
     );
-    let changed = 0;
+    let dimmed = 1;
     await until(
       "the UAC prompt in the view",
       async () => {
-        changed = difference(desktop, await thumbnail());
-        return changed > 8;
+        dimmed = brightness(await thumbnail()) / desktop;
+        return dimmed < 0.7;
       },
-      20,
+      30,
     );
     await pause(1500);
     mark(
-      `uac: the prompt shows in the view (picture changed by ${changed.toFixed(1)})`,
+      `uac: the prompt shows in the view (the screen behind it at ${Math.round(dimmed * 100)}% brightness)`,
     );
     const shotAt = process.argv.indexOf("--uac-shot");
     if (shotAt > 0) {
@@ -1075,7 +1132,7 @@ try {
         });
       await until(
         "the desktop after declining",
-        async () => difference(desktop, await thumbnail()) < 8,
+        async () => brightness(await thumbnail()) / desktop > 0.9,
         20,
       );
       const windows = (await lab("windows")).stdout;
@@ -1484,7 +1541,7 @@ try {
 const { stdout } = await exec(
   "ssh",
   [
-    "beacon-surfiena-link",
+    host,
     `powershell -NoProfile -Command "Get-Content '${signinLog}' -Tail 60 | Select-String -Pattern 'continuing|handoff|media cleanup|desktop host|draining|authority'"`,
   ],
   { windowsHide: true },

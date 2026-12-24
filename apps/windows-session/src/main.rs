@@ -2,6 +2,8 @@ mod adapt;
 #[cfg(windows)]
 mod audio;
 #[cfg(windows)]
+mod camera_transport;
+#[cfg(windows)]
 mod capture;
 mod channel;
 #[cfg(windows)]
