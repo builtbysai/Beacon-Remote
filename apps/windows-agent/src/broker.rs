@@ -854,6 +854,25 @@ mod tests {
             again.send_text("again").await.unwrap();
             assert_eq!(heard(&viewer_sound).await, b"again");
 
+            // The viewer turns it off itself, as its page does: this side closes its half too, so both can use it again.
+            let (mut lane, mut channel) = (again, viewer_sound);
+            for _ in 0..3 {
+                channel.close().await.unwrap();
+                while !matches!(lane.poll().await, Some(DataChannelEvent::OnClose)) {}
+                loop {
+                    match channel.poll().await {
+                        Some(DataChannelEvent::OnClose) | None => break,
+                        Some(_) => {}
+                    }
+                }
+                lane = link.open(6).await.unwrap();
+                opened(&lane).await;
+                channel = next_channel(&mut channel_list, "beacon-sound-v1").await;
+                lane.send_text("once more").await.unwrap();
+                assert_eq!(heard(&channel).await, b"once more");
+            }
+            let again = lane;
+
             // The owner's options reach the server; its prompt reaches the owner.
             link.answer(&Command::permission_options(vec!["files".into()])).unwrap();
             let options = answers.recv().await.unwrap();
