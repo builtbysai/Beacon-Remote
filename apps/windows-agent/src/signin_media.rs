@@ -502,6 +502,28 @@ fn resize(nv12: &mut Zeroizing<Vec<u8>>, size: &mut (u32, u32), next: (u32, u32)
 }
 // This thread owns COM/encoder/DXGI resources. Only the encoder opens early; nothing of the screen starts until the
 // actual peer-connected callback has opened the separate native media gate.
+/// Set once this computer's encoder has refused pictures on the graphics card, so it is not asked again.
+static NOT_ON_CARD: AtomicBool = AtomicBool::new(false);
+/// An encoder for this connection: one that takes the picture where it is, on the graphics card, when there is one
+/// (ADR 0071), otherwise one that takes it from memory.
+fn open_encoder(size: (u32, u32), fps: u32, bitrate: u32) -> Result<Encoder, HostError> {
+    if crate::signin_worker::switched_on(crate::signin_endpoint::ON_CARD_SWITCH)
+        && !NOT_ON_CARD.load(Ordering::Acquire)
+    {
+        if let Some(card) = crate::signin_capture::card() {
+            match Encoder::on_device(&card, size.0, size.1, fps, bitrate) {
+                Ok(encoder) => return Ok(encoder),
+                Err(error) => {
+                    NOT_ON_CARD.store(true, Ordering::Release);
+                    crate::signin_worker::trace(&format!(
+                        "video: the encoder takes pictures from memory only ({error})"
+                    ));
+                }
+            }
+        }
+    }
+    Encoder::on_request(size.0, size.1, fps, bitrate)
+}
 /// What the video loop does with this pass: encode, or wait for the next one.
 #[derive(Debug, PartialEq, Eq)]
 enum Pace {
@@ -532,7 +554,7 @@ fn video(
     // Opening an encoder takes a quarter to half a second, so it is done while the viewer connects. It needs nothing of
     // the screen: Full HD is the sign-in screen's size, and a different desktop opens its own below, as before.
     let (fps, bitrate, _) = tier(on_owner_desktop(&scope));
-    let mut ready = Encoder::on_request(WIDTH, HEIGHT, fps, bitrate)
+    let mut ready = open_encoder((WIDTH, HEIGHT), fps, bitrate)
         .ok()
         .map(|encoder| (encoder, fps));
     // Nothing of the screen is touched until the viewer is connected under a live lease.
@@ -563,7 +585,7 @@ fn video(
         other => {
             // Closing it takes as long as opening one: after the capture, not before the first picture.
             retired_encoder = other.map(|(encoder, _)| encoder);
-            Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size))
+            open_encoder(size, fps, bitrate_for(bitrate, size))
         }
     };
     let mut encoder = match opened {
@@ -571,7 +593,7 @@ fn video(
         // The screen's own size is for a graphics-card encoder; software keeps Full HD.
         Ok(_) => {
             size = (WIDTH, HEIGHT);
-            Encoder::on_request(WIDTH, HEIGHT, fps, bitrate)?
+            open_encoder(size, fps, bitrate)?
         }
         Err(error) => {
             crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
@@ -614,6 +636,8 @@ fn frames(
     mut size: (u32, u32),
 ) -> Result<(), HostError> {
     let mut nv12 = Zeroizing::new(vec![0u8; (size.0 * size.1 * 3 / 2) as usize]);
+    // The latest picture when it stayed on the graphics card; `nv12` holds it otherwise.
+    let mut on_card = None;
     // The latest picture's own size (the encoded size follows it on the owner's desktop).
     let mut source = capture.frame_size();
     let mut index = 0u64;
@@ -648,8 +672,7 @@ fn frames(
         if wanted != smooth {
             let (fps, bitrate, _) = tier(wanted);
             let next = encode_size(source, wanted);
-            if let Ok(fresh) = Encoder::on_request(next.0, next.1, fps, bitrate_for(bitrate, next))
-            {
+            if let Ok(fresh) = open_encoder(next, fps, bitrate_for(bitrate, next)) {
                 if !wanted || fresh.is_hardware() {
                     replace_encoder(encoder, retired_encoder, fresh);
                     if next != size {
@@ -681,6 +704,7 @@ fn frames(
         backed_up = None;
         // At the screen's own size the graphics card can hand over NV12 directly (ADR 0071).
         crate::signin_capture::want_nv12((source == Some(size)).then_some(size));
+        crate::signin_capture::want_on_card(encoder.device());
         let captured = match capture.next_frame() {
             Ok(captured) => captured,
             Err(error) => {
@@ -695,14 +719,14 @@ fn frames(
             }
             continue;
         }
-        if let Some(frame) = captured {
+        if let Some(mut frame) = captured {
             // A monitor switch (or every monitor at once) changes the picture's size: at the screen's own resolution
             // the encoder follows it. The fresh encoder starts with a keyframe.
             source = Some((frame.image.width, frame.image.height));
             let next = encode_size(source, smooth);
             if next != size {
                 let (fps, bitrate, _) = tier(smooth);
-                let fresh = Encoder::on_request(next.0, next.1, fps, bitrate_for(bitrate, next))?;
+                let fresh = open_encoder(next, fps, bitrate_for(bitrate, next))?;
                 replace_encoder(encoder, retired_encoder, fresh);
                 resize(&mut nv12, &mut size, next);
                 index = 0;
@@ -730,12 +754,16 @@ fn frames(
             if frame.nv12 {
                 // Converted on the graphics card at exactly this size; anything else is a stale picture to skip.
                 if (frame.image.width, frame.image.height) != size
-                    || frame.image.bgra.len() != nv12.len()
+                    || (frame.texture.is_none() && frame.image.bgra.len() != nv12.len())
                 {
                     continue;
                 }
-                nv12.copy_from_slice(&frame.image.bgra);
+                on_card = frame.texture.take();
+                if on_card.is_none() {
+                    nv12.copy_from_slice(&frame.image.bgra);
+                }
             } else {
+                on_card = None;
                 pixels::nv12(
                     &frame.image.bgra,
                     frame.image.width,
@@ -763,7 +791,18 @@ fn frames(
             }
         }
         let encoding = Instant::now();
-        let encoded = match encoder.encode(&nv12, index) {
+        // A picture on another card's device than the encoder's cannot be used: it was made for the encoder before.
+        if on_card.is_some() && encoder.device().is_none() {
+            on_card = None;
+            capture.refresh()?;
+            index = 0;
+            continue;
+        }
+        let encoded = match &on_card {
+            Some(texture) => encoder.encode_texture(texture, index),
+            None => encoder.encode(&nv12, index),
+        };
+        let encoded = match encoded {
             Ok(encoded) => encoded,
             Err(error) if encoder.is_hardware() => {
                 crate::signin_worker::trace(&format!(
@@ -776,10 +815,11 @@ fn frames(
                 *retired_encoder = Some(std::mem::replace(encoder, software));
                 // Software encodes Full HD; this frame was sized for the graphics card, so the next one starts over.
                 smooth = false;
-                if size == (WIDTH, HEIGHT) {
+                if on_card.is_none() && size == (WIDTH, HEIGHT) {
                     scope.authorize()?;
                     encoder.encode(&nv12, index)?
                 } else {
+                    on_card = None;
                     resize(&mut nv12, &mut size, (WIDTH, HEIGHT));
                     capture.refresh()?;
                     index = 0;
@@ -825,7 +865,9 @@ fn frames(
                 "latency: encode median {} ms, p90 {} ms ({})",
                 encode_ms[150],
                 encode_ms[270],
-                if encoder.is_hardware() {
+                if on_card.is_some() {
+                    "graphics card, picture stays on it"
+                } else if encoder.is_hardware() {
                     "graphics card"
                 } else {
                     "software"
@@ -859,7 +901,7 @@ fn frames(
             // Part of a frame could not be queued. A fresh encoder starts with a keyframe, so the picture recovers on
             // the next frame. The old one is released after capture teardown, like a failed graphics encoder.
             let (fps, bitrate, _) = tier(smooth);
-            let fresh = Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size))?;
+            let fresh = open_encoder(size, fps, bitrate_for(bitrate, size))?;
             replace_encoder(encoder, retired_encoder, fresh);
             index = 0;
             continue;

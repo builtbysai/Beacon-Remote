@@ -620,9 +620,10 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
         validate_binary(machine, &path.join("beacon-remote-agent.exe"))?;
         versions.push(path);
     }
-    // The service's own diagnostic log (and its one rotated copy) is ours to delete too; anything else stops cleanup.
+    // The service's own diagnostic log (and its one rotated copy) and its switch are ours to delete too; anything else
+    // stops cleanup.
     let mut logs = Vec::new();
-    for entry in fs::read_dir(&data)?.take(5) {
+    for entry in fs::read_dir(&data)?.take(6) {
         let path = entry?.path();
         match path.file_name().and_then(|name| name.to_str()) {
             Some(name) if private_state_name(name) == PrivateState::Log => {
@@ -699,11 +700,14 @@ enum PrivateState {
     Log,
     Unknown,
 }
+/// The empty file an administrator creates in the private folder to keep the picture on the graphics card (ADR 0071: a
+/// step becomes the default only once it is measured on real computers).
+pub(crate) const ON_CARD_SWITCH: &str = "picture-on-card";
 /// What uninstall may find in a sign-in endpoint's private ProgramData folder.
 fn private_state_name(name: &str) -> PrivateState {
     match name {
         "identity.dpapi" | "maintenance.lock" => PrivateState::Secret,
-        "supervisor.log" | "supervisor.old.log" => PrivateState::Log,
+        "supervisor.log" | "supervisor.old.log" | ON_CARD_SWITCH => PrivateState::Log,
         _ => PrivateState::Unknown,
     }
 }
@@ -1566,6 +1570,10 @@ pub(crate) fn diag(machine: &str, line: &str) {
         let _ = writeln!(file, "{seconds} {line}");
     }
 }
+/// A switch: a file of this name in the same protected folder (only SYSTEM and Administrators can write there).
+pub(crate) fn switched_on(machine: &str, name: &str) -> bool {
+    paths(machine).is_ok_and(|(_, data)| data.join(name).is_file())
+}
 fn run_service() -> Result<(), HostError> {
     if availability::current_sid()? != "S-1-5-18" {
         return Err("The sign-in endpoint requires its installed SYSTEM service identity".into());
@@ -2209,6 +2217,7 @@ mod tests {
         assert_eq!(private_state_name("maintenance.lock"), PrivateState::Secret);
         assert_eq!(private_state_name("supervisor.log"), PrivateState::Log);
         assert_eq!(private_state_name("supervisor.old.log"), PrivateState::Log);
+        assert_eq!(private_state_name("picture-on-card"), PrivateState::Log);
         for other in ["notes.txt", "supervisor.log.bak", "Identity.dpapi", ""] {
             assert_eq!(private_state_name(other), PrivateState::Unknown, "{other}");
         }

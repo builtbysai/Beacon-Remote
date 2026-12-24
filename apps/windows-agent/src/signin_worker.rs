@@ -1670,6 +1670,13 @@ pub(crate) fn trace(text: &str) {
     }
 }
 
+/// Whether an administrator has put a file of this name in the sign-in service's protected folder.
+pub(crate) fn switched_on(name: &str) -> bool {
+    WORKER_MACHINE
+        .get()
+        .is_some_and(|machine| signin_endpoint::switched_on(machine, name))
+}
+
 /// A diagnostic line that does not count as a stage.
 fn note(machine: &str, text: &str) {
     signin_endpoint::diag(machine, &format!("worker: {text}"));

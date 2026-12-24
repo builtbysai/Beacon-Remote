@@ -63,8 +63,33 @@ Built December 24, measured on the development computer only (Intel Iris Xe, 60 
   can send to the viewer first and its firewall lets the direct path through. Whether this was what kept the lab on the
   internet path is for the lab to show.
 
-Next here: keep the picture on the graphics card from capture to encoder (no copy back and forth), which matters most
-at 4K. IPv6 waits for an IPv6 STUN address: a browser hides its IPv6 address too, so offering ours alone opens nothing.
+- **The picture stays on the graphics card** from capture to encoder, no copy out to memory and back. On this computer,
+  made-up Full HD pictures, medians: one changed word 5.4 ms, against 5.3 ms to read the picture out plus 7.7 ms to
+  encode it from memory; a whole new page 9.1 ms against 5.3 + 10.8 ms. Off until it is measured on a real computer with
+  a graphics card (the lab VM has none): an administrator creates the empty file `picture-on-card` in
+  `C:\ProgramData\BeaconRemoteSignIn\<id>`, and the log's encode line then says "picture stays on it". Anything that does
+  not fit (another card's monitor, a rotated screen, one window, all monitors) goes through memory as before.
+- **Without a graphics card, one copy fewer**: an upright monitor is converted straight from the captured picture. On the
+  VM, captured to encoded went from medians of 10 to 14 ms to 8 and 10 ms (two runs with figures); the whole key press
+  to picture stayed within its spread between runs, 69 to 83 ms.
+
+### Against RDP, on the lab VM (December 24)
+
+The same stopwatch for both: this computer's own screen, read by desktop duplication, from the key press to the changed
+picture (`latency-target.ps1` full screen, Full HD at 100%, 30 keys, one run each).
+
+| Program                  | Median | p90    |
+| ------------------------ | ------ | ------ |
+| RDP (Windows' own)       | 38 ms  | 48 ms  |
+| Beacon (release 3a25d37) | 98 ms  | 122 ms |
+
+About 38 ms of Beacon's time is the VM's own screen, whatever reads it: Windows composes a full-screen change 18 ms after
+it is drawn, and without a graphics card the finished picture can be read only about 20 ms later (mapping it with no copy
+waits as long, and the older BitBlt takes 37 ms in all). RDP does not read that screen: it brings its own display driver,
+which needs neither wait. So on a computer without a graphics card only a virtual display of our own could match RDP, and
+that is a driver, which has to be signed. A computer with a graphics card has to be compared separately.
+
+IPv6 waits for an IPv6 STUN address: a browser hides its IPv6 address too, so offering ours alone opens nothing.
 
 ## Decision: the order of work
 
