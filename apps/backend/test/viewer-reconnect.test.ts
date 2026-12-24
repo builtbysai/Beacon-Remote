@@ -39,6 +39,9 @@ test(
       createHash("sha256").update(value).digest("hex");
     const first = randomBytes(32).toString("base64url");
     const second = randomBytes(32).toString("base64url");
+    const helper = randomUUID();
+    const helperLogin = randomBytes(32).toString("base64url");
+    const relationship = randomUUID();
     const headers = { origin, cookie: `remote_session=${first}` };
     const sockets: WebSocket[] = [];
     const connect = async (
@@ -143,10 +146,74 @@ test(
           .rows[0].status,
         "active",
       );
+
+      // A fresh request never displaces a viewer that is still attached.
+      const request = (login: string, path: string, payload: object) =>
+        app.inject({
+          method: "POST",
+          url: path,
+          headers: { origin, cookie: `remote_session=${login}` },
+          payload,
+        });
+      const own = `/api/machines/${machine}/sessions`;
+      const source = { source: "synthetic" };
+      assert.equal((await request(second, own, source)).statusCode, 409);
+
+      // Once the viewer has gone, someone else still waits, but the same account need not.
+      const detached = next(native);
+      replacement.close();
+      assert.equal((await detached).type, "viewer-detached");
+      await pool.query(
+        "INSERT INTO accounts(id,email,password_hash) VALUES ($1,$2,'fixture')",
+        [helper, `${helper}@example.test`],
+      );
+      await pool.query(
+        "INSERT INTO browser_sessions VALUES ($1,$2,now()+interval '1 hour')",
+        [digest(helperLogin), helper],
+      );
+      await pool.query(
+        "INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at) VALUES ($1,$2,$3,'desktop:view',now()+interval '1 day')",
+        [relationship, machine, helper],
+      );
+      assert.equal(
+        (
+          await request(
+            helperLogin,
+            `/api/relationships/${relationship}/sessions`,
+            {},
+          )
+        ).statusCode,
+        409,
+      );
+      const machineClosed = once(native, "close", {
+        signal: AbortSignal.timeout(3000),
+      });
+      const fresh = await request(second, own, source);
+      assert.equal(fresh.statusCode, 200);
+      await machineClosed;
+      assert.deepEqual(
+        (
+          await pool.query(
+            "SELECT id,status FROM view_sessions WHERE machine_id=$1 ORDER BY created_at",
+            [machine],
+          )
+        ).rows,
+        [
+          { id, status: "ended" },
+          { id: fresh.json().id, status: "requested" },
+        ],
+      );
+      // The ended session cannot come back beside its replacement.
+      assert.equal(
+        (await request(first, `/api/sessions/${id}/resume`, {})).statusCode,
+        403,
+      );
     } finally {
       for (const socket of sockets) socket.terminate();
       await app.close();
-      await pool.query("DELETE FROM accounts WHERE id=$1", [account]);
+      await pool.query("DELETE FROM accounts WHERE id=ANY($1::uuid[])", [
+        [account, helper],
+      ]);
       await pool.end();
     }
   },
