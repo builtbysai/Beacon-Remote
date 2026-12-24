@@ -44,7 +44,8 @@ changes source; the connection does not end.
   `Continue` (lease, console, `DOMAIN\name`) instead of retiring it, keeps its checks satisfied on that console, and
   reports `owner-desktop` while unlocked. A different user, another console, Stop, Disable and revoke end it as before.
 - Worker: capture and input follow the console's input desktop (`follow_input_desktop`), rebuilding screen
-  duplication after a switch; an input event that crosses a switch is dropped; a notice with Stop is shown on the
+  duplication after a switch; an input event that crosses a switch is dropped (every
+  press in the first 250 ms after it, December 24); a notice with Stop is shown on the
   owner's desktop (`signin_banner.rs`) before anything is shown or injected there. The worker re-checks the console's
   user by name every pass (it has no privileges); the service re-checks by account id.
 - The lab fixture turns continuity on. Production does not.

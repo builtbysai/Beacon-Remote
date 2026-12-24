@@ -532,6 +532,40 @@ fn owner_arrives(console: u32) -> bool {
     false
 }
 
+/// Which desktop Windows was last seen showing, and since when: every thread that follows it reports here, the capture
+/// on each frame, so a switch is noticed while the person does nothing.
+struct Shown {
+    name: String,
+    since: Option<std::time::Instant>,
+}
+/// Nobody has seen a new desktop and reacted to it this soon, so a press that arrives by then was meant for the old one.
+const REACTION: std::time::Duration = std::time::Duration::from_millis(250);
+impl Shown {
+    /// `moved`: the thread that looked was still on another desktop, so even a first look is a switch.
+    fn see(&mut self, name: &str, moved: bool, now: std::time::Instant) {
+        if self.name.eq_ignore_ascii_case(name) {
+            return;
+        }
+        let first = self.name.is_empty();
+        name.clone_into(&mut self.name);
+        self.since = (moved || !first).then_some(now);
+    }
+    fn aimed_at(&self, now: std::time::Instant) -> bool {
+        self.since
+            .is_none_or(|since| now.saturating_duration_since(since) >= REACTION)
+    }
+}
+static SHOWN: std::sync::Mutex<Shown> = std::sync::Mutex::new(Shown {
+    name: String::new(),
+    since: None,
+});
+/// Whether what a person does now can be meant for the desktop Windows shows: not right after a switch.
+pub(crate) fn aimed_at_shown_desktop() -> bool {
+    SHOWN
+        .lock()
+        .is_ok_and(|shown| shown.aimed_at(std::time::Instant::now()))
+}
+
 /// Moves this thread to the console's current input desktop when Windows has switched (sign-in ↔ desktop ↔ UAC).
 /// True when it moved: the caller rebuilds what was bound to the old desktop (screen duplication) and drops input
 /// that was in flight. Only for a worker allowed to continue, and only for threads that own no windows.
@@ -557,9 +591,14 @@ pub(crate) fn follow_input_desktop() -> bool {
     if input.is_null() {
         return false;
     }
-    let same = object_name(current)
-        .zip(object_name(input))
-        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(&b));
+    let (current, shown) = (object_name(current), object_name(input));
+    let same = current
+        .as_ref()
+        .zip(shown.as_ref())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    if let (Some(name), Ok(mut seen)) = (&shown, SHOWN.lock()) {
+        seen.see(name, !same, std::time::Instant::now());
+    }
     if same || unsafe { SetThreadDesktop(input) } == 0 {
         unsafe {
             CloseDesktop(input);
@@ -2299,6 +2338,37 @@ const WAKE_SETTLE_MS: u64 = 700;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_counts_for_a_new_desktop_only_once_a_person_can_have_seen_it() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut shown = Shown {
+            name: String::new(),
+            since: None,
+        };
+        // The desktop the worker started on is no switch.
+        shown.see("Default", false, at(0));
+        assert!(shown.aimed_at(at(0)));
+        // A UAC prompt: every press meant for the desktop before it is dropped, not only the first one.
+        shown.see("Winlogon", true, at(1000));
+        assert!(!shown.aimed_at(at(1000)));
+        assert!(!shown.aimed_at(at(1249)));
+        // Another thread following later is not another switch; the first key after a while counts.
+        shown.see("winlogon", true, at(1200));
+        assert!(shown.aimed_at(at(1250)));
+        // Back again starts over.
+        shown.see("Default", false, at(5000));
+        assert!(!shown.aimed_at(at(5100)));
+        assert!(shown.aimed_at(at(5250)));
+        // A thread still on another desktop at the first look: that is a switch.
+        let mut late = Shown {
+            name: String::new(),
+            since: None,
+        };
+        late.see("Winlogon", true, at(0));
+        assert!(!late.aimed_at(at(10)));
+    }
 
     #[test]
     fn windows_answer_about_the_console_stands_only_briefly_and_only_for_the_same_console_and_owner(

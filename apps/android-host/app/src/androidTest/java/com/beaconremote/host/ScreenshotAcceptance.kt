@@ -65,6 +65,10 @@ class ScreenshotAcceptance : Instrumentation() {
             source.startCapture(720, 1280, 2)
             waitFor("real screenshot frame") { frames.get() > 0 || failed.get() }
             check(!failed.get()) { "Capture failed: ${failure.get()}" }
+            val before = frames.get()
+            SystemClock.sleep(10_000)
+            val perSecond = (frames.get() - before) / 10.0
+            android.util.Log.i("BeaconHost", "Screenshot acceptance: $perSecond pictures a second")
             allowed.set(false)
             SystemClock.sleep(750)
             val paused = frames.get()
@@ -115,11 +119,11 @@ class ScreenshotAcceptance : Instrumentation() {
             waitFor("fresh capture before lock") {frames.get()>afterChannelRemoval}
             runOnMainSync { activity!!.setTurnScreenOn(false) }
             check(ControlService.instance!!.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN))
-            waitFor("capture stops on lock") {failed.get()}
-            val locked=frames.get()
-            SystemClock.sleep(750)
-            check(frames.get()==locked) {"Frames continued after screen lock"}
-            result.putString("stream", "PASS: Android screenshot API, real WebRTC source, bounded frame size, pause/resume, availability shutdown, local revocation, sharing-channel loss, lock-screen shutdown; no network or stored pixels\n")
+            // A trusted viewer can unlock the phone (Identity.unlockFromViewer), so locking must not end the capture.
+            waitFor("screen lock") { targetContext.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked }
+            SystemClock.sleep(3000)
+            check(!failed.get()) { "Capture ended when the screen locked" }
+            result.putString("stream", "PASS ($perSecond pictures a second): Android screenshot API, real WebRTC source, bounded frame size, pause/resume, availability shutdown, local revocation, sharing-channel loss, still available when locked; no network or stored pixels\n")
             resultCode=Activity.RESULT_OK
         } catch (error: Throwable) {
             val keyguard=targetContext.getSystemService(android.app.KeyguardManager::class.java)

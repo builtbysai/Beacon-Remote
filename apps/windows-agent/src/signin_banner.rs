@@ -23,7 +23,8 @@ use windows_sys::Win32::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
         KillTimer, PeekMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage,
         BS_PUSHBUTTON, MSG, PM_REMOVE, SM_CXSCREEN, WM_COMMAND, WM_DESTROY, WM_QUIT, WM_TIMER,
-        WNDCLASSW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WS_VISIBLE,
     },
 };
 
@@ -212,7 +213,8 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
         let left = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
         // The window's name is the whole notice, which screen readers announce.
         let window = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            // Never the active window: it must not take the keyboard from what the person is typing in.
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class.as_ptr(),
             wide(&notice(controller)).as_ptr(),
             WS_POPUP | WS_BORDER | WS_VISIBLE,
