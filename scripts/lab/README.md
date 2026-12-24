@@ -105,6 +105,9 @@ Host beacon-lab-vm
 then use the same scripts with `LAB_HOST=beacon-lab-vm`, `LAB_COMPUTER` (its name in Beacon) and `LAB_ACCOUNT_FILE`
 (`remote/lab/vm/test-account.json` under the private root).
 
+Run `setup-vm.sh` once after `-Create`: it signs `BeaconTest` in for the first time, then installs, pairs and sets up
+unattended access with the product's own commands. It has not been run yet either.
+
 **This computer** (`this-pc.mjs`): a disposable host on this desktop and a headless Chrome beside it, for the
 ordinary signed-in path. It takes over the screen for about a minute.
 
