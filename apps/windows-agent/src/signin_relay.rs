@@ -312,7 +312,8 @@ pub(crate) async fn run(
                 }
                 Kind::Open => true,
             };
-            if !sent {
+            // The viewer may close sound or its folder while a message is on its way; the other tools go on.
+            if !sent && late.is_none() {
                 break;
             }
         }
@@ -343,6 +344,11 @@ pub(crate) async fn run(
                 let current = late_slots.lock().ok().and_then(|mut slots| slots.remove(&number));
                 if let Some(old) = current {
                     let _ = old.close().await;
+                    // Said here, in order: the old channel's own close event may come after the next one opens.
+                    let mut out = writer.lock().await;
+                    if write_frame(&mut *out, number, Kind::Close, &[]).await.is_err() {
+                        break "could not write to the owner's side".to_owned();
+                    }
                 }
                 if let Some(channel) = channel {
                     if let Ok(mut slots) = late_slots.lock() {
@@ -350,6 +356,7 @@ pub(crate) async fn run(
                     }
                     // Viewer to owner, as for the feature lanes: opening, messages and closing.
                     let writer = writer.clone();
+                    let slots = late_slots.clone();
                     tokio::spawn(async move {
                         while let Some(event) = channel.poll().await {
                             let (kind, payload) = match event {
@@ -363,6 +370,13 @@ pub(crate) async fn run(
                             };
                             let closing = kind == Kind::Close;
                             let mut out = writer.lock().await;
+                            // Replaced or turned off: this lane belongs to another channel, or to none.
+                            let current = slots.lock().is_ok_and(|slots| {
+                                slots.get(&number).is_some_and(|now| Arc::ptr_eq(now, &channel))
+                            });
+                            if !current {
+                                break;
+                            }
                             if write_frame(&mut *out, number, kind, &payload).await.is_err() || closing {
                                 break;
                             }

@@ -465,17 +465,38 @@ export async function registerSessions(
       hostContext?: { instanceId: string; consoleSessionId: number };
       handoffBrowser?: string;
     },
-  ): Promise<Session | "busy"> {
+  ): Promise<{ session: Session; replaced: string[] } | "busy"> {
     await client.query(
       `UPDATE view_sessions s SET status='ended' WHERE machine_id=$1 AND NOT ${liveDuration("s")} AND status IN ('requested','connecting','active')`,
       [input.machineId],
     );
-    const busy = await client.query(
-      `SELECT 1 FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active')
-       UNION ALL SELECT 1 FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL AND expires_at>now()`,
+    const live = await client.query<{ id: string; account_id: string }>(
+      "SELECT id,account_id FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active')",
       [input.machineId],
     );
-    if (busy.rowCount) return "busy";
+    // A session whose viewer has gone keeps its place for the reconnect window. The account that
+    // owns it may already stop it, so its own fresh request ends it instead of waiting. A viewer
+    // that is still attached, or anyone else's session, is never displaced.
+    if (
+      live.rows.some(
+        (row) =>
+          row.account_id !== input.account ||
+          input.handoffBrowser !== undefined ||
+          !abandoned(row.id),
+      )
+    )
+      return "busy";
+    const signin = await client.query(
+      "SELECT 1 FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL AND expires_at>now()",
+      [input.machineId],
+    );
+    if (signin.rowCount) return "busy";
+    const replaced = live.rows.map((row) => row.id);
+    if (replaced.length)
+      await client.query(
+        "UPDATE view_sessions SET status='ended' WHERE id=ANY($1::uuid[])",
+        [replaced],
+      );
     // Trusted personal access skips the local Allow only when the computer itself said so, for
     // the desktop, and (for control) only when it allowed control.
     const access = await client.query<{
@@ -549,7 +570,20 @@ export async function registerSessions(
        SELECT m.account_id,m.id,$2,$3 FROM machines m WHERE m.id=$1 AND m.account_id<>$3`,
       [session.machine_id, action, input.account],
     );
-    return session;
+    return { session, replaced };
+  }
+  function abandoned(id: string) {
+    const entry = entries.get(id);
+    return (
+      entry !== undefined &&
+      !entry.closed &&
+      !entry.viewer &&
+      entry.detachedUntil !== undefined
+    );
+  }
+  // Called once the replacement is committed, and before the computer is told about it.
+  async function endReplaced(ids: string[]) {
+    for (const id of ids) await finish(id);
   }
   app.post(
     "/api/machines/:id/sessions",
@@ -679,7 +713,7 @@ export async function registerSessions(
             .code(409)
             .send({ error: "A view session is already active" });
         }
-        const session = opened;
+        const { session } = opened;
         if (body.data.requirePolicy && session.approval !== "policy") {
           await client.query("ROLLBACK");
           return reply
@@ -697,6 +731,7 @@ export async function registerSessions(
           );
         }
         await client.query("COMMIT");
+        await endReplaced(opened.replaced);
         wake(session.machine_id);
         return {
           id: session.id,
@@ -797,15 +832,16 @@ export async function registerSessions(
         );
         await client.query("COMMIT");
         if (guestToken) guests!.setCookie(reply, guestToken);
-        wake(opened.machine_id);
+        await endReplaced(opened.replaced);
+        wake(opened.session.machine_id);
         return {
-          id: opened.id,
-          source: opened.source,
-          capability: opened.capability,
+          id: opened.session.id,
+          source: opened.session.source,
+          capability: opened.session.capability,
           expiresAtMillis: expiryMillis(),
-          approval: opened.approval,
-          reconnectSeconds: reconnectSeconds(opened),
-          iceServers: sessionIce(opened, undefined, true),
+          approval: opened.session.approval,
+          reconnectSeconds: reconnectSeconds(opened.session),
+          iceServers: sessionIce(opened.session, undefined, true),
           iceTransportPolicy,
           machineName: machine.rows[0]!.name,
         };
@@ -1041,15 +1077,16 @@ export async function registerSessions(
             .send({ error: "A view session is already active" });
         }
         await client.query("COMMIT");
-        wake(opened.machine_id);
+        await endReplaced(opened.replaced);
+        wake(opened.session.machine_id);
         return {
-          id: opened.id,
-          source: opened.source,
-          capability: opened.capability,
+          id: opened.session.id,
+          source: opened.session.source,
+          capability: opened.session.capability,
           expiresAtMillis: expiryMillis(),
-          approval: opened.approval,
-          reconnectSeconds: reconnectSeconds(opened),
-          iceServers: sessionIce(opened, undefined, true),
+          approval: opened.session.approval,
+          reconnectSeconds: reconnectSeconds(opened.session),
+          iceServers: sessionIce(opened.session, undefined, true),
           iceTransportPolicy,
           machineName: relationship.machine_name,
         };

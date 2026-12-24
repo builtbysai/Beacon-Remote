@@ -654,10 +654,12 @@ function App() {
           }),
         (unused) => api(`sessions/${unused.id}/stop`, {}),
       );
-    } catch {
+    } catch (failure) {
       if (context.active)
         setError(
-          "Could not start video. Check that your computer is online and no session is active.",
+          failure instanceof ApiError && failure.status === 409
+            ? "This computer is already in use from another browser or by another person. End that session first, then connect again."
+            : "Could not start video. Check that your computer is online.",
         );
     } finally {
       setBusy(false);
