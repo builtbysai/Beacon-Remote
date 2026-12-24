@@ -12,7 +12,7 @@ Push-Location $root
 try {
     $commit = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') { throw 'Git build identity unavailable' }
-    $nativeChanges = & git status --porcelain -- apps/windows-agent apps/windows-camera apps/windows-session apps/windows-setup crates Cargo.toml Cargo.lock .cargo packaging/windows-development packaging/windows-trust scripts/Build-DevelopmentHost.ps1 scripts/Beacon-Signing.ps1 scripts/Native-Toolchain.ps1 scripts/Test-RemoteCi.ps1
+    $nativeChanges = & git status --porcelain -- apps/windows-agent apps/windows-camera apps/windows-session apps/windows-setup crates Cargo.toml Cargo.lock .cargo packaging/windows-development packaging/windows-trust scripts/Build-DevelopmentHost.ps1 scripts/Beacon-Signing.ps1 scripts/Native-Toolchain.ps1 scripts/Test-RemoteCi.ps1 scripts/Test-NativeRuntime.ps1
     if ($nativeChanges) { throw 'Commit and validate native changes before packaging exact-commit binaries' }
     $variant = if ($SignInMedia) { '-signin-media' } else { '' }
     $output = Join-Path $root "dist\BeaconRemoteDevelopment-$($commit.Substring(0, 8))$variant"
@@ -40,6 +40,7 @@ try {
     foreach ($name in $names) {
         if (-not (Test-Path -LiteralPath (Join-Path $root "target\release\$name"))) { throw 'Run scripts/Test-RemoteCi.ps1 -NativeOnly before packaging' }
     }
+    & (Join-Path $PSScriptRoot 'Test-NativeRuntime.ps1') -Path ($names | ForEach-Object { Join-Path $root "target\release\$_" })
     New-Item -ItemType Directory -Path $output | Out-Null
     foreach ($name in $names) { Copy-Item -LiteralPath (Join-Path $root "target\release\$name") -Destination $output }
     foreach ($name in @('Install.ps1', 'Uninstall.ps1', 'README.txt')) { Copy-Item -LiteralPath (Join-Path $root "packaging\windows-development\$name") -Destination $output }
@@ -63,6 +64,7 @@ try {
     # The double-click installer carries the same three programs and manifest. The zip stays the update payload.
     $env:BEACON_PAYLOAD_DIR = $output
     try { & cargo build --release -p beacon-remote-setup; if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' } } finally { Remove-Item Env:BEACON_PAYLOAD_DIR -ErrorAction SilentlyContinue; Remove-Item Env:BEACON_TRUST_DIR -ErrorAction SilentlyContinue }
+    & (Join-Path $PSScriptRoot 'Test-NativeRuntime.ps1') -Path (Join-Path $root 'target\release\beacon-remote-setup.exe')
     $setup = Join-Path $root "dist\BeaconRemoteSetup-$($commit.Substring(0, 8))$variant.exe"
     Copy-Item -LiteralPath (Join-Path $root 'target\release\beacon-remote-setup.exe') -Destination $setup
     if ($signed) { & $signingScript -Action Sign -Path $setup }

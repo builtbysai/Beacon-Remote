@@ -363,6 +363,8 @@ export const signinDisplay = z
     shareFolder: z.literal(true).optional(),
     // This computer can show the viewer's camera as its own (`camera`), on the `beacon-camera-v1` channel (ADR 0073).
     camera: z.literal(true).optional(),
+    // The shared folder can be read-write: the viewer's share message may allow changes (ADR 0072).
+    shareFolderWrite: z.literal(true).optional(),
     appWindow: z
       .number()
       .int()

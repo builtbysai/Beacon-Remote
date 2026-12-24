@@ -4,7 +4,7 @@ Status: accepted and built read-only December 8, 2026 (`cloud_folder.rs`, `folde
 `folder-share.ts`; unit-tested, the lab run is in the roadmap's testing queue). The sharing window line and the
 four-request limit followed the same day, and deletes and renames are refused through Cloud Files callbacks.
 A new file saved into the drive cannot be refused that way; until read-write sends it to the viewer it stays on
-the computer only until sharing ends (the lab run checks this). Read-write is still to do. The owner approved drive redirection in the parity
+the computer only until sharing ends (the lab run checks this). Read-write is built on `feat/folder-write` (December 22, not merged): the viewer's first message says whether changes are allowed, and files saved on the drive go to the viewer through the browser's own write-then-swap. Callbacks need `CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH` (#271); without it no file on the drive opened. The owner approved drive redirection in the parity
 plan; this record says how, so the build can start from an agreed design.
 
 ## What it is

@@ -153,8 +153,16 @@ impl SignInScope {
             .lock()
             .map_err(|_| "Sign-in authority unavailable")?
             .console;
-        if availability::current_sid()? != "S-1-5-18" || !signin_worker::on_console_desktop(console)
-        {
+        // A process keeps the account it was started as: read it once.
+        static SYSTEM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let system = match SYSTEM.get() {
+            Some(system) => *system,
+            None => {
+                let system = availability::current_sid()? == "S-1-5-18";
+                *SYSTEM.get_or_init(|| system)
+            }
+        };
+        if !system || !signin_worker::on_console_desktop(console) {
             self.stop();
             return Err(format!(
                 "Sign-in desktop unavailable (check {})",

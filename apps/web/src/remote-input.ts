@@ -266,6 +266,7 @@ export function attachRemoteInput(
   let canFolder = false;
   // The computer can show this device's camera as its own (roadmap M6).
   let canCamera = false;
+  let canFolderWrite = false;
   let monitorIndex = 0;
   const locked = () =>
     typeof document !== "undefined" && document.pointerLockElement === element;
@@ -1167,6 +1168,14 @@ export function attachRemoteInput(
         canCamera = next.camera === true;
         element.dispatchEvent(
           new CustomEvent("beacon-camera-offered", { detail: canCamera }),
+        );
+      }
+      if (canFolderWrite !== (next.shareFolderWrite === true)) {
+        canFolderWrite = next.shareFolderWrite === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-folder-write-offered", {
+            detail: canFolderWrite,
+          }),
         );
       }
       if (canSound !== (next.sound === true)) {
