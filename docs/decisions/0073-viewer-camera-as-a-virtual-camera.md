@@ -3,8 +3,7 @@
 Status: accepted December 23, 2026. Built so far: the browser's camera, encoder and Camera button, the
 `beacon-camera-v1` lane, putting frames together and decoding them on the computer, and the line in the notice. The
 virtual camera and its DLL (`apps/windows-camera`) are written and tested inside one program, never yet by Windows'
-camera service. Still to do: the installer's registration of the DLL, and the Windows 11 run. Until a computer has the
-DLL registered it does not offer the camera, so nobody sees the button. H.264 Baseline only; the VP8 fallback is left out until a browser needs it. The owner approved device redirection in the parity plan
+camera service. The one-time elevated setup registers it (`camera_setup.rs`). Still to do: the Windows 11 run. Until a computer has the DLL registered it does not offer the camera, so nobody sees the button. H.264 Baseline only; the VP8 fallback is left out until a browser needs it. The owner approved device redirection in the parity plan
 ("Webcam ... Build first", [rdp-vnc-parity-roadmap.md](../rdp-vnc-parity-roadmap.md)); this record says how, so the
 build can start from an agreed design. Points marked **verify** must be confirmed on Windows 11 before code depends
 on them.
@@ -29,6 +28,10 @@ connection ends.
    - the installer ships and registers one small DLL, `beacon_camera_source.dll`, under its own CLSID, machine-wide
      (**verify** that a per-user registration is not visible to Frame Server, as we expect, since it runs as another
      account);
+   - the DLL travels **inside the signed agent program**, not beside it: the elevated setup writes it to
+     `Program Files\Beacon Remote Camera\<hash>` (administrators only) and registers it from there, so no file in the
+     user's own folders decides what a Windows service loads. Repair replaces it, removing the last sign-in installation
+     takes it away, and a copy the service still has open goes at the next restart. A failure here never fails setup;
    - the session program hands it decoded frames through **shared memory** (three NV12 pictures of 1280×720, smaller
      ones fitted in with black beside them). _Changed December 23:_ the DLL creates that memory, not the session
      program. The service runs as `LocalService` in session 0, so the memory must be machine-wide (`Global\`), and an
