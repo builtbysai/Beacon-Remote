@@ -340,7 +340,9 @@ unsafe fn create_controls(state: &mut Ui, visible: bool) -> Result<HWND, HostErr
     }
     let window = unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST,
+            // Never the active window: when the sign-in screen closes, Windows activates the next window on this desktop,
+            // and a UAC prompt opened there later did not get the keyboard back. Disable still takes a click.
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class.as_ptr(),
             wide("Beacon Remote · sign-in access").as_ptr(),
             WS_CAPTION | WS_SYSMENU | WS_POPUP,
