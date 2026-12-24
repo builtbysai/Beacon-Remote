@@ -99,6 +99,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
+      - name: Programs start on a clean Windows
+        shell: powershell
+        run: ./scripts/Test-NativeRuntime.ps1 -Path (Get-ChildItem target/release/beacon-remote-*.exe).FullName
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name == 'push' && steps.native-cache.outputs.cache-hit != 'true'
         with:
