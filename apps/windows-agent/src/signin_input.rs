@@ -940,6 +940,10 @@ enum AttentionInput {
     ShareFolder {
         on: bool,
     },
+    /// Roadmap M6: the viewer's camera on (the worker opens its lane) or off.
+    Camera {
+        on: bool,
+    },
     /// Roadmap M7: the owner's application windows, to pick one.
     ListWindows {},
     /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
@@ -1115,6 +1119,11 @@ impl SignInInput {
                 SignInEvent::Attention(AttentionInput::ShareFolder { on }) => {
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_media::want_folder(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Camera { on }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_camera(*on);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::Sound { on }) => {
