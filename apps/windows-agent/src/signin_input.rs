@@ -297,7 +297,7 @@ impl Gate for SignInScope {
         SignInScope::stop(self);
     }
 }
-/// ADR 0068: what may still be delivered on the event that finds Windows has switched desktops. Only a release: it
+/// ADR 0068: what may still be delivered right after Windows has switched desktops. Only a release: it
 /// starts nothing, and Windows keeps one button and key state for the whole session, so dropping it would leave a
 /// button pressed (a stuck drag) on the desktop now shown. Anything else was aimed at the old desktop and is dropped.
 fn delivered_across_a_switch(event: Event) -> bool {
@@ -434,14 +434,15 @@ impl Sink for WindowsSink {
         beacon_remote_session::text_keys::for_unit(unit)
     }
     fn send(&mut self, event: Event) -> Result<(), HostError> {
-        // ADR 0068: Windows switched desktops (sign-in, the owner's desktop, UAC) since the last event. This event was
-        // meant for the old one: drop it rather than deliver it somewhere the person did not aim it, unless it only
-        // releases something held.
-        if crate::signin_worker::continuing()
-            && crate::signin_worker::follow_input_desktop()
-            && !delivered_across_a_switch(event)
-        {
-            return Ok(());
+        // ADR 0068: Windows just switched desktops (sign-in, the owner's desktop, UAC). This event was meant for the
+        // old one: drop it rather than deliver it somewhere the person did not aim it, unless it only releases
+        // something held. By time, not "the first one": that lost the key a person answers a UAC prompt with.
+        if crate::signin_worker::continuing() {
+            crate::signin_worker::follow_input_desktop();
+            if !crate::signin_worker::aimed_at_shown_desktop() && !delivered_across_a_switch(event)
+            {
+                return Ok(());
+            }
         }
         if let Event::Touch(frame) = event {
             let _dpi = Dpi::physical()?;
@@ -940,6 +941,10 @@ enum AttentionInput {
     ShareFolder {
         on: bool,
     },
+    /// Roadmap M6: the viewer's camera on (the worker opens its lane) or off.
+    Camera {
+        on: bool,
+    },
     /// Roadmap M7: the owner's application windows, to pick one.
     ListWindows {},
     /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
@@ -1115,6 +1120,11 @@ impl SignInInput {
                 SignInEvent::Attention(AttentionInput::ShareFolder { on }) => {
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_media::want_folder(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Camera { on }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_camera(*on);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::Sound { on }) => {

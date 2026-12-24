@@ -7,6 +7,7 @@ import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
 import { SoundPlayer } from "./sound-player.js";
 import { FolderShare } from "./folder-share.js";
+import { CameraSender } from "./camera-sender.js";
 import {
   DirectVideo,
   directVideoSupported,
@@ -114,6 +115,13 @@ export class SignInConnection {
   private folderStatus:
     ((status: { letter: string | null } | "unavailable") => void) | null = null;
   private folder: FolderShare | null = null;
+  /** Roadmap M6: this device's camera, turned on by the person on a click, and what sends it once the lane opens. */
+  private camera: {
+    stream: MediaStream;
+    ended: () => void;
+    waiting: ReturnType<typeof setTimeout>;
+    sender?: CameraSender;
+  } | null = null;
   /** The person allowed the computer to change files there (and the browser granted read-write). */
   private folderWrite = false;
   private serial = Promise.resolve();
@@ -376,6 +384,26 @@ export class SignInConnection {
           this.folder = share;
           return;
         }
+        // Roadmap M6: the camera channel, only while this page has its camera on (unordered, no retransmits).
+        if (
+          channel.label === "beacon-camera-v1" &&
+          this.live() &&
+          !channel.ordered &&
+          channel.maxRetransmits === 0 &&
+          channel.protocol === ""
+        ) {
+          const camera = this.camera;
+          // Turned off again before the lane came: it is not needed, and nothing is wrong.
+          if (!camera || camera.sender) {
+            channel.close();
+            return;
+          }
+          clearTimeout(camera.waiting);
+          camera.sender = new CameraSender(channel, camera.stream, () => {
+            if (this.camera === camera) this.cameraLost();
+          });
+          return;
+        }
         // Roadmap M5: the sound channel, only after this page asked for it (unordered, no retransmits).
         if (
           channel.label === "beacon-sound-v1" &&
@@ -510,6 +538,33 @@ export class SignInConnection {
       this.sound = null;
     }
   }
+  /** The person turned this device's camera on, or off (null). `ended` says it went off without them. */
+  expectCamera(stream: MediaStream | null, ended: () => void = () => {}) {
+    const camera = this.camera;
+    this.camera = null;
+    if (camera) {
+      clearTimeout(camera.waiting);
+      camera.sender?.close();
+      for (const track of camera.stream.getTracks()) track.stop();
+    }
+    if (!stream) return;
+    if (this.ended) {
+      for (const track of stream.getTracks()) track.stop();
+      queueMicrotask(ended);
+      return;
+    }
+    // A computer that never opens the lane must not leave the camera on.
+    this.camera = {
+      stream,
+      ended,
+      waiting: setTimeout(() => this.cameraLost(), 10_000),
+    };
+  }
+  private cameraLost() {
+    const ended = this.camera?.ended;
+    this.expectCamera(null);
+    ended?.();
+  }
   /** Sends a permission request or cancel; only once the connection carries the feature tools. */
   permission(command: SignInPermissionCommand) {
     if (!this.features.size || !this.callbacks.permission) return;
@@ -553,6 +608,7 @@ export class SignInConnection {
       () => this.direct?.close(),
       () => this.sound?.close(),
       () => this.folder?.close(),
+      () => this.cameraLost(),
       () => void this.soundContext?.close(),
       () => this.track?.stop(),
       () => this.peer?.close(),
