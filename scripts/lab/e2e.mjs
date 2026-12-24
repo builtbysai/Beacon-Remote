@@ -14,7 +14,7 @@
 // Needs: Enter-Workspace, the lab backend (lab-development.ts) and the tunnel (tunnel.mjs keep), LAB_REMOTE_ROOT for
 // the BeaconTest lab folder on the laptop, and LAB_SIGNIN_LOG (the supervisor log path on the laptop).
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -824,20 +824,27 @@ try {
     const look = async (script) => {
       const out = `${folder}/look-${Date.now()}.txt`;
       const wrapped = `$ProgressPreference='SilentlyContinue'; $o = try { & { ${script} } *>&1 | Out-String } catch { "$_" }; [IO.File]::WriteAllText('${out}.part', $o); Move-Item '${out}.part' '${out}'`;
+      // As a file: the lab helper does not take a command line this long.
+      const sent = join(tmpdir(), `beacon-look-${Date.now()}.ps1`);
+      await writeFile(sent, `\uFEFF${wrapped}`);
+      await lab("put", sent, `${out}.ps1`);
+      await rm(sent);
       await lab(
         "launch",
         "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
         "-NoProfile",
         "-WindowStyle",
         "Hidden",
-        "-EncodedCommand",
-        Buffer.from(wrapped, "utf16le").toString("base64"),
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        `${out}.ps1`,
       );
       const { stdout } = await exec(
         "ssh",
         [
           host,
-          `powershell -NoProfile -Command "$e=(Get-Date).AddSeconds(60); while(-not (Test-Path '${out}') -and (Get-Date) -lt $e){Start-Sleep -Milliseconds 200}; [Convert]::ToBase64String([IO.File]::ReadAllBytes('${out}')); Remove-Item '${out}'"`,
+          `powershell -NoProfile -Command "$e=(Get-Date).AddSeconds(60); while(-not (Test-Path '${out}') -and (Get-Date) -lt $e){Start-Sleep -Milliseconds 200}; [Convert]::ToBase64String([IO.File]::ReadAllBytes('${out}')); Remove-Item '${out}','${out}.ps1'"`,
         ],
         { windowsHide: true },
       );

@@ -38,8 +38,10 @@ export async function checkDevices({
       );
     });
 
+  // LAB_DEVICES=folder or camera runs that part only.
+  const only = process.env.LAB_DEVICES;
   await wait("the Sound button", () => has("Sound off"));
-  for (const round of ["on", "on again"]) {
+  for (const round of only ? [] : ["on", "on again"]) {
     await click("Sound off");
     await wait(`sound ${round}`, () => has("Sound on"));
     await pause(1500);
@@ -49,7 +51,7 @@ export async function checkDevices({
     await wait("sound off", () => has("Sound off"));
     await pause(500);
   }
-  mark("sound: on, off, on again and off");
+  if (!only) mark("sound: on, off, on again and off");
 
   await evaluate(OPFS);
   const share = async (folder, text) => {
@@ -77,17 +79,24 @@ export async function checkDevices({
       (await look(`Test-Path '${letter}:\\hello.txt'`)).includes("False"),
     );
   };
-  await stop(await share("first", "from the first folder"));
-  mark("folder: the first was read on the computer and went away");
+  if (!only) {
+    await stop(await share("first", "from the first folder"));
+    mark("folder: the first was read on the computer and went away");
+  }
 
   const changes = `document.querySelector('.signin-view input[aria-label="Let the computer change files here"]')`;
   const writable = await evaluate(`Boolean(${changes})`);
-  if (writable) await evaluate(`(${changes}.click(), true)`);
-  const letter = await share("second", "from the second folder");
-  mark("folder: a second was shared on the same connection and read");
-  if (writable) {
-    await look(
-      `Set-Content -NoNewline '${letter}:\\hello.txt' 'changed there'; New-Item -ItemType Directory '${letter}:\\made' | Out-Null; Set-Content -NoNewline '${letter}:\\new.txt' 'new there'; Rename-Item '${letter}:\\new.txt' 'renamed.txt'`,
+  if (writable && only !== "camera")
+    await evaluate(`(${changes}.click(), true)`);
+  let letter;
+  if (only !== "camera") {
+    letter = await share("second", "from the second folder");
+    mark("folder: a second was shared on the same connection and read");
+  }
+  if (only === "camera") mark("folder: left out");
+  else if (writable) {
+    const did = await look(
+      `$t = [Diagnostics.Stopwatch]::StartNew(); $step = { param($name, $what) try { & $what; "$name ok $($t.ElapsedMilliseconds) ms" } catch { "$name FAILED $($t.ElapsedMilliseconds) ms: $_" } }; $ErrorActionPreference = 'Stop'; & $step 'save' { [IO.File]::WriteAllText('${letter}:\\hello.txt', 'changed there') }; & $step 'folder' { New-Item -ItemType Directory '${letter}:\\made' | Out-Null }; & $step 'new' { [IO.File]::WriteAllText('${letter}:\\new.txt', 'new there') }; & $step 'rename' { Rename-Item '${letter}:\\new.txt' 'renamed.txt' }; (Get-ChildItem '${letter}:\\' | ForEach-Object { "$($_.Name)=$($_.Length)" }) -join ' '`,
     );
     const saved = (file) =>
       evaluate(`__labRead("second", ${JSON.stringify(file)})`);
@@ -98,7 +107,14 @@ export async function checkDevices({
         (await saved("renamed.txt")) === "new there" &&
         (await saved("new.txt")) === null,
       40,
-    );
+    ).catch(async (error) => {
+      const here = {};
+      for (const file of ["hello.txt", "renamed.txt", "new.txt"])
+        here[file] = await saved(file);
+      throw new Error(
+        `${error.message}; the computer: ${did.trim().replace(/\s*\n\s*/g, "; ")}; the viewer's folder: ${JSON.stringify(here)}`,
+      );
+    });
     await look(`Remove-Item '${letter}:\\renamed.txt'`);
     await wait(
       "the deletion in the viewer's folder",
@@ -106,7 +122,8 @@ export async function checkDevices({
     );
     mark("folder: a save, a new file, a rename and a deletion came back");
   } else mark("folder: read-write is not offered; skipped");
-  await stop(letter);
+  if (letter) await stop(letter);
+  if (only === "folder") return;
 
   // The camera, as a program on the computer finds and opens it.
   if (!cameraTool || !(await has("Camera off"))) {
