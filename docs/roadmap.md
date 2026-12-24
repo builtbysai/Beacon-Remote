@@ -266,8 +266,11 @@ edition); reattach after a drop gets a test; several desktops at once only on Wi
 licences (ADR 0051) or on the Linux host, never by patching Windows.
 
 **M8. Stage 4, privilege split** ([ADR 0069](decisions/0069-signin-network-broker.md)). 4a, the pipe protocol
-(`apps/windows-agent/src/broker_wire.rs`), is built and unused. 4b: the broker process behind an off-by-default flag
-(restricted token, job object, pipe ACL, the worker's side), lab runs of every path with the broker. 4c: the review
+(`apps/windows-agent/src/broker_wire.rs`), is built. 4b, the sandboxed launch
+(`broker_sandbox.rs`, December 23) and the broker process with the worker's side (`broker.rs`, `broker_link.rs`,
+December 24), is built behind the off-by-default `network-broker` feature and locally tested (see ADR 0069's status).
+Locked and restarted sign-in to the desktop runs with it on the lab VM since December 24. Still open in 4b: lab runs of
+the other paths with the broker (`Build-DevelopmentHost.ps1 -SignInMedia -NetworkBroker`). 4c: the review
 (handle and token walk-through, refusal tests, an external reviewer's sign-off). 4d: default on, the in-process path
 removed. 4d needs the review; nothing makes the broker the default before it.
 
@@ -278,6 +281,9 @@ accessibility (keyboard, screen reader, zoom, contrast) and touch; screenshots b
 Starts once M1–M3 have changed the viewer, so it is polished once.
 
 **M10. Android.** Built Nov 30 and waiting for the Pixel: availability after an app update and after a network change.
+Built December 24, waiting for the Pixel: fast sharing no longer reads pictures back from the graphics chip for a
+diagnostic that is off; without fast sharing, screenshots run at 2.9 a second instead of 2.4–2.5 (emulator; Android
+allows 3).
 Then what the viewer sees while the phone's screen is off, and the background limits.
 
 ## Later stages

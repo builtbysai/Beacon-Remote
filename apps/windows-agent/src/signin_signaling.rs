@@ -32,12 +32,63 @@ fn rejected() -> HostError {
     "Sign-in signaling ended or was rejected".into()
 }
 #[derive(Clone)]
-struct Binding {
-    lease: String,
-    instance: String,
-    console: u32,
+pub(crate) struct Binding {
+    pub(crate) lease: String,
+    pub(crate) instance: String,
+    pub(crate) console: u32,
 }
-trait Gate: Send + Sync {
+/// What proves this worker to the server: its key for this lease, or (in the network broker, which never holds the key)
+/// one proof the worker already signed.
+pub(crate) enum Credential {
+    Key {
+        machine: String,
+        key: Zeroizing<[u8; 32]>,
+    },
+    Signed {
+        proof: String,
+        public_key: String,
+    },
+}
+impl Credential {
+    fn public_key(&self) -> String {
+        match self {
+            Self::Key { key, .. } => public_key(key),
+            Self::Signed { public_key, .. } => public_key.clone(),
+        }
+    }
+    fn proof(&self, binding: &Binding) -> Result<String, HostError> {
+        match self {
+            Self::Key { machine, key } => proof(machine, binding, key),
+            Self::Signed { proof, .. } => Ok(proof.clone()),
+        }
+    }
+}
+fn public_key(key: &[u8; 32]) -> String {
+    STANDARD.encode(SigningKey::from_bytes(key).verifying_key().as_bytes())
+}
+/// The worker's side of ADR 0069 rule 2: everything the broker needs to open this lease's signaling, signed here.
+pub(crate) fn broker_start(
+    machine: &str,
+    scope: &SignInScope,
+    key: Zeroizing<[u8; 32]>,
+) -> Result<crate::broker_wire::Start, HostError> {
+    let (lease, instance, console) = scope.signaling_binding()?;
+    let binding = Binding {
+        lease,
+        instance,
+        console,
+    };
+    let server = validate_server(signin_endpoint::worker_server(machine)?.as_str())?;
+    Ok(crate::broker_wire::Start {
+        proof: proof(machine, &binding, &key)?,
+        worker_public_key: public_key(&key),
+        server: server.to_string(),
+        lease_id: binding.lease,
+        instance_id: binding.instance,
+        console_session_id: binding.console,
+    })
+}
+pub(crate) trait Gate: Send + Sync {
     fn check(&self) -> Result<(), HostError>;
     fn stop(&self);
 }
@@ -399,9 +450,8 @@ fn idle(error: &tungstenite::Error) -> bool {
 }
 fn connect(
     server: &reqwest::Url,
-    machine: &str,
     binding: &Binding,
-    key: &[u8; 32],
+    credential: &Credential,
     gate: &dyn Gate,
 ) -> Result<Socket, HostError> {
     gate.check()?;
@@ -442,9 +492,7 @@ fn connect(
     let mut request = url.as_str().into_client_request().map_err(|_| rejected())?;
     request.headers_mut().insert(
         "Authorization",
-        proof(machine, binding, key)?
-            .parse()
-            .map_err(|_| rejected())?,
+        credential.proof(binding)?.parse().map_err(|_| rejected())?,
     );
     let config = WebSocketConfig::default()
         .max_message_size(Some(65536))
@@ -475,14 +523,13 @@ struct Channels {
 }
 fn run(
     server: reqwest::Url,
-    machine: String,
     binding: Binding,
-    key: Zeroizing<[u8; 32]>,
+    credential: Credential,
     gate: Arc<dyn Gate>,
     channels: Channels,
 ) -> Result<(), HostError> {
-    let public_key = STANDARD.encode(SigningKey::from_bytes(&key).verifying_key().as_bytes());
-    let mut socket = match connect(&server, &machine, &binding, &key, gate.as_ref()) {
+    let public_key = credential.public_key();
+    let mut socket = match connect(&server, &binding, &credential, gate.as_ref()) {
         Ok(socket) => socket,
         Err(error) => {
             crate::signin_worker::trace(&format!("signaling could not connect: {error}"));
@@ -490,7 +537,7 @@ fn run(
         }
     };
     crate::signin_worker::trace("signaling connected");
-    drop(key); // No reconnect/re-signing under this lease.
+    drop(credential); // No reconnect/re-signing under this lease.
     let mut protocol = Protocol {
         binding,
         public_key,
@@ -604,21 +651,22 @@ impl SignInSignaling {
         })?;
         Self::start_inner(
             server,
-            machine.into(),
             Binding {
                 lease,
                 instance,
                 console,
             },
-            key,
+            Credential::Key {
+                machine: machine.into(),
+                key,
+            },
             Arc::new(ScopeGate(scope)),
         )
     }
-    fn start_inner(
+    pub(crate) fn start_inner(
         server: reqwest::Url,
-        machine: String,
         binding: Binding,
-        key: Zeroizing<[u8; 32]>,
+        credential: Credential,
         gate: Arc<dyn Gate>,
     ) -> Result<Self, HostError> {
         gate.check()?;
@@ -637,9 +685,8 @@ impl SignInSignaling {
                 let _authority = EndScope(owned_gate.clone());
                 match run(
                     server,
-                    machine,
                     binding,
-                    key,
+                    credential,
                     owned_gate,
                     Channels {
                         commands: receiver,
@@ -982,9 +1029,11 @@ mod tests {
             let gate = Arc::new(TestGate(AtomicBool::new(false)));
             let client = SignInSignaling::start_inner(
                 server,
-                uuid::Uuid::new_v4().to_string(),
                 binding,
-                Zeroizing::new(secret),
+                Credential::Key {
+                    machine: uuid::Uuid::new_v4().to_string(),
+                    key: Zeroizing::new(secret),
+                },
                 gate.clone(),
             )
             .unwrap();
@@ -1105,9 +1154,11 @@ mod tests {
         let gate = Arc::new(TestGate(AtomicBool::new(false)));
         let client = SignInSignaling::start_inner(
             server,
-            machine,
             client_binding,
-            Zeroizing::new(secret),
+            Credential::Key {
+                machine,
+                key: Zeroizing::new(secret),
+            },
             gate.clone(),
         )
         .unwrap();

@@ -6,10 +6,15 @@ param(
     [switch]$NativeOnly,
     [Parameter(ParameterSetName = 'All')]
     [Parameter(ParameterSetName = 'Native')]
-    [switch]$SignInMedia
+    [switch]$SignInMedia,
+    # ADR 0069 stage 4b, with -SignInMedia: the network side in its sandboxed process.
+    [Parameter(ParameterSetName = 'All')]
+    [Parameter(ParameterSetName = 'Native')]
+    [switch]$NetworkBroker
 )
 
 $ErrorActionPreference = 'Stop'
+if ($NetworkBroker -and -not $SignInMedia) { throw '-NetworkBroker needs -SignInMedia' }
 $repositoryRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $repositoryRoot
 $previousEnvironment = @{}
@@ -44,7 +49,7 @@ try {
     )) {
         $commandArguments = @($arguments)
         if ($SignInMedia) {
-            $featureArguments = @('--features', 'beacon-remote-agent/signin-media')
+            $featureArguments = @('--features', $(if ($NetworkBroker) { 'beacon-remote-agent/signin-media,beacon-remote-agent/network-broker' } else { 'beacon-remote-agent/signin-media' }))
             $separator = [Array]::IndexOf($commandArguments, '--')
             if ($separator -ge 0) {
                 $commandArguments = @($commandArguments[0..($separator - 1)]) + $featureArguments + @($commandArguments[$separator..($commandArguments.Count - 1)])

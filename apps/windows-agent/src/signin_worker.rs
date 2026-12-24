@@ -532,6 +532,40 @@ fn owner_arrives(console: u32) -> bool {
     false
 }
 
+/// Which desktop Windows was last seen showing, and since when: every thread that follows it reports here, the capture
+/// on each frame, so a switch is noticed while the person does nothing.
+struct Shown {
+    name: String,
+    since: Option<std::time::Instant>,
+}
+/// Nobody has seen a new desktop and reacted to it this soon, so a press that arrives by then was meant for the old one.
+const REACTION: std::time::Duration = std::time::Duration::from_millis(250);
+impl Shown {
+    /// `moved`: the thread that looked was still on another desktop, so even a first look is a switch.
+    fn see(&mut self, name: &str, moved: bool, now: std::time::Instant) {
+        if self.name.eq_ignore_ascii_case(name) {
+            return;
+        }
+        let first = self.name.is_empty();
+        name.clone_into(&mut self.name);
+        self.since = (moved || !first).then_some(now);
+    }
+    fn aimed_at(&self, now: std::time::Instant) -> bool {
+        self.since
+            .is_none_or(|since| now.saturating_duration_since(since) >= REACTION)
+    }
+}
+static SHOWN: std::sync::Mutex<Shown> = std::sync::Mutex::new(Shown {
+    name: String::new(),
+    since: None,
+});
+/// Whether what a person does now can be meant for the desktop Windows shows: not right after a switch.
+pub(crate) fn aimed_at_shown_desktop() -> bool {
+    SHOWN
+        .lock()
+        .is_ok_and(|shown| shown.aimed_at(std::time::Instant::now()))
+}
+
 /// Moves this thread to the console's current input desktop when Windows has switched (sign-in ↔ desktop ↔ UAC).
 /// True when it moved: the caller rebuilds what was bound to the old desktop (screen duplication) and drops input
 /// that was in flight. Only for a worker allowed to continue, and only for threads that own no windows.
@@ -557,9 +591,14 @@ pub(crate) fn follow_input_desktop() -> bool {
     if input.is_null() {
         return false;
     }
-    let same = object_name(current)
-        .zip(object_name(input))
-        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(&b));
+    let (current, shown) = (object_name(current), object_name(input));
+    let same = current
+        .as_ref()
+        .zip(shown.as_ref())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    if let (Some(name), Ok(mut seen)) = (&shown, SHOWN.lock()) {
+        seen.see(name, !same, std::time::Instant::now());
+    }
     if same || unsafe { SetThreadDesktop(input) } == 0 {
         unsafe {
             CloseDesktop(input);
@@ -827,6 +866,8 @@ pub(crate) struct Worker {
     continued: Option<(String, String)>,
     /// The Continue message (with the lease and the controller) has gone to the worker.
     continue_sent: bool,
+    /// ADR 0069 stage 4b: kept for its job, which ends the broker with this worker.
+    broker: Option<crate::broker_sandbox::Broker>,
     /// Started for the owner's unlocked desktop on a viewer's request (stage 3), and when.
     attached_at: Option<Instant>,
 }
@@ -1123,6 +1164,17 @@ impl Worker {
         }
         let process = owned(info.hProcess)?;
         let thread = owned(info.hThread)?;
+        // ADR 0069 stage 4b: its network side, started here because the worker may not start processes. The worker is
+        // still suspended and in its job, so a failure here ends it before it ran.
+        let broker = if cfg!(feature = "network-broker") {
+            Some(crate::broker_sandbox::launch(
+                &executable,
+                &["network-broker"],
+                &[],
+            )?)
+        } else {
+            None
+        };
         let mut worker = Self {
             process,
             token,
@@ -1144,6 +1196,7 @@ impl Worker {
             attached_at: attached.as_ref().map(|_| Instant::now()),
             continued: attached.clone(),
             continue_sent: false,
+            broker,
         };
         if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
             return Err(std::io::Error::last_os_error().into());
@@ -1188,6 +1241,17 @@ impl Worker {
             || challenge != worker.instance
         {
             return Err("Unexpected sign-in worker handshake".into());
+        }
+        if let Some(broker) = &mut worker.broker {
+            let handed = broker.hand_to(&worker.process)?;
+            channel.send(
+                &SignInMessage::Broker {
+                    pipe: handed.pipe,
+                    process: handed.process,
+                    pid: handed.pid,
+                },
+                Duration::from_millis(500),
+            )?;
         }
         worker.public_key = worker_public_key;
         worker.channel = Some(channel);
@@ -1676,6 +1740,9 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
             service_id,
         )
     })?;
+    // ADR 0069 stage 4b: the service starts it (this process may start none) and hands it over after `Ready`.
+    let mut broker: Option<crate::broker_sandbox::Broker> = None;
+    let mut broker_received = false;
     let mut channel = SignInChannel::connect(&arguments[6], service.as_handle(), console)?;
     step(machine, "channel connected");
     let mut indicator = crate::signin_indicator::Indicator::show(machine, console)?;
@@ -1854,6 +1921,22 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                         .attention
                         .finish(sequence, outcome, crate::signin_scope::tick())?;
                 }
+                SignInMessage::Broker { pipe, process, pid } => {
+                    // Once, before any lease, and only in a build that uses it.
+                    if !cfg!(feature = "network-broker") || broker_received || scope.0.is_some() {
+                        return Err("Unexpected network broker".into());
+                    }
+                    broker_received = true;
+                    // The service on the authenticated channel placed exactly these handles in this process.
+                    broker = Some(unsafe {
+                        crate::broker_sandbox::Broker::received(crate::broker_sandbox::Handed {
+                            pipe,
+                            process,
+                            pid,
+                        })
+                    }?);
+                    step(machine, "network broker received");
+                }
                 SignInMessage::Continue {
                     lease_id,
                     console_session_id,
@@ -1919,19 +2002,27 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                         )?);
                         note(machine, "scope created");
                         STAGE.store(22, std::sync::atomic::Ordering::Relaxed);
-                        let signaling = crate::signin_signaling::SignInSignaling::start(
-                            machine,
-                            scope.0.as_ref().ok_or("Missing sign-in scope")?.clone(),
-                            worker_key
-                                .take()
-                                .ok_or("The worker signer was already consumed")?,
-                        )?;
-                        note(machine, "signaling started");
-                        STAGE.store(23, std::sync::atomic::Ordering::Relaxed);
-                        media = Some(crate::signin_media::SignInMedia::start(
-                            signaling,
-                            scope.0.as_ref().ok_or("Missing sign-in scope")?.clone(),
-                        )?);
+                        let active = scope.0.as_ref().ok_or("Missing sign-in scope")?.clone();
+                        let key = worker_key
+                            .take()
+                            .ok_or("The worker signer was already consumed")?;
+                        media = Some(if let Some(broker) = broker.take() {
+                            let start =
+                                crate::signin_signaling::broker_start(machine, &active, key)?;
+                            crate::signin_media::SignInMedia::start_brokered(broker, start, active)?
+                        } else if cfg!(feature = "network-broker") {
+                            // Never quietly fall back to networking in this SYSTEM process.
+                            return Err("The network broker was not handed over".into());
+                        } else {
+                            let signaling = crate::signin_signaling::SignInSignaling::start(
+                                machine,
+                                active.clone(),
+                                key,
+                            )?;
+                            note(machine, "signaling started");
+                            STAGE.store(23, std::sync::atomic::Ordering::Relaxed);
+                            crate::signin_media::SignInMedia::start(signaling, active)?
+                        });
                         note(machine, "media runner started");
                     }
                     // The media runner negotiates here; its capture/input adapters
@@ -2249,6 +2340,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn input_counts_for_a_new_desktop_only_once_a_person_can_have_seen_it() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut shown = Shown {
+            name: String::new(),
+            since: None,
+        };
+        // The desktop the worker started on is no switch.
+        shown.see("Default", false, at(0));
+        assert!(shown.aimed_at(at(0)));
+        // A UAC prompt: every press meant for the desktop before it is dropped, not only the first one.
+        shown.see("Winlogon", true, at(1000));
+        assert!(!shown.aimed_at(at(1000)));
+        assert!(!shown.aimed_at(at(1249)));
+        // Another thread following later is not another switch; the first key after a while counts.
+        shown.see("winlogon", true, at(1200));
+        assert!(shown.aimed_at(at(1250)));
+        // Back again starts over.
+        shown.see("Default", false, at(5000));
+        assert!(!shown.aimed_at(at(5100)));
+        assert!(shown.aimed_at(at(5250)));
+        // A thread still on another desktop at the first look: that is a switch.
+        let mut late = Shown {
+            name: String::new(),
+            since: None,
+        };
+        late.see("Winlogon", true, at(0));
+        assert!(!late.aimed_at(at(10)));
+    }
+
+    #[test]
     fn windows_answer_about_the_console_stands_only_briefly_and_only_for_the_same_console_and_owner(
     ) {
         let at = std::time::Instant::now();
@@ -2480,6 +2602,7 @@ mod tests {
             retire_detail: String::new(),
             continued: None,
             continue_sent: false,
+            broker: None,
             attached_at: None,
         }
     }

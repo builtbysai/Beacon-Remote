@@ -3,6 +3,7 @@
 use crate::{
     signin_capture::SignInCapture,
     signin_input::SignInInput,
+    signin_lane::{Direct, Lane},
     signin_scope::SignInScope,
     signin_signaling::{Candidate, Command, Event, Ready, SignInSignaling},
     HostError,
@@ -56,7 +57,7 @@ const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
 const FPS: u32 = 25;
 const BITRATE: u32 = 3_000_000;
-const SSRC: u32 = 7_230_003;
+pub(crate) const SSRC: u32 = 7_230_003;
 const INTERVAL: Duration = Duration::from_millis(40);
 /// ADR 0068: once continuing on the owner's desktop with a graphics-card encoder, the picture runs like the desktop
 /// host's smooth tier instead of the sign-in screen's 25 fps.
@@ -155,7 +156,7 @@ fn tier(smooth: bool) -> (u32, u32, Duration) {
         (FPS, BITRATE, INTERVAL)
     }
 }
-const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
+pub(crate) const INPUT_CHANNEL: &str = "beacon-signin-input-v1";
 /// The viewer lost a keyframe and asked for a new one (PLI or FIR): the video loop sends one, at most every
 /// `KEYFRAME_GAP`, instead of leaving the picture frozen until the next periodic keyframe.
 static KEYFRAME_WANTED: AtomicBool = AtomicBool::new(false);
@@ -210,7 +211,7 @@ const RECEIVE_BUFFER: u32 = 1024 * 1024;
 /// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
 const SEND_BUFFER: usize = 1024 * 1024;
 /// Hidden viewer addresses looked up per connection (a browser sends one or two).
-const MAX_LOOKUPS: usize = 4;
+pub(crate) const MAX_LOOKUPS: usize = 4;
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
 /// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
@@ -219,7 +220,7 @@ struct KeyframeRequests {
     read: std::collections::VecDeque<rtc::interceptor::TaggedPacket>,
     write: std::collections::VecDeque<rtc::interceptor::TaggedPacket>,
 }
-fn is_keyframe_request(packet: &dyn rtc::rtcp::Packet) -> bool {
+pub(crate) fn is_keyframe_request(packet: &dyn rtc::rtcp::Packet) -> bool {
     let payload = packet.as_any();
     payload.is::<rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication>()
         || payload.is::<rtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest>()
@@ -265,7 +266,7 @@ impl rtc::sansio::Protocol<rtc::interceptor::TaggedPacket, rtc::interceptor::Tag
     }
 }
 /// Ends a background task when the connection it serves ends.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
+pub(crate) struct AbortOnDrop(pub(crate) tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
@@ -331,7 +332,7 @@ struct Handler {
     scope: Arc<SignInScope>,
     candidates: mpsc::Sender<RTCIceCandidateInit>,
 }
-fn local_candidate(
+pub(crate) fn local_candidate(
     event: RTCPeerConnectionIceEvent,
 ) -> Result<Option<RTCIceCandidateInit>, HostError> {
     let mut candidate = event.candidate.to_json().map_err(|_| rejected())?;
@@ -350,7 +351,7 @@ fn local_candidate(
     Ok(Some(candidate))
 }
 /// The random name a browser puts in place of its own local address ("<uuid>.local"), if `candidate` has one.
-fn hidden_name(candidate: &str) -> Option<&str> {
+pub(crate) fn hidden_name(candidate: &str) -> Option<&str> {
     let name = candidate.split_whitespace().nth(4)?;
     let id = name.strip_suffix(".local")?;
     (id.len() == 36 && uuid::Uuid::try_parse(id).is_ok()).then_some(name)
@@ -366,7 +367,10 @@ fn revealed(candidate: &str, address: std::net::IpAddr) -> Option<String> {
 /// Looks up a hidden name with Windows' own multicast DNS, which has its firewall rules and asks on every adapter (the
 /// WebRTC stack's own socket has neither). Without the address this computer cannot send to the viewer first, so its
 /// firewall drops the viewer's direct packets and two computers on one network connect through the internet.
-async fn reveal(mut candidate: RTCIceCandidateInit, found: mpsc::Sender<RTCIceCandidateInit>) {
+pub(crate) async fn reveal(
+    mut candidate: RTCIceCandidateInit,
+    found: mpsc::Sender<RTCIceCandidateInit>,
+) {
     let Some(name) = hidden_name(&candidate.candidate).map(str::to_owned) else {
         return;
     };
@@ -447,7 +451,7 @@ impl PeerConnectionEventHandler for Handler {
         if channel
             .label()
             .await
-            .is_ok_and(|label| crate::signin_relay::FEATURE_LABELS.contains(&label.as_str()))
+            .is_ok_and(|label| crate::signin_relay::own_channel(&label))
         {
             return;
         }
@@ -869,7 +873,7 @@ fn frames(
 }
 
 async fn input(
-    channel: Arc<dyn DataChannel>,
+    channel: Arc<dyn Lane>,
     scope: Arc<SignInScope>,
     cleanup: Arc<Completion>,
 ) -> Result<(), HostError> {
@@ -997,7 +1001,7 @@ async fn input(
     result
 }
 
-fn configured_peer(
+pub(crate) fn configured_peer(
     ready: &Ready,
     handler: Arc<dyn PeerConnectionEventHandler>,
 ) -> Result<(RTCRtpCodecParameters, PeerConnectionBuilder<String>), HostError> {
@@ -1065,7 +1069,7 @@ fn configured_peer(
         .with_udp_addrs(vec!["0.0.0.0:0".to_owned()]);
     Ok((codec, builder))
 }
-fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostError> {
+pub(crate) fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostError> {
     Ok(Arc::new(TrackLocalStaticSample::new(
         Instant::now(),
         MediaStreamTrack::new(
@@ -1083,6 +1087,209 @@ fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostEr
             }],
         ),
     )?))
+}
+/// The video thread. A lease or signaling metadata alone cannot start capture: it opens the encoder and waits.
+fn start_video(
+    scope: &Arc<SignInScope>,
+    packets: &mpsc::Sender<Packet>,
+    cleanup: &Arc<Completion>,
+) -> Result<JoinHandle<()>, HostError> {
+    let (scope, packets, completion) = (scope.clone(), packets.clone(), cleanup.clone());
+    Ok(thread::Builder::new()
+        .name("signin-video".into())
+        .spawn(move || {
+            let _done = VideoDone(completion.clone());
+            if let Err(error) = video(scope, packets, completion) {
+                crate::signin_worker::trace(&format!("video thread ended with an error: {error}"));
+            }
+        })?)
+}
+fn join_video(video_thread: Option<JoinHandle<()>>) {
+    if let Some(thread) = video_thread {
+        unsafe {
+            WaitForSingleObject(thread.as_raw_handle(), 500);
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        }
+        // A stuck codec remains in this scoped worker's kill-on-close job.
+    }
+}
+/// The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
+#[derive(Default)]
+struct SendTrace {
+    sent: u64,
+    input_to_sent: Vec<u128>,
+    encoded_to_sent: Vec<u128>,
+}
+impl SendTrace {
+    fn sent(&mut self, pressed: Option<(Instant, Instant)>) {
+        self.sent += 1;
+        if let Some((input, encoded)) = pressed {
+            self.input_to_sent.push(input.elapsed().as_millis());
+            self.encoded_to_sent.push(encoded.elapsed().as_millis());
+            for (what, times) in [
+                (
+                    "encoded to sent (queue, packetising)",
+                    &mut self.encoded_to_sent,
+                ),
+                ("input to frame sent", &mut self.input_to_sent),
+            ] {
+                if times.len() >= 20 {
+                    times.sort_unstable();
+                    crate::signin_worker::trace(&format!(
+                        "latency: {what} median {} ms, p90 {} ms",
+                        times[10], times[18]
+                    ));
+                    times.clear();
+                }
+            }
+        }
+        if self.sent == 1 || self.sent.is_multiple_of(125) {
+            crate::signin_worker::trace(&format!("video: {} samples sent", self.sent));
+        }
+    }
+}
+
+/// Opens this connection's data channels by lane: on this process's peer connection, or through the network broker.
+#[async_trait::async_trait]
+trait Lanes: Sync {
+    async fn open(&self, lane: u8) -> Result<Arc<dyn Lane>, HostError>;
+}
+struct PeerLanes<'a, P: PeerConnection> {
+    pc: &'a P,
+    scope: &'a SignInScope,
+}
+#[async_trait::async_trait]
+impl<P: PeerConnection> Lanes for PeerLanes<'_, P> {
+    async fn open(&self, lane: u8) -> Result<Arc<dyn Lane>, HostError> {
+        let (label, options) = crate::signin_relay::lane_channel(lane).ok_or_else(rejected)?;
+        let channel = checked(
+            self.scope,
+            false,
+            self.pc.create_data_channel(label, Some(options)),
+        )
+        .await?;
+        Ok(Arc::new(Direct(channel)))
+    }
+}
+
+type RelayConnect =
+    tokio::task::JoinHandle<Result<tokio::net::windows::named_pipe::NamedPipeClient, HostError>>;
+/// ADR 0068 stage 2: the feature relay to the owner's session program, once continuing on their desktop, and the lanes
+/// the viewer asks for while it runs.
+#[derive(Default)]
+struct Features {
+    connect: Option<RelayConnect>,
+    started: bool,
+    /// Permission steps to the relay, and its options and decisions back to signaling.
+    steps: Option<mpsc::Sender<serde_json::Value>>,
+    replies: Option<mpsc::Receiver<Command>>,
+}
+impl Features {
+    /// Only a prompt for what the relay offered can arrive; without a relay it expires unanswered.
+    fn permission(&self, step: serde_json::Value) {
+        if let Some(steps) = self.steps.as_ref() {
+            let _ = steps.try_send(step);
+        }
+    }
+    /// One housekeeping turn once the viewer has answered; returns what the owner's side says to signaling.
+    async fn tick(
+        &mut self,
+        scope: &Arc<SignInScope>,
+        lanes: &dyn Lanes,
+    ) -> Result<Vec<Command>, HostError> {
+        use crate::signin_relay::LateLane;
+        // Once the worker knows who is connected (an attached worker follows the desktop before that), so the relay
+        // starts with the controller's name and is not refused, and once the viewer is connected and has the input
+        // channel (an attached worker is on the desktop from the start, so these can come first).
+        if !self.started
+            && self.connect.is_none()
+            && crate::signin_worker::continuing()
+            && crate::signin_worker::continued_controller().is_some_and(|name| !name.is_empty())
+            && scope.authorize().is_ok()
+            && INPUT_ANNOUNCED.load(Ordering::Acquire)
+        {
+            let (_, _, console) = scope.signaling_binding()?;
+            if crate::signin_worker::owner_desktop_console(console)
+                && crate::signin_worker::locked_console() != Some(console)
+            {
+                self.connect = Some(tokio::spawn(crate::signin_relay::prepare(console)));
+            }
+        }
+        // The viewer's sound (roadmap M5) and folder (roadmap M4), only on request and only while the relay runs (the
+        // owner's own desktop).
+        for (late, changed, wanted) in [
+            (LateLane::Sound, &SOUND_CHANGED, &SOUND_WANTED),
+            (LateLane::Folder, &FOLDER_CHANGED, &FOLDER_WANTED),
+            (LateLane::Camera, &CAMERA_CHANGED, &CAMERA_WANTED),
+        ] {
+            if self.started && changed.swap(false, Ordering::AcqRel) {
+                // The camera (roadmap M6) also only where the owner's side offers it.
+                let offered = late != LateLane::Camera || CAMERA_OFFERED.load(Ordering::Acquire);
+                if wanted.load(Ordering::Acquire)
+                    && offered
+                    && crate::signin_relay::late_available()
+                {
+                    let channel = lanes.open(late.number()).await?;
+                    if !crate::signin_relay::attach_late(late, channel.clone()) {
+                        let _ = channel.close().await;
+                    }
+                } else {
+                    crate::signin_relay::detach_late(late);
+                }
+            }
+        }
+        if let Some(task) = self.connect.take_if(|task| task.is_finished()) {
+            self.started = true;
+            match task.await {
+                Ok(Ok(pipe)) => {
+                    let mut channels = Vec::new();
+                    for index in 0..crate::signin_relay::FEATURE_LABELS.len() {
+                        channels.push(lanes.open(index as u8 + 1).await?);
+                    }
+                    let relay_scope = scope.clone();
+                    let (steps, to_owner) = mpsc::channel(8);
+                    let (from_owner, replies) = mpsc::channel(8);
+                    crate::signin_relay::set_control(Some(steps.clone()));
+                    self.steps = Some(steps);
+                    self.replies = Some(replies);
+                    tokio::spawn(async move {
+                        if let Err(error) = crate::signin_relay::run(
+                            pipe,
+                            channels,
+                            relay_scope,
+                            to_owner,
+                            from_owner,
+                        )
+                        .await
+                        {
+                            crate::signin_worker::trace(&format!("relay ended: {error}"));
+                        }
+                    });
+                }
+                Ok(Err(error)) => {
+                    crate::signin_worker::trace(&format!("relay unavailable: {error}"))
+                }
+                Err(_) => crate::signin_worker::trace("relay unavailable"),
+            }
+        }
+        let mut said = Vec::new();
+        if let Some(replies) = self.replies.as_mut() {
+            while said.len() < 8 {
+                match replies.try_recv() {
+                    Ok(command) => said.push(command),
+                    Err(mpsc::error::TryRecvError::Empty) => break,
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        self.replies = None;
+                        self.steps = None;
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(said)
+    }
 }
 async fn peer(
     signaling: &SignInSignaling,
@@ -1117,7 +1324,7 @@ async fn peer(
         let transceivers=checked(&scope,false,async {Ok::<_,std::io::Error>(pc.get_transceivers().await)}).await?;
         for transceiver in transceivers {checked(&scope,false,transceiver.set_direction(RTCRtpTransceiverDirection::Sendonly)).await?;}
         let channel=checked(&scope,false,pc.create_data_channel(INPUT_CHANNEL,Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?;
-        let input_task=tokio::spawn(input(channel,scope.clone(),cleanup.clone()));
+        let input_task=tokio::spawn(input(Arc::new(Direct(channel)),scope.clone(),cleanup.clone()));
         // Joining input is part of teardown even if any subsequent setup fails.
         let cycle=async {
             let offer=checked(&scope,false,pc.create_offer(None)).await?;
@@ -1128,18 +1335,12 @@ async fn peer(
             let mut answered=false;let mut remote=Vec::<RTCIceCandidateInit>::new();
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
-            let mut sent=0u64;
+            let mut trace=SendTrace::default();
             let mut payload_type=None;
-            let mut input_to_sent=Vec::<u128>::new();let mut encoded_to_sent=Vec::<u128>::new();
             // Each sample's duration is the real time since the previous one, so RTP timestamps follow the actual frame
             // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
             let mut last_sample=None::<Instant>;
-            // ADR 0068 stage 2: the feature relay to the owner's session program, once continuing on their desktop.
-            let mut relay_connect=None::<tokio::task::JoinHandle<Result<tokio::net::windows::named_pipe::NamedPipeClient,HostError>>>;
-            let mut relay_started=false;
-            // Permission steps to the relay, and its options and decisions back to signaling.
-            let mut relay_steps=None::<mpsc::Sender<serde_json::Value>>;
-            let mut relay_replies=None::<mpsc::Receiver<Command>>;
+            let mut features=Features::default();
             let mut tick=tokio::time::interval(Duration::from_millis(10));
             let result=async {loop {tokio::select! {biased;
                 // A finished frame goes out before the 10 ms housekeeping below (ADR 0071): it used to wait behind it.
@@ -1156,96 +1357,20 @@ async fn peer(
                     let pressed=packet.input;
                     let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
                     checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
-                    sent+=1;
-                    // The computer's whole part of keystroke to picture: the press reaching Windows to its frame leaving.
-                    if let Some((input,encoded))=pressed {
-                        input_to_sent.push(input.elapsed().as_millis());encoded_to_sent.push(encoded.elapsed().as_millis());
-                        if encoded_to_sent.len()>=20 {encoded_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: encoded to sent (queue, packetising) median {} ms, p90 {} ms",encoded_to_sent[10],encoded_to_sent[18]));encoded_to_sent.clear();}
-                        if input_to_sent.len()>=20 {input_to_sent.sort_unstable();crate::signin_worker::trace(&format!("latency: input to frame sent median {} ms, p90 {} ms",input_to_sent[10],input_to_sent[18]));input_to_sent.clear();}
-                    }
-                    if sent==1||sent.is_multiple_of(125){crate::signin_worker::trace(&format!("video: {sent} samples sent"));}
+                    trace.sent(pressed);
                 },
 
                 _=tick.tick()=>{
                     if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
-                    // Once the worker knows who is connected (an attached worker follows the desktop before that), so the
-                    // relay starts with the controller's name and is not refused.
-                    if answered && !relay_started && relay_connect.is_none() && crate::signin_worker::continuing()
-                        && crate::signin_worker::continued_controller().is_some_and(|name| !name.is_empty())
-                        // ...and once the viewer is connected and has the input channel (an attached worker is on the
-                        // desktop from the start, so these can come first).
-                        && scope.authorize().is_ok() && INPUT_ANNOUNCED.load(Ordering::Acquire) {
-                        let (_,_,console)=scope.signaling_binding()?;
-                        if crate::signin_worker::owner_desktop_console(console) && crate::signin_worker::locked_console()!=Some(console) {
-                            relay_connect=Some(tokio::spawn(crate::signin_relay::prepare(console)));
-                        }
-                    }
-                    // Roadmap M5: the viewer's sound channel, only on request and only while the relay runs (the owner's
-                    // own desktop); unordered and without retransmits, so a lost packet never holds up the next ones.
-                    if relay_started && SOUND_CHANGED.swap(false,Ordering::AcqRel) {
-                        if SOUND_WANTED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
-                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Sound.label(),Some(RTCDataChannelInit{ordered:false,max_retransmits:Some(0),..Default::default()}))).await?;
-                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Sound,channel.clone()) {let _=channel.close().await;}
-                        } else {
-                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Sound);
-                        }
-                    }
-                    // Roadmap M6 (ADR 0073): the viewer's camera, only on request and only where the owner's side offers it;
-                    // unordered and without retransmits (the next keyframe repairs a loss).
-                    if relay_started && CAMERA_CHANGED.swap(false,Ordering::AcqRel) {
-                        if CAMERA_WANTED.load(Ordering::Acquire) && CAMERA_OFFERED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
-                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Camera.label(),Some(RTCDataChannelInit{ordered:false,max_retransmits:Some(0),..Default::default()}))).await?;
-                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Camera,channel.clone()) {let _=channel.close().await;}
-                        } else {
-                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Camera);
-                        }
-                    }
-                    // Roadmap M4: the viewer's folder as a drive, only on request and only while the relay runs; ordered
-                    // and reliable (requests and answers must all arrive, in order).
-                    if relay_started && FOLDER_CHANGED.swap(false,Ordering::AcqRel) {
-                        if FOLDER_WANTED.load(Ordering::Acquire) && crate::signin_relay::late_available() {
-                            let channel=checked(&scope,false,pc.create_data_channel(crate::signin_relay::LateLane::Folder.label(),Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?;
-                            if !crate::signin_relay::attach_late(crate::signin_relay::LateLane::Folder,channel.clone()) {let _=channel.close().await;}
-                        } else {
-                            crate::signin_relay::detach_late(crate::signin_relay::LateLane::Folder);
-                        }
-                    }
-                    if relay_connect.as_ref().is_some_and(|task|task.is_finished()) {
-                        relay_started=true;
-                        match relay_connect.take().expect("finished relay connect").await {
-                            Ok(Ok(pipe))=>{
-                                let mut lanes=Vec::new();
-                                for label in crate::signin_relay::FEATURE_LABELS {
-                                    lanes.push(checked(&scope,false,pc.create_data_channel(label,Some(RTCDataChannelInit{ordered:true,..Default::default()}))).await?);
-                                }
-                                let relay_scope=scope.clone();
-                                let (steps,to_owner)=mpsc::channel(8);let (from_owner,replies)=mpsc::channel(8);
-                                crate::signin_relay::set_control(Some(steps.clone()));
-                                relay_steps=Some(steps);relay_replies=Some(replies);
-                                tokio::spawn(async move {
-                                    if let Err(error)=crate::signin_relay::run(pipe,lanes,relay_scope,to_owner,from_owner).await {
-                                        crate::signin_worker::trace(&format!("relay ended: {error}"));
-                                    }
-                                });
-                            }
-                            Ok(Err(error))=>crate::signin_worker::trace(&format!("relay unavailable: {error}")),
-                            Err(_)=>crate::signin_worker::trace("relay unavailable"),
-                        }
+                    if answered {
+                        for command in features.tick(&scope,&PeerLanes{pc:&pc,scope:&scope}).await? {signaling.send(command)?;}
                     }
                     // A lease or signaling metadata alone cannot start capture: the thread opens the encoder and waits.
                     if video_thread.is_none() {
-                        let owned_scope=scope.clone();let owned_packets=packets.clone();let owned_completion=cleanup.clone();
-                        video_thread=Some(thread::Builder::new().name("signin-video".into()).spawn(move||{let _done=VideoDone(owned_completion.clone());if let Err(error)=video(owned_scope,owned_packets,owned_completion){crate::signin_worker::trace(&format!("video thread ended with an error: {error}"));}})?);
+                        video_thread=Some(start_video(&scope,&packets,&cleanup)?);
                     }
                     if video_thread.as_ref().is_some_and(|thread|thread.is_finished()){crate::signin_worker::trace("peer loop: the video thread finished");return Err(rejected());}
-                    if let Some(replies)=relay_replies.as_mut() {
-                        for _ in 0..8 {match replies.try_recv() {
-                            Ok(command)=>signaling.send(command)?,
-                            Err(mpsc::error::TryRecvError::Empty)=>break,
-                            Err(mpsc::error::TryRecvError::Disconnected)=>{relay_replies=None;relay_steps=None;break;},
-                        }}
-                    }
                     // Bound each poll batch; queue overflow independently ends signaling.
                     for _ in 0..16 {let Some(event)=signaling.try_event()? else {break;};match event {
                         Event::Answer(sdp)=>{
@@ -1266,7 +1391,7 @@ async fn peer(
                         },
                         // Only a prompt for what the relay offered can arrive; without a relay it expires unanswered.
                         Event::Permission(step)=>{
-                            if let Some(steps)=relay_steps.as_ref() {let _=steps.try_send(step);}
+                            features.permission(step);
                         },
                         other=>{crate::signin_worker::trace(&format!("peer loop: unexpected signaling event ({})",match other {Event::Ready(_)=>"ready",Event::PeerReady=>"peer-ready",_=>"other"}));return Err(rejected());},
                     }}
@@ -1286,11 +1411,7 @@ async fn peer(
             // Close transport before waiting for encoder/input cleanup. No
             // queued video may be sent during a potentially slow key release.
             let _=timeout(Duration::from_millis(250),pc.close()).await;
-            if let Some(thread)=video_thread {
-                unsafe {WaitForSingleObject(thread.as_raw_handle(),500);}
-                if thread.is_finished(){let _=thread.join();}
-                // A stuck codec remains in this scoped worker's kill-on-close job.
-            }
+            join_video(video_thread);
             result
         }.await;
         scope.stop();
@@ -1304,6 +1425,90 @@ async fn peer(
     }.await;
     scope.stop();
     let _ = timeout(Duration::from_millis(500), pc.close()).await;
+    result
+}
+struct LinkLanes<'a> {
+    link: &'a crate::broker_link::Link,
+    scope: &'a SignInScope,
+}
+#[async_trait::async_trait]
+impl Lanes for LinkLanes<'_> {
+    async fn open(&self, lane: u8) -> Result<Arc<dyn Lane>, HostError> {
+        checked(self.scope, false, self.link.open(lane)).await
+    }
+}
+/// ADR 0069 stage 4b: the same connection with its network side in the broker process. Capture, input, the relay and
+/// all authority stay here; the broker only carries what this loop hands it.
+async fn brokered(
+    pipe: tokio::net::windows::named_pipe::NamedPipeServer,
+    start: crate::broker_wire::Start,
+    scope: Arc<SignInScope>,
+    cleanup: Arc<Completion>,
+) -> Result<(), HostError> {
+    let _end = EndScope(scope.clone());
+    scope.authorize_signaling()?;
+    KEYFRAME_WANTED.store(false, Ordering::Release);
+    let gate = scope.clone();
+    let (mut link, lane) =
+        crate::broker_link::Link::start(pipe, start, move || gate.connect_peer().is_ok())?;
+    let input_task = tokio::spawn(input(lane, scope.clone(), cleanup.clone()));
+    let (packets, mut receiver) = mpsc::channel::<Packet>(2);
+    let mut video_thread = None::<JoinHandle<()>>;
+    let mut trace = SendTrace::default();
+    let mut last_sample = None::<Instant>;
+    let mut features = Features::default();
+    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    let result = async {
+        loop {
+            tokio::select! { biased;
+                packet = receiver.recv() => {
+                    let packet = packet.ok_or_else(rejected)?;
+                    checked(&scope, true, link.video(sample_duration(&mut last_sample), &packet.bytes)).await?;
+                    trace.sent(packet.input);
+                }
+                _ = tick.tick() => {
+                    scope.authorize_signaling()?;
+                    if let Some(reason) = link.ended() {
+                        crate::signin_worker::trace(&format!("network broker: {reason}"));
+                        return Err(rejected());
+                    }
+                    if link.take_keyframe_request() {
+                        KEYFRAME_WANTED.store(true, Ordering::Release);
+                    }
+                    // The thread opens the encoder and waits for the viewer before it touches the screen.
+                    if video_thread.is_none() {
+                        video_thread = Some(start_video(&scope, &packets, &cleanup)?);
+                    }
+                    if scope.authorize().is_ok() {
+                        for command in features.tick(&scope, &LinkLanes { link: &link, scope: &scope }).await? {
+                            link.answer(&command)?;
+                        }
+                    }
+                    if video_thread.as_ref().is_some_and(|thread| thread.is_finished()) {
+                        crate::signin_worker::trace("network broker: the video thread finished");
+                        return Err(rejected());
+                    }
+                    while let Ok(step) = link.permissions.try_recv() {
+                        features.permission(step);
+                    }
+                }
+            }
+        }
+    }
+    .await;
+    scope.stop();
+    crate::signin_privacy::clear();
+    receiver.close();
+    while receiver.try_recv().is_ok() {}
+    // As in `peer`: the transport ends before the slower encoder and input cleanup.
+    link.stop().await;
+    join_video(video_thread);
+    if !matches!(
+        timeout(Duration::from_millis(3700), input_task).await,
+        Ok(Ok(_))
+    ) {
+        cleanup.input.store(false, Ordering::Release);
+    }
     result
 }
 // Bytes retains this owner rather than copying encoded pixels into untracked
@@ -1372,6 +1577,26 @@ impl SignInMedia {
         signaling: SignInSignaling,
         scope: Arc<SignInScope>,
     ) -> Result<Self, HostError> {
+        Self::start_with(scope, move |scope, cleanup| run(signaling, scope, cleanup))
+    }
+    /// ADR 0069 stage 4b: the network side in the broker, which ends with this connection.
+    pub(crate) fn start_brokered(
+        mut broker: crate::broker_sandbox::Broker,
+        start: crate::broker_wire::Start,
+        scope: Arc<SignInScope>,
+    ) -> Result<Self, HostError> {
+        Self::start_with(scope, move |scope, cleanup| async move {
+            let pipe = broker.take_pipe()?;
+            brokered(pipe, start, scope, cleanup).await
+        })
+    }
+    fn start_with<F>(
+        scope: Arc<SignInScope>,
+        runner: impl FnOnce(Arc<SignInScope>, Arc<Completion>) -> F + Send + 'static,
+    ) -> Result<Self, HostError>
+    where
+        F: Future<Output = Result<(), HostError>>,
+    {
         scope.authorize_signaling()?;
         let owned = scope.clone();
         let cleanup = Arc::new(Completion {
@@ -1388,7 +1613,7 @@ impl SignInMedia {
                     .enable_all()
                     .build()
                 {
-                    match runtime.block_on(run(signaling, owned, owned_cleanup)) {
+                    match runtime.block_on(runner(owned, owned_cleanup)) {
                         Ok(()) => crate::signin_worker::trace("media runner finished"),
                         Err(error) => crate::signin_worker::trace(&format!(
                             "media runner ended with an error: {error}"

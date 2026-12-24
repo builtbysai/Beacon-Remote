@@ -1,6 +1,34 @@
 # 0069: A low-privilege network broker for the one connection (ADR 0068 stage 4)
 
-Status: proposed November 30, 2026. Design only: nothing here is built. It needs the owner's approval and, before it
+Status: proposed November 30, 2026. Stage 4a (the wire) is built and unused. Stage 4b, slice 1 (December 23,
+`broker_sandbox.rs`, unused): the broker starts in the AppContainer `BeaconRemote.NetworkBroker` with only
+`internetClient` (since December 24 also `privateNetworkClientServer`, see below), in a kill-on-close job (one process, no child processes, no outside USER handles, clipboard or
+system settings), on a desktop of its own unnamed window station, with an environment made for it; its pipe is
+single-instance, ACL'd to it and checked by process id. A local test runs the real sandbox and measures what it
+reaches: its pipe only (not the console's desktops or window station, the account's files, other pipes, or starting a
+process). Found on the way: Windows grants every AppContainer the interactive `Default` desktop of `WinSta0`, so a
+private desktop on `WinSta0` alone left the console's desktop open to the broker with every right but switching; a
+window station of its own is required (rule 3). Slice 2
+(December 24, builds with the `network-broker` feature only): the broker (`broker.rs`, the agent started as
+`network-broker`), the worker's side (`broker_link.rs`) and the lane interface both paths share (`signin_lane.rs`). The
+service starts the broker and hands its pipe to the worker, which gives it the lease with a signed proof, never the
+key. Each lane has its own 1 MiB window in each direction and video its own of two frames, so an unread lane holds up
+only itself; anything outside a window, an unopened lane or an unexpected frame ends the connection. Tested locally with
+a real viewer peer and signaling socket (input, video, all lanes, reopening, permissions, Stop) and with a misbehaving
+broker; the sandbox test also shows the internet reached and this computer's own loopback refused. First run as
+SYSTEM on a real console on December 24 (lab VM, clean Windows 11, a direct connection over a network Windows calls
+public): from the sign-in screen after a restart to the desktop on one connection, as fast as in process. That run
+changed four things. The worker may not start processes, and keeps that limit: the service starts the broker, keeps its
+job, moves the pipe into the worker and names the two handles once on their private channel; a worker built for the
+broker never falls back to networking itself. SYSTEM's unnamed window station is the one its services share, so the
+service names a new one. The container may read that station's security (`READ_CONTROL`), without which Windows ends it
+while loading. It starts detached, because a hidden console would be a second process. Still open for 4b: the other
+lab runs (unlocked Connect, files, UAC, another user, Stop and Disable); deriving the broker from a low-privilege service identity rather
+than the worker's token; the review's word on `privateNetworkClientServer` (with
+`internetClient` alone the broker cannot reach a viewer on the same network when Windows calls that network private, as
+a home network usually is: no connection on the lab VM, and a normal one with the second capability. It also lets the
+broker reach other devices on that network, and listen where the firewall allows it, which the in-process path can too);
+and a server on loopback, as in the lab, needs Windows' loopback exemption for the container. It needs the owner's approval and, before it
 ships, the security review that [0063](0063-system-session-attach-threat-model.md) and the roadmap already require for
 the SYSTEM worker.
 

@@ -7,7 +7,9 @@ import org.webrtc.VideoFrame
 /**
  * Diagnostic only: how long, on the phone itself, from a viewer's touch going down until the screen picture first
  * changes noticeably. It excludes the network, the encoder's output and the browser, so it separates the phone's own
- * response (the app's animation and the capture) from the rest. Results go to logcat under BeaconPerformance.
+ * response (the app's animation and the capture) from the rest. Results go to logcat under BeaconPerformance, and only
+ * while that tag is at DEBUG: reading a picture back from the graphics chip delays that picture, and after a touch it
+ * would be every picture until the screen changes.
  */
 object PerfProbe {
     @Volatile private var downAt = 0L
@@ -18,6 +20,7 @@ object PerfProbe {
 
     /** Called on the capture thread with every new picture; converts to a coarse signature only when it must. */
     fun onFrame(frame: VideoFrame) {
+        if (!Log.isLoggable("BeaconPerformance", Log.DEBUG)) return
         val now = SystemClock.elapsedRealtime()
         val waiting = downAt != 0L && now - downAt < 2000
         if (!waiting && now - referenceAt < 250) return

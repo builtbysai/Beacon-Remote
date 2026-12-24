@@ -269,6 +269,13 @@ pub enum SignInMessage {
         console_session_id: u32,
         user: String,
     },
+    /// ADR 0069 stage 4b, service to worker, once, right after `Ready`: the network broker the service started for it.
+    /// The values name handles the service already placed in this worker's process; they mean nothing elsewhere.
+    Broker {
+        pipe: u64,
+        process: u64,
+        pid: u32,
+    },
 }
 impl SignInMessage {
     fn valid(&self, console: u32) -> bool {
@@ -354,6 +361,13 @@ impl SignInMessage {
                     && user.len() <= 64
                     && !user.chars().any(char::is_control)
             }
+            Self::Broker { pipe, process, pid } => {
+                // Handle values are small multiples of four; zero and the special ones never name a real handle.
+                let handle = |value: u64| {
+                    value != 0 && value.is_multiple_of(4) && value <= u64::from(u32::MAX >> 1)
+                };
+                handle(*pipe) && handle(*process) && pipe != process && *pid != 0
+            }
             Self::Probe { challenge } | Self::Retire { challenge } => valid_id(challenge),
             Self::Stop { .. } | Self::Stopped { .. } => true,
         }
@@ -367,6 +381,7 @@ impl SignInMessage {
                 | Self::AttentionResult { .. }
                 | Self::Retire { .. }
                 | Self::Continue { .. }
+                | Self::Broker { .. }
         )
     }
     /// Decode only after a successful separately signed /signin/authorize
@@ -675,6 +690,22 @@ impl SignInChannel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_broker_is_handed_over_only_by_the_service_and_only_as_two_real_handles() {
+        let message = |pipe, process, pid| SignInMessage::Broker { pipe, process, pid };
+        assert!(message(0x1a4, 0x1a8, 42).valid(2));
+        assert!(message(0x1a4, 0x1a8, 42).is_service_message());
+        for refused in [
+            message(0, 0x1a8, 42),
+            message(0x1a4, 0, 42),
+            message(0x1a4, 0x1a4, 42),
+            message(0x1a5, 0x1a8, 42),
+            message(u64::MAX, 0x1a8, 42),
+            message(0x1a4, 0x1a8, 0),
+        ] {
+            assert!(!refused.valid(2));
+        }
+    }
     #[test]
     fn continuing_names_one_lease_console_and_user_and_comes_only_from_the_service() {
         let lease = uuid::Uuid::new_v4().to_string();

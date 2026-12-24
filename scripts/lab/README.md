@@ -85,3 +85,39 @@ Set `LAB_SETUP` to the installer path when running `scripts/lab/deploy-lab.sh` t
 Input safety: the viewer sends keys to whatever window is in front on the laptop, and the person may have their own
 chat or documents open there. Raise a window you own with `lab.mjs raise`, confirm with `lab.mjs foreground`, then type.
 Use key presses (`key e c h o ...`), not text insertion, which the viewer does not forward.
+
+## Without the laptop or the phone
+
+Stand-ins for when the devices are away. A pass here is recorded as an emulated run, never as a device result.
+
+**A virtual Windows computer** (`New-LabVm.ps1`, first created on December 24, 2026). Needs Hyper-V, a Windows 11
+Pro or Enterprise image, and one elevated run. It has a private network to this computer only, one SSH key, an
+administrator (`BeaconLab`) and a standard account to test (`BeaconTest`). Add an alias to `~/.ssh/config`:
+
+```text
+Host beacon-lab-vm
+  HostName 10.78.0.2
+  User BeaconLab
+  IdentityFile D:/Beacon-Secrets/remote/lab/vm/id_ed25519
+  IdentitiesOnly yes
+```
+
+then use the same scripts with `LAB_HOST=beacon-lab-vm`, `LAB_COMPUTER` (its name in Beacon) and `LAB_ACCOUNT_FILE`
+(`remote/lab/vm/test-account.json` under the private root).
+
+After `-Create`, run `activate-vm.sh` once (the evaluation starts out expired and would shut the machine down every
+hour; this lets it reach Microsoft's activation servers only, then closes that path). Then run `setup-vm.sh` once: it signs `BeaconTest` in for the first time, then installs, pairs and sets up
+unattended access with the product's own commands. It has not been run yet either.
+
+**This computer** (`this-pc.mjs`): a disposable host on this desktop and a headless Chrome beside it, for the
+ordinary signed-in path. It takes over the screen for about a minute.
+
+**The Android emulator** (`BeaconRemote_UI_20261115`, started with `-read-only` so nothing is kept): the phone app
+pairs with `http://10.0.2.2:3012`. Do not read its screen with `uiautomator dump`: that makes Android unbind Beacon's
+accessibility service, so the app reports accessibility as off and control stops. Use `adb exec-out screencap -p`.
+
+| Stand-in   | Good for                                                                                          | Not for                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Virtual PC | The SYSTEM service, sign-in screen, UAC, lock, restart, the broker's low-privilege account, files | Graphics-card encoding, true latency, sleep and Wake-on-LAN, several real monitors, a real network, sound by ear        |
+| This PC    | Beacon's own share of the latency, picture, input                                                 | The service, the sign-in screen, the network's share of the latency                                                     |
+| Emulator   | Pairing, unattended connect, control, app update, network changes                                 | Battery and vendor background limits, real Wi-Fi and roaming, waking the laptop, the phone's own encoder, feel of touch |

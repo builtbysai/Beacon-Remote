@@ -1,5 +1,5 @@
-//! ADR 0069 stage 4a: the frames between the privileged desktop worker and the unprivileged network broker. Nothing
-//! uses it yet; it exists so the boundary can be reviewed and tested on its own before the broker is built.
+//! ADR 0069 stage 4a: the frames between the privileged desktop worker (`broker_link.rs`) and the unprivileged network
+//! broker (`broker.rs`).
 //!
 //! Frame: `kind` (1 byte) · `length` (4 bytes, little endian) · `payload`. Each kind belongs to one direction and has
 //! its own size limit; a frame of the wrong direction, an unknown kind, an oversized length or a frame out of order is
@@ -13,14 +13,23 @@ pub enum Direction {
     ToWorker,
 }
 
-/// The data-channel lanes one connection carries (input, then the feature lanes); more are refused.
-pub const MAX_LANES: u8 = 8;
-/// A data-channel message is at most 4096 bytes on the wire to the viewer (ADR 0068); feature lanes carry file chunks.
-const MAX_LANE_MESSAGE: usize = 64 * 1024;
+/// The data-channel lanes one connection carries: input (0), the five feature lanes, then sound, the viewer's folder
+/// and its camera (`signin_relay::lane_channel` names them); more are refused.
+pub const MAX_LANES: u8 = 9;
+/// A data-channel message is at most Chrome's own limit, as on the connection itself (each lane checks its own size).
+pub const MAX_LANE_MESSAGE: usize = 256 * 1024;
+/// Bytes one lane may have on their way in one direction before its sender waits for `Sent` or `Taken`. A lane that is
+/// not being read therefore holds up only itself, never the video or the input, and neither side can be made to buffer
+/// more than this.
+pub const LANE_WINDOW: usize = 1024 * 1024;
+/// Encoded frames on their way to the network before the next one waits (the worker then skips captures).
+pub const VIDEO_WINDOW: usize = 2;
 /// One encoded frame: a 4K keyframe at the highest bitrate stays well under this.
 const MAX_VIDEO: usize = 4 * 1024 * 1024;
 const MAX_START: usize = 4096;
 const MAX_STATS: usize = 1024;
+/// A permission step or answer (JSON), as on the relay's control lane.
+const MAX_PERMISSION: usize = 4096;
 
 /// The connection the broker is to open, signed for this lease by the worker (the broker never holds the key).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,7 +38,11 @@ pub struct Start {
     pub lease_id: String,
     pub instance_id: String,
     pub console_session_id: u32,
-    /// Single-use, short-lived signaling proof (base64), opaque to the broker.
+    /// The server this computer is paired with.
+    pub server: String,
+    /// The worker's public key for this lease, which the server repeats to the viewer.
+    pub worker_public_key: String,
+    /// Single-use, short-lived signaling proof (the request's `Authorization` value), opaque to the broker.
     pub proof: String,
 }
 
@@ -48,6 +61,16 @@ pub enum Frame {
         text: bool,
         bytes: Vec<u8>,
     },
+    /// Open a lane's data channel (the broker knows each lane's name; the input lane opens with the connection).
+    OpenLane(u8),
+    CloseLane(u8),
+    /// The worker is done with this many bytes the viewer sent on a lane.
+    Taken {
+        lane: u8,
+        bytes: u32,
+    },
+    /// The owner's permission options or decision, for the viewer's signaling.
+    Answer(Vec<u8>),
     Stop,
     // Broker → worker.
     Connected,
@@ -59,6 +82,20 @@ pub enum Frame {
     },
     /// Counts only (never addresses or contents), as JSON.
     Stats(Vec<u8>),
+    Opened(u8),
+    /// Said exactly once for every lane that was opened, whoever closed it.
+    LaneClosed(u8),
+    /// This many bytes of a lane are on their way to the viewer.
+    Sent {
+        lane: u8,
+        bytes: u32,
+    },
+    /// One encoded frame has been handed to the network.
+    VideoSent,
+    /// The viewer lost a keyframe and asks for a new one.
+    Keyframe,
+    /// A permission step from the server, for the owner's feature relay (the worker checks it again).
+    Permission(Vec<u8>),
     Closed,
 }
 
@@ -69,10 +106,20 @@ impl Frame {
             Self::Video { .. } => 2,
             Self::Send { .. } => 3,
             Self::Stop => 4,
+            Self::OpenLane(_) => 5,
+            Self::CloseLane(_) => 6,
+            Self::Taken { .. } => 7,
+            Self::Answer(_) => 8,
             Self::Connected => 16,
             Self::Received { .. } => 17,
             Self::Stats(_) => 18,
             Self::Closed => 19,
+            Self::Opened(_) => 20,
+            Self::LaneClosed(_) => 21,
+            Self::Sent { .. } => 22,
+            Self::VideoSent => 23,
+            Self::Keyframe => 24,
+            Self::Permission(_) => 25,
         }
     }
     /// The direction a kind travels in, and the largest payload it may carry.
@@ -82,10 +129,17 @@ impl Frame {
             2 => (Direction::ToBroker, 4 + MAX_VIDEO),
             3 => (Direction::ToBroker, 2 + MAX_LANE_MESSAGE),
             4 => (Direction::ToBroker, 0),
+            5 | 6 => (Direction::ToBroker, 1),
+            7 => (Direction::ToBroker, 5),
+            8 => (Direction::ToBroker, MAX_PERMISSION),
             16 => (Direction::ToWorker, 0),
             17 => (Direction::ToWorker, 2 + MAX_LANE_MESSAGE),
             18 => (Direction::ToWorker, MAX_STATS),
             19 => (Direction::ToWorker, 0),
+            20 | 21 => (Direction::ToWorker, 1),
+            22 => (Direction::ToWorker, 5),
+            23 | 24 => (Direction::ToWorker, 0),
+            25 => (Direction::ToWorker, MAX_PERMISSION),
             _ => return None,
         })
     }
@@ -117,8 +171,27 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, WireError> {
             payload.extend_from_slice(bytes);
             payload
         }
-        Frame::Stats(bytes) => bytes.clone(),
-        Frame::Stop | Frame::Connected | Frame::Closed => Vec::new(),
+        Frame::OpenLane(lane)
+        | Frame::CloseLane(lane)
+        | Frame::Opened(lane)
+        | Frame::LaneClosed(lane) => {
+            if *lane >= MAX_LANES {
+                return Err(WireError::Malformed);
+            }
+            vec![*lane]
+        }
+        Frame::Taken { lane, bytes } | Frame::Sent { lane, bytes } => {
+            if *lane >= MAX_LANES {
+                return Err(WireError::Malformed);
+            }
+            let mut payload = vec![*lane];
+            payload.extend_from_slice(&bytes.to_le_bytes());
+            payload
+        }
+        Frame::Stats(bytes) | Frame::Answer(bytes) | Frame::Permission(bytes) => bytes.clone(),
+        Frame::Stop | Frame::Connected | Frame::Closed | Frame::VideoSent | Frame::Keyframe => {
+            Vec::new()
+        }
     };
     let code = frame.code();
     let (_, limit) = Frame::rule(code).ok_or(WireError::UnknownKind)?;
@@ -132,6 +205,22 @@ pub fn encode(frame: &Frame) -> Result<Vec<u8>, WireError> {
     Ok(out)
 }
 
+/// A video frame, copied once into memory that is cleared after it is written.
+pub fn encode_video(
+    duration_us: u32,
+    bytes: &[u8],
+) -> Result<zeroize::Zeroizing<Vec<u8>>, WireError> {
+    if bytes.is_empty() || bytes.len() > MAX_VIDEO {
+        return Err(WireError::TooLarge);
+    }
+    let mut out = zeroize::Zeroizing::new(Vec::with_capacity(9 + bytes.len()));
+    out.push(2);
+    out.extend_from_slice(&(4 + bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&duration_us.to_le_bytes());
+    out.extend_from_slice(bytes);
+    Ok(out)
+}
+
 fn parse(code: u8, payload: Vec<u8>) -> Result<Frame, WireError> {
     let lane = |payload: &[u8]| -> Result<(u8, bool, Vec<u8>), WireError> {
         match payload {
@@ -141,6 +230,16 @@ fn parse(code: u8, payload: Vec<u8>) -> Result<Frame, WireError> {
             _ => Err(WireError::Malformed),
         }
     };
+    let only_lane = |payload: &[u8]| match payload {
+        [lane] if *lane < MAX_LANES => Ok(*lane),
+        _ => Err(WireError::Malformed),
+    };
+    let count = |payload: &[u8]| match payload {
+        [lane, a, b, c, d] if *lane < MAX_LANES => {
+            Ok((*lane, u32::from_le_bytes([*a, *b, *c, *d])))
+        }
+        _ => Err(WireError::Malformed),
+    };
     Ok(match code {
         1 => {
             let start: Start =
@@ -148,6 +247,8 @@ fn parse(code: u8, payload: Vec<u8>) -> Result<Frame, WireError> {
             if start.lease_id.is_empty()
                 || start.instance_id.is_empty()
                 || start.proof.is_empty()
+                || start.server.is_empty()
+                || start.worker_public_key.is_empty()
                 || !(1..=0xffff_fffe).contains(&start.console_session_id)
             {
                 return Err(WireError::Malformed);
@@ -169,6 +270,13 @@ fn parse(code: u8, payload: Vec<u8>) -> Result<Frame, WireError> {
             Frame::Send { lane, text, bytes }
         }
         4 => Frame::Stop,
+        5 => Frame::OpenLane(only_lane(&payload)?),
+        6 => Frame::CloseLane(only_lane(&payload)?),
+        7 => {
+            let (lane, bytes) = count(&payload)?;
+            Frame::Taken { lane, bytes }
+        }
+        8 => Frame::Answer(payload),
         16 => Frame::Connected,
         17 => {
             let (lane, text, bytes) = lane(&payload)?;
@@ -176,6 +284,15 @@ fn parse(code: u8, payload: Vec<u8>) -> Result<Frame, WireError> {
         }
         18 => Frame::Stats(payload),
         19 => Frame::Closed,
+        20 => Frame::Opened(only_lane(&payload)?),
+        21 => Frame::LaneClosed(only_lane(&payload)?),
+        22 => {
+            let (lane, bytes) = count(&payload)?;
+            Frame::Sent { lane, bytes }
+        }
+        23 => Frame::VideoSent,
+        24 => Frame::Keyframe,
+        25 => Frame::Permission(payload),
         _ => return Err(WireError::UnknownKind),
     })
 }
@@ -274,7 +391,9 @@ mod tests {
             lease_id: "lease".into(),
             instance_id: "instance".into(),
             console_session_id: 2,
-            proof: "cHJvb2Y=".into(),
+            server: "https://example.test/".into(),
+            worker_public_key: "a2V5".into(),
+            proof: "Beacon-SignIn cHJvb2Y".into(),
         })
     }
 
@@ -306,6 +425,13 @@ mod tests {
                 text: true,
                 bytes: b"{\"type\":\"display\"}".to_vec(),
             },
+            Frame::OpenLane(6),
+            Frame::Taken {
+                lane: 6,
+                bytes: 70_000,
+            },
+            Frame::CloseLane(6),
+            Frame::Answer(b"{}".to_vec()),
             Frame::Stop,
         ];
         assert_eq!(read(Direction::ToBroker, &to_broker).unwrap(), to_broker);
@@ -317,9 +443,29 @@ mod tests {
                 bytes: vec![1, 2, 3],
             },
             Frame::Stats(b"{\"frames\":3}".to_vec()),
+            Frame::Opened(8),
+            Frame::Sent { lane: 8, bytes: 1 },
+            Frame::LaneClosed(8),
+            Frame::VideoSent,
+            Frame::Keyframe,
+            Frame::Permission(b"{}".to_vec()),
             Frame::Closed,
         ];
         assert_eq!(read(Direction::ToWorker, &to_worker).unwrap(), to_worker);
+    }
+
+    #[test]
+    fn a_video_frame_is_the_same_however_it_was_encoded() {
+        let frame = Frame::Video {
+            duration_us: 7,
+            bytes: vec![1, 2, 3],
+        };
+        assert_eq!(
+            *encode_video(7, &[1, 2, 3]).unwrap(),
+            encode(&frame).unwrap()
+        );
+        assert!(encode_video(7, &[]).is_err());
+        assert!(encode_video(7, &vec![0; MAX_VIDEO + 1]).is_err());
     }
 
     #[test]
@@ -381,6 +527,19 @@ mod tests {
             bad(17, &[0, 2], Direction::ToWorker),
             Err(WireError::Malformed)
         );
+        for (code, payload, direction) in [
+            (5, &[MAX_LANES][..], Direction::ToBroker),
+            (6, &[], Direction::ToBroker),
+            (7, &[0, 1, 0], Direction::ToBroker),
+            (20, &[MAX_LANES], Direction::ToWorker),
+            (22, &[MAX_LANES, 1, 0, 0, 0], Direction::ToWorker),
+        ] {
+            assert_eq!(
+                bad(code, payload, direction),
+                Err(WireError::Malformed),
+                "{code}"
+            );
+        }
         assert_eq!(
             bad(2, &[0, 0, 0, 0], Direction::ToBroker),
             Err(WireError::Malformed)
@@ -392,7 +551,7 @@ mod tests {
         assert_eq!(
             bad(
                 1,
-                b"{\"leaseId\":\"l\",\"instanceId\":\"i\",\"consoleSessionId\":0,\"proof\":\"p\"}",
+                b"{\"leaseId\":\"l\",\"instanceId\":\"i\",\"consoleSessionId\":0,\"server\":\"s\",\"workerPublicKey\":\"k\",\"proof\":\"p\"}",
                 Direction::ToBroker
             ),
             Err(WireError::Malformed)

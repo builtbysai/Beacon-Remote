@@ -2150,6 +2150,8 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
             Ok(())
         })()),
         Some("signin-worker") => Some(crate::signin_worker::run_as_process(arguments)),
+        // Started only by the worker, sandboxed (ADR 0069); without the worker's pipe it does nothing.
+        Some("network-broker") if arguments.len() == 2 => Some(crate::broker::run()),
         // One-step cleanup: the uninstaller asks for one administrator approval and everything goes.
         Some("cleanup-local") if arguments.len() <= 3 => {
             Some(cleanup_local(arguments.get(2).map(String::as_str)))

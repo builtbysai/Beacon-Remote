@@ -4,8 +4,16 @@
 
 #[cfg(windows)]
 pub mod availability;
-/// ADR 0069 stage 4a: the frames between the desktop worker and the network broker (not used yet).
-#[allow(dead_code)]
+/// ADR 0069 stage 4b: the network broker process, and the worker's side of its pipe.
+#[cfg(windows)]
+mod broker;
+#[cfg(windows)]
+mod broker_link;
+/// ADR 0069 stage 4b: starting the network broker sandboxed, and its pipe.
+#[cfg(windows)]
+pub mod broker_sandbox;
+/// ADR 0069 stage 4a: the frames between the desktop worker and the network broker.
+#[cfg(windows)]
 pub mod broker_wire;
 #[cfg(windows)]
 mod camera_setup;
@@ -43,6 +51,8 @@ mod signin_indicator;
 pub mod signin_input;
 #[cfg(windows)]
 pub mod signin_ipc;
+#[cfg(windows)]
+mod signin_lane;
 #[cfg(windows)]
 mod signin_lease;
 #[cfg(windows)]
