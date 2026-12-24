@@ -182,6 +182,8 @@ const MAX_MESSAGE: u32 = 256 * 1024;
 const RECEIVE_BUFFER: u32 = 1024 * 1024;
 /// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
 const SEND_BUFFER: usize = 1024 * 1024;
+/// Hidden viewer addresses looked up per connection (a browser sends one or two).
+const MAX_LOOKUPS: usize = 4;
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
 /// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
@@ -315,6 +317,44 @@ fn local_candidate(
         candidate.sdp_mline_index = Some(0);
     }
     Ok(Some(candidate))
+}
+/// The random name a browser puts in place of its own local address ("<uuid>.local"), if `candidate` has one.
+fn hidden_name(candidate: &str) -> Option<&str> {
+    let name = candidate.split_whitespace().nth(4)?;
+    let id = name.strip_suffix(".local")?;
+    (id.len() == 36 && uuid::Uuid::try_parse(id).is_ok()).then_some(name)
+}
+/// `candidate` with `address` in place of its hidden name, if a viewer on this network could have that address.
+fn revealed(candidate: &str, address: std::net::IpAddr) -> Option<String> {
+    let name = hidden_name(candidate)?;
+    if address.is_loopback() || address.is_unspecified() || address.is_multicast() {
+        return None;
+    }
+    Some(candidate.replacen(name, &address.to_string(), 1))
+}
+/// Looks up a hidden name with Windows' own multicast DNS, which has its firewall rules and asks on every adapter (the
+/// WebRTC stack's own socket has neither). Without the address this computer cannot send to the viewer first, so its
+/// firewall drops the viewer's direct packets and two computers on one network connect through the internet.
+async fn reveal(mut candidate: RTCIceCandidateInit, found: mpsc::Sender<RTCIceCandidateInit>) {
+    let Some(name) = hidden_name(&candidate.candidate).map(str::to_owned) else {
+        return;
+    };
+    let Ok(Ok(addresses)) =
+        timeout(Duration::from_secs(5), tokio::net::lookup_host((name, 9))).await
+    else {
+        crate::signin_worker::trace("viewer's local name: not on this network");
+        return;
+    };
+    // A browser's name stands for one address; take IPv4 first, as this connection's sockets are.
+    if let Some(address) = addresses
+        .map(|address| address.ip())
+        .find(|address| address.is_ipv4())
+        .and_then(|address| revealed(&candidate.candidate, address))
+    {
+        crate::signin_worker::trace("viewer's local name: found on this network");
+        candidate.candidate = address;
+        let _ = found.send(candidate).await;
+    }
 }
 #[async_trait::async_trait]
 impl PeerConnectionEventHandler for Handler {
@@ -1031,6 +1071,7 @@ async fn peer(
             checked(&scope,false,pc.set_local_description(offer)).await?;
             let description=checked(&scope,false,async {Ok::<_,std::io::Error>(pc.local_description().await)}).await?.ok_or_else(rejected)?;
             signaling.send(Command::Offer{sdp:description.sdp})?;
+            let (reveals,mut revealed_candidates)=mpsc::channel(MAX_LOOKUPS);let mut lookups=0;
             let mut answered=false;let mut remote=Vec::<RTCIceCandidateInit>::new();
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
@@ -1154,6 +1195,10 @@ async fn peer(
                         Event::Candidate(candidate)=>{
                             if candidate.candidate.is_empty(){continue;}
                             let candidate=RTCIceCandidateInit{candidate:candidate.candidate,sdp_mid:candidate.sdp_mid,sdp_mline_index:candidate.sdp_m_line_index,..Default::default()};
+                            if lookups<MAX_LOOKUPS && hidden_name(&candidate.candidate).is_some() {
+                                lookups+=1;
+                                tokio::spawn(reveal(candidate.clone(),reveals.clone()));
+                            }
                             if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
                             else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                         },
@@ -1163,6 +1208,10 @@ async fn peer(
                         },
                         other=>{crate::signin_worker::trace(&format!("peer loop: unexpected signaling event ({})",match other {Event::Ready(_)=>"ready",Event::PeerReady=>"peer-ready",_=>"other"}));return Err(rejected());},
                     }}
+                },
+                Some(candidate)=revealed_candidates.recv()=>{
+                    if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
+                    else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                 },
                 candidate=candidate_receiver.recv()=>{
                     let candidate=candidate.ok_or_else(rejected)?;
@@ -1512,6 +1561,30 @@ mod tests {
         async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
             self.channels.try_send(channel).unwrap();
         }
+    }
+    #[test]
+    fn only_a_browsers_hidden_address_is_looked_up_and_replaced() {
+        let line = |address: &str| {
+            format!("candidate:1 1 udp 2113937151 {address} 63860 typ host generation 0 ufrag uyWe")
+        };
+        let hidden = line("034e559e-9108-499a-8caf-80db7205a3b1.local");
+        assert_eq!(
+            super::revealed(&hidden, "192.168.1.20".parse().unwrap()),
+            Some(line("192.168.1.20"))
+        );
+        for address in ["127.0.0.1", "0.0.0.0", "224.0.0.251"] {
+            assert_eq!(super::revealed(&hidden, address.parse().unwrap()), None);
+        }
+        for name in [
+            "192.168.1.20",
+            "printer.local",
+            "034e559e-9108-499a-8caf-80db7205a3b1.example.com",
+            "034e559e910849 9a8caf80db7205a3b1.local",
+            ".local",
+        ] {
+            assert_eq!(super::hidden_name(&line(name)), None, "{name}");
+        }
+        assert_eq!(super::hidden_name("candidate:1"), None);
     }
     #[test]
     fn a_frame_after_a_quiet_moment_is_followed_at_once_but_the_rate_holds() {

@@ -49,6 +49,23 @@ page beyond the round trip and the computer's part. The WebRTC library adds no p
 reports only). Next: an input ping on the sign-in connection to measure the input's own one-way time, then the
 same-network measurement (Chrome hides its local addresses behind mDNS names, so the lab's cable is not used yet).
 
+Built December 24, measured on the development computer only (Intel Iris Xe, 60 Hz; not yet in the lab):
+
+- **Keyframes only when asked.** A still Full HD page of text sent a 192 KB keyframe every second against about 400
+  bytes for a small change (682 KB at 4K). The sign-in connection sends one when the viewer asks, so periodic ones now
+  come once a minute. The older desktop path cannot be asked and keeps one a second. This Intel encoder honours the
+  setting only before it starts. Its speed setting gained nothing (fastest) or cost 5 ms (best), so it stays at the default; encoding
+  takes 8–9 ms at Full HD and 23 ms at 4K, part of it copying the picture back from and to the graphics card.
+- **No pause after a lone frame.** The loop slept out the interval after every frame, up to 16 ms if a key was pressed
+  just after a caret blink. It now paces the average rate.
+- **The viewer's hidden local address.** A browser sends a random `.local` name instead of its address. The WebRTC stack
+  asks for it on a socket of its own, without a firewall rule and on one adapter; the worker now also asks Windows, so it
+  can send to the viewer first and its firewall lets the direct path through. Whether this was what kept the lab on the
+  internet path is for the lab to show.
+
+Next here: keep the picture on the graphics card from capture to encoder (no copy back and forth), which matters most
+at 4K. IPv6 waits for an IPv6 STUN address: a browser hides its IPv6 address too, so offering ours alone opens nothing.
+
 ## Decision: the order of work
 
 1. **Measure the path on every run.** `e2e.mjs --latency` and the session quality record report the candidate pair
