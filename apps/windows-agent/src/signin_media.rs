@@ -64,15 +64,31 @@ const INTERVAL: Duration = Duration::from_millis(40);
 const SMOOTH_FPS: u32 = 60;
 const SMOOTH_BITRATE: u32 = 8_000_000;
 const SMOOTH_INTERVAL: Duration = Duration::from_millis(16);
-/// The time since the previous sample, within one fast frame and one second (the first is one sign-in interval).
+/// The time since the previous sample, up to one second (the first is one sign-in interval). Frames may leave closer
+/// together than the usual interval (see `Pacer`); their timestamps say so, or they would run ahead of the clock.
 fn sample_duration(last: &mut Option<Instant>) -> Duration {
     let now = Instant::now();
     let duration = last
         .map(|previous| now.saturating_duration_since(previous))
         .unwrap_or(INTERVAL)
-        .clamp(SMOOTH_INTERVAL, Duration::from_secs(1));
+        .clamp(Duration::from_millis(1), Duration::from_secs(1));
     *last = Some(now);
     duration
+}
+/// Keeps the average frame rate at the tier's, but lets a frame after a quiet moment be followed at once: the change a
+/// key press makes used to wait up to a whole interval if anything (a blinking caret) had just been sent.
+#[derive(Default)]
+struct Pacer {
+    /// When the frames sent so far would have ended at exactly the tier's rate.
+    paid: Option<Instant>,
+}
+impl Pacer {
+    /// One frame was sent; how long to wait before the next.
+    fn sent(&mut self, now: Instant, interval: Duration) -> Duration {
+        let paid = self.paid.map_or(now, |paid| paid.max(now)) + interval;
+        self.paid = Some(paid);
+        paid.saturating_duration_since(now + interval)
+    }
 }
 /// Whether the connection is showing the owner's unlocked desktop now (ADR 0068): the 60 fps tier is for that. The
 /// sign-in screen keeps the calmer tier, whose first Full HD frames reach the viewer sooner.
@@ -151,6 +167,33 @@ static SOUND_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Roadmap M4: the viewer shares a folder as a drive (on) or stops; `FOLDER_CHANGED` as for sound.
 static FOLDER_WANTED: AtomicBool = AtomicBool::new(false);
 static FOLDER_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Roadmap M6 (ADR 0073): the viewer turned its camera on or off; `CAMERA_CHANGED` as for sound. `CAMERA_OFFERED` is the
+/// owner's side saying this computer can show it, `CAMERA_ON` that its lane is open (the notice says so).
+static CAMERA_WANTED: AtomicBool = AtomicBool::new(false);
+static CAMERA_CHANGED: AtomicBool = AtomicBool::new(false);
+static CAMERA_OFFERED: AtomicBool = AtomicBool::new(false);
+static CAMERA_ON: AtomicBool = AtomicBool::new(false);
+/// The viewer turned its camera on or off.
+pub(crate) fn want_camera(on: bool) {
+    CAMERA_WANTED.store(on, Ordering::Release);
+    CAMERA_CHANGED.store(true, Ordering::Release);
+}
+pub(crate) fn offer_camera(available: bool) {
+    CAMERA_OFFERED.store(available, Ordering::Release);
+}
+pub(crate) fn camera_on(on: bool) {
+    CAMERA_ON.store(on, Ordering::Release);
+}
+pub(crate) fn camera_is_on() -> bool {
+    CAMERA_ON.load(Ordering::Acquire)
+}
+/// The display message, with `camera` only where the computer can show one (viewers refuse fields they do not know).
+fn with_camera(mut display: serde_json::Value, offered: bool) -> serde_json::Value {
+    if offered {
+        display["camera"] = true.into();
+    }
+    display
+}
 /// The viewer started or stopped sharing a folder.
 pub(crate) fn want_folder(on: bool) {
     FOLDER_WANTED.store(on, Ordering::Release);
@@ -167,6 +210,8 @@ const MAX_MESSAGE: u32 = 256 * 1024;
 const RECEIVE_BUFFER: u32 = 1024 * 1024;
 /// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
 const SEND_BUFFER: usize = 1024 * 1024;
+/// Hidden viewer addresses looked up per connection (a browser sends one or two).
+pub(crate) const MAX_LOOKUPS: usize = 4;
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
 /// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
@@ -270,7 +315,11 @@ async fn checked_by<T>(
     tokio::pin!(future);
     let deadline = tokio::time::sleep(Duration::from_secs(2));
     tokio::pin!(deadline);
-    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    // The first look back is in 10 ms: it was checked just now.
+    let mut tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(10),
+        Duration::from_millis(10),
+    );
     loop {
         tokio::select! { biased;
             _=&mut deadline=>return Err(rejected()),
@@ -300,6 +349,47 @@ pub(crate) fn local_candidate(
         candidate.sdp_mline_index = Some(0);
     }
     Ok(Some(candidate))
+}
+/// The random name a browser puts in place of its own local address ("<uuid>.local"), if `candidate` has one.
+pub(crate) fn hidden_name(candidate: &str) -> Option<&str> {
+    let name = candidate.split_whitespace().nth(4)?;
+    let id = name.strip_suffix(".local")?;
+    (id.len() == 36 && uuid::Uuid::try_parse(id).is_ok()).then_some(name)
+}
+/// `candidate` with `address` in place of its hidden name, if a viewer on this network could have that address.
+fn revealed(candidate: &str, address: std::net::IpAddr) -> Option<String> {
+    let name = hidden_name(candidate)?;
+    if address.is_loopback() || address.is_unspecified() || address.is_multicast() {
+        return None;
+    }
+    Some(candidate.replacen(name, &address.to_string(), 1))
+}
+/// Looks up a hidden name with Windows' own multicast DNS, which has its firewall rules and asks on every adapter (the
+/// WebRTC stack's own socket has neither). Without the address this computer cannot send to the viewer first, so its
+/// firewall drops the viewer's direct packets and two computers on one network connect through the internet.
+pub(crate) async fn reveal(
+    mut candidate: RTCIceCandidateInit,
+    found: mpsc::Sender<RTCIceCandidateInit>,
+) {
+    let Some(name) = hidden_name(&candidate.candidate).map(str::to_owned) else {
+        return;
+    };
+    let Ok(Ok(addresses)) =
+        timeout(Duration::from_secs(5), tokio::net::lookup_host((name, 9))).await
+    else {
+        crate::signin_worker::trace("viewer's local name: not on this network");
+        return;
+    };
+    // A browser's name stands for one address; take IPv4 first, as this connection's sockets are.
+    if let Some(address) = addresses
+        .map(|address| address.ip())
+        .find(|address| address.is_ipv4())
+        .and_then(|address| revealed(&candidate.candidate, address))
+    {
+        crate::signin_worker::trace("viewer's local name: found on this network");
+        candidate.candidate = address;
+        let _ = found.send(candidate).await;
+    }
 }
 #[async_trait::async_trait]
 impl PeerConnectionEventHandler for Handler {
@@ -410,7 +500,7 @@ fn resize(nv12: &mut Zeroizing<Vec<u8>>, size: &mut (u32, u32), next: (u32, u32)
     *nv12 = Zeroizing::new(vec![0u8; (next.0 * next.1 * 3 / 2) as usize]);
     publish_size(next);
 }
-// This thread owns COM/encoder/DXGI resources. It never starts them until the
+// This thread owns COM/encoder/DXGI resources. Only the encoder opens early; nothing of the screen starts until the
 // actual peer-connected callback has opened the separate native media gate.
 /// What the video loop does with this pass: encode, or wait for the next one.
 #[derive(Debug, PartialEq, Eq)]
@@ -439,6 +529,18 @@ fn video(
     completion: Arc<Completion>,
 ) -> Result<(), HostError> {
     let _end = EndScope(scope.clone());
+    // Opening an encoder takes a quarter to half a second, so it is done while the viewer connects. It needs nothing of
+    // the screen: Full HD is the sign-in screen's size, and a different desktop opens its own below, as before.
+    let (fps, bitrate, _) = tier(on_owner_desktop(&scope));
+    let mut ready = Encoder::on_request(WIDTH, HEIGHT, fps, bitrate)
+        .ok()
+        .map(|encoder| (encoder, fps));
+    // Nothing of the screen is touched until the viewer is connected under a live lease.
+    while scope.authorize().is_err() {
+        scope.authorize_signaling()?;
+        thread::sleep(Duration::from_millis(2));
+    }
+    completion.video.store(false, Ordering::Release);
     scope.authorize()?;
     crate::signin_worker::trace("video: starting capture");
     let mut capture = match SignInCapture::start(scope.clone()) {
@@ -455,12 +557,21 @@ fn video(
     let desktop = on_owner_desktop(&scope);
     let (fps, bitrate, _) = tier(desktop);
     let mut size = encode_size(capture.frame_size(), desktop);
-    let mut encoder = match Encoder::new(size.0, size.1, fps, bitrate_for(bitrate, size)) {
+    let mut retired_encoder = None;
+    let opened = match ready.take() {
+        Some((encoder, at)) if size == (WIDTH, HEIGHT) && at == fps => Ok(encoder),
+        other => {
+            // Closing it takes as long as opening one: after the capture, not before the first picture.
+            retired_encoder = other.map(|(encoder, _)| encoder);
+            Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size))
+        }
+    };
+    let mut encoder = match opened {
         Ok(encoder) if encoder.is_hardware() || size == (WIDTH, HEIGHT) => encoder,
         // The screen's own size is for a graphics-card encoder; software keeps Full HD.
         Ok(_) => {
             size = (WIDTH, HEIGHT);
-            Encoder::new(WIDTH, HEIGHT, fps, bitrate)?
+            Encoder::on_request(WIDTH, HEIGHT, fps, bitrate)?
         }
         Err(error) => {
             crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
@@ -469,7 +580,6 @@ fn video(
     };
     publish_size(size);
     crate::signin_worker::trace(&format!("video: encoder started at {}x{}", size.0, size.1));
-    let mut retired_encoder = None;
     let result = frames(
         &scope,
         &packets,
@@ -523,6 +633,7 @@ fn frames(
     let mut capture_to_encoded = Vec::<u128>::new();
     let mut keyframe_sent = None::<Instant>;
     let mut keyframes_asked = 0u32;
+    let mut pacer = Pacer::default();
     loop {
         scope.authorize()?;
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
@@ -537,7 +648,8 @@ fn frames(
         if wanted != smooth {
             let (fps, bitrate, _) = tier(wanted);
             let next = encode_size(source, wanted);
-            if let Ok(fresh) = Encoder::new(next.0, next.1, fps, bitrate_for(bitrate, next)) {
+            if let Ok(fresh) = Encoder::on_request(next.0, next.1, fps, bitrate_for(bitrate, next))
+            {
                 if !wanted || fresh.is_hardware() {
                     replace_encoder(encoder, retired_encoder, fresh);
                     if next != size {
@@ -567,7 +679,6 @@ fn frames(
             continue;
         }
         backed_up = None;
-        let started = Instant::now();
         // At the screen's own size the graphics card can hand over NV12 directly (ADR 0071).
         crate::signin_capture::want_nv12((source == Some(size)).then_some(size));
         let captured = match capture.next_frame() {
@@ -591,7 +702,7 @@ fn frames(
             let next = encode_size(source, smooth);
             if next != size {
                 let (fps, bitrate, _) = tier(smooth);
-                let fresh = Encoder::new(next.0, next.1, fps, bitrate_for(bitrate, next))?;
+                let fresh = Encoder::on_request(next.0, next.1, fps, bitrate_for(bitrate, next))?;
                 replace_encoder(encoder, retired_encoder, fresh);
                 resize(&mut nv12, &mut size, next);
                 index = 0;
@@ -659,7 +770,7 @@ fn frames(
                     "video: hardware encoder failed: {error}; switching to software"
                 ));
                 scope.authorize()?;
-                let software = Encoder::software(WIDTH, HEIGHT, FPS, BITRATE)?;
+                let software = Encoder::software_on_request(WIDTH, HEIGHT, FPS, BITRATE)?;
                 // Release the failed transform after capture teardown so a slow
                 // driver cannot block acknowledgement of the desktop handoff.
                 *retired_encoder = Some(std::mem::replace(encoder, software));
@@ -748,13 +859,14 @@ fn frames(
             // Part of a frame could not be queued. A fresh encoder starts with a keyframe, so the picture recovers on
             // the next frame. The old one is released after capture teardown, like a failed graphics encoder.
             let (fps, bitrate, _) = tier(smooth);
-            let fresh = Encoder::new(size.0, size.1, fps, bitrate_for(bitrate, size))?;
+            let fresh = Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size))?;
             replace_encoder(encoder, retired_encoder, fresh);
             index = 0;
             continue;
         }
         index = index.checked_add(1).ok_or_else(rejected)?;
-        if let Some(delay) = interval.checked_sub(started.elapsed()) {
+        let delay = pacer.sent(Instant::now(), interval);
+        if !delay.is_zero() {
             thread::sleep(delay);
         }
     }
@@ -775,6 +887,7 @@ async fn input(
     let mut desktop_checked = Instant::now();
     // The encoded size the viewer was last told: it checks every picture against it.
     let mut sent_size = encoded_size();
+    let mut sent_camera = false;
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{
             // Another account signed in on this console: say so before ending, so the viewer does not wait for a
@@ -795,17 +908,18 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
-                } else if monitors_announced && encoded_size()!=sent_size {
-                    // The picture's size changed (the screen's own resolution, another monitor): say so again.
+                } else if monitors_announced && (encoded_size()!=sent_size || CAMERA_OFFERED.load(Ordering::Acquire)!=sent_camera) {
+                    // The picture's size (the screen's own resolution, another monitor) or the camera offer changed: say so again.
+                    sent_camera=CAMERA_OFFERED.load(Ordering::Acquire);
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
                 sent_size=encoded_size();
             }
@@ -831,8 +945,8 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
             Some(DataChannelEvent::OnMessage(message))=>{
@@ -857,8 +971,8 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
-                    checked(&scope,true,channel.send_text(&geometry.to_string())).await?;
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
             },
             Some(DataChannelEvent::OnClose|DataChannelEvent::OnError)|None=>return Err(rejected()),
@@ -974,14 +1088,13 @@ pub(crate) fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSamp
         ),
     )?))
 }
-/// The video thread, once the viewer is connected. A lease or signaling metadata alone cannot start capture.
+/// The video thread. A lease or signaling metadata alone cannot start capture: it opens the encoder and waits.
 fn start_video(
     scope: &Arc<SignInScope>,
     packets: &mpsc::Sender<Packet>,
     cleanup: &Arc<Completion>,
 ) -> Result<JoinHandle<()>, HostError> {
     let (scope, packets, completion) = (scope.clone(), packets.clone(), cleanup.clone());
-    cleanup.video.store(false, Ordering::Release);
     Ok(thread::Builder::new()
         .name("signin-video".into())
         .spawn(move || {
@@ -1109,9 +1222,15 @@ impl Features {
         for (late, changed, wanted) in [
             (LateLane::Sound, &SOUND_CHANGED, &SOUND_WANTED),
             (LateLane::Folder, &FOLDER_CHANGED, &FOLDER_WANTED),
+            (LateLane::Camera, &CAMERA_CHANGED, &CAMERA_WANTED),
         ] {
             if self.started && changed.swap(false, Ordering::AcqRel) {
-                if wanted.load(Ordering::Acquire) && crate::signin_relay::late_available() {
+                // The camera (roadmap M6) also only where the owner's side offers it.
+                let offered = late != LateLane::Camera || CAMERA_OFFERED.load(Ordering::Acquire);
+                if wanted.load(Ordering::Acquire)
+                    && offered
+                    && crate::signin_relay::late_available()
+                {
                     let channel = lanes.open(late.number()).await?;
                     if !crate::signin_relay::attach_late(late, channel.clone()) {
                         let _ = channel.close().await;
@@ -1212,6 +1331,7 @@ async fn peer(
             checked(&scope,false,pc.set_local_description(offer)).await?;
             let description=checked(&scope,false,async {Ok::<_,std::io::Error>(pc.local_description().await)}).await?.ok_or_else(rejected)?;
             signaling.send(Command::Offer{sdp:description.sdp})?;
+            let (reveals,mut revealed_candidates)=mpsc::channel(MAX_LOOKUPS);let mut lookups=0;
             let mut answered=false;let mut remote=Vec::<RTCIceCandidateInit>::new();
             let (packets,mut receiver)=mpsc::channel::<Packet>(2);
             let mut video_thread=None::<JoinHandle<()>>;
@@ -1246,8 +1366,8 @@ async fn peer(
                     if answered {
                         for command in features.tick(&scope,&PeerLanes{pc:&pc,scope:&scope}).await? {signaling.send(command)?;}
                     }
-                    // A lease or signaling metadata alone cannot start capture.
-                    if answered && video_thread.is_none() && scope.authorize().is_ok() {
+                    // A lease or signaling metadata alone cannot start capture: the thread opens the encoder and waits.
+                    if video_thread.is_none() {
                         video_thread=Some(start_video(&scope,&packets,&cleanup)?);
                     }
                     if video_thread.as_ref().is_some_and(|thread|thread.is_finished()){crate::signin_worker::trace("peer loop: the video thread finished");return Err(rejected());}
@@ -1262,6 +1382,10 @@ async fn peer(
                         Event::Candidate(candidate)=>{
                             if candidate.candidate.is_empty(){continue;}
                             let candidate=RTCIceCandidateInit{candidate:candidate.candidate,sdp_mid:candidate.sdp_mid,sdp_mline_index:candidate.sdp_m_line_index,..Default::default()};
+                            if lookups<MAX_LOOKUPS && hidden_name(&candidate.candidate).is_some() {
+                                lookups+=1;
+                                tokio::spawn(reveal(candidate.clone(),reveals.clone()));
+                            }
                             if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
                             else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                         },
@@ -1271,6 +1395,10 @@ async fn peer(
                         },
                         other=>{crate::signin_worker::trace(&format!("peer loop: unexpected signaling event ({})",match other {Event::Ready(_)=>"ready",Event::PeerReady=>"peer-ready",_=>"other"}));return Err(rejected());},
                     }}
+                },
+                Some(candidate)=revealed_candidates.recv()=>{
+                    if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
+                    else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                 },
                 candidate=candidate_receiver.recv()=>{
                     let candidate=candidate.ok_or_else(rejected)?;
@@ -1347,10 +1475,11 @@ async fn brokered(
                     if link.take_keyframe_request() {
                         KEYFRAME_WANTED.store(true, Ordering::Release);
                     }
+                    // The thread opens the encoder and waits for the viewer before it touches the screen.
+                    if video_thread.is_none() {
+                        video_thread = Some(start_video(&scope, &packets, &cleanup)?);
+                    }
                     if scope.authorize().is_ok() {
-                        if video_thread.is_none() {
-                            video_thread = Some(start_video(&scope, &packets, &cleanup)?);
-                        }
                         for command in features.tick(&scope, &LinkLanes { link: &link, scope: &scope }).await? {
                             link.answer(&command)?;
                         }
@@ -1721,11 +1850,54 @@ mod tests {
         }
     }
     #[test]
+    fn only_a_browsers_hidden_address_is_looked_up_and_replaced() {
+        let line = |address: &str| {
+            format!("candidate:1 1 udp 2113937151 {address} 63860 typ host generation 0 ufrag uyWe")
+        };
+        let hidden = line("034e559e-9108-499a-8caf-80db7205a3b1.local");
+        assert_eq!(
+            super::revealed(&hidden, "192.168.1.20".parse().unwrap()),
+            Some(line("192.168.1.20"))
+        );
+        for address in ["127.0.0.1", "0.0.0.0", "224.0.0.251"] {
+            assert_eq!(super::revealed(&hidden, address.parse().unwrap()), None);
+        }
+        for name in [
+            "192.168.1.20",
+            "printer.local",
+            "034e559e-9108-499a-8caf-80db7205a3b1.example.com",
+            "034e559e910849 9a8caf80db7205a3b1.local",
+            ".local",
+        ] {
+            assert_eq!(super::hidden_name(&line(name)), None, "{name}");
+        }
+        assert_eq!(super::hidden_name("candidate:1"), None);
+    }
+    #[test]
+    fn a_frame_after_a_quiet_moment_is_followed_at_once_but_the_rate_holds() {
+        let interval = Duration::from_millis(16);
+        let mut pacer = super::Pacer::default();
+        let mut now = Instant::now();
+        // A caret blinks, then a key is pressed: no wait after the first frame, a whole one after the second.
+        assert_eq!(pacer.sent(now, interval), Duration::ZERO);
+        assert_eq!(pacer.sent(now, interval), interval);
+        // A screen that always has something new still gets the tier's rate.
+        let from = now;
+        for _ in 0..100 {
+            now += pacer.sent(now, interval);
+        }
+        assert!(now - from >= interval * 100);
+        // However long it was quiet, only one frame comes early.
+        now += Duration::from_secs(10);
+        assert_eq!(pacer.sent(now, interval), Duration::ZERO);
+        assert_eq!(pacer.sent(now, interval), interval);
+    }
+    #[test]
     fn sample_timestamps_follow_the_real_frame_rate() {
         let mut last = None;
         assert_eq!(super::sample_duration(&mut last), super::INTERVAL);
-        // Back to back: never shorter than one fast frame.
-        assert_eq!(super::sample_duration(&mut last), super::SMOOTH_INTERVAL);
+        // Back to back: the timestamp still moves on, but not ahead of the clock by a whole frame.
+        assert!(super::sample_duration(&mut last) < super::SMOOTH_INTERVAL);
         last = Some(Instant::now() - Duration::from_millis(33));
         let measured = super::sample_duration(&mut last);
         assert!(measured >= Duration::from_millis(33) && measured < Duration::from_millis(60));

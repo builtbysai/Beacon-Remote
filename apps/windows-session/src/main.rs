@@ -2,6 +2,8 @@ mod adapt;
 #[cfg(windows)]
 mod audio;
 #[cfg(windows)]
+mod camera_transport;
+#[cfg(windows)]
 mod capture;
 mod channel;
 #[cfg(windows)]
@@ -12,6 +14,8 @@ mod clipboard_image;
 mod clipboard_transport;
 #[cfg(windows)]
 mod cloud_folder;
+#[cfg(windows)]
+mod folder_sync;
 #[cfg(windows)]
 mod folder_transport;
 #[cfg(windows)]

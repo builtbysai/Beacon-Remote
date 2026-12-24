@@ -474,3 +474,47 @@ test("a throwing input disposer or UI observer cannot strand peer or signaling r
   assert.equal(f.socket.closed, 1);
   assert.deepEqual(f.ended, ["stopped"]);
 });
+
+test("the viewer's camera never outlives its connection, and is not opened by the computer", async () => {
+  const f = fixture();
+  const connection = await SignInConnection.start(
+    randomUUID(),
+    f.callbacks,
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  f.peer.state("connected");
+  f.peer.ondatachannel?.({ channel: inputChannel() });
+  const cameraLane = () => ({
+    ...inputChannel("beacon-camera-v1"),
+    ordered: false,
+    maxRetransmits: 0,
+  });
+  const cameraStream = () => {
+    const track = { stopped: 0, stop: () => void track.stopped++ };
+    const stream = { getTracks: () => [track], getVideoTracks: () => [] };
+    return { track, stream: stream as unknown as MediaStream };
+  };
+  // A lane the person did not ask for is closed; the connection goes on.
+  const unasked = cameraLane();
+  f.peer.ondatachannel?.({ channel: unasked });
+  assert.equal(unasked.closed, 1);
+  assert.equal(connection.canInput(), true);
+  // Turned off by the person: the camera stops, and they are not told what they just did.
+  let told = 0;
+  const first = cameraStream();
+  connection.expectCamera(first.stream, () => told++);
+  connection.expectCamera(null);
+  assert.deepEqual([first.track.stopped > 0, told], [true, 0]);
+  // The connection ends: so does the camera, and the page hears of it once.
+  const second = cameraStream();
+  connection.expectCamera(second.stream, () => told++);
+  connection.stop();
+  assert.deepEqual([second.track.stopped > 0, told], [true, 1]);
+  // Allowed by the browser only after the end: it goes off again at once.
+  const late = cameraStream();
+  connection.expectCamera(late.stream, () => told++);
+  await flush();
+  assert.deepEqual([late.track.stopped > 0, told], [true, 2]);
+});

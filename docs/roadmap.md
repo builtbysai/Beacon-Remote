@@ -193,13 +193,20 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
    the viewer's 7 ms (decode 1, to screen 6); fast-target keystroke to picture 127 ms median on a 45 ms round trip.
    The input ping is built (December 8): the computer offers `latencyPing`, the viewer times the input channel every
    2 s, and `e2e.mjs --latency` prints its round trip next to the network's; the next lab run splits the ~35–40 ms
-   still unaccounted for. Then intra refresh and the 16 ms pause after each frame.
-4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). Open: measure the same
-   network path in the lab (Chrome 158 hides local addresses behind mDNS names, so `--cable` still takes the internet).
-5. Direct path first: every local address, IPv6, router port mapping (owner's network only, with a setting).
+   still unaccounted for. Built December 24, not yet in the lab: keyframes only when asked instead of every second
+   (192 KB each at Full HD), no pause after a lone frame. Next: capture to encoder without leaving the graphics card.
+   Done December 24: the worker asked Windows who is on the console about 760 times a second at 2 ms each, two whole
+   processors on the lab VM, and input and frames waited behind it. A "yes" now stands for 10 ms while the active
+   console, the input desktop and the lease are still checked every time. One run before and one after on the VM
+   (four processors, software encoder, 2 ms network): keystroke to picture 173 to 76 ms, input round trip 73 to 3 ms.
+4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). The
+   same network path is measured in the lab VM since December 24; earlier `--cable` numbers took the internet.
+5. Direct path first: every local IPv4 address is offered, and since December 24 the browser's hidden address is looked
+   up through Windows. Open: IPv6 (needs STUN over IPv6), router port mapping (owner's network only, with a setting).
 6. Display: 120 Hz when the viewer's screen has it.
 7. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).
-8. Also: Connect to picture (3.1 s): start the encoder before the peer connects, send the lease with the wake.
+8. Also: Connect to picture (3.1 s). Built December 24, not yet in the lab: the encoder opens while the viewer connects
+   (0.25–0.63 s to open, measured locally). Next: send the lease with the wake.
 
 **M2. Clipboard formats.** Built December 4 (unit-tested, needs a device run): formatted text. Windows' "HTML Format"
 is read and written beside the text in both directions and in Automatic mode (up to 24 KB of formatting; larger
@@ -227,8 +234,11 @@ pressure and multi-touch through `InjectSyntheticPointerInput`; fractional wheel
 
 **M4. Drive mapping.** Built December 8, read-only (unit-tested, needs a lab run): Share folder on the viewer
 (Chrome and Edge) shows that folder on the computer as a drive letter through Windows Cloud Files, files fetched only
-when opened, removed when sharing stops. Design: [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md). Next:
-read-write. The original plan: A folder picked on the viewer's computer appears as a drive letter on the remote computer:
+when opened, removed when sharing stops. Design: [ADR 0072](decisions/0072-viewer-folder-as-a-drive.md). Until #271
+no file on the drive opened (callbacks had no path). Read-write is built on `feat/folder-write` (December 22, both
+sides; a local Cloud Files test and viewer unit tests, no lab or browser run): "Allow changes" under Share folder,
+offered when the computer advertises `shareFolderWrite`, asks the browser for read-write; saves, deletes, renames in
+one folder and new folders then reach the viewer. Next: a lab run with Chrome or Edge, then merge. The original plan: A folder picked on the viewer's computer appears as a drive letter on the remote computer:
 Windows Cloud Files on the remote side (no driver, contents fetched on demand over the files channel), the browser's
 File System Access API on the viewer's side (Chrome and Edge). Needs its own decision record first.
 
@@ -236,7 +246,8 @@ File System Access API on the viewer's side (Chrome and Edge). Needs its own dec
 the computer's sound on; the worker opens a `beacon-sound-v1` channel (unordered, no retransmits) as a seventh relay
 lane, the owner's session program captures the speakers by loopback as 20 ms Opus (ADR 0044) while the lane is open,
 not paused and not muted, and the viewer decodes it with WebCodecs and plays it about 60 ms behind, skipping ahead
-rather than playing late. Still open: the viewer's microphone (needs a signed driver). The owner's trusted connections get the computer's sound (on by default, with a switch), Opus at 20 ms
+rather than playing late. Fixed December 23: sound, and a shared folder, could be turned on only once per connection,
+and turning sound off could end the other tools. Still open: the viewer's microphone (needs a signed driver). The owner's trusted connections get the computer's sound (on by default, with a switch), Opus at 20 ms
 frames, in sync with the picture, following the default device. The viewer's microphone on Windows waits for driver
 signing (owner decision below).
 

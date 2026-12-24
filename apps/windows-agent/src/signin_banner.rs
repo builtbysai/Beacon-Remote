@@ -51,9 +51,13 @@ pub(crate) fn notice(controller: &str) -> String {
 
 /// The notice's two lines: what is happening (always whole), then who (a long name ends in an ellipsis) and what Stop
 /// does.
-pub(crate) fn lines(controller: &str) -> (&'static str, String) {
+pub(crate) fn lines(controller: &str, camera: bool) -> (&'static str, String) {
     (
-        "This computer is being controlled remotely",
+        if camera {
+            "Controlled remotely · Your viewer's camera is on"
+        } else {
+            "This computer is being controlled remotely"
+        },
         format!("{} · Stop ends it now", controller_name(controller)),
     )
 }
@@ -151,7 +155,7 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
             GetDpiForSystem, SetThreadDpiAwarenessContext,
             DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         },
-        WindowsAndMessaging::{SendMessageW, WM_SETFONT, WS_BORDER},
+        WindowsAndMessaging::{SendMessageW, SetWindowTextW, WM_SETFONT, WS_BORDER},
     };
     unsafe {
         // Sized for the screen it is on: the notice was a fixed 560 px, tiny on a high-DPI laptop.
@@ -224,7 +228,8 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
         if window.is_null() {
             return Err(std::io::Error::last_os_error().into());
         }
-        let (title, detail) = lines(controller);
+        let mut camera = crate::signin_media::camera_is_on();
+        let (title, detail) = lines(controller, camera);
         let title_font = crate::native_ui::gdi_font(s(15), 600);
         let detail_font = crate::native_ui::gdi_font(s(12), 400);
         let button_font = crate::native_ui::gdi_font(s(14), 600);
@@ -286,6 +291,9 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
             if close.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
                 KillTimer(window, 1);
                 DestroyWindow(window);
+            } else if camera != crate::signin_media::camera_is_on() {
+                camera = !camera;
+                SetWindowTextW(title_window, wide(lines(controller, camera).0).as_ptr());
             }
             while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
@@ -313,9 +321,10 @@ mod tests {
         );
         assert!(notice(&"x".repeat(500)).len() < 200);
         assert_eq!(
-            lines("ann@example.com\n").1,
+            lines("ann@example.com\n", false).1,
             "ann@example.com · Stop ends it now"
         );
-        assert!(lines("ann").0.contains("controlled"));
+        assert!(lines("ann", false).0.contains("controlled"));
+        assert!(lines("ann", true).0.contains("camera is on"));
     }
 }

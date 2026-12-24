@@ -1,6 +1,9 @@
 # 0073: The viewer's camera as a camera on the computer (roadmap M6)
 
-Status: proposed December 22, 2026. Nothing is built. The owner approved device redirection in the parity plan
+Status: accepted December 23, 2026. Built so far: the browser's camera, encoder and Camera button, the
+`beacon-camera-v1` lane, putting frames together and decoding them on the computer, and the line in the notice. The
+virtual camera and its DLL (`apps/windows-camera`) are written and tested inside one program, never yet by Windows'
+camera service. The one-time elevated setup registers it (`camera_setup.rs`). Still to do: the Windows 11 run. Until a computer has the DLL registered it does not offer the camera, so nobody sees the button. H.264 Baseline only; the VP8 fallback is left out until a browser needs it. The owner approved device redirection in the parity plan
 ("Webcam ... Build first", [rdp-vnc-parity-roadmap.md](../rdp-vnc-parity-roadmap.md)); this record says how, so the
 build can start from an agreed design. Points marked **verify** must be confirmed on Windows 11 before code depends
 on them.
@@ -25,12 +28,22 @@ connection ends.
    - the installer ships and registers one small DLL, `beacon_camera_source.dll`, under its own CLSID, machine-wide
      (**verify** that a per-user registration is not visible to Frame Server, as we expect, since it runs as another
      account);
-   - the session program hands it decoded frames through a **shared-memory ring** (NV12, at most 1280×720, a few
-     frames deep) and an event, created by the session program with an ACL that grants only its own logon session
-     and the Frame Server service's account (**verify** the account name and that the service can open the section);
+   - the DLL travels **inside the signed agent program**, not beside it: the elevated setup writes it to
+     `Program Files\Beacon Remote Camera\<hash>` (administrators only) and registers it from there, so no file in the
+     user's own folders decides what a Windows service loads. Repair replaces it, removing the last sign-in installation
+     takes it away, and a copy the service still has open goes at the next restart. A failure here never fails setup;
+   - the session program hands it decoded frames through **shared memory** (three NV12 pictures of 1280×720, smaller
+     ones fitted in with black beside them). _Changed December 23:_ the DLL creates that memory, not the session
+     program. The service runs as `LocalService` in session 0, so the memory must be machine-wide (`Global\`), and an
+     ordinary user has no right to create that (`SeCreateGlobalPrivilege`). Its access list lets in SYSTEM,
+     LocalService and the one owner, whose identifier the session program gives the camera as an attribute. The memory
+     exists only while a program uses the camera, so otherwise nothing is copied;
    - the DLL does nothing but copy frames out of the ring into Media Foundation samples. It parses nothing from the
      network, opens no other file or key, and when there is no fresh frame it repeats the last one, then a black
      frame after 2 s.
+   - the DLL and the session program check everything the other wrote: slot numbers, and that a picture did not change
+     while it was copied. Windows' two functions are looked up at run time, because Windows 10 lacks them and linking
+     to them would keep the session program from starting there.
 3. **Viewer side: the browser's camera, encoded once.** "Camera" in the viewer asks `getUserMedia({video})` (the
    browser's own permission prompt is a second consent the computer cannot get around), encodes with WebCodecs
    `VideoEncoder` as H.264 Baseline (VP8 if H.264 encoding is not offered), 640×480 or 1280×720 at up to 30 fps,
@@ -50,6 +63,11 @@ connection ends.
    the computer says "Your viewer's camera is on" with Stop, and the viewer shows a lit Camera button. Off, Stop,
    pause, a lease that is not renewed or the connection ending stops the browser's camera, closes the lane and
    releases the virtual camera at once.
+
+The owner's session program says whether it can show a camera (`{"type":"camera","available":…}` on the relay's
+control lane); the worker adds `camera` to the display message only then, and opens the lane only when the viewer
+asks. The website must be deployed before an installer that offers the camera, because an older viewer refuses a
+display message with a field it does not know.
 
 ## Why this way
 

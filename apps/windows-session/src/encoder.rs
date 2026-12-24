@@ -13,10 +13,15 @@ use windows::{
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 const MAX_PACKET: u32 = 4 * 1024 * 1024;
+/// How often a keyframe comes by itself, in seconds. A keyframe is hundreds of times the size of a small change (a still
+/// Full HD page of text: 190 KB against 400 bytes), so each one makes that moment's picture arrive late.
+const KEYFRAME_SECONDS: u32 = 1;
+/// The same for a connection that sends one whenever its viewer asks: only a safety net.
+const REQUESTED_KEYFRAME_SECONDS: u32 = 60;
 
-struct Runtime;
+pub(crate) struct Runtime;
 impl Runtime {
-    fn start() -> Result<Self, Error> {
+    pub(crate) fn start() -> Result<Self, Error> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
@@ -60,15 +65,31 @@ impl Encoder {
     /// The graphics card's H.264 encoder when it works (far less CPU), otherwise the inbox software one.
     /// `BEACON_SOFTWARE_ENCODER=1` forces software.
     pub fn new(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, Error> {
+        Self::open(width, height, fps, bitrate, KEYFRAME_SECONDS)
+    }
+
+    /// `new` for a connection that passes on its viewer's keyframe requests (`force_keyframe`): no large periodic
+    /// keyframes in between.
+    pub fn on_request(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, Error> {
+        Self::open(width, height, fps, bitrate, REQUESTED_KEYFRAME_SECONDS)
+    }
+
+    fn open(
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+        keyframe_seconds: u32,
+    ) -> Result<Self, Error> {
         if std::env::var_os("BEACON_SOFTWARE_ENCODER").is_none() {
-            match Self::hardware(width, height, fps, bitrate) {
+            match Self::hardware(width, height, fps, bitrate, keyframe_seconds) {
                 Ok(encoder) => return Ok(encoder),
                 Err(error) => {
                     println!("Hardware H.264 encoder unavailable ({error}); using software.")
                 }
             }
         }
-        Self::software(width, height, fps, bitrate)
+        Self::inbox(width, height, fps, bitrate, keyframe_seconds)
     }
 
     fn check(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<(), Error> {
@@ -88,6 +109,26 @@ impl Encoder {
     }
 
     pub fn software(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, Error> {
+        Self::inbox(width, height, fps, bitrate, KEYFRAME_SECONDS)
+    }
+
+    /// `software`, as `on_request` is to `new`.
+    pub fn software_on_request(
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+    ) -> Result<Self, Error> {
+        Self::inbox(width, height, fps, bitrate, REQUESTED_KEYFRAME_SECONDS)
+    }
+
+    fn inbox(
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+        keyframe_seconds: u32,
+    ) -> Result<Self, Error> {
         Self::check(width, height, fps, bitrate)?;
         let runtime = Runtime::start()?;
         // Explicit inbox software MFT.
@@ -98,7 +139,10 @@ impl Encoder {
             let codec: ICodecAPI = transform.cast()?;
             codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))?;
             codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32))?;
-            codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps))?;
+            codec.SetValue(
+                &CODECAPI_AVEncMPVGOPSize,
+                &VARIANT::from(fps * keyframe_seconds),
+            )?;
             let output = media_type(width, height, fps, &MFVideoFormat_H264)?;
             output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, 66)?; // H.264 Baseline: no B frames.
@@ -121,7 +165,13 @@ impl Encoder {
     }
 
     /// The first hardware H.264 encoder, proven by encoding a few blank frames before it is trusted.
-    fn hardware(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, Error> {
+    fn hardware(
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+        keyframe_seconds: u32,
+    ) -> Result<Self, Error> {
         Self::check(width, height, fps, bitrate)?;
         let runtime = Runtime::start()?;
         let input_type = MFT_REGISTER_TYPE_INFO {
@@ -167,7 +217,10 @@ impl Encoder {
             let codec: ICodecAPI = transform.cast()?;
             let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
             let _ = codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(0u32));
-            let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(fps));
+            let _ = codec.SetValue(
+                &CODECAPI_AVEncMPVGOPSize,
+                &VARIANT::from(fps * keyframe_seconds),
+            );
             let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &VARIANT::from(0u32));
             let _ = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate));
             let output = media_type(width, height, fps, &MFVideoFormat_H264)?;
@@ -399,7 +452,7 @@ impl Encoder {
     }
 }
 
-unsafe fn media_type(
+pub(crate) unsafe fn media_type(
     width: u32,
     height: u32,
     fps: u32,
@@ -513,4 +566,50 @@ pub fn benchmark() -> Result<(), Error> {
     }
     println!("Synthetic 1280x720 H.264: {outputs} frames, {bytes} bytes, first packet {:.2} ms, mean encode/readback {:.2} ms, IDR {idr}, SPS {sps}, PPS {pps}. Packets stayed in memory; no screen capture, recording or upload.", first.unwrap().as_secs_f64()*1000.0, encode_time.as_secs_f64()*1000.0/90.0);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keyframes(encoder: &mut Encoder, ask_at: u64) -> Vec<u64> {
+        let (width, height) = (320usize, 240usize);
+        let mut nv12 = vec![128u8; width * height * 3 / 2];
+        let mut found = Vec::new();
+        for index in 0..90u64 {
+            nv12[index as usize * 7] = 20;
+            if index == ask_at {
+                encoder.force_keyframe();
+            }
+            for frame in encoder.encode(&nv12, index).unwrap() {
+                if frame
+                    .bytes
+                    .windows(4)
+                    .any(|bytes| bytes[..3] == [0, 0, 1] && bytes[3] & 0x1f == 5)
+                {
+                    found.push(index);
+                }
+            }
+        }
+        found
+    }
+
+    /// Three seconds of a nearly still picture: a keyframe at the start and when asked, none in between; the ordinary
+    /// encoder still sends one a second for viewers that cannot ask.
+    #[test]
+    fn an_on_request_encoder_sends_keyframes_only_when_asked() {
+        let mut encoder = Encoder::software_on_request(320, 240, 30, 500_000).unwrap();
+        assert_eq!(keyframes(&mut encoder, 50), [0, 50]);
+        drop(encoder);
+        let mut encoder = Encoder::software(320, 240, 30, 500_000).unwrap();
+        assert_eq!(keyframes(&mut encoder, u64::MAX), [0, 30, 60]);
+    }
+    /// The same on this computer's graphics card, where there is one.
+    #[test]
+    #[ignore = "needs a graphics-card encoder"]
+    fn a_graphics_card_encoder_sends_keyframes_only_when_asked() {
+        let mut encoder = Encoder::on_request(320, 240, 30, 500_000).unwrap();
+        assert!(encoder.is_hardware());
+        assert_eq!(keyframes(&mut encoder, 50), [0, 50]);
+    }
 }

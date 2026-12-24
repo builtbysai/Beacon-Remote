@@ -568,6 +568,10 @@ fn install(machine: &str, server: &str, owner: &str, enable: bool) -> Result<(),
     crate::sas_policy::allow_services(&data_root)?;
     // Wake & connect: the network cards may wake this computer on a magic packet (best effort, never fails setup).
     let _ = crate::network::enable_wake_on_magic_packet();
+    // The viewer's camera, for Windows' camera service. Without it everything else still works, so it never fails setup.
+    if let Err(error) = crate::camera_setup::install() {
+        diag(machine, &format!("could not register the camera: {error}"));
+    }
     service.start::<&str>(&[])?;
     Ok(())
 }
@@ -681,6 +685,9 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
         // (Its own log folder is gone, so this goes to the elevated command's output.)
         if let Err(error) = crate::sas_policy::restore(&data_root) {
             eprintln!("Could not restore the Ctrl+Alt+Del policy: {error}");
+        }
+        if let Err(error) = crate::camera_setup::remove() {
+            eprintln!("Could not remove the camera: {error}");
         }
     }
     Ok(())
@@ -1275,6 +1282,9 @@ fn remove_after_owner_removal(machine: &str) -> Result<(), HostError> {
                 machine,
                 &format!("could not restore the Ctrl+Alt+Del policy: {error}"),
             );
+        }
+        if let Err(error) = crate::camera_setup::remove() {
+            diag(machine, &format!("could not remove the camera: {error}"));
         }
     }
     folders.extend([programs, data]);

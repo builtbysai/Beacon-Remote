@@ -351,12 +351,109 @@ pub(crate) fn console_allowed(console: u32) -> bool {
     locked_console() == Some(console) || owner_desktop_console(console)
 }
 
+/// Windows' last "yes" about who is on the console. Asking takes a millisecond or more, and a live connection checks
+/// hundreds of times a second: on a four-processor computer that alone kept two of them busy, and every key press and
+/// picture waited behind it. Only a "yes" is kept, only for `CONFIRMED_FOR`, and `on_console_desktop` still looks at
+/// everything that changes at once when the console locks, unlocks or changes hands, on every call.
+#[derive(Clone, PartialEq, Eq)]
+struct Confirmed {
+    at: std::time::Instant,
+    console: u32,
+    /// The account allowed to be continued for when this was asked; None on the sign-in desktop before that.
+    user: Option<String>,
+    /// The sign-in desktop, or (false) its owner's.
+    sign_in: bool,
+}
+const CONFIRMED_FOR: std::time::Duration = std::time::Duration::from_millis(10);
+static CONFIRMED: std::sync::Mutex<Option<Confirmed>> = std::sync::Mutex::new(None);
+
+impl Confirmed {
+    /// Pure, tested: this answer may stand for a check made at `now` of `console`, active being Windows' console now.
+    fn stands(
+        &self,
+        now: std::time::Instant,
+        console: u32,
+        active: u32,
+        user: Option<&str>,
+    ) -> bool {
+        self.console == console
+            && active == console
+            && self.user.as_deref() == user
+            && now.saturating_duration_since(self.at) < CONFIRMED_FOR
+    }
+}
+
+/// This thread's desktop is the one receiving input now. Locking, unlocking and UAC all switch it.
+fn on_input_desktop() -> bool {
+    let mut input = 0i32;
+    unsafe {
+        GetUserObjectInformationW(
+            GetThreadDesktop(GetCurrentThreadId()),
+            UOI_IO,
+            std::ptr::from_mut(&mut input).cast(),
+            std::mem::size_of_val(&input) as u32,
+            null_mut(),
+        ) != 0
+            && input != 0
+    }
+}
+
+fn confirmed_recently(console: u32) -> bool {
+    let Some(last) = CONFIRMED.lock().ok().and_then(|last| last.clone()) else {
+        return false;
+    };
+    let active = unsafe { WTSGetActiveConsoleSessionId() };
+    if !last.stands(
+        std::time::Instant::now(),
+        console,
+        active,
+        continued_user().as_deref(),
+    ) || session_id().ok() != Some(console)
+        || !on_input_desktop()
+    {
+        return false;
+    }
+    let station = unsafe { GetProcessWindowStation() };
+    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    object_name(station).is_some_and(|name| name.eq_ignore_ascii_case("WinSta0"))
+        && (!last.sign_in
+            || object_name(desktop).is_some_and(|name| name.eq_ignore_ascii_case("Winlogon")))
+}
+
 /// This thread may capture or inject: on the sign-in desktop, or (continuing) on the console's input desktop while
 /// the owner is signed in there.
 pub(crate) fn on_console_desktop(console: u32) -> bool {
-    if on_signin_desktop(console) {
+    if confirmed_recently(console) {
         return true;
     }
+    // Counted from before Windows is asked, so a slow answer is already old when it arrives.
+    let at = std::time::Instant::now();
+    let user = continued_user();
+    let sign_in = on_signin_desktop(console);
+    if sign_in {
+        confirm(at, console, user, true);
+        return true;
+    }
+    // The owner's answer is the first thing asked below; a wait there makes this one too old to be used.
+    let allowed = on_owner_input_desktop(console);
+    if allowed {
+        confirm(at, console, user, false);
+    }
+    allowed
+}
+
+fn confirm(at: std::time::Instant, console: u32, user: Option<String>, sign_in: bool) {
+    if let Ok(mut last) = CONFIRMED.lock() {
+        *last = Some(Confirmed {
+            at,
+            console,
+            user,
+            sign_in,
+        });
+    }
+}
+
+fn on_owner_input_desktop(console: u32) -> bool {
     if !owner_desktop_console(console) {
         if !owner_arrives(console) {
             DESKTOP_CHECK.store(6, std::sync::atomic::Ordering::Relaxed);
@@ -377,19 +474,7 @@ pub(crate) fn on_console_desktop(console: u32) -> bool {
     // keep looking for up to ~3 s rather than end the connection on it.
     for attempt in 0..150 {
         follow_input_desktop();
-        let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
-        let mut input = 0i32;
-        let on_input = unsafe {
-            GetUserObjectInformationW(
-                desktop,
-                UOI_IO,
-                std::ptr::from_mut(&mut input).cast(),
-                std::mem::size_of_val(&input) as u32,
-                null_mut(),
-            ) != 0
-                && input != 0
-        };
-        if on_input {
+        if on_input_desktop() {
             return true;
         }
         if attempt == 149 || !owner_desktop_console(console) {
@@ -2214,6 +2299,26 @@ const WAKE_SETTLE_MS: u64 = 700;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_answer_about_the_console_stands_only_briefly_and_only_for_the_same_console_and_owner(
+    ) {
+        let at = std::time::Instant::now();
+        let last = Confirmed {
+            at,
+            console: 2,
+            user: Some("PC\\owner".into()),
+            sign_in: false,
+        };
+        let soon = at + CONFIRMED_FOR / 2;
+        let owner = Some("PC\\owner");
+        assert!(last.stands(soon, 2, 2, owner));
+        assert!(!last.stands(at + CONFIRMED_FOR, 2, 2, owner), "too old");
+        assert!(!last.stands(soon, 3, 3, owner), "another console");
+        assert!(!last.stands(soon, 2, 3, owner), "the console changed hands");
+        assert!(!last.stands(soon, 2, 2, None), "no longer continuing");
+        assert!(!last.stands(soon, 2, 2, Some("PC\\other")), "another owner");
+    }
 
     #[test]
     fn the_prompt_helper_presses_a_key_only_on_the_lock_screen_picture() {

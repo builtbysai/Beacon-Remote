@@ -28,18 +28,20 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
     "beacon-ui-tree-v1",
 ];
 
-/// Lanes opened only when the viewer asks, after the feature lanes: the computer's sound (roadmap M5) and the viewer's
-/// folder as a drive (roadmap M4, ADR 0072).
+/// Lanes opened only when the viewer asks, after the feature lanes: the computer's sound (roadmap M5), the viewer's
+/// folder as a drive (roadmap M4, ADR 0072) and the viewer's camera (roadmap M6, ADR 0073).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LateLane {
     Sound,
     Folder,
+    Camera,
 }
 impl LateLane {
     pub(crate) fn label(self) -> &'static str {
         match self {
             LateLane::Sound => "beacon-sound-v1",
             LateLane::Folder => "beacon-folder-v1",
+            LateLane::Camera => "beacon-camera-v1",
         }
     }
     pub(crate) fn number(self) -> u8 {
@@ -47,6 +49,7 @@ impl LateLane {
             + match self {
                 LateLane::Sound => 1,
                 LateLane::Folder => 2,
+                LateLane::Camera => 3,
             }
     }
 }
@@ -64,14 +67,14 @@ pub(crate) fn lane_channel(lane: u8) -> Option<(&'static str, RTCDataChannelInit
     if let Some(label) = FEATURE_LABELS.get(lane as usize - 1) {
         return Some((label, ordered));
     }
-    let late = [LateLane::Sound, LateLane::Folder]
+    let late = [LateLane::Sound, LateLane::Folder, LateLane::Camera]
         .into_iter()
         .find(|late| late.number() == lane)?;
     Some((
         late.label(),
         match late {
             // Unordered and without retransmits: a lost packet never holds up the next ones.
-            LateLane::Sound => RTCDataChannelInit {
+            LateLane::Sound | LateLane::Camera => RTCDataChannelInit {
                 ordered: false,
                 max_retransmits: Some(0),
                 ..Default::default()
@@ -175,6 +178,17 @@ pub(crate) fn owner_permission(payload: &[u8]) -> Option<Command> {
         }
         _ => None,
     }
+}
+
+/// The owner's lane-0 message that says whether this computer can show the viewer's camera now.
+fn camera_offer(payload: &[u8]) -> Option<bool> {
+    if payload.len() > 4096 {
+        return None;
+    }
+    let body: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    (body["type"] == "camera")
+        .then(|| body["available"].as_bool())
+        .flatten()
 }
 
 /// The owner's session program, installed per user: `…\AppData\Local\Programs\Beacon Remote\beacon-remote-session.exe`.
@@ -327,7 +341,9 @@ pub(crate) async fn run(
             else {
                 // Lane 0 from the owner's side: permission options and decisions, for the viewer's signaling.
                 if frame.channel == 0 && frame.kind == Kind::Text {
-                    if let Some(command) = owner_permission(&frame.payload) {
+                    if let Some(available) = camera_offer(&frame.payload) {
+                        crate::signin_media::offer_camera(available);
+                    } else if let Some(command) = owner_permission(&frame.payload) {
                         if reader_from_owner.send(command).await.is_err() {
                             break;
                         }
@@ -350,7 +366,8 @@ pub(crate) async fn run(
                 }
                 Kind::Open => true,
             };
-            if !sent {
+            // The viewer may close sound or its folder while a message is on its way; the other tools go on.
+            if !sent && late.is_none() {
                 break;
             }
         }
@@ -379,8 +396,16 @@ pub(crate) async fn run(
                 let Some((lane, channel)) = wanted else { continue };
                 let number = lane.number();
                 let current = late_slots.lock().ok().and_then(|mut slots| slots.remove(&number));
+                if lane == LateLane::Camera {
+                    crate::signin_media::camera_on(channel.is_some());
+                }
                 if let Some(old) = current {
                     let _ = old.close().await;
+                    // Said here, in order: the old channel's own close event may come after the next one opens.
+                    let mut out = writer.lock().await;
+                    if write_frame(&mut *out, number, Kind::Close, &[]).await.is_err() {
+                        break "could not write to the owner's side".to_owned();
+                    }
                 }
                 if let Some(channel) = channel {
                     if let Ok(mut slots) = late_slots.lock() {
@@ -388,6 +413,7 @@ pub(crate) async fn run(
                     }
                     // Viewer to owner, as for the feature lanes: opening, messages and closing.
                     let writer = writer.clone();
+                    let slots = late_slots.clone();
                     tokio::spawn(async move {
                         while let Some(event) = channel.poll().await {
                             let (kind, payload) = match event {
@@ -401,7 +427,17 @@ pub(crate) async fn run(
                             };
                             let closing = kind == Kind::Close;
                             let mut out = writer.lock().await;
+                            // Replaced or turned off: this lane belongs to another channel, or to none.
+                            let current = slots.lock().is_ok_and(|slots| {
+                                slots.get(&number).is_some_and(|now| Arc::ptr_eq(now, &channel))
+                            });
+                            if !current {
+                                break;
+                            }
                             if write_frame(&mut *out, number, kind, &payload).await.is_err() || closing {
+                                if lane == LateLane::Camera {
+                                    crate::signin_media::camera_on(false);
+                                }
                                 break;
                             }
                         }
@@ -435,6 +471,8 @@ pub(crate) async fn run(
     }
     reader.abort();
     set_control(None);
+    crate::signin_media::offer_camera(false);
+    crate::signin_media::camera_on(false);
     crate::signin_worker::trace(&format!("relay: ended ({reason})"));
     Ok(())
 }
@@ -455,6 +493,21 @@ mod tests {
             r"C:\Users\BeaconTest\AppData\Local\Programs\Beacon Remote\..\x\beacon-remote-session.exe",
         ] {
             assert!(!is_owner_session_program(Path::new(refused)), "{refused}");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_answer_offers_the_camera() {
+        use super::{camera_offer, owner_permission};
+        let offer = br#"{"type":"camera","available":true}"#;
+        assert_eq!(camera_offer(offer), Some(true));
+        assert!(owner_permission(offer).is_none());
+        for refused in [
+            &br#"{"type":"camera","available":"yes"}"#[..],
+            br#"{"type":"permission-options","available":true}"#,
+            b"camera",
+        ] {
+            assert_eq!(camera_offer(refused), None);
         }
     }
 

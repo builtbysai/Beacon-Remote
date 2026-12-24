@@ -15,6 +15,8 @@ pub mod broker_sandbox;
 /// ADR 0069 stage 4a: the frames between the desktop worker and the network broker.
 #[cfg(windows)]
 pub mod broker_wire;
+#[cfg(windows)]
+mod camera_setup;
 mod credentials;
 #[cfg(windows)]
 mod helper_lifetime;

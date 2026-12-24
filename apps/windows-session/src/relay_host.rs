@@ -35,7 +35,10 @@ pub const LANE_UI_TREE: usize = 5;
 pub const LANE_SOUND: usize = 6;
 /// The viewer's folder as a drive (roadmap M4, ADR 0072): opened by the worker only when the viewer shares one.
 pub const LANE_FOLDER: usize = 7;
-pub const LANES: u8 = 8;
+/// The viewer's camera (roadmap M6, ADR 0073): opened by the worker only when the viewer turns it on, and only where
+/// this side said it can show one.
+pub const LANE_CAMERA: usize = 8;
+pub const LANES: u8 = 9;
 
 /// The owner's standing local choices for files and recording, as a trusted desktop session starts with. Who is
 /// connected and the session id arrive in the worker's first control message (`start`).
@@ -190,6 +193,10 @@ where
     // Sound is not one of the permission-gated tools: it is the owner's own connection and starts only on request.
     let sound = crate::sound_transport::start(lanes[LANE_SOUND].clone(), authority());
     let folder = crate::folder_transport::start(lanes[LANE_FOLDER].clone(), authority());
+    let screen = crate::camera_transport::screen();
+    let camera = screen.clone().map(|screen| {
+        crate::camera_transport::start(lanes[LANE_CAMERA].clone(), authority(), screen)
+    });
     let allows = |scope: LiveScope, extras: u8| {
         let lane = match scope {
             LiveScope::Files => LANE_FILES,
@@ -212,6 +219,7 @@ where
     let mut advertised: Option<Vec<&'static str>> = None;
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let result: Result<(), Error> = async {
+        tell(&control, json!({"type":"camera","available":screen.is_some()})).await?;
         loop {
             tokio::select! {
                 _ = tick.tick() => {
@@ -304,6 +312,9 @@ where
     }
     let _ = tokio::time::timeout(Duration::from_secs(2), sound).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), folder).await;
+    if let Some(camera) = camera {
+        let _ = tokio::time::timeout(Duration::from_secs(3), camera).await;
+    }
     result
 }
 
@@ -550,6 +561,50 @@ mod tests {
             assert!(!is_signin_agent(Path::new(refused), files), "{refused}");
         }
         assert_eq!(pipe_name(2), r"\\.\pipe\beacon-remote-relay-2");
+    }
+
+    /// Sound off and on, or another folder after the first: the viewer closes the lane and opens it again on the same
+    /// connection, so its transport must outlive a close and end only with the relay.
+    #[tokio::test]
+    async fn sound_and_folder_lanes_can_open_again() {
+        use beacon_remote_session::relay_wire::{write_frame, Kind};
+        let (mut worker, owner) = tokio::io::duplex(1024);
+        let mut lanes = relayed(owner, 2)
+            .into_iter()
+            .map(|lane| lane as Arc<dyn Channel>);
+        // Without authority nothing is captured or mounted; only the lanes' own life is tested here.
+        let authority = || crate::input_transport::Authority {
+            last_activity: Arc::default(),
+            session: "test".into(),
+            display_id: None,
+            deadline: None,
+            epoch: Instant::now(),
+            lease: Arc::default(),
+            session_active: Arc::default(),
+            peer_active: Arc::default(),
+            connected: Arc::default(),
+            viewer_generation: Arc::default(),
+            generation: 1,
+            end_session_on_input_loss: false,
+        };
+        let served = [
+            crate::sound_transport::start(lanes.next().unwrap(), authority()),
+            crate::folder_transport::start(lanes.next().unwrap(), authority()),
+        ];
+        for lane in 0..2 {
+            for kind in [Kind::Open, Kind::Close] {
+                write_frame(&mut worker, lane, kind, &[]).await.unwrap();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(served.iter().all(|task| !task.is_finished()));
+        drop(worker);
+        for task in served {
+            tokio::time::timeout(Duration::from_secs(3), task)
+                .await
+                .expect("the lane outlived the relay")
+                .unwrap();
+        }
     }
 
     /// The worker opens the files lane right after its start message, before any "alive": the files transport must

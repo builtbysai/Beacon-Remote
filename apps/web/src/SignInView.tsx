@@ -1,4 +1,5 @@
 import { soundSupported } from "./sound-player.js";
+import { cameraSupported, openCamera } from "./camera-sender.js";
 import {
   readLocalClipboard,
   writeLocalClipboard,
@@ -425,16 +426,77 @@ export function SignInView({
     element.addEventListener("beacon-sound-offered", offered);
     return () => element.removeEventListener("beacon-sound-offered", offered);
   }, []);
+  // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
+  const [cameraOffered, setCameraOffered] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const cameraAsking = useRef(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setCameraOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-camera-offered", offered);
+    return () => element.removeEventListener("beacon-camera-offered", offered);
+  }, []);
+  const toggleCamera = async () => {
+    const tell = (on: boolean) =>
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-camera", { detail: on }),
+      );
+    if (cameraOn) {
+      connection.current?.expectCamera(null);
+      tell(false);
+      setCameraOn(false);
+      return;
+    }
+    if (!cameraSupported()) {
+      setStatus("Using your camera needs Chrome or Edge.");
+      return;
+    }
+    const active = connection.current;
+    if (!active || cameraAsking.current) return;
+    cameraAsking.current = true;
+    let stream: MediaStream;
+    try {
+      stream = await openCamera();
+    } catch {
+      setStatus("The browser did not give access to your camera.");
+      return;
+    } finally {
+      cameraAsking.current = false;
+    }
+    // The browser's question can take a while: the connection may have changed meanwhile.
+    if (connection.current !== active) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    active.expectCamera(stream, () => {
+      tell(false);
+      setCameraOn(false);
+      setStatus("Your camera is off.");
+    });
+    tell(true);
+    setCameraOn(true);
+  };
   // Roadmap M4: a folder of this device shared as a drive on the computer.
   const [folderOffered, setFolderOffered] = useState(false);
   const [sharedFolder, setSharedFolder] = useState<string | null>(null);
+  // Read-write only when the computer offers it and the person ticks the box before picking (ADR 0072).
+  const [folderWriteOffered, setFolderWriteOffered] = useState(false);
+  const [allowFolderChanges, setAllowFolderChanges] = useState(false);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
     const offered = (event: Event) =>
       setFolderOffered((event as CustomEvent).detail === true);
+    const writeOffered = (event: Event) =>
+      setFolderWriteOffered((event as CustomEvent).detail === true);
     element.addEventListener("beacon-folder-offered", offered);
-    return () => element.removeEventListener("beacon-folder-offered", offered);
+    element.addEventListener("beacon-folder-write-offered", writeOffered);
+    return () => {
+      element.removeEventListener("beacon-folder-offered", offered);
+      element.removeEventListener("beacon-folder-write-offered", writeOffered);
+    };
   }, []);
   const toggleFolder = async () => {
     if (sharedFolder !== null) {
@@ -449,7 +511,7 @@ export function SignInView({
     const picker = (
       window as Window & {
         showDirectoryPicker?: (options?: {
-          mode?: "read";
+          mode?: "read" | "readwrite";
         }) => Promise<FileSystemDirectoryHandle>;
       }
     ).showDirectoryPicker;
@@ -457,21 +519,29 @@ export function SignInView({
       setStatus("Sharing a folder needs Chrome or Edge.");
       return;
     }
+    // Asking for read-write makes the browser confirm it with its own prompt: a second consent the computer
+    // cannot get around.
+    const write = folderWriteOffered && allowFolderChanges;
     let root: FileSystemDirectoryHandle;
     try {
-      root = await picker({ mode: "read" });
+      root = await picker({ mode: write ? "readwrite" : "read" });
     } catch {
-      return; // The person closed the picker.
+      return; // The person closed the picker or refused changes.
     }
-    connection.current?.expectFolder(root, (status) => {
-      if (status === "unavailable") {
-        setSharedFolder(null);
-        setStatus("The computer could not show your folder as a drive.");
-      } else
-        setStatus(
-          `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (read-only).`,
-        );
-    });
+    const kind = write ? "the computer can change files in it" : "read-only";
+    connection.current?.expectFolder(
+      root,
+      (status) => {
+        if (status === "unavailable") {
+          setSharedFolder(null);
+          setStatus("The computer could not show your folder as a drive.");
+        } else
+          setStatus(
+            `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (${kind}).`,
+          );
+      },
+      write,
+    );
     video.current?.dispatchEvent(
       new CustomEvent("beacon-share-folder", { detail: true }),
     );
@@ -1344,7 +1414,9 @@ export function SignInView({
                 title={
                   sharedFolder !== null
                     ? `Stop sharing "${sharedFolder}"`
-                    : "Show a folder of this device as a drive on the computer (read-only)"
+                    : allowFolderChanges && folderWriteOffered
+                      ? "Show a folder of this device as a drive on the computer, which can change files in it"
+                      : "Show a folder of this device as a drive on the computer (read-only)"
                 }
                 onClick={() => void toggleFolder()}
               >
@@ -1354,6 +1426,41 @@ export function SignInView({
                 </span>
               </button>
             )}
+            {cameraOffered && input && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={cameraOn}
+                title={
+                  cameraOn
+                    ? "Turn your camera off"
+                    : "Use this device's camera on the computer"
+                }
+                onClick={() => void toggleCamera()}
+              >
+                <ViewerIcon name="camera" />
+                <span>{cameraOn ? "Camera on" : "Camera off"}</span>
+              </button>
+            )}
+            {folderOffered &&
+              folderWriteOffered &&
+              input &&
+              sharedFolder === null && (
+                <label
+                  className="rail-option"
+                  title="Let the computer change files here"
+                >
+                  <input
+                    type="checkbox"
+                    checked={allowFolderChanges}
+                    aria-label="Let the computer change files here"
+                    onChange={(event) =>
+                      setAllowFolderChanges(event.currentTarget.checked)
+                    }
+                  />
+                  <span>Allow changes</span>
+                </label>
+              )}
             {soundOffered && input && (
               <button
                 type="button"
