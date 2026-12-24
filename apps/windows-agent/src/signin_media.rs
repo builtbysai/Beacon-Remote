@@ -465,7 +465,7 @@ fn resize(nv12: &mut Zeroizing<Vec<u8>>, size: &mut (u32, u32), next: (u32, u32)
     *nv12 = Zeroizing::new(vec![0u8; (next.0 * next.1 * 3 / 2) as usize]);
     publish_size(next);
 }
-// This thread owns COM/encoder/DXGI resources. It never starts them until the
+// This thread owns COM/encoder/DXGI resources. Only the encoder opens early; nothing of the screen starts until the
 // actual peer-connected callback has opened the separate native media gate.
 /// What the video loop does with this pass: encode, or wait for the next one.
 #[derive(Debug, PartialEq, Eq)]
@@ -494,6 +494,18 @@ fn video(
     completion: Arc<Completion>,
 ) -> Result<(), HostError> {
     let _end = EndScope(scope.clone());
+    // Opening an encoder takes a quarter to half a second, so it is done while the viewer connects. It needs nothing of
+    // the screen: Full HD is the sign-in screen's size, and a different desktop opens its own below, as before.
+    let (fps, bitrate, _) = tier(on_owner_desktop(&scope));
+    let mut ready = Encoder::on_request(WIDTH, HEIGHT, fps, bitrate)
+        .ok()
+        .map(|encoder| (encoder, fps));
+    // Nothing of the screen is touched until the viewer is connected under a live lease.
+    while scope.authorize().is_err() {
+        scope.authorize_signaling()?;
+        thread::sleep(Duration::from_millis(2));
+    }
+    completion.video.store(false, Ordering::Release);
     scope.authorize()?;
     crate::signin_worker::trace("video: starting capture");
     let mut capture = match SignInCapture::start(scope.clone()) {
@@ -510,7 +522,16 @@ fn video(
     let desktop = on_owner_desktop(&scope);
     let (fps, bitrate, _) = tier(desktop);
     let mut size = encode_size(capture.frame_size(), desktop);
-    let mut encoder = match Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size)) {
+    let mut retired_encoder = None;
+    let opened = match ready.take() {
+        Some((encoder, at)) if size == (WIDTH, HEIGHT) && at == fps => Ok(encoder),
+        other => {
+            // Closing it takes as long as opening one: after the capture, not before the first picture.
+            retired_encoder = other.map(|(encoder, _)| encoder);
+            Encoder::on_request(size.0, size.1, fps, bitrate_for(bitrate, size))
+        }
+    };
+    let mut encoder = match opened {
         Ok(encoder) if encoder.is_hardware() || size == (WIDTH, HEIGHT) => encoder,
         // The screen's own size is for a graphics-card encoder; software keeps Full HD.
         Ok(_) => {
@@ -524,7 +545,6 @@ fn video(
     };
     publish_size(size);
     crate::signin_worker::trace(&format!("video: encoder started at {}x{}", size.0, size.1));
-    let mut retired_encoder = None;
     let result = frames(
         &scope,
         &packets,
@@ -1170,10 +1190,9 @@ async fn peer(
                             Err(_)=>crate::signin_worker::trace("relay unavailable"),
                         }
                     }
-                    // A lease or signaling metadata alone cannot start capture.
-                    if answered && video_thread.is_none() && scope.authorize().is_ok() {
+                    // A lease or signaling metadata alone cannot start capture: the thread opens the encoder and waits.
+                    if video_thread.is_none() {
                         let owned_scope=scope.clone();let owned_packets=packets.clone();let owned_completion=cleanup.clone();
-                        cleanup.video.store(false,Ordering::Release);
                         video_thread=Some(thread::Builder::new().name("signin-video".into()).spawn(move||{let _done=VideoDone(owned_completion.clone());if let Err(error)=video(owned_scope,owned_packets,owned_completion){crate::signin_worker::trace(&format!("video thread ended with an error: {error}"));}})?);
                     }
                     if video_thread.as_ref().is_some_and(|thread|thread.is_finished()){crate::signin_worker::trace("peer loop: the video thread finished");return Err(rejected());}

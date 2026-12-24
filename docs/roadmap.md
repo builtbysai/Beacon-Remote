@@ -201,7 +201,8 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
    up through Windows. Open: IPv6 (needs STUN over IPv6), router port mapping (owner's network only, with a setting).
 6. Display: 120 Hz when the viewer's screen has it.
 7. Relay near both ends: needs the owner's choice (Cloudflare TURN or own regions; a cost).
-8. Also: Connect to picture (3.1 s): start the encoder before the peer connects, send the lease with the wake.
+8. Also: Connect to picture (3.1 s). Built December 24, not yet in the lab: the encoder opens while the viewer connects
+   (0.25–0.63 s to open, measured locally). Next: send the lease with the wake.
 
 **M2. Clipboard formats.** Built December 4 (unit-tested, needs a device run): formatted text. Windows' "HTML Format"
 is read and written beside the text in both directions and in Automatic mode (up to 24 KB of formatting; larger
