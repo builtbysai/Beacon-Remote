@@ -38,6 +38,84 @@ function New-Password {
     ([Convert]::ToBase64String($bytes) -replace '[^A-Za-z0-9]', '') + 'aA1'
 }
 
+# Marks a boot store file as a system store, as bcdboot does; without it Windows Setup refuses the store. It edits the
+# file only, with Windows' own offline registry library: nothing is loaded into this computer's registry.
+function Set-SystemStoreMark([string]$Store) {
+    if (-not ('BeaconLab.OfflineHive' -as [type])) {
+        Add-Type -Namespace BeaconLab -Name OfflineHive -MemberDefinition @'
+[DllImport("offreg.dll", CharSet = CharSet.Unicode)] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+public static extern int OROpenHive(string path, out IntPtr hive);
+[DllImport("offreg.dll", CharSet = CharSet.Unicode)] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+public static extern int ORCreateKey(IntPtr key, string name, string type, int options, IntPtr security, out IntPtr made, out int disposition);
+[DllImport("offreg.dll", CharSet = CharSet.Unicode)] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+public static extern int ORSetValue(IntPtr key, string name, int type, byte[] data, int length);
+[DllImport("offreg.dll", CharSet = CharSet.Unicode)] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+public static extern int ORSaveHive(IntPtr hive, string path, int major, int minor);
+[DllImport("offreg.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] public static extern int ORCloseKey(IntPtr key);
+[DllImport("offreg.dll")] [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] public static extern int ORCloseHive(IntPtr hive);
+'@
+    }
+    $check = { param($status, $step) if ($status -ne 0) { throw "Marking the boot store failed at $step (error $status)." } }
+    $hive = [IntPtr]::Zero; $description = [IntPtr]::Zero; $disposition = 0
+    $saved = "$Store.new"
+    if (Test-Path -LiteralPath $saved) { Remove-Item -LiteralPath $saved -Force }
+    & $check ([BeaconLab.OfflineHive]::OROpenHive($Store, [ref]$hive)) 'opening'
+    try {
+        & $check ([BeaconLab.OfflineHive]::ORCreateKey($hive, 'Description', $null, 0, [IntPtr]::Zero, [ref]$description, [ref]$disposition)) 'its description'
+        $name0 = [Text.Encoding]::Unicode.GetBytes("BCD00000000`0")
+        & $check ([BeaconLab.OfflineHive]::ORSetValue($description, 'KeyName', 1, $name0, $name0.Length)) 'KeyName'
+        foreach ($flag in 'System', 'TreatAsSystem') {
+            & $check ([BeaconLab.OfflineHive]::ORSetValue($description, $flag, 4, [BitConverter]::GetBytes([int]1), 4)) $flag
+        }
+        & $check ([BeaconLab.OfflineHive]::ORSaveHive($hive, $saved, 6, 1)) 'saving'
+    } finally {
+        if ($description -ne [IntPtr]::Zero) { [void][BeaconLab.OfflineHive]::ORCloseKey($description) }
+        [void][BeaconLab.OfflineHive]::ORCloseHive($hive)
+    }
+    Get-ChildItem -LiteralPath (Split-Path $Store) -Filter "$(Split-Path $Store -Leaf)*" -Force |
+        Where-Object { $_.Name -eq (Split-Path $Store -Leaf) -or $_.Name -like '*.LOG*' } | Remove-Item -Force
+    Move-Item -LiteralPath $saved -Destination $Store
+}
+
+# For Windows builds (seen on 26300) whose bcdboot loads a new store under the registry name this computer's own store
+# already has (c0000035). bcdedit gives a new store a name of its own. Every call names the new disk's store with
+# /store: without it, bcdedit would change this computer's own boot settings.
+function Write-BootStore([string]$System, [string]$Windows, [string]$Store) {
+    $manager = "$Windows\Windows\Boot\EFI\bootmgfw.efi"
+    if (-not (Test-Path -LiteralPath $manager)) { throw 'The Windows image has no boot manager.' }
+    New-Item -ItemType Directory -Force -Path "$System\EFI\Microsoft\Boot", "$System\EFI\Boot" | Out-Null
+    Copy-Item -LiteralPath $manager -Destination "$System\EFI\Microsoft\Boot\bootmgfw.efi" -Force
+    Copy-Item -LiteralPath $manager -Destination "$System\EFI\Boot\bootx64.efi" -Force
+    Get-ChildItem -LiteralPath "$System\EFI\Microsoft\Boot" -Force | Where-Object Name -match '^BCD($|\.)' | Remove-Item -Force
+    $loader = "{$([guid]::NewGuid())}"
+    $steps = @(
+        , @('/createstore', $Store)
+        , @('/store', $Store, '/create', '{bootmgr}', '/d', 'Windows Boot Manager')
+        # hd_partition, not partition: the latter would record the disk file's path on this computer.
+        , @('/store', $Store, '/set', '{bootmgr}', 'device', "hd_partition=$System")
+        , @('/store', $Store, '/set', '{bootmgr}', 'path', '\EFI\Microsoft\Boot\bootmgfw.efi')
+        , @('/store', $Store, '/set', '{bootmgr}', 'locale', 'en-US')
+        , @('/store', $Store, '/create', $loader, '/d', 'Windows', '/application', 'osloader')
+        , @('/store', $Store, '/set', $loader, 'device', "hd_partition=$Windows")
+        , @('/store', $Store, '/set', $loader, 'osdevice', "hd_partition=$Windows")
+        , @('/store', $Store, '/set', $loader, 'path', '\Windows\system32\winload.efi')
+        , @('/store', $Store, '/set', $loader, 'systemroot', '\Windows')
+        , @('/store', $Store, '/set', $loader, 'locale', 'en-US')
+        , @('/store', $Store, '/set', '{bootmgr}', 'default', $loader)
+        , @('/store', $Store, '/set', '{bootmgr}', 'displayorder', $loader)
+        , @('/store', $Store, '/enum', 'all')
+    )
+    foreach ($step in $steps) {
+        $ErrorActionPreference = 'Continue'
+        $said = & "$env:WINDIR\System32\bcdedit.exe" @step 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($code -ne 0) { throw "bcdedit $step failed (exit $code): $said" }
+    }
+    $said
+    Set-SystemStoreMark $Store
+}
+
 if ($Prepare) {
     if (Test-Path -LiteralPath $private) { throw "$private already exists; not replacing its key and passwords." }
     if (-not (Test-Path -LiteralPath $PrivateRoot -PathType Container)) { throw 'The private root is missing.' }
@@ -106,15 +184,30 @@ try {
     $number = $mountedDisk.DiskNumber
     Initialize-Disk -Number $number -PartitionStyle GPT
     Get-Partition -DiskNumber $number -ErrorAction SilentlyContinue | Remove-Partition -Confirm:$false
-    $efi = New-Partition -DiskNumber $number -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -AssignDriveLetter
+    # An ordinary partition until its boot files are written: Windows need not give a system partition a drive letter.
+    $efi = New-Partition -DiskNumber $number -Size 260MB -AssignDriveLetter
     $efi | Format-Volume -FileSystem FAT32 -NewFileSystemLabel 'System' -Confirm:$false | Out-Null
     New-Partition -DiskNumber $number -Size 16MB -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' | Out-Null
     $windows = New-Partition -DiskNumber $number -UseMaximumSize -AssignDriveLetter
     $windows | Format-Volume -FileSystem NTFS -NewFileSystemLabel 'Windows' -Confirm:$false | Out-Null
     $target = "$($windows.DriveLetter):"
     Expand-WindowsImage -ImagePath $wim -Index $edition.ImageIndex -ApplyPath "$target\" | Out-Null
-    & "$env:WINDIR\System32\bcdboot.exe" "$target\Windows" /s "$($efi.DriveLetter):" /f UEFI | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'bcdboot failed' }
+    # Without a valid /s, bcdboot would change this computer's own boot files: the letter must be on the new disk.
+    $boot = Get-Partition -DiskNumber $number -PartitionNumber $efi.PartitionNumber
+    if ("$($boot.DriveLetter)" -notmatch '^[D-Z]$' -or (Get-Volume -DriveLetter $boot.DriveLetter).FileSystemLabel -ne 'System' -or
+        (Get-Partition -DriveLetter $boot.DriveLetter).DiskNumber -ne $number) { throw 'The new system partition has no drive letter of its own.' }
+    $root = "$($boot.DriveLetter):"
+    $store = "$root\EFI\Microsoft\Boot\BCD"
+    # What it writes to its error stream is not a failure by itself; its exit code and the files are what count.
+    $ErrorActionPreference = 'Continue'
+    $said = & "$env:WINDIR\System32\bcdboot.exe" "$target\Windows" /s $root /f UEFI /v 2>&1 | ForEach-Object { "$_" }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath $store) -or -not (Test-Path -LiteralPath "$root\EFI\Boot\bootx64.efi")) {
+        "bcdboot could not finish (exit $code): $($said | Select-Object -Last 1). Writing the boot store with bcdedit."
+        Write-BootStore -System $root -Windows $target -Store $store
+    }
+    Set-Partition -DiskNumber $number -PartitionNumber $efi.PartitionNumber -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
 
     Copy-Item -LiteralPath $openssh -Destination "$target\Program Files\OpenSSH" -Recurse
     New-Item -ItemType Directory -Force -Path "$target\Windows\Panther", "$target\Windows\Setup\Scripts" | Out-Null
