@@ -1,5 +1,5 @@
 //! ADR 0069 stage 4b, slice 1: start the network broker with the least the network needs, and the one private pipe
-//! to it. Nothing uses this yet; the worker keeps its in-process network path until the broker is built behind a flag.
+//! to it. Only builds with the `network-broker` feature start it; others keep the in-process network path.
 //!
 //! The broker runs:
 //! - in an AppContainer (`BeaconRemote.NetworkBroker`) whose only capability is the client network
@@ -23,20 +23,15 @@
 //! moment would fail. Start the broker before the worker's desktop threads, or review that window.
 use crate::HostError;
 use std::{
-    fs::File,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
     path::Path,
     ptr::{null, null_mut},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
     time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
-        HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+        GetLastError, LocalFree, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, HANDLE,
+        INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
     },
     Security::{
         Authorization::{
@@ -50,7 +45,7 @@ use windows_sys::Win32::{
         TOKEN_QUERY, TOKEN_USER,
     },
     Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
     },
     System::{
         JobObjects::{
@@ -74,14 +69,15 @@ use windows_sys::Win32::{
             HWINSTA, UOI_NAME,
         },
         Threading::{
-            CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
-            InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread,
-            UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-            CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
-            PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
-            PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-            STARTUPINFOEXW,
+            CreateEventW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
+            GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread,
+            UpdateProcThreadAttribute, WaitForMultipleObjects, WaitForSingleObject,
+            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+            EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+            PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTUPINFOEXW,
         },
+        IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
     },
 };
 
@@ -271,6 +267,9 @@ pub fn station_sddl(account: &str, container: &str) -> String {
 
 /// A window station made for the broker alone, closed when it is dropped.
 struct Station(HWINSTA);
+// Window station and desktop handles belong to the process, not to the thread that made them.
+unsafe impl Send for Station {}
+unsafe impl Send for Desktop {}
 impl Drop for Station {
     fn drop(&mut self) {
         unsafe { CloseWindowStation(self.0) };
@@ -433,7 +432,7 @@ impl Drop for Attributes {
 
 /// A running broker and its pipe. Dropping it closes the pipe and the job, which ends the broker.
 pub struct Broker {
-    pub pipe: File,
+    pipe: Option<OwnedHandle>,
     pub pid: u32,
     process: OwnedHandle,
     _job: OwnedHandle,
@@ -443,6 +442,20 @@ pub struct Broker {
 }
 
 impl Broker {
+    /// The worker's end of the pipe, once (inside a Tokio runtime).
+    pub fn take_pipe(
+        &mut self,
+    ) -> Result<tokio::net::windows::named_pipe::NamedPipeServer, HostError> {
+        let pipe = self
+            .pipe
+            .take()
+            .ok_or("The broker's pipe is already in use")?;
+        Ok(unsafe {
+            tokio::net::windows::named_pipe::NamedPipeServer::from_raw_handle(
+                pipe.into_raw_handle(),
+            )
+        }?)
+    }
     /// Whether the broker process has exited.
     pub fn exited(&self) -> bool {
         (unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) }) != WAIT_TIMEOUT
@@ -485,6 +498,34 @@ fn environment(pipe: &str, extra: &[(&str, &str)]) -> Vec<u16> {
     block
 }
 
+/// Waits for the broker to open `pipe`: false if it exited or did not within `CONNECT_WAIT`.
+fn opened(pipe: &OwnedHandle, process: &OwnedHandle) -> Result<bool, HostError> {
+    let event = owned(unsafe { CreateEventW(null(), 1, 0, null()) })?;
+    let mut overlapped = OVERLAPPED {
+        hEvent: event.as_raw_handle(),
+        ..Default::default()
+    };
+    if unsafe { ConnectNamedPipe(pipe.as_raw_handle(), &mut overlapped) } != 0 {
+        return Ok(true);
+    }
+    match unsafe { GetLastError() } {
+        ERROR_PIPE_CONNECTED => return Ok(true),
+        ERROR_IO_PENDING => {}
+        _ => return Err(failed("waiting for its pipe")),
+    }
+    let handles = [event.as_raw_handle(), process.as_raw_handle()];
+    unsafe {
+        WaitForMultipleObjects(2, handles.as_ptr(), 0, CONNECT_WAIT.as_millis() as u32);
+        // Whatever ended the wait, `overlapped` must not be in use any more when this returns.
+        let mut transferred = 0;
+        if GetOverlappedResult(pipe.as_raw_handle(), &overlapped, &mut transferred, 0) != 0 {
+            return Ok(true);
+        }
+        CancelIoEx(pipe.as_raw_handle(), &overlapped);
+        Ok(GetOverlappedResult(pipe.as_raw_handle(), &overlapped, &mut transferred, 1) != 0)
+    }
+}
+
 /// Starts `program` with `arguments` as the sandboxed network broker. Its pipe's name is in the environment variable
 /// `BEACON_BROKER_PIPE` of an environment made for it (see `environment`); `extra` adds variables (tests only).
 pub fn launch(
@@ -505,11 +546,13 @@ pub fn launch(
     let pipe = owned(unsafe {
         CreateNamedPipeW(
             pipe_wide.as_ptr(),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            // Overlapped: on a synchronous pipe a waiting read would hold up every write.
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
-            64 * 1024,
-            64 * 1024,
+            // Room for a usual encoded frame in one write.
+            256 * 1024,
+            256 * 1024,
             0,
             &attributes_sa,
         )
@@ -608,44 +651,11 @@ pub fn launch(
     }
     drop(thread);
 
-    // Wait for the broker to connect; if it does not (it exited or hung), connect to the pipe ourselves so the
-    // waiting ends and the identity check below refuses the connection.
-    let connected = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let connected = connected.clone();
-        let process = process.try_clone()?;
-        let pipe_wide = pipe_wide.clone();
-        std::thread::spawn(move || {
-            unsafe {
-                WaitForSingleObject(process.as_raw_handle(), CONNECT_WAIT.as_millis() as u32)
-            };
-            if !connected.load(Ordering::Acquire) {
-                let handle = unsafe {
-                    CreateFileW(
-                        pipe_wide.as_ptr(),
-                        GENERIC_READ | GENERIC_WRITE,
-                        0,
-                        null(),
-                        OPEN_EXISTING,
-                        0,
-                        null_mut(),
-                    )
-                };
-                if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
-                    // Held until the identity check has refused it.
-                    std::thread::sleep(Duration::from_millis(500));
-                    unsafe { CloseHandle(handle) };
-                }
-            }
-        })
-    };
-    let ok = unsafe { ConnectNamedPipe(pipe.as_raw_handle(), null_mut()) } != 0
-        || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-    connected.store(true, Ordering::Release);
+    // Wait until the broker opens its pipe, it exits, or its time is up.
+    let ok = opened(&pipe, &process)?;
     let mut client = 0;
     let identified =
         ok && unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut client) } != 0;
-    let _ = watcher; // Exits on its own within CONNECT_WAIT.
     if !identified || client != pid {
         let mut code = 0u32;
         let exited = unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != WAIT_TIMEOUT
@@ -657,7 +667,7 @@ pub fn launch(
         });
     }
     Ok(Broker {
-        pipe: File::from(pipe),
+        pipe: Some(pipe),
         pid,
         process,
         _job: job,
@@ -666,31 +676,23 @@ pub fn launch(
     })
 }
 
-/// The broker's side: opens the pipe the worker named in `BEACON_BROKER_PIPE`.
-pub fn open_from_environment() -> Result<File, HostError> {
+/// The broker's side: the pipe the worker named in `BEACON_BROKER_PIPE`.
+pub fn pipe_from_environment() -> Result<String, HostError> {
     let name = std::env::var("BEACON_BROKER_PIPE").map_err(|_| "No broker pipe was named")?;
     if !name.starts_with(r"\\.\pipe\beacon-broker-") {
         return Err("Not a broker pipe".into());
     }
-    let name = wide(&name);
-    let handle = owned(unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            0,
-            null(),
-            OPEN_EXISTING,
-            0,
-            null_mut(),
-        )
-    })?;
-    Ok(File::from(handle))
+    Ok(name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::Write;
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, GENERIC_READ},
+        Storage::FileSystem::{CreateFileW, OPEN_EXISTING},
+    };
 
     /// A test folder removed even when the test fails; retried for up to 10 s while the exiting broker (or a virus
     /// scan of its freshly copied program) still holds it.
@@ -738,7 +740,12 @@ mod tests {
         let Ok(secret) = std::env::var("BEACON_BROKER_PROBE") else {
             return;
         };
-        let Ok(mut pipe) = open_from_environment() else {
+        let Ok(mut pipe) = pipe_from_environment().and_then(|name| {
+            Ok(std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(name)?)
+        }) else {
             std::process::exit(3);
         };
         let other_pipe = std::env::var("BEACON_BROKER_OTHER_PIPE").unwrap();
@@ -808,7 +815,25 @@ mod tests {
             .args(["/c", "exit"])
             .status()
             .is_ok();
+        // Set by hand to see which networks the capabilities open: "name=address:port,...".
+        let networks: std::collections::BTreeMap<String, String> =
+            std::env::var("BEACON_BROKER_NETWORKS")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|entry| entry.split_once('='))
+                .map(|(name, address)| {
+                    let reached = std::net::TcpStream::connect_timeout(
+                        &address.parse().unwrap(),
+                        Duration::from_secs(3),
+                    );
+                    (
+                        name.to_owned(),
+                        reached.map_or_else(|e| e.kind().to_string(), |_| "reached".into()),
+                    )
+                })
+                .collect();
         let report = serde_json::json!({
+            "networks": networks,
             "defaultDesktop": default_desktop,
             "defaultRights": rights,
             "attachToDefault": attach,
@@ -870,11 +895,21 @@ mod tests {
             &[
                 ("BEACON_BROKER_PROBE", &secret_text),
                 ("BEACON_BROKER_OTHER_PIPE", &other_name),
+                (
+                    "BEACON_BROKER_NETWORKS",
+                    &std::env::var("BEACON_BROKER_NETWORKS").unwrap_or_default(),
+                ),
             ],
         );
-        let broker = broker.expect("broker started and connected");
+        let mut broker = broker.expect("broker started and connected");
         let mut line = String::new();
-        BufReader::new(&broker.pipe).read_line(&mut line).unwrap();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            use tokio::io::{AsyncBufReadExt, BufReader};
+            BufReader::new(broker.take_pipe().unwrap())
+                .read_line(&mut line)
+                .await
+                .unwrap()
+        });
         let report: serde_json::Value = serde_json::from_str(&line).expect("a report");
         eprintln!("broker reach: {report}");
         drop(other);
@@ -893,8 +928,7 @@ mod tests {
         assert_eq!(report["childProcess"], false, "starting a process");
     }
 
-    /// Anything but the broker opening its pipe is refused: here the broker exits without connecting, the launcher
-    /// connects itself after the wait, and the identity check refuses that.
+    /// Only the broker opening its pipe counts: here it exits without connecting, which ends the wait at once.
     #[test]
     #[ignore]
     fn a_broker_that_never_connects_is_refused() {

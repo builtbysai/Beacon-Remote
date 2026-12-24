@@ -1591,6 +1591,15 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
             service_id,
         )
     })?;
+    // ADR 0069 stage 4b: started here, before any thread of this process uses a desktop (making the broker's own desktop
+    // switches this process's window station for a moment), so it is ready when a lease arrives.
+    let mut broker = if cfg!(feature = "network-broker") {
+        let broker = crate::broker_sandbox::launch(&executable, &["network-broker"], &[])?;
+        step(machine, "network broker started");
+        Some(broker)
+    } else {
+        None
+    };
     let mut channel = SignInChannel::connect(&arguments[6], service.as_handle(), console)?;
     step(machine, "channel connected");
     let mut indicator = crate::signin_indicator::Indicator::show(machine, console)?;
@@ -1834,19 +1843,24 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                         )?);
                         note(machine, "scope created");
                         STAGE.store(22, std::sync::atomic::Ordering::Relaxed);
-                        let signaling = crate::signin_signaling::SignInSignaling::start(
-                            machine,
-                            scope.0.as_ref().ok_or("Missing sign-in scope")?.clone(),
-                            worker_key
-                                .take()
-                                .ok_or("The worker signer was already consumed")?,
-                        )?;
-                        note(machine, "signaling started");
-                        STAGE.store(23, std::sync::atomic::Ordering::Relaxed);
-                        media = Some(crate::signin_media::SignInMedia::start(
-                            signaling,
-                            scope.0.as_ref().ok_or("Missing sign-in scope")?.clone(),
-                        )?);
+                        let active = scope.0.as_ref().ok_or("Missing sign-in scope")?.clone();
+                        let key = worker_key
+                            .take()
+                            .ok_or("The worker signer was already consumed")?;
+                        media = Some(if let Some(broker) = broker.take() {
+                            let start =
+                                crate::signin_signaling::broker_start(machine, &active, key)?;
+                            crate::signin_media::SignInMedia::start_brokered(broker, start, active)?
+                        } else {
+                            let signaling = crate::signin_signaling::SignInSignaling::start(
+                                machine,
+                                active.clone(),
+                                key,
+                            )?;
+                            note(machine, "signaling started");
+                            STAGE.store(23, std::sync::atomic::Ordering::Relaxed);
+                            crate::signin_media::SignInMedia::start(signaling, active)?
+                        });
                         note(machine, "media runner started");
                     }
                     // The media runner negotiates here; its capture/input adapters

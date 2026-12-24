@@ -8,10 +8,18 @@ single-instance, ACL'd to it and checked by process id. A local test runs the re
 reaches: its pipe only (not the console's desktops or window station, the account's files, other pipes, or starting a
 process). Found on the way: Windows grants every AppContainer the interactive `Default` desktop of `WinSta0`, so a
 private desktop on `WinSta0` alone left the console's desktop open to the broker with every right but switching; a
-window station of its own is required (rule 3). Still open for 4b: deriving the broker from a low-privilege service
-identity rather than the worker's token (needs the lab), the launcher's brief switch of its own window station
-(Windows makes desktops only in the caller's station), the wire's 256 KiB lane limit and keyframe and signaling
-frames, the broker itself and the worker's side behind the flag. It needs the owner's approval and, before it
+window station of its own is required (rule 3). Slice 2
+(December 24, builds with the `network-broker` feature only): the broker (`broker.rs`, the agent started as
+`network-broker`), the worker's side (`broker_link.rs`) and the lane interface both paths share (`signin_lane.rs`). The
+worker starts the broker before any of its threads uses a desktop and hands it the lease with a signed proof, never the
+key. Each lane has its own 1 MiB window in each direction and video its own of two frames, so an unread lane holds up
+only itself; anything outside a window, an unopened lane or an unexpected frame ends the connection. Tested locally with
+a real viewer peer and signaling socket (input, video, all lanes, reopening, permissions, Stop) and with a misbehaving
+broker; the sandbox test also shows the internet reached and this computer's own loopback refused. Not yet run as SYSTEM
+or on a real console. Still open for 4b: that lab run; deriving the broker from a low-privilege service identity rather
+than the worker's token; whether `internetClient` is enough to reach a viewer on the same network when Windows calls
+that network private (if not, `privateNetworkClientServer` is needed for the direct path, a decision for the review);
+and a server on loopback, as in the lab, needs Windows' loopback exemption for the container. It needs the owner's approval and, before it
 ships, the security review that [0063](0063-system-session-attach-threat-model.md) and the roadmap already require for
 the SYSTEM worker.
 

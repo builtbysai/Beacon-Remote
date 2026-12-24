@@ -8,6 +8,8 @@ license.workspace = true
 default = []
 # Deliberate acceptance/release build; never enables local owner permission.
 signin-media = []
+# ADR 0069 stage 4b: the connection's network side runs in a sandboxed process of its own. Off until its review (4c).
+network-broker = []
 
 [dependencies]
 beacon-remote-core = { path = "../../crates/remote-core" }

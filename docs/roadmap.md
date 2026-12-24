@@ -255,9 +255,10 @@ edition); reattach after a drop gets a test; several desktops at once only on Wi
 licences (ADR 0051) or on the Linux host, never by patching Windows.
 
 **M8. Stage 4, privilege split** ([ADR 0069](decisions/0069-signin-network-broker.md)). 4a, the pipe protocol
-(`apps/windows-agent/src/broker_wire.rs`), is built and unused. 4b slice 1, the sandboxed launch and its pipe
-(`broker_sandbox.rs`, December 23), is built and locally tested (see ADR 0069's status). 4b: the broker process behind an off-by-default flag
-(restricted token, job object, pipe ACL, the worker's side), lab runs of every path with the broker. 4c: the review
+(`apps/windows-agent/src/broker_wire.rs`), is built. 4b, the sandboxed launch
+(`broker_sandbox.rs`, December 23) and the broker process with the worker's side (`broker.rs`, `broker_link.rs`,
+December 24), is built behind the off-by-default `network-broker` feature and locally tested (see ADR 0069's status).
+Still open in 4b: lab runs of every path with the broker (`Build-DevelopmentHost.ps1 -SignInMedia -NetworkBroker`). 4c: the review
 (handle and token walk-through, refusal tests, an external reviewer's sign-off). 4d: default on, the in-process path
 removed. 4d needs the review; nothing makes the broker the default before it.
 

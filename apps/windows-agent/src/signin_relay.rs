@@ -6,6 +6,7 @@
 //! The pipe's server must be the owner's installed session program running as the owner; the worker refuses anything
 //! else before sending a byte. Lane 0 carries `start` (session and controller, for approval dialogs) and an `alive`
 //! every second while this worker's authority holds; without `alive` the features stop on their own.
+use crate::signin_lane::Lane;
 use crate::{
     signin_scope::SignInScope,
     signin_signaling::{Command, RELAY_SCOPES},
@@ -16,7 +17,7 @@ use bytes::BytesMut;
 use std::{sync::Arc, time::Duration};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::{DataChannelEvent, RTCDataChannelInit};
 
 /// Feature channels in lane order (lane = index + 1; lane 0 is control).
 pub(crate) const FEATURE_LABELS: [&str; 5] = [
@@ -41,7 +42,7 @@ impl LateLane {
             LateLane::Folder => "beacon-folder-v1",
         }
     }
-    fn number(self) -> u8 {
+    pub(crate) fn number(self) -> u8 {
         FEATURE_LABELS.len() as u8
             + match self {
                 LateLane::Sound => 1,
@@ -50,8 +51,45 @@ impl LateLane {
     }
 }
 
+/// Every data channel this connection may carry, by lane: its name and how it is delivered. The network broker opens
+/// only these, whatever the worker or a compromised broker says.
+pub(crate) fn lane_channel(lane: u8) -> Option<(&'static str, RTCDataChannelInit)> {
+    let ordered = RTCDataChannelInit {
+        ordered: true,
+        ..Default::default()
+    };
+    if lane == 0 {
+        return Some((crate::signin_media::INPUT_CHANNEL, ordered));
+    }
+    if let Some(label) = FEATURE_LABELS.get(lane as usize - 1) {
+        return Some((label, ordered));
+    }
+    let late = [LateLane::Sound, LateLane::Folder]
+        .into_iter()
+        .find(|late| late.number() == lane)?;
+    Some((
+        late.label(),
+        match late {
+            // Unordered and without retransmits: a lost packet never holds up the next ones.
+            LateLane::Sound => RTCDataChannelInit {
+                ordered: false,
+                max_retransmits: Some(0),
+                ..Default::default()
+            },
+            // Requests and answers must all arrive, in order.
+            LateLane::Folder => ordered,
+        },
+    ))
+}
+/// Whether `label` is one of this connection's own channels.
+pub(crate) fn own_channel(label: &str) -> bool {
+    (0..crate::broker_wire::MAX_LANES)
+        .filter_map(lane_channel)
+        .any(|(own, _)| own == label)
+}
+
 /// A request to the running relay: attach the viewer's channel for a late lane (Some) or close it (None).
-type LateRequest = (LateLane, Option<Arc<dyn DataChannel>>);
+type LateRequest = (LateLane, Option<Arc<dyn Lane>>);
 /// The running relay's late-lane requests, while a relay runs.
 static LATE: std::sync::Mutex<Option<mpsc::Sender<LateRequest>>> = std::sync::Mutex::new(None);
 
@@ -61,7 +99,7 @@ pub(crate) fn late_available() -> bool {
 }
 
 /// Hands the viewer's channel for a late lane to the running relay (false if none is running).
-pub(crate) fn attach_late(lane: LateLane, channel: Arc<dyn DataChannel>) -> bool {
+pub(crate) fn attach_late(lane: LateLane, channel: Arc<dyn Lane>) -> bool {
     LATE.lock()
         .ok()
         .and_then(|late| {
@@ -212,7 +250,7 @@ pub(crate) async fn prepare(
 /// the owner's relay until this worker's authority ends. Errors end only the relay, never the picture and input.
 pub(crate) async fn run(
     pipe: tokio::net::windows::named_pipe::NamedPipeClient,
-    channels: Vec<Arc<dyn DataChannel>>,
+    channels: Vec<Arc<dyn Lane>>,
     scope: Arc<SignInScope>,
     // Permission steps from the viewer's signaling, already checked, in the relay's control format.
     mut to_owner: mpsc::Receiver<serde_json::Value>,
@@ -266,7 +304,7 @@ pub(crate) async fn run(
         });
     }
     // The late lanes the viewer asked for: their channels, for the owner's messages to go out on.
-    let late_slots: Arc<std::sync::Mutex<std::collections::HashMap<u8, Arc<dyn DataChannel>>>> =
+    let late_slots: Arc<std::sync::Mutex<std::collections::HashMap<u8, Arc<dyn Lane>>>> =
         Arc::default();
     let (late_requests, mut late_wanted) = mpsc::channel::<LateRequest>(4);
     if let Ok(mut late) = LATE.lock() {

@@ -3,7 +3,9 @@ param(
     # Fail instead of producing unsigned output when no signing certificate is available.
     [switch]$RequireSigning,
     # Deliberate separate sign-in media candidate; ordinary packages stay off.
-    [switch]$SignInMedia
+    [switch]$SignInMedia,
+    # ADR 0069 stage 4b: the network side in its sandboxed process. Lab builds only until its review.
+    [switch]$NetworkBroker
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -14,14 +16,16 @@ try {
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') { throw 'Git build identity unavailable' }
     $nativeChanges = & git status --porcelain -- apps/windows-agent apps/windows-session apps/windows-setup crates Cargo.toml Cargo.lock .cargo packaging/windows-development packaging/windows-trust scripts/Build-DevelopmentHost.ps1 scripts/Beacon-Signing.ps1 scripts/Native-Toolchain.ps1 scripts/Test-RemoteCi.ps1
     if ($nativeChanges) { throw 'Commit and validate native changes before packaging exact-commit binaries' }
+    if ($NetworkBroker -and -not $SignInMedia) { throw '-NetworkBroker needs -SignInMedia' }
     $variant = if ($SignInMedia) { '-signin-media' } else { '' }
+    if ($NetworkBroker) { $variant += '-broker' }
     $output = Join-Path $root "dist\BeaconRemoteDevelopment-$($commit.Substring(0, 8))$variant"
     if (Test-Path -LiteralPath $output) { throw "Output exists; preserve/review it before rebuilding: $output" }
     # Keep the compiler available for the installer build after native CI restores its caller environment.
     . (Join-Path $PSScriptRoot 'Native-Toolchain.ps1')
     Initialize-BeaconNativeToolchain
     # Build both endpoint binaries from this exact native source before copying.
-    & (Join-Path $PSScriptRoot 'Test-RemoteCi.ps1') -NativeOnly -SignInMedia:$SignInMedia
+    & (Join-Path $PSScriptRoot 'Test-RemoteCi.ps1') -NativeOnly -SignInMedia:$SignInMedia -NetworkBroker:$NetworkBroker
     $buildInfo = & (Join-Path $root 'target\release\beacon-remote-agent.exe') build-info | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $buildInfo.signInMedia -ne [bool]$SignInMedia) { throw 'Native sign-in feature does not match the requested package variant' }
     $names = @('beacon-remote-agent.exe', 'beacon-remote-host.exe', 'beacon-remote-session.exe')
@@ -48,6 +52,7 @@ try {
     }
     $features = @()
     if ($SignInMedia) { $features = @('signin-media') }
+    if ($NetworkBroker) { $features += 'network-broker' }
     @{kind = 'beacon-remote-development-v2'; commit = $commit; features = @($features); files = @($files)} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'manifest.json') -Encoding UTF8
     Compress-Archive -Path (Join-Path $output '*') -DestinationPath "$output.zip"
     Get-FileHash -Algorithm SHA256 -LiteralPath "$output.zip" | Format-List
