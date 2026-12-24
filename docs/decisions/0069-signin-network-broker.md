@@ -2,7 +2,7 @@
 
 Status: proposed November 30, 2026. Stage 4a (the wire) is built and unused. Stage 4b, slice 1 (December 23,
 `broker_sandbox.rs`, unused): the broker starts in the AppContainer `BeaconRemote.NetworkBroker` with only
-`internetClient`, in a kill-on-close job (one process, no child processes, no outside USER handles, clipboard or
+`internetClient` (since December 24 also `privateNetworkClientServer`, see below), in a kill-on-close job (one process, no child processes, no outside USER handles, clipboard or
 system settings), on a desktop of its own unnamed window station, with an environment made for it; its pipe is
 single-instance, ACL'd to it and checked by process id. A local test runs the real sandbox and measures what it
 reaches: its pipe only (not the console's desktops or window station, the account's files, other pipes, or starting a
@@ -24,8 +24,10 @@ broker never falls back to networking itself. SYSTEM's unnamed window station is
 service names a new one. The container may read that station's security (`READ_CONTROL`), without which Windows ends it
 while loading. It starts detached, because a hidden console would be a second process. Still open for 4b: the other
 lab runs (unlocked Connect, files, UAC, another user, Stop and Disable); deriving the broker from a low-privilege service identity rather
-than the worker's token; whether `internetClient` is enough to reach a viewer on the same network when Windows calls
-that network private (if not, `privateNetworkClientServer` is needed for the direct path, a decision for the review);
+than the worker's token; the review's word on `privateNetworkClientServer` (with
+`internetClient` alone the broker cannot reach a viewer on the same network when Windows calls that network private, as
+a home network usually is: no connection on the lab VM, and a normal one with the second capability. It also lets the
+broker reach other devices on that network, and listen where the firewall allows it, which the in-process path can too);
 and a server on loopback, as in the lab, needs Windows' loopback exemption for the container. It needs the owner's approval and, before it
 ships, the security review that [0063](0063-system-session-attach-threat-model.md) and the roadmap already require for
 the SYSTEM worker.

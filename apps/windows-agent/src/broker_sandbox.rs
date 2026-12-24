@@ -86,6 +86,9 @@ use windows_sys::Win32::{
 pub const CONTAINER: &str = "BeaconRemote.NetworkBroker";
 /// The well-known `internetClient` capability: outbound connections only, no listening on public networks.
 const INTERNET_CLIENT: &str = "S-1-15-3-1";
+/// The well-known `privateNetworkClientServer` capability: a viewer on the same network, when Windows calls that network
+/// private. With `internetClient` alone nothing on it can be reached (lab, December 24). For the 4c review.
+const PRIVATE_NETWORK: &str = "S-1-15-3-3";
 /// The refusal when anything but the broker opened its pipe.
 pub const REFUSED: &str = "The network broker's pipe was not opened by the broker";
 /// How long the broker has to connect to its pipe.
@@ -363,16 +366,16 @@ fn job() -> Result<OwnedHandle, HostError> {
     Ok(job)
 }
 
-/// The process attributes: the container and its one capability, the job, no child processes.
+/// The process attributes: the container and its two network capabilities, the job, no child processes.
 struct Attributes {
     list: Vec<usize>,
     capabilities: Box<SECURITY_CAPABILITIES>,
-    _granted: Box<[SID_AND_ATTRIBUTES; 1]>,
+    _granted: Box<[SID_AND_ATTRIBUTES; 2]>,
     jobs: Box<[HANDLE; 1]>,
     policy: Box<u32>,
 }
 impl Attributes {
-    fn new(container: &Sid, internet: &Sid, job: &OwnedHandle) -> Result<Self, HostError> {
+    fn new(container: &Sid, networks: [&Sid; 2], job: &OwnedHandle) -> Result<Self, HostError> {
         let mut bytes = 0;
         unsafe { InitializeProcThreadAttributeList(null_mut(), 3, 0, &mut bytes) };
         if bytes == 0 || bytes > 65536 {
@@ -384,14 +387,14 @@ impl Attributes {
         {
             return Err(last_error());
         }
-        let mut granted = Box::new([SID_AND_ATTRIBUTES {
-            Sid: internet.sid,
+        let mut granted = Box::new(networks.map(|network| SID_AND_ATTRIBUTES {
+            Sid: network.sid,
             Attributes: ENABLED,
-        }]);
+        }));
         let capabilities = Box::new(SECURITY_CAPABILITIES {
             AppContainerSid: container.sid,
             Capabilities: granted.as_mut_ptr(),
-            CapabilityCount: 1,
+            CapabilityCount: 2,
             Reserved: 0,
         });
         let mut attributes = Self {
@@ -610,6 +613,7 @@ pub fn launch(
 ) -> Result<Broker, HostError> {
     let container = Sid::container()?;
     let internet = Sid::parse(INTERNET_CLIENT)?;
+    let private = Sid::parse(PRIVATE_NETWORK)?;
     let account = own_account()?;
     let suffix = random_hex(16)?;
 
@@ -691,7 +695,7 @@ pub fn launch(
     let mut station_desktop = wide(&format!(r"{station_name}\{desktop_name}"));
 
     let job = job().map_err(|_| failed("making its job"))?;
-    let mut attributes = Attributes::new(&container, &internet, &job)
+    let mut attributes = Attributes::new(&container, [&internet, &private], &job)
         .map_err(|_| failed("setting its attributes"))?;
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
