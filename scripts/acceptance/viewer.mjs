@@ -76,12 +76,13 @@ export async function openViewer({
       "--window-size=1280,900",
       ...(allInterfaces
         ? [
-            "--force-webrtc-ip-handling-policy=default_public_and_private_interfaces",
             // Real host addresses instead of random .local names, which the computer's WebRTC stack cannot resolve.
             "--disable-features=WebRtcHideLocalIpsWithMdns",
           ]
         : []),
-      ...(testCamera
+      // Chrome (159) ignores its old switch for this: it offers every interface only to a page that has used a
+      // microphone or camera, so allInterfaces opens the made-up one below.
+      ...(testCamera || allInterfaces
         ? [
             "--use-fake-device-for-media-stream",
             "--use-fake-ui-for-media-stream",
@@ -210,6 +211,10 @@ export async function openViewer({
       goto: async (url) => {
         await send("Page.navigate", { url });
         await new Promise((done) => setTimeout(done, 2500));
+        if (allInterfaces)
+          await evaluate(
+            `navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => { window.__madeUpMicrophone = stream; }), true`,
+          );
       },
       evaluate,
       // Clicks the first visible button or link whose text is exactly `text`; false if there is none.
