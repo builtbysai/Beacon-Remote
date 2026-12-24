@@ -80,3 +80,15 @@ Native loopback signaling checks original lease/deadline/local Stop and generati
 guards without opening a consent dialog or capturing. These checks do not prove
 actual desktop reload playback, Windows capture-border cleanup, relay routing or
 performance; those remain guarded Windows/Android acceptance gates.
+
+## Amendment: a fresh request may replace an abandoned session (December 23, 2026)
+
+A trusted session keeps its place for five minutes after its viewer disappears.
+A closed tab or a second device therefore left the owner locked out of their own
+computer until that window passed. Now, when a session has no viewer attached, a
+new request from the same account ends it and starts a separate session. This
+gives no new authority: that account could already stop the session. The new
+request goes through every normal check, including a local Allow where one is
+needed, and the ended session cannot resume. Resuming still requires the original
+browser login. An attached viewer, another account's session, and a Windows
+sign-in lease are never displaced.
