@@ -29,6 +29,9 @@ if (!state || !secrets || !process.env.LAB_REMOTE_ROOT || !signinLog) {
   );
   process.exit(2);
 }
+// Another test computer (the virtual one, New-LabVm.ps1): its SSH alias, its name in Beacon and its account file.
+const host = process.env.LAB_HOST ?? "beacon-surfiena-link";
+const computer = process.env.LAB_COMPUTER ?? "SURFIENA-TEST";
 const headed = process.argv.includes("--headed");
 const session = JSON.parse(
   await readFile(join(state, "lab-development", "session.json"), "utf8"),
@@ -37,7 +40,8 @@ const session = JSON.parse(
 const password = JSON.parse(
   (
     await readFile(
-      join(secrets, "remote", "lab", "surfiena-test-account.json"),
+      process.env.LAB_ACCOUNT_FILE ??
+        join(secrets, "remote", "lab", "surfiena-test-account.json"),
       "utf8",
     )
   ).replace(/^\uFEFF/, ""),
@@ -117,7 +121,8 @@ try {
   await goto(`${session.origin}/#computers`);
   await until(
     "the computer list",
-    () => evaluate(`document.body.innerText.includes("SURFIENA-TEST")`),
+    () =>
+      evaluate(`document.body.innerText.includes(${JSON.stringify(computer)})`),
     20,
   );
   if (!(await clickText("Connect"))) throw new Error("No Connect button");
@@ -235,7 +240,7 @@ try {
       const { stdout: selected } = await exec(
         "ssh",
         [
-          "beacon-surfiena-link",
+          host,
           `powershell -NoProfile -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`,
         ],
         { windowsHide: true },
@@ -800,7 +805,7 @@ try {
     const landed = await exec(
       "ssh",
       [
-        "beacon-surfiena-link",
+        host,
         `powershell -NoProfile -Command "Test-Path 'C:\\Users\\BeaconTest\\Downloads\\Beacon Remote\\${name}'"`,
       ],
       { windowsHide: true },
@@ -1484,7 +1489,7 @@ try {
 const { stdout } = await exec(
   "ssh",
   [
-    "beacon-surfiena-link",
+    host,
     `powershell -NoProfile -Command "Get-Content '${signinLog}' -Tail 60 | Select-String -Pattern 'continuing|handoff|media cleanup|desktop host|draining|authority'"`,
   ],
   { windowsHide: true },
