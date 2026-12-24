@@ -46,8 +46,8 @@ if ($Prepare) {
     & ssh-keygen.exe -q -t ed25519 -N '""' -C 'beacon-lab-vm' -f $key
     if ($LASTEXITCODE -ne 0) { throw 'ssh-keygen failed' }
     foreach ($account in 'admin', 'test') {
-        @{ password = New-Password } | ConvertTo-Json |
-            Set-Content -LiteralPath (Join-Path $private "$account-account.json") -Encoding utf8
+        # Without a byte-order mark, which Node's JSON.parse refuses.
+        [IO.File]::WriteAllText((Join-Path $private "$account-account.json"), (@{ password = New-Password } | ConvertTo-Json))
     }
     "Prepared $private."
     return
