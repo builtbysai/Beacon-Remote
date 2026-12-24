@@ -41,6 +41,9 @@ import {
   useEntryConfig,
 } from "./AccountEntry.js";
 
+// How long Connect waits for a computer that is still starting.
+const STARTING_MS = 45_000;
+
 // Fragments stay out of HTTP/access logs; remove the bearer from browser history.
 const invitation = new URLSearchParams(window.location.hash.slice(1)).get(
   "invite",
@@ -182,6 +185,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   // The computer being woken by "Wake & connect", if any.
   const [waking, setWaking] = useState<string | null>(null);
+  // The computer whose Connect is waiting for it to finish starting.
+  const [awaited, setAwaited] = useState<string | null>(null);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [, setClock] = useState(Date.now());
@@ -562,6 +567,23 @@ function App() {
       }
       // One connection throughout: a trusted computer is reached only through it.
       if (state?.success && state.data.continuity && state.data.enabled) {
+        // It may still be starting (just switched on, or restarting): the services answer some 15 seconds after
+        // Windows starts, so wait for them instead of asking the person to try again. Another Connect replaces this.
+        setError("");
+        setAwaited(machine.id);
+        const ready = await wakeSignIn(
+          machine.id,
+          attempt.signal,
+          STARTING_MS,
+          STARTING_MS,
+        ).finally(() =>
+          setAwaited((current) => (current === machine.id ? null : current)),
+        );
+        if (attempt.signal.aborted || connecting.current !== attempt) return;
+        if (ready) {
+          openSignIn(machine);
+          return;
+        }
         setError(
           `${machine.name} is not reachable right now. Check that it is on and online, then try Connect again.`,
         );
@@ -1483,7 +1505,10 @@ function App() {
                           machine.bootState === "signed-out")) ? (
                         <button
                           className="device-open"
-                          disabled={live ? !canView : busy || stale}
+                          disabled={
+                            awaited === machine.id ||
+                            (live ? !canView : busy || stale)
+                          }
                           onClick={() => {
                             // One click: the way in is chosen here (desktop, or the Windows sign-in screen when the
                             // computer is locked or signed out). Attended computers still ask the person there.
@@ -1499,7 +1524,7 @@ function App() {
                                 : "View only; requires approval on this device"
                           }
                         >
-                          Connect
+                          {awaited === machine.id ? "Waiting…" : "Connect"}
                         </button>
                       ) : !machine.revokedAt &&
                         !stale &&
