@@ -195,8 +195,12 @@ that repaints at once (`--fast-target`), so ~85 ms of the Notepad number is Note
    2 s, and `e2e.mjs --latency` prints its round trip next to the network's; the next lab run splits the ~35–40 ms
    still unaccounted for. Built December 24, not yet in the lab: keyframes only when asked instead of every second
    (192 KB each at Full HD), no pause after a lone frame. Next: capture to encoder without leaving the graphics card.
-4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). Open: measure the same
-   network path in the lab (Chrome 158 hides local addresses behind mDNS names, so `--cable` still takes the internet).
+   Done December 24: the worker asked Windows who is on the console about 760 times a second at 2 ms each, two whole
+   processors on the lab VM, and input and frames waited behind it. A "yes" now stands for 10 ms while the active
+   console, the input desktop and the lease are still checked every time. One run before and one after on the VM
+   (four processors, software encoder, 2 ms network): keystroke to picture 173 to 76 ms, input round trip 73 to 3 ms.
+4. Done: the ~100 ms that looked unexplained was mostly Notepad's own redraw (see ADR 0071). The
+   same network path is measured in the lab VM since December 24; earlier `--cable` numbers took the internet.
 5. Direct path first: every local IPv4 address is offered, and since December 24 the browser's hidden address is looked
    up through Windows. Open: IPv6 (needs STUN over IPv6), router port mapping (owner's network only, with a setting).
 6. Display: 120 Hz when the viewer's screen has it.

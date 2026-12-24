@@ -287,7 +287,11 @@ async fn checked_by<T>(
     tokio::pin!(future);
     let deadline = tokio::time::sleep(Duration::from_secs(2));
     tokio::pin!(deadline);
-    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    // The first look back is in 10 ms: it was checked just now.
+    let mut tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_millis(10),
+        Duration::from_millis(10),
+    );
     loop {
         tokio::select! { biased;
             _=&mut deadline=>return Err(rejected()),
