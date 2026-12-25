@@ -336,10 +336,11 @@ async fn run(
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                if (opened && !authority.live()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
+                if (opened && authority.ended()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
                     return Ok(());
                 }
-                if !opened {
+                // Locked: the clipboard is left alone; a copy made meanwhile is noticed once the desktop is back.
+                if !opened || !authority.live() {
                     continue;
                 }
                 let mode = crate::clipboard::mode();
@@ -370,7 +371,7 @@ async fn run(
             }
             event = channel.poll() => match event {
                 Some(DataChannelEvent::OnMessage(message)) => {
-                    if !authority.live() {
+                    if authority.ended() {
                         return Ok(());
                     }
                     if !message.is_string || message.data.len() > MAX_MESSAGE {
@@ -389,7 +390,7 @@ async fn run(
                             &Context {
                                 mode,
                                 flags,
-                                paused: crate::pause::is_paused(),
+                                paused: crate::pause::is_paused() || !authority.live(),
                                 control: control.load(Ordering::Acquire),
                                 now: Instant::now(),
                             },
@@ -417,7 +418,7 @@ async fn run(
                         &Context {
                             mode,
                             flags,
-                            paused: crate::pause::is_paused(),
+                            paused: crate::pause::is_paused() || !authority.live(),
                             control: control.load(Ordering::Acquire),
                             now: Instant::now(),
                         },
@@ -439,7 +440,7 @@ async fn run(
                     // A read with no text on the clipboard: its image instead, when the viewer can take one.
                     let no_text = reply.get("type").and_then(Value::as_str) == Some("clipboard")
                         && reply.get("text").and_then(Value::as_str).is_some_and(str::is_empty);
-                    if op == "read" && no_text && viewer_images {
+                    if op == "read" && no_text && viewer_images && authority.live() {
                         if let Some(png) = crate::clipboard_image::read_png() {
                             for message in image_messages(&png, false) {
                                 send(&channel, &message).await?;

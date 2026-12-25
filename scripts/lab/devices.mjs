@@ -22,6 +22,8 @@ export async function checkDevices({
   mark,
   look,
   cameraTool,
+  signIn,
+  lock,
 }) {
   const button = (label) =>
     `[...document.querySelectorAll(".signin-view button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
@@ -38,7 +40,7 @@ export async function checkDevices({
       );
     });
 
-  // LAB_DEVICES=folder or camera runs that part only.
+  // LAB_DEVICES=folder, camera or lock runs that part only (lock: not part of the full run).
   const only = process.env.LAB_DEVICES;
   await wait("the Sound button", () => has("Sound off"));
   for (const round of only ? [] : ["on", "on again"]) {
@@ -82,6 +84,45 @@ export async function checkDevices({
   if (!only) {
     await stop(await share("first", "from the first folder"));
     mark("folder: the first was read on the computer and went away");
+  }
+
+  if (only === "lock") {
+    // The computer is locked and unlocked over one connection while a folder is shared: the drive goes and comes back,
+    // and the same tools are offered afterwards.
+    const tools = () =>
+      evaluate(
+        `[...document.querySelectorAll(".signin-view button")].map((b) => b.textContent.trim()).filter(Boolean).join(", ")`,
+      );
+    const letter = await share("kept", "before the lock");
+    await pause(1000);
+    const before = await tools();
+    mark(`folder: shared as ${letter} and read; tools: ${before}`);
+    const state = async () =>
+      `drive there: ${(await look(`Test-Path '${letter}:\\hello.txt'`)).trim()}; viewer said: ${(await said()) || "nothing"}`;
+    await lock();
+    await wait("the drive to go while locked", async () =>
+      (await said()).includes("while the computer is locked"),
+    );
+    await evaluate(`__labWrite("kept", "hello.txt", "written while locked")`);
+    mark(`folder while locked: ${await state()}; tools: ${await tools()}`);
+    await signIn();
+    await wait(
+      "the drive to come back",
+      async () => (await said()).includes("is on the computer as"),
+      15,
+    );
+    mark(`folder after unlocking: ${await state()}`);
+    const read = await look(`Get-Content -Raw '${letter}:\\hello.txt'`);
+    if (read.trim() !== "written while locked")
+      throw new Error(`After unlocking the computer read ${read.trim()}`);
+    await wait(
+      "the same tools as before",
+      async () => (await tools()) === before,
+    );
+    mark("tools: the same as before the lock");
+    await stop(letter);
+    mark("folder: sharing stopped");
+    return;
   }
 
   const changes = `document.querySelector('.signin-view input[aria-label="Let the computer change files here"]')`;

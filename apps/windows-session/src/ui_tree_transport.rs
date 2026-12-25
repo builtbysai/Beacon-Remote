@@ -135,19 +135,19 @@ async fn run(
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                if (opened && !authority.live()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
+                if (opened && authority.ended()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
                     return Ok(());
                 }
             }
             event = channel.poll() => match event {
                 Some(DataChannelEvent::OnMessage(message)) => {
-                    if !authority.live() {
+                    if authority.ended() {
                         return Ok(());
                     }
                     if !message.is_string {
                         return Err(());
                     }
-                    let reply = match decide(&message.data[..], flags, crate::pause::is_paused(), &mut last_read, Instant::now())? {
+                    let reply = match decide(&message.data[..], flags, crate::pause::is_paused() || !authority.live(), &mut last_read, Instant::now())? {
                         Decision::Reply(reply) => reply,
                         Decision::Read(id) => {
                             // The read talks to other programs, so it never runs on the channel's own task.
@@ -155,10 +155,14 @@ async fn run(
                                 .await
                                 .unwrap_or_else(|_| Err("read failed".into()));
                             // Authority may have ended while reading; a tree is not sent after that.
-                            if !authority.live() {
+                            if authority.ended() {
                                 return Ok(());
                             }
-                            finish(&id, result)
+                            if authority.live() {
+                                finish(&id, result)
+                            } else {
+                                refusal(&id, "denied")
+                            }
                         }
                     };
                     send(&channel, &reply).await?;

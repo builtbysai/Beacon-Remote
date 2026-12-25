@@ -9,6 +9,7 @@
 //! `permission-prompt` / `permission-commit` / `permission-dismiss` (from the backend's arbiter, unchanged), `stop`.
 //! User to worker, on lane 0: `permission-options` (what may be asked for now) and `permission-decision`.
 //! The relay grants nothing by itself: every feature still needs its scope, and the user's desktop must be unlocked.
+//! While it is locked the features serve nothing and wait: the same connection carries on once the user is back.
 use crate::{
     channel::{relayed, Channel},
     media::{apply_approved, LiveScope},
@@ -147,6 +148,7 @@ where
         viewer_generation: generation.clone(),
         generation: 1,
         end_session_on_input_loss: false,
+        waits_for_unlock: true,
     };
     let drive_slot: crate::drive_transport::GrantSlot = Arc::new(std::sync::Mutex::new(
         crate::drive_transport::configured_grant(Instant::now()),
@@ -586,6 +588,7 @@ mod tests {
             viewer_generation: Arc::default(),
             generation: 1,
             end_session_on_input_loss: false,
+            waits_for_unlock: true,
         };
         let served = [
             crate::sound_transport::start(lanes.next().unwrap(), authority()),
@@ -612,9 +615,9 @@ mod tests {
     #[tokio::test]
     async fn a_lane_opened_straight_after_start_comes_up() {
         use beacon_remote_session::relay_wire::{read_frame, write_frame, Kind};
-        // Transports serve only from a desktop that receives input (not a service or locked desktop).
-        if !crate::capture::desktop_receives_input() {
-            eprintln!("skipped: this thread's desktop does not receive input");
+        // The relay serves only in an unlocked session (not a service's).
+        if !crate::capture::session_unlocked() {
+            eprintln!("skipped: this session is not an unlocked one");
             return;
         }
         let (mut worker, owner) = tokio::io::duplex(64 * 1024);

@@ -595,7 +595,7 @@ async fn run(
                 if !authority.session_active.load(Ordering::Acquire)
                     || !authority.peer_active.load(Ordering::Acquire)
                     || authority.deadline.is_some_and(|end| Instant::now() >= end)
-                    || (opened && !authority.live())
+                    || (opened && authority.ended())
                 {
                     // A viewer that is only reconnecting leaves the session alive: keep what has arrived for it.
                     if retain_file_parts && retain(authority) && (!authority.peer_active.load(Ordering::Acquire) ||
@@ -609,7 +609,9 @@ async fn run(
                     if let Some(frame) = outbound.abort() { let _ = send_frame(&channel, frame).await; }
                     return Ok(());
                 }
-                if (receiver.as_ref().is_some_and(Receiver::active) || !outbound.idle()) && (crate::pause::is_paused() || outbound.pause_generation != crate::pause::generation()) {
+                // Locked counts as paused: a transfer under way stops, and new ones wait for the desktop.
+                let paused = crate::pause::is_paused() || !authority.live();
+                if (receiver.as_ref().is_some_and(Receiver::active) || !outbound.idle()) && (paused || outbound.pause_generation != crate::pause::generation()) {
                     if let Some(receiver) = &mut receiver { receiver.abort(); }
                     if let Some(frame) = outbound.abort() { send_frame(&channel, frame).await?; }
                     outbound.pause_generation = crate::pause::generation();
@@ -630,7 +632,7 @@ async fn run(
                 // A file the person at this computer picked in the sharing window.
                 if opened && permissions.files && outbound.idle() {
                     if let Some(path) = files::take_send() {
-                        if crate::pause::is_paused() {
+                        if paused {
                             files::set_status("Resume sharing before sending a file");
                         } else if let Some(frame) = outbound.start(&path) {
                             send_download(&channel, frame, &mut outbound, downloads, authority).await?;
@@ -649,7 +651,7 @@ async fn run(
             }
             event = channel.poll() => match event {
                 Some(DataChannelEvent::OnOpen) => {
-                    if !authority.live() { return Err(()); }
+                    if authority.ended() { return Err(()); }
                     if outbound.pause_generation != crate::pause::generation() || crate::pause::is_paused() { outbound.abort(); outbound.pause_generation = crate::pause::generation(); }
                     opened = true;
                     last_message = Instant::now();
@@ -659,7 +661,8 @@ async fn run(
                 Some(DataChannelEvent::OnBufferedAmountHigh) => blocked = true,
                 Some(DataChannelEvent::OnBufferedAmountLow) => blocked = false,
                 Some(DataChannelEvent::OnMessage(message)) => {
-                    if !opened || !authority.live() { return Err(()); }
+                    if !opened || authority.ended() { return Err(()); }
+                    let paused = crate::pause::is_paused() || !authority.live();
                     if !message.is_string { authority.last_activity.store(authority.epoch.elapsed().as_millis() as u64,Ordering::Release); }
                     last_message = Instant::now();
                     let reply = if message.is_string {
@@ -667,7 +670,7 @@ async fn run(
                         let control = parse(&message.data)?;
                         if let Control::Recording { on } = control {
                             // Only the announcement is honoured, and only when it was allowed.
-                            if permissions.recording && (!on || !crate::pause::is_paused()) {
+                            if permissions.recording && (!on || !paused) {
                                 files::set_recording(on);
                                 send(&channel, serde_json::json!({"t":"recording","on":on})).await?;
                             } else {
@@ -693,11 +696,11 @@ async fn run(
                             continue;
                         }
                         let Some(receiver) = &mut receiver else {continue;};
-                        receiver.handle(control, crate::pause::is_paused())?
+                        receiver.handle(control, paused)?
                     } else {
                         if !permissions.files { continue; }
                         let Some(receiver) = &mut receiver else {continue;};
-                        if crate::pause::is_paused() { receiver.abort(); continue; }
+                        if paused { receiver.abort(); continue; }
                         receiver.chunk(&message.data)?
                     };
                     match reply {

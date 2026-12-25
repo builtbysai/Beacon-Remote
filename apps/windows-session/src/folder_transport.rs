@@ -2,7 +2,8 @@
 //! worker opens this lane only then), its contents appear as a drive through `cloud_folder`. The viewer's first
 //! message says whether the computer may change files there. Windows' requests become requests to the viewer; the
 //! viewer's answers are checked by `folder_wire` and handed back. When the lane closes, waiting requests fail at once
-//! and the drive, sync root and placeholders go; the viewer can share again later on the same connection.
+//! and the drive, sync root and placeholders go; the viewer can share again later on the same connection. The same
+//! happens while the owner's desktop is locked, but then the viewer is told and the drive comes back at the unlock.
 use crate::channel::Channel;
 use crate::cloud_folder::{Change, CloudFolder, Job};
 use beacon_remote_session::folder_wire::{self, Answer, Entry, MAX_PIECE};
@@ -107,24 +108,71 @@ async fn next_job(share: &mut Option<Share>) -> Option<Job> {
     }
 }
 
+/// Shows the viewer's folder as a drive and tells the viewer its letter, or that it could not be shown.
+async fn connect(lane: &Arc<dyn Channel>, write: bool) -> Option<Share> {
+    let (jobs, incoming) = tokio::sync::mpsc::channel::<Job>(16);
+    let Some(root) = root() else {
+        let _ = lane.send_text(r#"{"op":"unavailable"}"#).await;
+        return None;
+    };
+    let started = tokio::task::spawn_blocking(move || CloudFolder::start(&root, jobs, write)).await;
+    let error = match started {
+        Ok(Ok(folder)) => {
+            let letter = folder.letter();
+            let shown = letter.clone().unwrap_or_else(|| "a folder".to_owned());
+            println!(
+                "The viewer's folder is connected as {shown}{}.",
+                if write { " (read-write)" } else { "" }
+            );
+            crate::files::set_folder(Some(shown));
+            let ready = serde_json::json!({"op": "ready", "letter": letter});
+            let _ = lane.send_text(&ready.to_string()).await;
+            return Some(Share {
+                folder,
+                incoming,
+                waiting: HashMap::new(),
+            });
+        }
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "it stopped while starting".to_owned(),
+    };
+    println!("The viewer's folder could not be connected: {error}");
+    let _ = lane.send_text(r#"{"op":"unavailable"}"#).await;
+    None
+}
+
 pub fn start(
     lane: Arc<dyn Channel>,
     authority: crate::input_transport::Authority,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut share: Option<Share> = None;
+        // What the viewer shares on this lane: whether the computer may change files there. Kept through a lock.
+        let mut wanted: Option<bool> = None;
         let mut next_id = 1u32;
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tokio::select! {
                 _ = tick.tick() => {
-                    // Paused, or control lapsed: this share ends and the viewer is told. It may share again afterwards.
                     if !authority.live() {
+                        let over = authority.ended();
                         if let Some(ended) = share.take() {
                             ended.end().await;
+                            if !over {
+                                // Locked: the viewer is told, and nothing of its folder stays here meanwhile.
+                                let _ = lane.send_text(r#"{"op":"paused"}"#).await;
+                            }
+                        }
+                        // The connection's control lapsed: the viewer may share again afterwards.
+                        if over && wanted.take().is_some() {
                             let _ = lane.close().await;
                         }
                         continue;
+                    }
+                    // Shared, but not on the computer yet: the desktop has just been unlocked.
+                    if let (None, Some(write)) = (&share, wanted) {
+                        share = connect(&lane, write).await;
+                        wanted = share.as_ref().map(|_| write);
                     }
                     // Answers that never came: the waiting side has given up already; tell it so and forget them.
                     if let Some(share) = share.as_mut() {
@@ -142,24 +190,12 @@ pub fn start(
                         let Some(current) = share.as_mut() else {
                             // Before a share: only the viewer's share message.
                             let write = message.is_string.then(|| folder_wire::parse_share(&String::from_utf8_lossy(&message.data))).flatten();
-                            if let (Some(write), true) = (write, authority.live()) {
-                                let Some(root) = root() else { continue };
-                                let (jobs, incoming) = tokio::sync::mpsc::channel::<Job>(16);
-                                match tokio::task::spawn_blocking(move || CloudFolder::start(&root, jobs, write)).await {
-                                    Ok(Ok(folder)) => {
-                                        let letter = folder.letter();
-                                        let shown = letter.clone().unwrap_or_else(|| "a folder".to_owned());
-                                        println!("The viewer's folder is connected as {shown}{}.", if write { " (read-write)" } else { "" });
-                                        crate::files::set_folder(Some(shown));
-                                        let ready = serde_json::json!({"op": "ready", "letter": letter});
-                                        let _ = lane.send_text(&ready.to_string()).await;
-                                        share = Some(Share { folder, incoming, waiting: HashMap::new() });
-                                    }
-                                    Ok(Err(error)) => {
-                                        println!("The viewer's folder could not be connected: {error}");
-                                        let _ = lane.send_text(r#"{"op":"unavailable"}"#).await;
-                                    }
-                                    Err(_) => break,
+                            if let Some(write) = write {
+                                wanted = Some(write);
+                                // Locked: it waits for the desktop, as above.
+                                if authority.live() {
+                                    share = connect(&lane, write).await;
+                                    wanted = share.as_ref().map(|_| write);
                                 }
                             }
                             continue;
@@ -214,6 +250,7 @@ pub fn start(
                     }
                     // Stop sharing: this share ends; the viewer may share again on the same connection.
                     Some(DataChannelEvent::OnClose | DataChannelEvent::OnError) => {
+                        wanted = None;
                         if let Some(ended) = share.take() {
                             ended.end().await;
                         }

@@ -138,6 +138,10 @@ export function parseRequest(text: string): Request | null {
   return null;
 }
 
+/** What became of the drive on the computer ("ended": the computer closed it without being asked to). */
+export type FolderStatus =
+  { letter: string | null } | "unavailable" | "paused" | "ended";
+
 export type FolderTransport = {
   sendText(text: string): void;
   sendBinary(data: ArrayBuffer): void;
@@ -198,12 +202,17 @@ export class FolderShare {
       );
   }
 
-  /** The computer's word on the drive: its letter once connected, or that it could not connect. */
-  onStatus: (status: { letter: string | null } | "unavailable") => void = () =>
-    undefined;
+  /** The computer's word on the drive: its letter once connected, that it could not connect, or that it is away while
+   * the computer is locked (its letter follows again after the unlock). */
+  onStatus: (status: FolderStatus) => void = () => undefined;
 
   receive(text: string): void {
     if (this.closed) return;
+    if (text === '{"op":"paused"}') {
+      this.drop();
+      this.onStatus("paused");
+      return;
+    }
     if (text.includes('"op":"ready"') || text.includes('"op":"unavailable"')) {
       try {
         const status = JSON.parse(text) as { op?: unknown; letter?: unknown };
@@ -263,6 +272,11 @@ export class FolderShare {
 
   close(): void {
     this.closed = true;
+    this.drop();
+  }
+
+  /** Forgets what the computer had asked for: it is no longer waiting for any of it. */
+  private drop(): void {
     this.waiting = [];
     // A file being saved when sharing ends is dropped, like an unplugged drive: the browser discards its copy.
     for (const saving of this.saving.values())

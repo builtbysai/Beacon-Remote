@@ -535,7 +535,14 @@ export function SignInView({
         if (status === "unavailable") {
           setSharedFolder(null);
           setStatus("The computer could not show your folder as a drive.");
-        } else
+        } else if (status === "ended") {
+          setSharedFolder(null);
+          setStatus("Your folder is no longer on the computer.");
+        } else if (status === "paused")
+          setStatus(
+            `Your folder "${root.name}" is away while the computer is locked. It comes back after signing in.`,
+          );
+        else
           setStatus(
             `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (${kind}).`,
           );
