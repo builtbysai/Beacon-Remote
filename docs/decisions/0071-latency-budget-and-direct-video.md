@@ -105,7 +105,7 @@ channel message does not wait (under 1 ms).
 So **small frames also go on a data channel** (`signin_fast.rs`, `beacon-frames-v1`). The computer offers it in its display
 message (`fastFrames`), the viewer asks (`fast_frames`) when it decodes frames itself, and from then on every frame carries
 a number of our own in front of the picture (H.264 user data, which decoders skip). The video stays complete and goes
-first; a copy of a frame of at most 8 KB follows, which is what a key press or a click changes. The page decodes whichever
+first; a copy of a frame of at most 16 KB follows, which is what a key press or a click changes. The page decodes whichever
 comes first, once and in order. A copy is dropped, never waited for, when the channel is busy or over 100 KB/s on average;
 losing it costs only the time it would have saved. This is not the frame channel dropped in step 5: whole keyframes never
 travel this way. Only the owner's desktop is copied, not the sign-in screen, and the lane rechecks the connection's

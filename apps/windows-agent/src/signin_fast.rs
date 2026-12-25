@@ -12,8 +12,9 @@ use tokio::sync::mpsc;
 use webrtc::data_channel::DataChannelEvent;
 use zeroize::Zeroizing;
 
-/// The largest frame copied. A bigger one takes several round trips on a data channel, so the video wins anyway.
-const MAX_COPY: usize = 8 * 1024;
+/// The largest frame copied: a key press that repaints much of a Full HD window is about 9 KB. A much bigger one takes
+/// several round trips on a data channel, so the video wins anyway.
+const MAX_COPY: usize = 16 * 1024;
 /// Copies cost at most this much bandwidth on average, with a little in hand for a burst of typing.
 const BYTES_PER_SECOND: f64 = 100_000.0;
 const BURST: f64 = 32_000.0;

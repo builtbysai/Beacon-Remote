@@ -365,6 +365,7 @@ async function producer(binding, ordinary = false) {
               encodedWidth: 1280,
               encodedHeight: 720,
               cursorComposited: true,
+              fastFrames: true,
             },
       ),
     );
@@ -483,6 +484,8 @@ try {
     windowsVirtualKeyCode: 86,
     modifiers: 2,
   });
+  // ADR 0071: asked only once the picture has its size; asked earlier, the request was dropped.
+  await waitFor("fixtureInputs.some(frame=>frame.input.type==='fast_frames')");
   await waitFor(
     "fixtureInputs.some(frame=>frame.input.type==='key'&&frame.input.scanCode===30&&frame.input.down)",
   );
