@@ -1,6 +1,7 @@
 # 0030: Per-user double-click installer
 
-Status: accepted, 2026-10-13
+Status: accepted, 2026-10-13. Changed by [0074](0074-setup-in-one-go.md): the programs inside are compressed, and the host
+goes straight on to the browser.
 
 ## Context
 

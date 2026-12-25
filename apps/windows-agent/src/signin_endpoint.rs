@@ -856,7 +856,25 @@ pub fn cleanup_local(tool: Option<&str>) -> Result<(), HostError> {
     Ok(())
 }
 
-/// The uninstaller that `cleanup-all` may run: Beacon Remote's own, by name, an existing file, no link.
+/// Elevated: lets Windows trust Beacon Remote's own certificate, in the same administrator approval as the services
+/// (ADR 0035). The installed setup program carries the certificate and checks its fingerprint. Access works without it,
+/// so a failure, or an install made without that program, stops nothing.
+fn trust_certificate() {
+    if require_admin().is_err() {
+        return;
+    }
+    let tool = std::env::current_exe()
+        .map(|exe| exe.with_file_name("Uninstall Beacon Remote.exe"))
+        .ok()
+        .and_then(|path| cleanup_tool(&path.to_string_lossy()).ok());
+    if let Some(tool) = tool {
+        let _ = std::process::Command::new(tool)
+            .arg("--trust-certificate")
+            .status();
+    }
+}
+
+/// The installed setup program, which elevated setup and `cleanup-all` may run: Beacon Remote's own, by name, an existing file, no link.
 fn cleanup_tool(tool: &str) -> Result<PathBuf, HostError> {
     let path = PathBuf::from(tool);
     if path.file_name().and_then(|name| name.to_str()) != Some("Uninstall Beacon Remote.exe")
@@ -2139,10 +2157,12 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
             Some(install(&arguments[2], &arguments[3], &arguments[4], true))
         }
         Some("unattended-install") if arguments.len() == 5 => Some((|| {
+            trust_certificate();
             availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
             install(&arguments[2], &arguments[3], &arguments[4], true)
         })()),
         Some("unattended-repair") if arguments.len() == 5 => Some((|| {
+            trust_certificate();
             availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
             install(&arguments[2], &arguments[3], &arguments[4], false)
         })()),

@@ -157,4 +157,41 @@ export async function reviewPairing({
   );
   await key(" ", "Space");
   await waitFor("!document.querySelector('.pairing-panel')");
+
+  // A computer opened the site to ask: the code leaves the address, survives a reload, and only Add answers it.
+  const asking =
+    "document.querySelector('#approve-title')?.textContent==='Add New fixture computer?'";
+  await browser.command("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await browser.goto(`${origin}/?asked#pair=AB3K-9PQ2`);
+  await waitFor(asking);
+  assert.equal(await browser.evaluate("location.hash"), "#computers");
+  assert.equal(
+    await browser.evaluate(
+      "document.querySelector('[aria-label=\"Code on the computer\"]').textContent",
+    ),
+    "AB3K-9PQ2",
+  );
+  await screenshot("approve-computer");
+  await browser.goto(`${origin}/?again#computers`);
+  await waitFor(asking);
+  await click(".approve-actions button.secondary");
+  await waitFor("!document.querySelector('.pairing-panel')");
+  await browser.goto(`${origin}/?asked-again#pair=AB3K-9PQ2`);
+  await waitFor(asking);
+  await click(".approve-actions button");
+  await waitFor(
+    "document.querySelector('#approve-title')?.textContent==='New fixture computer is added'",
+  );
+  await screenshot("approve-computer-added");
+  await browser.goto(`${origin}/?ended#pair=ZZZZ-9999`);
+  await waitFor(
+    "document.querySelector('#approve-title')?.textContent==='This request has ended'",
+  );
+  await click(".pairing-heading button");
+  await waitFor("!document.querySelector('.pairing-panel')");
 }

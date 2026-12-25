@@ -8,21 +8,20 @@ in [history](history/README.md).
 
 ## Windows setup
 
-Install and pair the host, then open **Unattended access** in the Windows host.
+Install Beacon Remote and add the computer in the browser it opens
+([ADR 0074](decisions/0074-setup-in-one-go.md)). The **Unattended** page then comes up by itself.
 
-- **Set up desktop access only** starts Beacon when the paired Windows user signs in and lets the owner's
-  Beacon account view and control that desktop without another Beacon prompt.
-- **Set up desktop and Windows sign-in access…** is available in builds with sign-in media. It also installs and
-  binds both Windows services with one administrator approval. Once the backend offers sign-in access, the viewer
-  can reach the Windows password prompt and continue into the desktop. Windows still authenticates the user. If
-  administrator approval is declined, desktop access stays enabled and sign-in setup can be retried.
+- **Turn on unattended access** lets the owner's own account view and control the computer without anyone there, and
+  starts Beacon at Windows sign-in. In builds with sign-in media one administrator approval also installs both Windows
+  services, so the viewer can reach the Windows password prompt, and lets Windows trust Beacon's certificate. Windows
+  still authenticates the user. If the approval is declined, access after signing in to Windows stays on and
+  **Finish setting up the Windows sign-in screen** retries the rest.
 
 Sharing stays visible. Use **Access** for attended access, trusted view-only access, file sending and remembered
-helpers. The setup shortcuts leave the existing file and helper choices in place.
+helpers. Setup leaves the existing file and helper choices in place.
 
-**Report boot status** configures presence only. The existing **Sign-in access** page shows local
-service status and offers repair and disable. Boot presence and sign-in authority have separate checks. Ordinary
-desktop access still requires a fresh interactive host heartbeat. Device acceptance is tracked in the
+**Show as online before anyone signs in to Windows** reports presence only; it gives no access. The **Sign-in screen
+access** page shows local service status and offers repair and disable. Device acceptance is tracked in the
 [roadmap](roadmap.md)'s testing queue.
 
 The web restart confirmation offers **Reconnect automatically when this computer

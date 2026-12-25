@@ -7,8 +7,9 @@
 // BEACON_TRUST_DIR points at the output of `scripts/Beacon-Signing.ps1 -Action Package`: the public signing
 // certificate (beacon-remote-signing.cer) and any revoked certificates (revoked\*.cer). They are bundled so the
 // installer can offer one-time trust; without them the installer simply has no trust step (ADR 0035).
+use flate2::{write::GzEncoder, Compression};
 use sha2::{Digest, Sha256};
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, io::Write, path::PathBuf};
 
 const FILES: [&str; 4] = [
     "beacon-remote-agent.exe",
@@ -34,8 +35,12 @@ fn main() {
             Some(dir) => {
                 let from = dir.join(name);
                 println!("cargo:rerun-if-changed={}", from.display());
-                fs::copy(&from, out.join(name))
+                let bytes = fs::read(&from)
                     .unwrap_or_else(|error| panic!("payload file {}: {error}", from.display()));
+                // Compressed, so the download is a fraction of the size; `install::unpack` checks it on the way out.
+                let mut packed = GzEncoder::new(Vec::new(), Compression::best());
+                packed.write_all(&bytes).unwrap();
+                fs::write(out.join(name), packed.finish().unwrap()).unwrap();
             }
             None => fs::write(out.join(name), b"").unwrap(),
         }

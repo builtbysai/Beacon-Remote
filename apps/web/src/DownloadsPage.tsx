@@ -72,9 +72,8 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
         <div>
           <h1>Downloads</h1>
           <p>
-            Install on the device you want to reach: a Windows PC or an Android
-            phone. To connect from anywhere, just sign in to your workspace in a
-            browser; nothing needs installing on the device you connect from.
+            Install on the device you want to reach. The device you connect from
+            needs only a browser.
           </p>
         </div>
         <a className="button secondary" href={workspace}>
@@ -120,8 +119,8 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
                   release.installer
                     ? "Run the installer."
                     : "Extract the ZIP and run Install.ps1.",
-                  "Add a computer in your workspace.",
-                  "Enter the pairing code in the host.",
+                  "Your browser opens: sign in and add the computer.",
+                  "On the computer, choose whether you can connect when nobody is there.",
                 ]}
               </Steps>
               {/* Fingerprints and trust files are for people who check them; the steps above are the default path. */}
@@ -133,13 +132,7 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
                     <Hash label="ZIP" value={release.sha256} />
                   )}
                   {release.signing && (
-                    <>
-                      <Hash label="Publisher" value={release.signing.sha256} />
-                      <Hash
-                        label="Trust script"
-                        value={release.signing.scriptSha256}
-                      />
-                    </>
+                    <Hash label="Publisher" value={release.signing.sha256} />
                   )}
                 </dl>
                 <p className="verify-links">
@@ -156,9 +149,6 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
                       >
                         Certificate
                       </a>
-                      <a href={`/downloads/${release.signing.script}`} download>
-                        Trust script
-                      </a>
                       <span>
                         Expires{" "}
                         <time dateTime={release.signing.notAfter}>
@@ -173,9 +163,8 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
               </details>
               {release.signing && (
                 <p className="download-trust">
-                  Private certificate. Match the fingerprint before you trust
-                  it. The trust script needs admin approval; run it with{" "}
-                  <code>-Remove</code> to undo.
+                  Beacon Remote is signed with its own certificate, so Windows
+                  may warn about an unknown publisher the first time.
                 </p>
               )}
             </>

@@ -60,7 +60,7 @@ pub fn run(token: &str) -> Result<(), Error> {
         ("beacon-remote-session.exe", SESSION),
         ("manifest.json", MANIFEST),
     ] {
-        fs::write(root.join(name), bytes)?;
+        fs::write(root.join(name), crate::install::unpack(bytes)?)?;
     }
     let host = root.join("beacon-remote-host.exe");
     // The supervisor outlives this program: it runs the support window, brings it back after a crash or a restart,

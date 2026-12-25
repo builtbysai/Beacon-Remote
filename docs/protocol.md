@@ -3,6 +3,8 @@
 `packages/protocol` defines strict enrollment, signed heartbeat, input envelopes,
 and the initial view/control capabilities. Unknown fields are rejected.
 
+Windows computers and phones can also ask to be added (`/api/device-pairing/*`): the device shows a code, and the
+signed-in person approves it ([ADR 0074](decisions/0074-setup-in-one-go.md)).
 New device enrollment codes have three groups of four readable base32 symbols.
 Claim/status/cancel normalize case and grouping for this format only. Legacy
 32–64-character base64url invitations remain case-sensitive. Five-minute expiry,

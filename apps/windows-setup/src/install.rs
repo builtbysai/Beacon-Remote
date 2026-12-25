@@ -31,12 +31,21 @@ use windows::{
 
 pub(crate) type Error = Box<dyn std::error::Error>;
 
-pub(crate) const AGENT: &[u8] =
+// The package, each file compressed by the build script. Statics, so each is in the program once.
+pub(crate) static AGENT: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/beacon-remote-agent.exe"));
-pub(crate) const HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/beacon-remote-host.exe"));
-pub(crate) const SESSION: &[u8] =
+pub(crate) static HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/beacon-remote-host.exe"));
+pub(crate) static SESSION: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/beacon-remote-session.exe"));
-pub(crate) const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/manifest.json"));
+pub(crate) static MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/manifest.json"));
+
+/// One packaged file as it was before the build compressed it; damaged bytes are an error, never a damaged program.
+pub(crate) fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut flate2::read::GzDecoder::new(packed), &mut bytes)?;
+    Ok(bytes)
+}
+
 const UNINSTALLER: &str = "Uninstall Beacon Remote.exe";
 const RUN_VALUE: &str = "BeaconRemoteHost";
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -198,12 +207,11 @@ fn add(context: &Context) -> Result<(), Error> {
     }
     if !context.ask(
         "Install Beacon Remote for this Windows account?\n\n\
-         It runs in the background and starts when you sign in. Nothing on this computer is shared \
-         until you approve a connection here. You can change this in the Beacon Remote window.",
+         It starts when you sign in to Windows. Next, your browser opens so you can add this computer \
+         to your account.",
     ) {
         return Ok(());
     }
-    offer_trust(context);
     let fresh = !context.install.exists();
     if !fresh {
         stop_running(&context.install);
@@ -216,12 +224,10 @@ fn add(context: &Context) -> Result<(), Error> {
         }
         return Err(error);
     }
-    context.say(
-        "Beacon Remote is installed.\n\nThe Beacon Remote window is opening so you can pair this computer.",
-        MB_OK | MB_ICONINFORMATION,
-    );
     if !context.silent {
+        // Straight on to adding this computer; an install that is already paired just opens its window.
         Command::new(context.install.join("beacon-remote-host.exe"))
+            .arg("--first-run")
             .current_dir(&context.install)
             .spawn()?;
     }
@@ -236,6 +242,9 @@ fn lay_down(context: &Context, autostart: bool) -> Result<(), Error> {
         ("beacon-remote-session.exe", SESSION),
         ("manifest.json", MANIFEST),
     ] {
+        let bytes = unpack(bytes).map_err(|error| {
+            format!("{name} is damaged in this installer: {error}. Download it again.")
+        })?;
         fs::write(context.install.join(name), bytes).map_err(|error| {
             format!("Could not write {name}: {error}. Close Beacon Remote and try again.")
         })?;
@@ -304,36 +313,6 @@ Nothing else on this computer was changed.",
     }
     context.say("Beacon Remote was removed.", MB_OK | MB_ICONINFORMATION);
     Ok(())
-}
-
-/// Offers, once, to trust Beacon Remote's own signing certificate. Skipped on computers already set up, for
-/// `--silent`, in tests, and when this build carries no certificate. Declining never stops the install.
-fn offer_trust(context: &Context) {
-    if context.silent || context.sandbox || trust::settled() {
-        return;
-    }
-    let fingerprint = trust::grouped(&trust::certificate_fingerprint());
-    if !context.ask(&format!(
-        "Let Windows trust Beacon Remote?
-
-         Beacon Remote is signed with its own free certificate, not one bought from a certificate authority.          Trusting it once lets Windows recognise Beacon Remote's programs as coming from Beacon Remote and          stops \"unknown publisher\" warnings on this computer.
-
-         This needs administrator approval. It adds only this certificate to Windows' Trusted Root and          Trusted Publishers lists, and uninstalling Beacon Remote offers to remove it again.
-
-         Certificate fingerprint (SHA-256):
-{fingerprint}
-
-         It should match the fingerprint on the Beacon Remote Downloads page. Choose Yes to approve, or No to          install without it."
-    )) {
-        return;
-    }
-    match trust::elevated(trust::TRUST_FLAG) {
-        Ok(0) => {}
-        _ => context.say(
-            "The certificate was not trusted (the approval was declined or did not finish). Beacon Remote              is installing anyway; Windows may warn that its publisher is unknown. Running the installer              again offers it once more.",
-            MB_OK | MB_ICONINFORMATION,
-        ),
-    }
 }
 
 /// Removes what this program added. `credentials` also deletes the saved sign-in (uninstall only).
@@ -442,7 +421,7 @@ fn make_shortcut(link: &Path, target: &Path, folder: &Path) -> Result<(), Error>
 fn register(context: &Context, host: &Path, uninstaller: &Path) -> Result<(), Error> {
     let key = context.uninstall_key();
     set_string(key, "DisplayName", "Beacon Remote")?;
-    set_string(key, "DisplayVersion", &display_version(MANIFEST))?;
+    set_string(key, "DisplayVersion", &display_version(&unpack(MANIFEST)?))?;
     set_string(key, "Publisher", "Beacon")?;
     set_string(
         key,

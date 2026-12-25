@@ -350,7 +350,7 @@ export function PairComputer({
             <strong>{progress.machine?.name ?? "Your device"}</strong> is paired
             with your account.
           </p>
-          <p>Choose what it shares on the device. Pairing starts no session.</p>
+          <p>Choose on the device what it shares.</p>
         </div>
       ) : progress.state === "expired" ||
         progress.state === "cancelled" ||
@@ -372,10 +372,11 @@ export function PairComputer({
           <div className="pairing-layout">
             <div className="pairing-main">
               <p className="pairing-lead">
-                Open Beacon Remote on the device and enter:
+                On a Windows PC, <a href="#downloads">install Beacon Remote</a>.
+                It opens your browser and asks to be added; no code needed.
               </p>
               <div className="pairing-field">
-                <span>Pairing code</span>
+                <span>Or enter this code in the app</span>
                 <div className="pairing-code-row pairing-code-big">
                   <code aria-label="Pairing code">
                     {seconds > 0 ? invitation.code : "Checking expiry…"}
@@ -411,8 +412,8 @@ export function PairComputer({
                 />
               )}
               <p className="note">
-                Scan with the phone’s camera. On a Windows PC with Beacon Remote
-                installed, Open link fills in the code for you.
+                Scan with the phone’s camera once{" "}
+                <a href="#downloads">the app</a> is installed.
               </p>
               <div className="pairing-code-row">
                 <a
@@ -466,9 +467,6 @@ export function PairComputer({
               }}
             />
           </details>
-          <a className="pairing-get" href="#downloads">
-            Get the Windows or Android app →
-          </a>
         </>
       ) : (
         <button onClick={() => setAttempt((value) => value + 1)}>

@@ -1,6 +1,7 @@
 # 0035: Free self-signed code signing, trusted on purpose
 
-Status: accepted, 2026-10-14
+Status: accepted, 2026-10-14. Changed by [0074](0074-setup-in-one-go.md): the certificate is trusted as part of setting up
+unattended access, not by a question of its own in the installer.
 
 ## Context
 
