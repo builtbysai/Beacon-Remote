@@ -4,6 +4,7 @@ import { pasteSteps, type PasteInput } from "./paste.js";
 import { lockScreenShape } from "./lock-screen.js";
 import { TouchPad, type TouchAction, type TouchMode } from "./touch-input.js";
 import { inputLatency } from "./input-latency.js";
+import { directVideoSupported } from "./direct-video.js";
 import { PenTracker, RealTouch } from "./real-touch.js";
 import {
   signInInput,
@@ -1216,6 +1217,9 @@ export function attachRemoteInput(
       onPlatform("desktop");
       onState(true);
       send({ type: "keep_alive" });
+      // This page decodes frames itself: small ones may also come on their own channel, which is quicker (ADR 0071).
+      if (next.fastFrames && directVideoSupported())
+        send({ type: "fast_frames" });
       // Draw the pointer here, at the mouse, instead of waiting for it in the picture (asked once the picture has
       // its size: input before that is not sent).
       wantLocalCursor = Boolean(next.localCursor);

@@ -10,14 +10,18 @@ export const directVideoStats = {
   frames: 0,
   decoded: 0,
   shown: 0,
+  /** Not decoded: waiting for a keyframe, too far behind, or already decoded from its copy. */
   skipped: 0,
   dropped: 0,
+  /** Copies of small frames received on their own channel, and how many of them came before the video did. */
+  copies: 0,
+  copiesFirst: 0,
   tapped: false,
   failure: "",
 };
 (globalThis as { __beaconDirectVideo?: unknown }).__beaconDirectVideo =
   directVideoStats;
-/** When each recent frame was received and decoded (by its timestamp), for the lab's latency run; times only. */
+/** When each recent frame was received and decoded (by the timestamp it is shown with), for the lab's latency run; times only. */
 const frameTimes = new Map<number, { received: number; decoded?: number }>();
 (globalThis as { __beaconDirectTimes?: unknown }).__beaconDirectTimes =
   frameTimes;
@@ -68,30 +72,98 @@ export function directVideoSupported(): boolean {
   );
 }
 
+/** Names the frame counter among a frame's H.264 user data; the computer (`signin_fast.rs`) writes the same. */
+const MARK = new TextEncoder().encode("beacon-frame-v1!");
 /**
- * Which frames can be decoded: from a keyframe on, each one following the last. After a gap (a frame the network lost
- * for good) nothing is decoded until the next keyframe, which the browser's own decoder asks the computer for.
+ * The computer's own number for a frame, or null when it has none. It stands in front of the picture, so only the
+ * start of the frame is searched.
  */
-export class FrameGate {
+export function frameCount(data: ArrayBuffer): number | null {
+  const bytes = new Uint8Array(data, 0, Math.min(data.byteLength, 1024));
+  for (let at = 0; at + 26 < bytes.length; at++) {
+    if (
+      bytes[at] !== 0 ||
+      bytes[at + 1] !== 0 ||
+      bytes[at + 2] !== 1 ||
+      bytes[at + 3] !== 6 ||
+      bytes[at + 4] !== 5 ||
+      bytes[at + 5] !== 21 ||
+      !MARK.every((byte, index) => bytes[at + 6 + index] === byte)
+    )
+      continue;
+    // Seven bits a byte, the top bit always set.
+    let count = 0;
+    for (const byte of bytes.subarray(at + 22, at + 27)) {
+      if (byte < 0x80) return null;
+      count = count * 128 + (byte & 0x7f);
+    }
+    return count;
+  }
+  return null;
+}
+
+/** Copies kept while the video frame before them is still on its way. */
+const HELD_MAX = 8;
+/**
+ * Which frames to decode now, and in what order: from a keyframe on, each one following the last. After a gap (a frame
+ * the network lost for good) nothing is decoded until the next keyframe, which the browser's own decoder asks the
+ * computer for. A frame may come twice, as video and as a copy on its own channel (ADR 0071): the first one counts, and
+ * a copy that came before its predecessor waits for it.
+ */
+export class FrameOrder<T> {
   private waiting = true;
   private last: number | null = null;
+  private count: number | null = null;
+  private readonly held = new Map<number, T>();
 
-  accept(key: boolean, frameId: number | undefined): boolean {
+  /** A video frame, with the browser's number for it and the computer's (null before copies were asked for). */
+  video(
+    key: boolean,
+    frameId: number | undefined,
+    count: number | null,
+    frame: T,
+  ): T[] {
+    const last = this.last;
+    if (!key && frameId !== undefined && last !== null && frameId <= last)
+      return []; // repeated or out of order: already past it
+    this.last = frameId ?? (key ? null : last);
     if (key) {
       this.waiting = false;
-      this.last = frameId ?? null;
-      return true;
+      return this.take(count, frame);
     }
-    if (this.waiting) return false;
-    if (frameId !== undefined && this.last !== null) {
-      if (frameId <= this.last) return false; // repeated or out of order: already past it
-      if (frameId !== this.last + 1) {
-        this.waiting = true;
-        return false;
-      }
+    if (this.waiting) return [];
+    if (count !== null && this.count !== null) {
+      if (count <= this.count) return []; // its copy came first
+      if (count === this.count + 1) return this.take(count, frame);
+    } else if (frameId === undefined || last === null || frameId === last + 1)
+      return this.take(count, frame);
+    this.waiting = true;
+    return [];
+  }
+
+  /** A copy of a small frame from its own channel. */
+  copy(count: number, frame: T): T[] {
+    if (!this.waiting && this.count !== null) {
+      if (count <= this.count) return [];
+      if (count === this.count + 1) return this.take(count, frame);
     }
-    this.last = frameId ?? this.last;
-    return true;
+    this.held.set(count, frame);
+    if (this.held.size > HELD_MAX)
+      this.held.delete(Math.min(...this.held.keys()));
+    return [];
+  }
+
+  private take(count: number | null, frame: T): T[] {
+    const ready = [frame];
+    this.count = count;
+    if (count === null) return ready;
+    for (let next = count + 1; this.held.has(next); next++) {
+      ready.push(this.held.get(next)!);
+      this.count = next;
+    }
+    for (const old of [...this.held.keys()])
+      if (old <= this.count!) this.held.delete(old);
+    return ready;
   }
 }
 
@@ -113,12 +185,15 @@ export type DirectVideoEvents = {
   failed: () => void;
 };
 
+type Encoded = { key: boolean; data: ArrayBuffer };
+
 /** Decodes and shows the encoded frames it is fed. `close()` ends it; a failure calls `failed` once. */
 export class DirectVideo {
   private decoder: VideoDecoder | null = null;
   private generator: Generator | null = null;
   private writer: WritableStreamDefaultWriter<VideoFrame> | null = null;
-  private readonly gate = new FrameGate();
+  private readonly order = new FrameOrder<Encoded>();
+  private timestamp = 0;
   private shown = false;
   private closed = false;
 
@@ -143,9 +218,7 @@ export class DirectVideo {
 
   /** One frame from the receiver; the caller passes it on to the browser afterwards. Never throws. */
   feed(frame: EncodedFrame) {
-    const decoder = this.decoder;
-    if (this.closed || !decoder || decoder.state !== "configured") return;
-    if (frame.type === "empty") return;
+    if (this.closed || frame.type === "empty") return;
     directVideoStats.frames += 1;
     const key = frame.type === "key";
     let frameId: number | undefined;
@@ -154,23 +227,45 @@ export class DirectVideo {
     } catch {
       frameId = undefined;
     }
+    const data = frame.data;
+    const ready = this.order.video(key, frameId, frameCount(data), {
+      key,
+      data,
+    });
+    if (!ready.length) directVideoStats.skipped += 1;
+    for (const next of ready) this.decode(next);
+  }
+
+  /** A copy of a small frame from its own channel (ADR 0071). Never throws. */
+  feedCopy(data: ArrayBuffer) {
+    if (this.closed) return;
+    const count = frameCount(data);
+    if (count === null) return;
+    directVideoStats.copies += 1;
+    const ready = this.order.copy(count, { key: false, data });
+    if (ready.length) directVideoStats.copiesFirst += 1;
+    for (const next of ready) this.decode(next);
+  }
+
+  private decode({ key, data }: Encoded) {
+    const decoder = this.decoder;
+    if (this.closed || !decoder || decoder.state !== "configured") return;
     // Far behind (a slow decoder): wait for the next keyframe rather than show old pictures late.
-    if (
-      !this.gate.accept(key, frameId) ||
-      (!key && decoder.decodeQueueSize > 4)
-    ) {
+    if (!key && decoder.decodeQueueSize > 4) {
       directVideoStats.skipped += 1;
       return;
     }
+    // This page's own clock: a copy does not carry the video's timestamp.
+    const timestamp = Math.max(
+      this.timestamp + 1,
+      Math.round(performance.now() * 1000),
+    );
+    this.timestamp = timestamp;
     try {
-      noteTime(frame.timestamp, "received");
+      noteTime(timestamp, "received");
       // The chunk copies the bytes, so the frame can be passed on to the browser unchanged.
       decoder.decode(
-        new EncodedVideoChunk({
-          type: key ? "key" : "delta",
-          timestamp: frame.timestamp,
-          data: frame.data,
-        }),
+        new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp, data }),
       );
     } catch (error) {
       this.fail("decode: " + String(error));

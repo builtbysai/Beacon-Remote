@@ -54,6 +54,9 @@ impl LateLane {
     }
 }
 
+/// Copies of small frames, sent by the worker itself (`signin_fast`), only when the viewer asks.
+pub(crate) const FAST_LANE: u8 = FEATURE_LABELS.len() as u8 + 4;
+
 /// Every data channel this connection may carry, by lane: its name and how it is delivered. The network broker opens
 /// only these, whatever the worker or a compromised broker says.
 pub(crate) fn lane_channel(lane: u8) -> Option<(&'static str, RTCDataChannelInit)> {
@@ -67,18 +70,22 @@ pub(crate) fn lane_channel(lane: u8) -> Option<(&'static str, RTCDataChannelInit
     if let Some(label) = FEATURE_LABELS.get(lane as usize - 1) {
         return Some((label, ordered));
     }
+    // Unordered and without retransmits: a lost packet never holds up the next ones.
+    let lossy = RTCDataChannelInit {
+        ordered: false,
+        max_retransmits: Some(0),
+        ..Default::default()
+    };
+    if lane == FAST_LANE {
+        return Some(("beacon-frames-v1", lossy));
+    }
     let late = [LateLane::Sound, LateLane::Folder, LateLane::Camera]
         .into_iter()
         .find(|late| late.number() == lane)?;
     Some((
         late.label(),
         match late {
-            // Unordered and without retransmits: a lost packet never holds up the next ones.
-            LateLane::Sound | LateLane::Camera => RTCDataChannelInit {
-                ordered: false,
-                max_retransmits: Some(0),
-                ..Default::default()
-            },
+            LateLane::Sound | LateLane::Camera => lossy,
             // Requests and answers must all arrive, in order.
             LateLane::Folder => ordered,
         },

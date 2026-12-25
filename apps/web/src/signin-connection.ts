@@ -107,6 +107,7 @@ export class SignInConnection {
   private readonly encoded = directVideoSupported();
   private direct: DirectVideo | null = null;
   private directStream: MediaStream | null = null;
+  private copies?: RTCDataChannel;
   /** Roadmap M5: the page asked for the computer's sound, with the AudioContext made on that click, and its player. */
   private soundContext: AudioContext | null = null;
   private sound: SoundPlayer | null = null;
@@ -410,6 +411,24 @@ export class SignInConnection {
           });
           return;
         }
+        // ADR 0071: copies of small frames, only for this page's own decoder (unordered, no retransmits).
+        if (
+          channel.label === "beacon-frames-v1" &&
+          this.live() &&
+          this.encoded &&
+          !this.copies &&
+          !channel.ordered &&
+          channel.maxRetransmits === 0 &&
+          channel.protocol === ""
+        ) {
+          this.copies = channel;
+          channel.binaryType = "arraybuffer";
+          channel.onmessage = (message) => {
+            if (this.live() && message.data instanceof ArrayBuffer)
+              this.direct?.feedCopy(message.data);
+          };
+          return;
+        }
         // Roadmap M5: the sound channel, only after this page asked for it (unordered, no retransmits).
         if (
           channel.label === "beacon-sound-v1" &&
@@ -611,6 +630,7 @@ export class SignInConnection {
       () => this.disposeInput?.(),
       () => this.channel?.close(),
       () => this.direct?.close(),
+      () => this.copies?.close(),
       () => this.sound?.close(),
       () => this.folder?.close(),
       () => this.cameraLost(),

@@ -933,6 +933,8 @@ enum AttentionInput {
     LatencyPing {
         id: u64,
     },
+    /// ADR 0071: the viewer wants a copy of each small frame on a lane of its own.
+    FastFrames {},
     /// Roadmap M5: the computer's sound on (the worker opens its lane) or off.
     Sound {
         on: bool,
@@ -1125,6 +1127,12 @@ impl SignInInput {
                 SignInEvent::Attention(AttentionInput::Camera { on }) => {
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_media::want_camera(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::FastFrames {}) => {
+                    // Only how frames travel changes; nothing is injected.
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_fast_frames(true);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::Sound { on }) => {

@@ -94,6 +94,33 @@ On a computer with a graphics card the same two steps are much shorter. This one
 Beacon, two runs of 40 changes: composed 12 ms after drawing, readable 3 ms later. That is about 23 ms less than the VM;
 a whole connection to such a computer, with `picture-on-card` on, is still to be measured.
 
+### Chrome holds each received frame for its next 64 Hz tick (December 25)
+
+The frame reached the page about 8 ms after its last packet at the median and 15 ms at worst, on any network. In three
+loopback benchmarks in Chrome the arrivals sat on a 15.625 ms grid, whether the page read them through encoded streams or
+a script transform, on the main thread or in a worker, with or without audio or animation running. Chromium's source shows
+why: every received video frame waits in a queue released on a fixed clock, and a page cannot turn that off. A data
+channel message does not wait (under 1 ms).
+
+So **small frames also go on a data channel** (`signin_fast.rs`, `beacon-frames-v1`). The computer offers it in its display
+message (`fastFrames`), the viewer asks (`fast_frames`) when it decodes frames itself, and from then on every frame carries
+a number of our own in front of the picture (H.264 user data, which decoders skip). The video stays complete and goes
+first; a copy of a frame of at most 8 KB follows, which is what a key press or a click changes. The page decodes whichever
+comes first, once and in order. A copy is dropped, never waited for, when the channel is busy or over 100 KB/s on average;
+losing it costs only the time it would have saved. This is not the frame channel dropped in step 5: whole keyframes never
+travel this way. Only the owner's desktop is copied, not the sign-in screen, and the lane rechecks the connection's
+authority before each copy.
+
+Measured with the viewer's real code in Chrome on one computer, 1080p source with one small change at a time, 80 changes each way
+in one connection, two runs; the page numbered and copied the frames as the computer would:
+
+| From sending the frame to | Video alone, median (p90) | With the copy, median (p90) |
+| ------------------------- | ------------------------- | --------------------------- |
+| Decoded                   | 10 to 13 (16) ms          | 1.2 to 1.3 (1.6 to 1.8) ms  |
+| On screen, as Chrome says | 36 to 38 (46 to 47) ms    | 25 to 27 (33 to 34) ms      |
+
+Every copy came first and every picture was right. Not yet measured with the Windows program sending.
+
 IPv6 waits for an IPv6 STUN address: a browser hides its IPv6 address too, so offering ours alone opens nothing.
 
 ## Decision: the order of work
