@@ -155,9 +155,9 @@ function StrictIdentityChoice() {
         Only connect to computers that prove who they are
       </label>
       <p className="muted">
-        Refuses a computer whose app does not sign its connection, or whose key
-        changed. Older apps do not sign yet, so leave this off until every
-        computer is updated. It applies to this browser only.
+        Also refuses a computer that sends no proof at all. A wrong proof is
+        always refused, and a changed key always asks you first. Applies to this
+        browser only.
       </p>
       {!kept && (
         <p role="status" className="notice">
