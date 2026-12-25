@@ -571,8 +571,7 @@ impl State {
         text(
             self.unattended_status,
             &if configured && self.signin_setup_incomplete {
-                "On, but not yet at the Windows sign-in screen."
-                    .to_owned()
+                "On, but not yet at the Windows sign-in screen.".to_owned()
             } else if configured && self.signin_enabled && self.boot_on == Some(true) {
                 "On · your account can connect at any time, also at the Windows sign-in screen."
                     .to_owned()
