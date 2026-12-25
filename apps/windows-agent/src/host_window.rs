@@ -539,7 +539,8 @@ impl State {
             InvalidateRect(control, null(), 0);
         }
         // Keep the setup shortcut only while it can add something. Revocation
-        // remains available even if a service's status could not be read.
+        // remains available even if a service's status could not be read. Starting with Windows is on from the
+        // installer and has its own checkbox, so alone it is nothing to turn off.
         let configured = desktop_unattended_configured(self.access, self.autostart_on);
         let on_unattended = self.on_tab(2);
         let signin_missing = cfg!(feature = "signin-media")
@@ -558,7 +559,6 @@ impl State {
             GetDlgItem(self.window, UNATTENDED_OFF as i32),
             if on_unattended
                 && (self.access.trusted
-                    || self.autostart_on
                     || self.boot_on != Some(false)
                     || self.signin_installed
                     || self.signin_health.is_none())
@@ -2870,7 +2870,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             let unattended_text = add(
                 "STATIC",
                 if cfg!(feature = "signin-media") {
-                    "Lets your own account connect with nobody here, also at the Windows sign-in screen. Windows asks for administrator approval once, and then also trusts Beacon Remote's certificate. Sharing always shows here, with Stop."
+                    "Connect from your account with nobody here, also at the Windows sign-in screen. Needs one administrator approval, which also trusts Beacon Remote's certificate. Sharing always shows, with Stop."
                 } else {
                     "Lets your own account connect with nobody here, once you have signed in to Windows. Sharing always shows here, with Stop."
                 },
