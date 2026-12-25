@@ -8,7 +8,11 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $form = New-Object Windows.Forms.Form
 $form.Text = 'beacon-latency (fast target)'
-$form.WindowState = 'Maximized'
+# Sized rather than maximised: bringing it to the front (lab.mjs focus) restores a maximised window to a small one.
+$form.FormBorderStyle = 'None'
+$form.StartPosition = 'Manual'
+$form.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+$form.Add_Shown({ $form.Activate() })
 $form.BackColor = [Drawing.Color]::White
 $form.KeyPreview = $true
 $form.TopMost = $TopMost

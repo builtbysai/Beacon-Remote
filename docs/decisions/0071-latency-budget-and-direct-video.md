@@ -76,18 +76,23 @@ Built December 24, measured on the development computer only (Intel Iris Xe, 60 
 ### Against RDP, on the lab VM (December 24)
 
 The same stopwatch for both: this computer's own screen, read by desktop duplication, from the key press to the changed
-picture (`latency-target.ps1` full screen, Full HD at 100%, 30 keys, one run each).
+picture (`latency-target.ps1` full screen, Full HD at 100%, 30 keys a run, all 30 seen in every run).
 
-| Program                  | Median | p90    |
-| ------------------------ | ------ | ------ |
-| RDP (Windows' own)       | 38 ms  | 48 ms  |
-| Beacon (release 3a25d37) | 98 ms  | 122 ms |
+| Program                         | Runs | Median      | p90           |
+| ------------------------------- | ---- | ----------- | ------------- |
+| RDP (Windows' own)              | 4    | 31 to 38 ms | 43 to 48 ms   |
+| Beacon, release 3a25d37         | 1    | 98 ms       | 122 ms        |
+| Beacon with the changes in #287 | 3    | 87 to 89 ms | 102 to 112 ms |
 
 About 38 ms of Beacon's time is the VM's own screen, whatever reads it: Windows composes a full-screen change 18 ms after
 it is drawn, and without a graphics card the finished picture can be read only about 20 ms later (mapping it with no copy
 waits as long, and the older BitBlt takes 37 ms in all). RDP does not read that screen: it brings its own display driver,
 which needs neither wait. So on a computer without a graphics card only a virtual display of our own could match RDP, and
-that is a driver, which has to be signed. A computer with a graphics card has to be compared separately.
+that is a driver, which has to be signed.
+
+On a computer with a graphics card the same two steps are much shorter. This one (Intel graphics, 60 Hz), without
+Beacon, two runs of 40 changes: composed 12 ms after drawing, readable 3 ms later. That is about 23 ms less than the VM;
+a whole connection to such a computer, with `picture-on-card` on, is still to be measured.
 
 IPv6 waits for an IPv6 STUN address: a browser hides its IPv6 address too, so offering ours alone opens nothing.
 
