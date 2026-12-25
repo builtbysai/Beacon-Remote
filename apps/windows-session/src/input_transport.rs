@@ -34,6 +34,9 @@ pub struct Authority {
     pub viewer_generation: Arc<AtomicU64>,
     pub generation: u64,
     pub end_session_on_input_loss: bool,
+    /// The one console connection (ADR 0068) goes on through the lock screen, so its tools wait there and carry on once
+    /// the owner's desktop is unlocked. Anywhere else, losing the desktop ends them.
+    pub waits_for_unlock: bool,
 }
 impl Authority {
     fn end_input(&self) {
@@ -42,7 +45,21 @@ impl Authority {
             self.peer_active.store(false, Ordering::Release);
         }
     }
+    /// Whether anything may be served now: the connection holds and the desktop is in use. For the one connection that
+    /// means unlocked: a UAC prompt does not interrupt its tools, as it does not interrupt the programs running there.
     pub fn live(&self) -> bool {
+        self.holds()
+            && if self.waits_for_unlock {
+                crate::capture::session_unlocked()
+            } else {
+                crate::capture::desktop_receives_input()
+            }
+    }
+    /// Whether it is over for good; when neither live nor ended, the desktop is locked and nothing is served.
+    pub fn ended(&self) -> bool {
+        !self.live() && !(self.waits_for_unlock && self.holds())
+    }
+    fn holds(&self) -> bool {
         self.session_active.load(Ordering::Acquire)
             && self.peer_active.load(Ordering::Acquire)
             && self.connected.load(Ordering::Acquire)
@@ -53,7 +70,6 @@ impl Authority {
                 self.epoch.elapsed().as_millis() as u64,
             )
             .is_some()
-            && crate::capture::desktop_receives_input()
     }
 }
 struct EndAuthority<'a>(&'a Authority);

@@ -327,3 +327,18 @@ test("change requests are checked like the computer checks them", () => {
   assert.equal(parsePiece(new ArrayBuffer(4)), null);
   assert.deepEqual(parsePiece(piece(9, 3, text("ab")))?.offset, 3);
 });
+
+test("a locked computer is told apart from a drive that ended, and its letter follows at the unlock", () => {
+  const share = new FolderShare(
+    folder("root", []) as FileSystemDirectoryHandle,
+    { sendText: () => undefined, sendBinary: () => undefined },
+  );
+  const said: unknown[] = [];
+  share.onStatus = (status) => said.push(status);
+  share.receive('{"op":"ready","letter":"Z:"}');
+  share.receive('{"op":"paused"}');
+  share.receive('{"op":"ready","letter":"Y:"}');
+  share.close();
+  share.receive('{"op":"paused"}');
+  assert.deepEqual(said, [{ letter: "Z:" }, "paused", { letter: "Y:" }]);
+});

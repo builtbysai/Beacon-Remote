@@ -78,13 +78,13 @@ async fn run(
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                if (opened && !authority.live()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
+                if (opened && authority.ended()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
                     return Ok(());
                 }
             }
             event = channel.poll() => match event {
                 Some(DataChannelEvent::OnMessage(message)) => {
-                    if !authority.live() {
+                    if authority.ended() {
                         return Ok(());
                     }
                     // Binary and oversized messages are not commands; they end the channel.
@@ -92,6 +92,9 @@ async fn run(
                         return Err(());
                     }
                     let grant = slot.lock().map_err(|_| ())?.clone();
+                    // Locked: nothing is permitted until the owner's desktop is back.
+                    let none = AtomicU8::new(0);
+                    let flags = if authority.live() { flags } else { &none };
                     let reply = answer(&message.data[..], flags, grant.as_ref(), Instant::now());
                     tokio::time::timeout(Duration::from_millis(500), channel.send_text(&reply.to_string()))
                         .await

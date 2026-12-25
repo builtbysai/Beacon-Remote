@@ -34,6 +34,8 @@ computer; that stays as it is.
    stops sharing, the drive letter is removed and the sync root disconnected and unregistered, and its placeholders
    are deleted (`CfUnregisterSyncRoot`), so nothing of the viewer's files stays on the computer beyond what a program
    itself saved elsewhere. A file being written when the lane closes fails its write, like an unplugged drive.
+   While the owner's desktop is locked the drive is removed the same way, and the viewer says so; it comes back by
+   itself at the unlock (December 24).
 6. **Visible.** The sharing banner on the computer says "Your viewer's folder is connected as B:" for as long as it is,
    and the viewer shows which folder it shares, with Stop sharing.
 

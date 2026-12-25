@@ -33,7 +33,7 @@ async fn serve(
         tokio::select! {
             event = lane.poll() => match event {
                 Some(DataChannelEvent::OnOpen) => {
-                    if !authority.live() || open.swap(true, Ordering::AcqRel) {
+                    if authority.ended() || open.swap(true, Ordering::AcqRel) {
                         continue;
                     }
                     println!("Sound sharing started for the viewer.");
@@ -45,7 +45,7 @@ async fn serve(
                                 && !crate::pause::is_paused()
                                 && !crate::audio::muted()
                         };
-                        while open.load(Ordering::Acquire) && authority.live() {
+                        while open.load(Ordering::Acquire) && !authority.ended() {
                             if flowing() {
                                 if let Err(error) = crate::audio::run(flowing, packets.clone()) {
                                     println!("Sound sharing stopped: {error}");

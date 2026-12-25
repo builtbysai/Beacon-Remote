@@ -191,3 +191,13 @@ Status (November 30): all of these passed on the lab laptop except a cold boot w
 (restart and sign-out pass). UAC approval was checked by the owner with their own PIN; another account signing in was
 checked both on the console and through Switch user. Latency: keystroke to picture 270–372 ms on the lab's internet
 path.
+
+Status (December 24, lab VM): the owner's tools now last as long as the connection. Before, files, the shared folder,
+printing, the clipboard and the viewer's folder ended for good when a UAC prompt appeared or the computer was locked to
+its password prompt, and only a new connection brought them back. While it is locked they now serve nothing and wait; at
+the unlock they carry on. "Locked" is Windows' own word for the session, not whether the desktop receives input: Windows
+draws the lock picture on the person's own desktop, so the old check still served the tools there, and failed during a
+UAC prompt. A transfer under way when it locks stops, and the camera goes off, as before. Checked with `e2e.mjs --uac`
+and `LAB_DEVICES=lock e2e.mjs --devices`. Another account signing in, on the same VM: Connect says so in half a second,
+and signing in during a connection ends it within a second, with the reason shown. Open: after that switch the worker's
+cleanup took longer than its 3.5 s limit (capture and the picture had stopped at once, and it still exited by itself).

@@ -200,7 +200,7 @@ try {
     throw new Error("boot check complete");
   }
   // Locked: wake the prompt, type the password, wait for the desktop (skipped when it is already unlocked).
-  if (!unlocked) {
+  const signIn = async () => {
     const centre = await evaluate(
       `(() => { const r = ${video}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
     );
@@ -320,7 +320,8 @@ try {
       150,
     );
     mark(`desktop shown: ${path}`);
-  }
+  };
+  if (!unlocked) await signIn();
   // Reaching the desktop is not enough: the picture must keep coming. Hold the session and count decoded frames.
   const frames = () =>
     evaluate(
@@ -855,7 +856,21 @@ try {
       cameraTool = `${folder}/see_camera.exe`;
       await lab("put", process.env.LAB_CAMERA_TOOL, cameraTool);
     }
-    await checkDevices({ evaluate, until, pause, mark, look, cameraTool });
+    await checkDevices({
+      evaluate,
+      until,
+      pause,
+      mark,
+      look,
+      cameraTool,
+      signIn,
+      lock: () =>
+        lab(
+          "launch",
+          "C:/Windows/System32/rundll32.exe",
+          "user32.dll,LockWorkStation",
+        ),
+    });
   }
   if (process.argv.includes("--drive")) {
     // Stage 2 (ADR 0068): the shared folder over the same connection. A person at the laptop clicks Allow and picks a
@@ -1065,6 +1080,12 @@ try {
           for (let c = 0; c < 3; c++) sum += picture[(y * 32 + x) * 4 + c];
       return sum / (17 * 6 * 3);
     };
+    // A prompt must not cost the connection any of its tools.
+    const tools = () =>
+      evaluate(
+        `[...document.querySelectorAll(".signin-view button")].map((b) => b.textContent.trim()).filter(Boolean).join(", ")`,
+      );
+    const offered = await tools();
     const desktop = brightness(await thumbnail());
     if (desktop < 20)
       throw new Error("The desktop is too dark to tell when Windows dims it");
@@ -1082,11 +1103,14 @@ try {
       "the UAC prompt in the view",
       async () => {
         dimmed = brightness(await thumbnail()) / desktop;
+        if (dimmed >= 0.7) return false;
+        // A dark window can flash up while the program starts; the prompt stays.
+        await pause(2000);
+        dimmed = brightness(await thumbnail()) / desktop;
         return dimmed < 0.7;
       },
-      30,
+      40,
     );
-    await pause(1500);
     mark(
       `uac: the prompt shows in the view (the screen behind it at ${Math.round(dimmed * 100)}% brightness)`,
     );
@@ -1135,11 +1159,27 @@ try {
         async () => brightness(await thumbnail()) / desktop > 0.9,
         20,
       );
+      const { stdout: waiting } = await exec(
+        "ssh",
+        [
+          host,
+          `powershell -NoProfile -Command "Start-Sleep 1; @(Get-Process consent -ErrorAction SilentlyContinue).Count"`,
+        ],
+        { windowsHide: true },
+      );
+      if (waiting.trim() !== "0")
+        throw new Error("The prompt is still open although it was declined");
       const windows = (await lab("windows")).stdout;
       if (windows.includes("BeaconUAC"))
         throw new Error(
           "The elevated program started although the prompt was declined",
         );
+      await until(
+        "the same tools as before the prompt",
+        async () => (await tools()) === offered,
+        10,
+      );
+      mark(`uac: the same tools afterwards (${offered})`);
       mark(
         "uac: declined from the viewer; back on the desktop, nothing elevated started",
       );

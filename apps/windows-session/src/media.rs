@@ -1401,6 +1401,7 @@ async fn media_cycle(
         viewer_generation: socket_generation.clone(),
         generation,
         end_session_on_input_loss,
+        waits_for_unlock: false,
     };
     let mut input_worker = if grant.capability == "desktop:control" && control_allowed {
         let channel = pc

@@ -6,7 +6,7 @@ import {
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
 import { SoundPlayer } from "./sound-player.js";
-import { FolderShare } from "./folder-share.js";
+import { FolderShare, type FolderStatus } from "./folder-share.js";
 import { CameraSender } from "./camera-sender.js";
 import {
   DirectVideo,
@@ -112,8 +112,7 @@ export class SignInConnection {
   private sound: SoundPlayer | null = null;
   /** Roadmap M4: the folder this page shares as a drive, what to tell the page about it, and its server. */
   private folderRoot: FileSystemDirectoryHandle | null = null;
-  private folderStatus:
-    ((status: { letter: string | null } | "unavailable") => void) | null = null;
+  private folderStatus: ((status: FolderStatus) => void) | null = null;
   private folder: FolderShare | null = null;
   /** Roadmap M6: this device's camera, turned on by the person on a click, and what sends it once the lane opens. */
   private camera: {
@@ -380,7 +379,14 @@ export class SignInConnection {
           // The share message goes first: the computer shows the drive only after it.
           if (channel.readyState === "open") share.start();
           else channel.onopen = () => share.start();
-          channel.onclose = () => share.close();
+          channel.onclose = () => {
+            share.close();
+            // Not the person's doing (that clears `folder` first): say so, and let them share again.
+            if (this.folder !== share) return;
+            this.folder = null;
+            this.folderRoot = null;
+            if (this.live()) share.onStatus("ended");
+          };
           this.folder = share;
           return;
         }
@@ -518,8 +524,7 @@ export class SignInConnection {
   /** The person shared a folder (picked on that click) or stopped sharing it. */
   expectFolder(
     root: FileSystemDirectoryHandle | null,
-    status:
-      ((status: { letter: string | null } | "unavailable") => void) | null,
+    status: ((status: FolderStatus) => void) | null,
     write = false,
   ) {
     this.folderRoot = root;

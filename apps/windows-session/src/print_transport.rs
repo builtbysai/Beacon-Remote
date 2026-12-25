@@ -122,13 +122,13 @@ async fn run(
     loop {
         tokio::select! {
             _ = tick.tick() => {
-                if (opened && !authority.live()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
+                if (opened && authority.ended()) || (!opened && started.elapsed() > Duration::from_secs(60)) {
                     return Ok(());
                 }
             }
             event = channel.poll() => match event {
                 Some(DataChannelEvent::OnMessage(message)) => {
-                    if !authority.live() {
+                    if authority.ended() {
                         return Ok(());
                     }
                     if !message.is_string || message.data.len() > MAX_MESSAGE {
@@ -137,6 +137,9 @@ async fn run(
                     if let Ok(selected) = slot.lock() {
                         session.set_selected(selected.clone());
                     }
+                    // Locked: nothing is permitted until the owner's desktop is back.
+                    let none = AtomicU8::new(0);
+                    let flags = if authority.live() { flags } else { &none };
                     let reply = answer(&message.data[..], flags, session);
                     tokio::time::timeout(Duration::from_millis(500), channel.send_text(&reply.to_string()))
                         .await

@@ -59,6 +59,55 @@ pub(crate) fn desktop_receives_input() -> bool {
     // GetThreadDesktop returns a borrowed handle; it must not be closed.
 }
 
+/// Whether this process's session is in use and not locked. A UAC prompt or the Ctrl+Alt+Del screen is not a lock: the
+/// person is still signed in and working. The lock picture is one, though Windows draws it on the person's own desktop
+/// (`desktop_receives_input` stays true until the password prompt). Anything Windows does not answer clearly counts as
+/// locked. Asking can take a millisecond, so an answer holds for 100 ms.
+pub(crate) fn session_unlocked() -> bool {
+    static ANSWER: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let Ok(mut answer) = ANSWER.lock() else {
+        return false;
+    };
+    match *answer {
+        Some((at, unlocked)) if at.elapsed() < Duration::from_millis(100) => unlocked,
+        _ => {
+            let unlocked = ask_session_unlocked();
+            *answer = Some((Instant::now(), unlocked));
+            unlocked
+        }
+    }
+}
+fn ask_session_unlocked() -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::{
+        WTSActive, WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+        WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK,
+    };
+    let (mut bytes, mut count) = (std::ptr::null_mut(), 0);
+    if unsafe {
+        WTSQuerySessionInformationW(
+            std::ptr::null_mut(),
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut bytes,
+            &mut count,
+        )
+    } == 0
+        || bytes.is_null()
+    {
+        return false;
+    }
+    let unlocked = count as usize >= std::mem::size_of::<WTSINFOEXW>() && {
+        // SAFETY: Windows returned at least one whole structure, and level 1 names the member read.
+        let info = unsafe { &*bytes.cast::<WTSINFOEXW>() };
+        info.Level == 1 && {
+            let level = unsafe { &info.Data.WTSInfoExLevel1 };
+            level.SessionState == WTSActive && level.SessionFlags == WTS_SESSIONSTATE_UNLOCK as i32
+        }
+    };
+    unsafe { WTSFreeMemory(bytes.cast()) };
+    unlocked
+}
+
 fn displays() -> Result<Vec<Display>, Error> {
     Monitor::enumerate()?
         .iter()
