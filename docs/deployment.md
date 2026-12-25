@@ -1,8 +1,19 @@
 # Deployment gates
 
+December 25, second release (backend, web and Windows downloads): `cc956fcd5a486e53832786de3c4d2092a6915a07` (main after
+PR #290: small frames are also sent on a data channel, ahead of Chrome's 64 Hz clock) is the current Remote production
+release, one connection on. Backup first (success); rollback tags `rollback-7a5bd97`; no new migration, verify passed,
+about 22 seconds down, `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine
+health checks passed. The website went out before the installer, which it must: an older page ends the connection when a
+computer offers `fastFrames`. Downloads: `BeaconRemoteSetup-cc956fcd.exe` (SHA-256 `b5435387…`) with its update zip. On
+the lab VM this exact build passed locked and unlocked Connect, a declined UAC prompt, sound, folders, camera, a folder
+through a lock, and latency (68 ms median, p90 94 ms, software encoder; 954 of 971 copies first). Afterwards a fresh
+backup and the restore drill passed. Not run: the self-update from `7a5bd97f`, a lossy link, and any physical computer.
+The Android host is still `BeaconRemoteHost-92610474.apk`. Previous manifest kept as `manifest.json.7a5bd97f`.
+
 December 25 (backend, web and Windows downloads): `7a5bd97f248a2cae07f3c31ba2d83081484e867b` (main after PR #289: a
 shared folder and the tools come back after a lock or a UAC prompt, one picture copy fewer without a graphics card, the
-`picture-on-card` switch, off by default) is the current Remote production release, one connection on. Backup first
+`picture-on-card` switch, off by default) was the Remote production release, one connection on. Backup first
 (success); rollback tags `rollback-3a25d37`; no new migration, verify passed, about 21 seconds down, `/health` and
 `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed. Downloads:
 `BeaconRemoteSetup-7a5bd97f.exe` (SHA-256 `fcb60008…`) with its update zip. On the lab VM this exact build passed locked
