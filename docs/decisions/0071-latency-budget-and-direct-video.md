@@ -119,7 +119,14 @@ in one connection, two runs; the page numbered and copied the frames as the comp
 | Decoded                   | 10 to 13 (16) ms          | 1.2 to 1.3 (1.6 to 1.8) ms  |
 | On screen, as Chrome says | 36 to 38 (46 to 47) ms    | 25 to 27 (33 to 34) ms      |
 
-Every copy came first and every picture was right. Not yet measured with the Windows program sending.
+Every copy came first and every picture was right.
+
+On the lab VM with the Windows program sending (`--fast-target`, 30 keys a run), about 99% of the copies came first. From
+the computer sending the frame to the page having it, the run's median "received" minus the computer's own median "input
+to frame sent": **1, 6 and 7 ms** with copies, 13 to 16 ms in four runs without. Keystroke to picture was 67, 74 and 78 ms
+with, 70 to 86 ms in six runs without: the VM's own part varies by 13 ms between runs, so the whole hides much of the gain.
+The first VM runs had no copies at all: the viewer asked before the picture had its size, and a key press changed about
+9 KB against a limit of 8.
 
 IPv6 waits for an IPv6 STUN address: a browser hides its IPv6 address too, so offering ours alone opens nothing.
 
