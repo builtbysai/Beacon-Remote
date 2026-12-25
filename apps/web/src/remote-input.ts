@@ -4,6 +4,7 @@ import { pasteSteps, type PasteInput } from "./paste.js";
 import { lockScreenShape } from "./lock-screen.js";
 import { TouchPad, type TouchAction, type TouchMode } from "./touch-input.js";
 import { inputLatency } from "./input-latency.js";
+import { directVideoSupported } from "./direct-video.js";
 import { PenTracker, RealTouch } from "./real-touch.js";
 import {
   signInInput,
@@ -303,6 +304,22 @@ export function attachRemoteInput(
   };
   element.addEventListener("loadeddata", askLocalCursor);
   element.addEventListener("resize", askLocalCursor);
+  // This page decodes frames itself: small ones may also come on their own channel, which is quicker (ADR 0071). Input
+  // is dropped until the picture has the announced size, so ask then.
+  let wantFastFrames = false;
+  const askFastFrames = () => {
+    if (
+      !wantFastFrames ||
+      !encoded ||
+      element.videoWidth !== encoded.width ||
+      element.videoHeight !== encoded.height
+    )
+      return;
+    wantFastFrames = false;
+    send({ type: "fast_frames" });
+  };
+  element.addEventListener("loadeddata", askFastFrames);
+  element.addEventListener("resize", askFastFrames);
   let pending: Record<string, unknown> | null = null;
   let attention: {
     sequence: number;
@@ -1210,12 +1227,15 @@ export function attachRemoteInput(
           }),
         );
       if (switched) {
+        askFastFrames();
         showCursor();
         return;
       }
       onPlatform("desktop");
       onState(true);
       send({ type: "keep_alive" });
+      wantFastFrames = next.fastFrames === true && directVideoSupported();
+      askFastFrames();
       // Draw the pointer here, at the mouse, instead of waiting for it in the picture (asked once the picture has
       // its size: input before that is not sent).
       wantLocalCursor = Boolean(next.localCursor);
@@ -1662,6 +1682,8 @@ export function attachRemoteInput(
     window.removeEventListener("resize", resizeCursor);
     element.removeEventListener("loadeddata", askLocalCursor);
     element.removeEventListener("resize", askLocalCursor);
+    element.removeEventListener("loadeddata", askFastFrames);
+    element.removeEventListener("resize", askFastFrames);
     if (element.style) element.style.cursor = "";
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-pointer-lock", pointerLock);

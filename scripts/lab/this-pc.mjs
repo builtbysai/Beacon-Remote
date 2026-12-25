@@ -102,7 +102,6 @@ try {
   viewer = await openViewer({
     origin: session.origin,
     cookie: session.cookie,
-    port: 9556,
     allInterfaces: true,
   });
   const { command, evaluate, goto } = viewer;

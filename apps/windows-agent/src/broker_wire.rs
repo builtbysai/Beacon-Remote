@@ -14,8 +14,8 @@ pub enum Direction {
 }
 
 /// The data-channel lanes one connection carries: input (0), the five feature lanes, then sound, the viewer's folder
-/// and its camera (`signin_relay::lane_channel` names them); more are refused.
-pub const MAX_LANES: u8 = 9;
+/// and its camera, and copies of small frames (`signin_relay::lane_channel` names them); more are refused.
+pub const MAX_LANES: u8 = 10;
 /// A data-channel message is at most Chrome's own limit, as on the connection itself (each lane checks its own size).
 pub const MAX_LANE_MESSAGE: usize = 256 * 1024;
 /// Bytes one lane may have on their way in one direction before its sender waits for `Sent` or `Taken`. A lane that is

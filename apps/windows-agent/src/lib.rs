@@ -42,6 +42,8 @@ pub mod signin_capture;
 #[cfg(windows)]
 pub mod signin_endpoint;
 #[cfg(windows)]
+mod signin_fast;
+#[cfg(windows)]
 mod signin_files;
 #[cfg(windows)]
 mod signin_gpu;

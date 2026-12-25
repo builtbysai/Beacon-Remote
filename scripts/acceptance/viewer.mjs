@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname, basename } from "node:path";
 import { lstat, rm } from "node:fs/promises";
 import { once } from "node:events";
+import { createServer } from "node:net";
 import { cdpConnection } from "./cdp.mjs";
 
 function chromePath() {
@@ -50,10 +51,20 @@ function chromePath() {
   throw new Error("No Chrome found. Set CHROME_PATH.");
 }
 
+/** A port nobody uses. A fixed one fails when Windows happens to reserve its range, which changes at each start. */
+async function freePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
 export async function openViewer({
   origin,
   cookie,
-  port = 9555,
+  port,
   headless = true,
   // Gather WebRTC candidates on every interface, not only the default route (Chrome's default without camera
   // permission). The lab's only shared network with the laptop is a direct cable that is not this PC's default route,
@@ -62,6 +73,7 @@ export async function openViewer({
   // Chrome's own moving test pattern as the camera, with no question asked; never a real camera.
   testCamera = false,
 }) {
+  port ??= await freePort();
   const profile = mkdtempSync(join(tmpdir(), "beacon-viewer-"));
   const chrome = spawn(
     chromePath(),

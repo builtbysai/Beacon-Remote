@@ -19,6 +19,9 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   // Roadmap M7: the owner's application windows (the computer answers `windows`), and showing one of them (only when
   // the display message has `appWindows`).
   z.object({ type: z.literal("list_windows") }).strict(),
+  // ADR 0071: also send each small frame on the `beacon-frames-v1` channel (only when the display message has
+  // `fastFrames`).
+  z.object({ type: z.literal("fast_frames") }).strict(),
   // Roadmap M5: the computer's sound on or off (only when the display message has `sound`).
   z.object({ type: z.literal("sound"), on: z.boolean() }).strict(),
   // Roadmap M6: the viewer's camera on or off (only when the display message has `camera`, ADR 0073).
@@ -376,6 +379,8 @@ export const signinDisplay = z
     relativeMouse: z.literal(true).optional(),
     // This computer answers `latency_ping` (ADR 0071).
     latencyPing: z.literal(true).optional(),
+    // This computer also sends small frames on a channel of their own on request (`fast_frames`, ADR 0071).
+    fastFrames: z.literal(true).optional(),
   })
   .strict();
 // The owner's application windows, answering `list_windows` (titles only, at most 40).

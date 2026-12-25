@@ -2,6 +2,7 @@
 //! capture picker, clipboard/files/audio, remote commands or peer recovery.
 use crate::{
     signin_capture::SignInCapture,
+    signin_fast::FastFrames,
     signin_input::SignInInput,
     signin_lane::{Direct, Lane},
     signin_scope::SignInScope,
@@ -203,6 +204,26 @@ pub(crate) fn want_folder(on: bool) {
 pub(crate) fn want_sound(on: bool) {
     SOUND_WANTED.store(on, Ordering::Release);
     SOUND_CHANGED.store(true, Ordering::Release);
+}
+/// ADR 0071: the viewer asked for copies of small frames; the peer loop opens their lane once.
+static FAST_FRAMES_WANTED: AtomicBool = AtomicBool::new(false);
+pub(crate) fn want_fast_frames(on: bool) {
+    FAST_FRAMES_WANTED.store(on, Ordering::Release);
+}
+/// Opens the lane for copies of small frames, once, when the viewer has asked. The video does without if it fails.
+async fn fast_frames(fast: &mut Option<FastFrames>, lanes: &dyn Lanes, scope: &Arc<SignInScope>) {
+    if fast.is_some() || !FAST_FRAMES_WANTED.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    match lanes.open(crate::signin_relay::FAST_LANE).await {
+        Ok(lane) => {
+            *fast = Some(FastFrames::start(lane, scope.clone()));
+            crate::signin_worker::trace("video: small frames also go on their own lane");
+        }
+        Err(error) => crate::signin_worker::trace(&format!(
+            "video: no lane of their own for small frames: {error}"
+        )),
+    }
 }
 /// The largest data channel message on this connection (Chrome accepts up to 256 KiB).
 const MAX_MESSAGE: u32 = 256 * 1024;
@@ -467,6 +488,8 @@ struct Packet {
     /// For the latency trace: when the key or button press this frame answers reached Windows, and when its encoding
     /// finished.
     input: Option<(Instant, Instant)>,
+    /// Shows the owner's desktop. The sign-in screen's pixels are not copied to a second lane.
+    desktop: bool,
 }
 struct Completion {
     input: AtomicBool,
@@ -647,6 +670,7 @@ fn frames(
     // Already at the smooth tier if the encoder was opened for it (a graphics-card encoder on a continuing connection).
     let mut smooth = on_owner_desktop(scope) && encoder.is_hardware();
     let mut desktop_checked = Instant::now();
+    let mut desktop = on_owner_desktop(scope);
     // Latency trace (timings only): injected input to the next changed frame, and encode time.
     let mut input_to_frame = Vec::<u128>::new();
     let mut encode_ms = Vec::<u128>::new();
@@ -665,7 +689,8 @@ fn frames(
         // Asking Windows where the console stands costs a few calls, so look four times a second, not every frame.
         let wanted = if desktop_checked.elapsed() >= Duration::from_millis(250) {
             desktop_checked = Instant::now();
-            on_owner_desktop(scope) && encoder.is_hardware()
+            desktop = on_owner_desktop(scope);
+            desktop && encoder.is_hardware()
         } else {
             smooth
         };
@@ -882,6 +907,7 @@ fn frames(
             .map(|(at, frame)| Packet {
                 bytes: Zeroizing::new(frame.bytes),
                 input: if at == 0 { answer } else { None },
+                desktop,
             })
             .collect::<Vec<_>>();
         scope.authorize()?;
@@ -950,7 +976,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
@@ -960,7 +986,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -987,7 +1013,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                 checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -1013,7 +1039,7 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
             },
@@ -1383,6 +1409,7 @@ async fn peer(
             // rate (25 fps on the sign-in screen, up to 60 on the owner's desktop) instead of running ahead of it.
             let mut last_sample=None::<Instant>;
             let mut features=Features::default();
+            let mut fast=None::<FastFrames>;
             let mut tick=tokio::time::interval(Duration::from_millis(10));
             let result=async {loop {tokio::select! {biased;
                 // A finished frame goes out before the 10 ms housekeeping below (ADR 0071): it used to wait behind it.
@@ -1397,16 +1424,21 @@ async fn peer(
                     }};
                     // Bytes owns zeroizing storage, including while buffered in RTP.
                     let pressed=packet.input;
-                    let data=bytes::Bytes::from_owner(PacketBytes(packet.bytes));
+                    let (bytes,small)=match fast.as_mut() {Some(fast)=>fast.number(packet.bytes),None=>(packet.bytes,false)};
+                    let data=bytes::Bytes::from_owner(PacketBytes(bytes));
+                    let copy=(small && packet.desktop).then(||data.clone());
                     checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
                     trace.sent(pressed);
+                    if let (Some(fast),Some(copy))=(fast.as_mut(),copy) {fast.copy(copy);}
                 },
 
                 _=tick.tick()=>{
                     if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
                     if answered {
-                        for command in features.tick(&scope,&PeerLanes{pc:&pc,scope:&scope}).await? {signaling.send(command)?;}
+                        let lanes=PeerLanes{pc:&pc,scope:&scope};
+                        for command in features.tick(&scope,&lanes).await? {signaling.send(command)?;}
+                        fast_frames(&mut fast,&lanes,&scope).await;
                     }
                     // A lease or signaling metadata alone cannot start capture: the thread opens the encoder and waits.
                     if video_thread.is_none() {
@@ -1499,14 +1531,22 @@ async fn brokered(
     let mut trace = SendTrace::default();
     let mut last_sample = None::<Instant>;
     let mut features = Features::default();
+    let mut fast = None::<FastFrames>;
     let mut tick = tokio::time::interval(Duration::from_millis(10));
     let result = async {
         loop {
             tokio::select! { biased;
                 packet = receiver.recv() => {
                     let packet = packet.ok_or_else(rejected)?;
-                    checked(&scope, true, link.video(sample_duration(&mut last_sample), &packet.bytes)).await?;
+                    let (bytes, small) = match fast.as_mut() {
+                        Some(fast) => fast.number(packet.bytes),
+                        None => (packet.bytes, false),
+                    };
+                    checked(&scope, true, link.video(sample_duration(&mut last_sample), &bytes)).await?;
                     trace.sent(packet.input);
+                    if let Some(fast) = fast.as_mut().filter(|_| small && packet.desktop) {
+                        fast.copy(bytes::Bytes::from_owner(PacketBytes(bytes)));
+                    }
                 }
                 _ = tick.tick() => {
                     scope.authorize_signaling()?;
@@ -1522,9 +1562,11 @@ async fn brokered(
                         video_thread = Some(start_video(&scope, &packets, &cleanup)?);
                     }
                     if scope.authorize().is_ok() {
-                        for command in features.tick(&scope, &LinkLanes { link: &link, scope: &scope }).await? {
+                        let lanes = LinkLanes { link: &link, scope: &scope };
+                        for command in features.tick(&scope, &lanes).await? {
                             link.answer(&command)?;
                         }
+                        fast_frames(&mut fast, &lanes, &scope).await;
                     }
                     if video_thread.as_ref().is_some_and(|thread| thread.is_finished()) {
                         crate::signin_worker::trace("network broker: the video thread finished");
@@ -1689,6 +1731,7 @@ impl SignInMedia {
         crate::signin_capture::reset_monitor();
         crate::signin_capture::set_local_cursor(false);
         INPUT_ANNOUNCED.store(false, Ordering::Release);
+        want_fast_frames(false);
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();
         };
