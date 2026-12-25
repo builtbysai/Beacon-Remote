@@ -1,8 +1,18 @@
 # Deployment gates
 
+December 25 (backend, web and Windows downloads): `7a5bd97f248a2cae07f3c31ba2d83081484e867b` (main after PR #289: a
+shared folder and the tools come back after a lock or a UAC prompt, one picture copy fewer without a graphics card, the
+`picture-on-card` switch, off by default) is the current Remote production release, one connection on. Backup first
+(success); rollback tags `rollback-3a25d37`; no new migration, verify passed, about 21 seconds down, `/health` and
+`/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed. Downloads:
+`BeaconRemoteSetup-7a5bd97f.exe` (SHA-256 `fcb60008…`) with its update zip. On the lab VM this exact build passed locked
+and unlocked Connect, a declined UAC prompt, sound, folders, camera, a folder through a lock, and latency (82 ms median,
+p90 101 ms, software encoder). Not run: the self-update from `3a25d373`, `picture-on-card`, and any physical computer.
+The Android host is still `BeaconRemoteHost-92610474.apk`. Previous manifest kept as `manifest.json.3a25d373`.
+
 December 24 (backend, web and Windows downloads): `3a25d373893f211ab18d56eddb78841094d66fb3` (main after PR #275:
 clean Windows runtime, lower latency, Connect waits for a starting computer, read-write folders, the viewer's camera,
-keys reach a UAC prompt; the network broker is in the source but not in this build) is the current Remote production
+keys reach a UAC prompt; the network broker is in the source but not in this build) was the Remote production
 release, one connection on. Backup first (success); rollback tags `rollback-9261047`; no new migration, verify passed,
 `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed.
 The backend was stopped for a minute or two longer than needed: `docker compose run` read the rest of a script piped
