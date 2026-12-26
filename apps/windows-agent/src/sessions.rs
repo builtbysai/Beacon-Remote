@@ -26,6 +26,11 @@ fn helper_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
         // Suppress only the console. The helper's local consent and sharing
         // windows remain visible in the interactive user's desktop.
         command.creation_flags(CREATE_NO_WINDOW);
+        // Windows' own folder and printer pickers open attached to the window that asked.
+        command.env(
+            beacon_remote_session::OWNER_WINDOW,
+            crate::session_hub::window().to_string(),
+        );
     }
     command
 }

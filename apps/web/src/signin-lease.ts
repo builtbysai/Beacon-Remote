@@ -5,7 +5,8 @@ import {
 } from "@beacon-remote/protocol";
 import { api } from "./api.js";
 
-export type SignInEndReason = "stopped" | "expired" | "unavailable";
+export type SignInEndReason =
+  "stopped" | "expired" | "unavailable" | "identity";
 type Anchor = { wall: number; monotonic: number };
 export type SignInLeaseIO = {
   request: (

@@ -340,7 +340,9 @@ const scenarios = {
       throw new Error(`view request answered ${asked.status}`);
     const window = device("WaitWindow", [
       "-Title",
-      "incoming connection request",
+      "Temporary support",
+      "-Button",
+      "Allow once",
       "-Seconds",
       "30",
     ]);

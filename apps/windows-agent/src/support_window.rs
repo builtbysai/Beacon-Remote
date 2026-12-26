@@ -1,8 +1,9 @@
 //! The temporary support window (ADR 0038): who is helping, whether they are connected, one clear way to end support,
-//! and the choice to remove Beacon Remote afterwards. Viewing and control are still approved and stopped through the
-//! same session consent window and sharing indicator as every other session.
-use beacon_remote_agent::native_ui as ui;
-use beacon_remote_agent::{support, HostError, HostStatus};
+//! and the choice to remove Beacon Remote afterwards. Viewing and control are approved and stopped on the same page as
+//! every other session, inside this window (ADR 0059); the conversation stays below it while sharing.
+use beacon_remote_agent::{
+    native_ui as ui, question, session_hub, session_view, support, HostError, HostStatus,
+};
 use std::{
     io,
     ptr::{null, null_mut},
@@ -18,8 +19,9 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-        DeleteObject, EndPaint, FillRect, InvalidateRect, ScreenToClient, SelectObject, SetBkMode,
-        SetTextColor, HFONT, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+        DeleteObject, EndPaint, FillRect, GetMonitorInfoW, InvalidateRect, MonitorFromWindow,
+        ScreenToClient, SelectObject, SetBkMode, SetTextColor, HFONT, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
@@ -48,16 +50,6 @@ const H_INFO: i32 = 303;
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
-fn say(text: &str, flags: u32) -> i32 {
-    unsafe {
-        MessageBoxW(
-            null_mut(),
-            wide(text).as_ptr(),
-            wide("Beacon Remote · Temporary support").as_ptr(),
-            flags,
-        )
-    }
-}
 
 /// The conversation, shared between the window and the thread that talks to the server.
 #[derive(Default)]
@@ -68,8 +60,25 @@ struct Chat {
     version: u64,
 }
 
+/// What the window is showing, and so how its parts are laid out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Showing {
+    Support,
+    /// Someone is viewing: their access with Stop, over the conversation.
+    Sharing,
+    /// A request to answer, on its own, this many pixels high.
+    Asking(i32),
+}
+/// How much of the sharing page is used above the conversation.
+const SHARING_HEIGHT: i32 = 372;
+
 struct State {
     window: HWND,
+    // Nothing leaves this computer, and closing the window only leaves, until the person agreed to support.
+    agreed: bool,
+    showing: Showing,
+    session_page: HWND,
+    send: HWND,
     helper: HWND,
     log: HWND,
     input: HWND,
@@ -120,6 +129,115 @@ impl State {
             }
             let _ = support::cleanup(&root, download.as_deref());
         }));
+    }
+    /// Shows a request or a running session in this window, as the host window does.
+    unsafe fn follow_session(&mut self) {
+        session_hub::alive();
+        let view = if self.ending.is_some() {
+            session_hub::View::default()
+        } else {
+            session_hub::view()
+        };
+        let showing = if view.prompt.is_some() {
+            Showing::Asking(session_view::height(&view))
+        } else if view.session.is_some() {
+            Showing::Sharing
+        } else {
+            Showing::Support
+        };
+        if showing == self.showing {
+            return;
+        }
+        if showing == Showing::Support {
+            DestroyWindow(self.session_page);
+            self.session_page = null_mut();
+        } else if self.session_page.is_null() {
+            match session_view::embed(self.window, RECT::default(), self.scale) {
+                Ok(page) => self.session_page = page,
+                // Without its page a request cannot be allowed; it is declined when its time runs out.
+                Err(_) => return,
+            }
+        }
+        self.showing = showing;
+        self.arrange();
+        if matches!(showing, Showing::Asking(_)) {
+            ShowWindow(self.window, SW_RESTORE);
+            SetForegroundWindow(self.window);
+            SetFocus(self.session_page);
+        }
+    }
+    /// Lays the window out for what it shows. It is on top while anything is asked or shared, so Stop is never covered.
+    unsafe fn arrange(&self) {
+        let px = |value: i32| (value as f32 * self.scale).round() as i32;
+        let (width, height, page) = match self.showing {
+            Showing::Support => (500, 528, 0),
+            Showing::Sharing => (520, SHARING_HEIGHT + 234, SHARING_HEIGHT),
+            Showing::Asking(height) => (520, height, height),
+        };
+        let mut bounds = RECT {
+            left: 0,
+            top: 0,
+            right: px(width),
+            bottom: px(height),
+        };
+        AdjustWindowRectEx(
+            &mut bounds,
+            GetWindowLongPtrW(self.window, GWL_STYLE) as u32,
+            0,
+            0,
+        );
+        let (w, h) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+        // Growing never pushes Stop or End support off the screen the window is on.
+        let mut at = RECT::default();
+        GetWindowRect(self.window, &mut at);
+        let mut monitor = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(
+            MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        );
+        let work = monitor.rcWork;
+        SetWindowPos(
+            self.window,
+            if self.showing == Showing::Support {
+                HWND_NOTOPMOST
+            } else {
+                HWND_TOPMOST
+            },
+            at.left.min(work.right - w).max(work.left),
+            at.top.min(work.bottom - h).max(work.top),
+            w,
+            h,
+            SWP_NOACTIVATE,
+        );
+        let put = |control: HWND, x: i32, y: i32, w: i32, h: i32, shown: bool| {
+            MoveWindow(control, px(x), px(y), px(w), px(h), 1);
+            ShowWindow(control, if shown { SW_SHOW } else { SW_HIDE });
+        };
+        let normal = self.showing == Showing::Support;
+        for id in [H_HEADING, HELPER_ID, H_STATUS, H_INFO, REMOVE as i32] {
+            ShowWindow(
+                GetDlgItem(self.window, id),
+                if normal { SW_SHOW } else { SW_HIDE },
+            );
+        }
+        let talking = !matches!(self.showing, Showing::Asking(_));
+        let (top, log, end) = if normal {
+            (262, 120, 472)
+        } else {
+            (SHARING_HEIGHT + 4, 116, SHARING_HEIGHT + 178)
+        };
+        let across = width - 56;
+        put(self.log, 28, top, across, log, talking);
+        put(self.input, 28, top + log + 10, across - 94, 28, talking);
+        put(self.send, across - 56, top + log + 6, 84, 36, talking);
+        put(self.end, 28, end, across, 40, talking);
+        if !self.session_page.is_null() {
+            MoveWindow(self.session_page, 0, 0, px(width), px(page), 1);
+        }
+        InvalidateRect(self.window, null(), 1);
     }
     /// Shows new chat lines, and names the technician again if the session was handed over.
     unsafe fn show_chat(&mut self) {
@@ -187,6 +305,7 @@ impl State {
                 HostStatus::Stopped | HostStatus::Rejected | HostStatus::Removed => "Support has ended.",
             });
         }
+        self.follow_session();
         self.show_chat();
         self.track_hover();
         if self.ending.is_none() {
@@ -223,7 +342,9 @@ unsafe fn paint(window: HWND, state: &State) {
     let brush = CreateSolidBrush(ui::colorref(state.palette.window));
     FillRect(buffer, &client, brush);
     DeleteObject(brush);
-    if let Some(canvas) = ui::Canvas::new(buffer, state.scale) {
+    // The sharing page has its own heading.
+    if state.showing != Showing::Support {
+    } else if let Some(canvas) = ui::Canvas::new(buffer, state.scale) {
         let p = &state.palette;
         // "Temporary" beside the heading: this is not an installation.
         ui::pill(
@@ -377,6 +498,19 @@ unsafe extern "system" fn procedure(
             (*state).poll();
             return 0;
         }
+        WM_CLOSE if !state.is_null() && !(*state).agreed => {
+            DestroyWindow(window);
+            return 0;
+        }
+        WM_SIZE
+            if !state.is_null()
+                && wparam == SIZE_MINIMIZED as usize
+                && (*state).showing != Showing::Support =>
+        {
+            // Never hidden while a request is open or a screen is shared.
+            ShowWindow(window, SW_RESTORE);
+            return 0;
+        }
         WM_CLOSE if !state.is_null() => {
             // Closing the window is ending support; it is never hidden away while it may still be sharing.
             if (*state).ending.is_none() {
@@ -398,42 +532,28 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
     let root = support::root()
         .ok_or_else(|| io::Error::other("Temporary support must be started from its folder"))?;
     let download = std::env::var_os("BEACON_SUPPORT_DOWNLOAD").map(std::path::PathBuf::from);
-    let leave = |text: &str| {
-        say(text, MB_OK | MB_ICONINFORMATION);
-        let _ = support::cleanup(&root, download.as_deref());
-        Ok(())
-    };
     // After a crash or a restart the session continues with its existing temporary identity. Otherwise nothing is sent
     // from this computer until the person has seen who is asking and agreed.
     let resuming = support::can_resume();
-    let who = if resuming {
-        support::technician()
-    } else {
+    let mut who = support::technician();
+    let mut control = false;
+    let mut expired = false;
+    if !resuming {
         let Some(token) = token else {
             return Ok(());
         };
-        let preview = match support::preview(token) {
-            Ok(preview) => preview,
-            Err(_) => {
-                return leave(
-                    "This support link has expired, was already used, or could not be reached.\n\nAsk your technician for a new link. Nothing was installed or changed.",
-                )
+        match support::preview(token) {
+            Ok(preview) => {
+                control = preview.control;
+                who = if preview.technician.is_empty() {
+                    "Someone".to_owned()
+                } else {
+                    preview.technician
+                };
             }
-        };
-        let who = if preview.technician.is_empty() {
-            "Someone".to_owned()
-        } else {
-            preview.technician.clone()
-        };
-        let ask = format!(
-            "{who} would like to help you remotely.\n\nThey can ask to {}. Nothing is shared until you choose Allow on your screen each time, and you can stop at any time.\n\nThis is temporary. It does not start with Windows, gives no one standing access, and removes itself when support ends.\n\nStart temporary support?",
-            if preview.control { "see your screen and control it" } else { "see your screen" }
-        );
-        if say(&ask, MB_YESNO | MB_ICONQUESTION) != IDYES {
-            return leave("Support was not started. Nothing was installed or changed.");
+            Err(_) => expired = true,
         }
-        who
-    };
+    }
     unsafe {
         // Draw at the screen's real scale instead of letting Windows stretch a 96 dpi bitmap, which blurs the text.
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
@@ -456,6 +576,10 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut state = State {
             window: null_mut(),
+            agreed: false,
+            showing: Showing::Support,
+            session_page: null_mut(),
+            send: null_mut(),
             helper: null_mut(),
             log: null_mut(),
             input: null_mut(),
@@ -477,7 +601,7 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
             root: root.clone(),
             download: download.clone(),
         };
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
         let mut bounds = RECT {
             left: 0,
             top: 0,
@@ -504,6 +628,7 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
             return Err(io::Error::last_os_error());
         }
         state.window = window;
+        session_hub::set_window(window as isize);
         ui::style_title_bar(window as isize, ui::dark_mode());
         let child = |class: &str, label: &str, y: i32, height: i32, extra: u32, id: usize| {
             CreateWindowExW(
@@ -624,6 +749,7 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
             (BS_OWNERDRAW as u32) | WS_TABSTOP,
             SEND,
         );
+        state.send = send;
         let big = ui::gdi_font(px(23), 600);
         let strong = ui::gdi_font(px(14), 600);
         let body = ui::gdi_font(px(13), 400);
@@ -641,6 +767,61 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
         ] {
             SendMessageW(handle, WM_SETFONT, font as usize, 1);
         }
+        ShowWindow(window, SW_SHOW);
+        SetForegroundWindow(window);
+        if !resuming {
+            let leave = |title: &str, body: &str| {
+                question::ask(
+                    window,
+                    factor,
+                    &question::Question {
+                        title,
+                        body,
+                        accept: None,
+                        decline: Some("Close"),
+                        caution: false,
+                    },
+                );
+            };
+            let start = !expired
+                && question::ask(
+                    window,
+                    factor,
+                    &question::Question {
+                        title: "Start temporary support?",
+                        body: &format!(
+                            "{who} would like to help you remotely.\n\nThey can ask to {}. Nothing is shared until you choose Allow on your screen each time, and you can stop at any time.\n\nThis is temporary. It does not start with Windows, gives no one standing access, and removes itself when support ends.",
+                            if control { "see your screen and control it" } else { "see your screen" }
+                        ),
+                        accept: Some("Start support"),
+                        decline: Some("No"),
+                        caution: false,
+                    },
+                );
+            if !start {
+                if expired {
+                    leave(
+                        "This support link does not work",
+                        "It has expired, was already used, or could not be reached.\n\nAsk your technician for a new link. Nothing was installed or changed.",
+                    );
+                } else if IsWindow(window) != 0 {
+                    leave(
+                        "Support was not started",
+                        "Nothing was installed or changed.",
+                    );
+                }
+                if IsWindow(window) != 0 {
+                    DestroyWindow(window);
+                }
+                for font in state.fonts.drain(..) {
+                    ui::delete_font(font);
+                }
+                UnregisterClassW(class.as_ptr(), instance);
+                let _ = support::cleanup(&root, download.as_deref());
+                return Ok(());
+            }
+        }
+        state.agreed = true;
         {
             // Talks to the server for the conversation; a missing identity (before the link is claimed) just retries.
             let chat = state.chat.clone();
@@ -690,7 +871,6 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
             UnregisterClassW(class.as_ptr(), instance);
             return Err(io::Error::last_os_error());
         }
-        ShowWindow(window, SW_SHOW);
         SetFocus(state.end);
         let mut message = MSG::default();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {

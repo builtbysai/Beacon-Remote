@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hostProofWire } from "./peer-wire.js";
 import { viewerPermissionSignal } from "./session-permissions.js";
 
 export const signinAttentionInput = z.discriminatedUnion("type", [
@@ -233,11 +234,25 @@ export const signinAttentionResult = z
     status: z.enum(["requested", "policy-unavailable", "unavailable"]),
   })
   .strict();
+/**
+ * How the computer's own key vouched for its sign-in service's key when sign-in access was set up: the service's key and
+ * the signature over `signinBindingMessage`. The viewer checks it against the key it remembers for the computer.
+ */
+export const signinEndpointBinding = z
+  .object({
+    publicKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
+    timestamp: z.number().int().positive(),
+    nonce: z.uuid(),
+    signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/),
+  })
+  .strict();
+export type SignInEndpointBinding = z.infer<typeof signinEndpointBinding>;
 export const signinSignalReady = z
   .object({
     type: z.literal("ready"),
     ...signinContext,
     workerPublicKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
+    binding: signinEndpointBinding.optional(),
     iceServers: z
       .array(
         z
@@ -315,7 +330,11 @@ export const signinViewerSignal = z.discriminatedUnion("type", [
     })
     .strict(),
   z
-    .object({ type: z.literal("offer"), sdp: z.string().min(1).max(32768) })
+    .object({
+      type: z.literal("offer"),
+      sdp: z.string().min(1).max(32768),
+      peer: hostProofWire.optional(),
+    })
     .strict(),
   signinSignalCandidate,
   // ADR 0068 stage 2: live permission requests for the tools a continuing console connection carries.

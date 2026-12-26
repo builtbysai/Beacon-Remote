@@ -4,7 +4,7 @@ param(
     [string]$Installer,     # Start: the setup executable to run as the download (path or URL)
     [string]$Server,        # Start: a non-default server (local testing only)
     [string]$Title,         # Press / WaitWindow: part of a window title
-    [string]$Button,        # Press: the button's text
+    [string]$Button,        # Press, WaitWindow: the button's text
     [string]$Text,          # Say: what the person types into the chat box
     [switch]$Sound,         # Consent: also tick "share this computer's sound"
     [string]$Mode = 'window', # Crash: window | all
@@ -72,12 +72,14 @@ public static class Dlg {
     EnumWindows((w, _) => { if (IsWindowVisible(w) && Text(w).Contains(title)) { found = true; return false; } return true; }, IntPtr.Zero);
     return found;
   }
-  public static bool Click(string title, string button) {
+  public static bool Click(string title, string button) { return Find(title, button, true); }
+  public static bool Shows(string title, string button) { return Find(title, button, false); }
+  static bool Find(string title, string button, bool press) {
     bool done = false;
     EnumWindows((w, _) => {
       if (!IsWindowVisible(w) || !Text(w).Contains(title)) return true;
       EnumChildWindows(w, (c, __) => {
-        if (Text(c).Replace("&", "") == button) { SendMessage(c, 0x00F5, IntPtr.Zero, IntPtr.Zero); done = true; return false; }
+        if (IsWindowVisible(c) && Text(c).Replace("&", "") == button) { if (press) SendMessage(c, 0x00F5, IntPtr.Zero, IntPtr.Zero); done = true; return false; }
         return true;
       }, IntPtr.Zero);
       return !done;
@@ -88,7 +90,13 @@ public static class Dlg {
 '@
 
 function Out-Json($value) { $value | ConvertTo-Json -Compress -Depth 4 }
-function Beacon-Processes { Get-Process -Name 'beacon-remote-*', 'BeaconSupport-*' -ErrorAction SilentlyContinue }
+# Only the support program's own processes: an installed Beacon Remote and its services (session 0) are not part of
+# support, and must be neither counted as left behind nor stopped.
+function Beacon-Processes {
+    $installed = Join-Path $env:LOCALAPPDATA 'Programs\Beacon Remote\'
+    Get-Process -Name 'beacon-remote-*', 'BeaconSupport-*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -ne 0 -and -not ($_.Path -and $_.Path.StartsWith($installed, 'OrdinalIgnoreCase')) }
+}
 function Wait-Until([scriptblock]$condition, [int]$timeout) {
     $end = (Get-Date).AddSeconds($timeout)
     while ((Get-Date) -lt $end) { if (& $condition) { return $true }; Start-Sleep -Milliseconds 300 }
@@ -110,7 +118,7 @@ switch ($Action) {
         if ($Installer -match '^https?://') { Invoke-WebRequest -UseBasicParsing -Uri $Installer -OutFile $file } else { Copy-Item -LiteralPath $Installer -Destination $file -Force }
         if ($Server) { $env:BEACON_SERVER = $Server }
         Start-Process -FilePath $file
-        $answered = Wait-Until { [Dlg]::Click('Temporary support', 'Yes') } $Seconds
+        $answered = Wait-Until { [Dlg]::Click('Temporary support', 'Start support') } $Seconds
         Out-Json @{ started = $true; answeredYes = $answered; file = $file }
     }
     'Press' { Out-Json @{ pressed = (Wait-Until { [Dlg]::Click($Title, $Button) } $Seconds) } }
@@ -120,16 +128,17 @@ switch ($Action) {
         Out-Json @{ sent = (Wait-Until { [Dlg]::Click('Temporary support', 'Send') } 5) }
     }
     'Consent' {
-        # The person reads the request and allows it, optionally sharing sound too (control id 205 in the window).
-        $found = Wait-Until { [Dlg]::Exists('incoming connection request') } $Seconds
+        # The request is a page of the support window (ADR 0059). The person allows it, optionally sharing sound too
+        # (control id 413 on the page).
+        $found = Wait-Until { [Dlg]::Shows('Temporary support', 'Allow once') } $Seconds
         if (-not $found) { Out-Json @{ allowed = $false; reason = 'no request appeared' }; return }
-        if ($Sound) { [void][Dlg]::ClickId('incoming connection request', 205) }
-        Out-Json @{ allowed = (Wait-Until { [Dlg]::Click('incoming connection request', 'Allow once') } 5); sound = [bool]$Sound }
+        if ($Sound) { [void][Dlg]::ClickId('Temporary support', 413) }
+        Out-Json @{ allowed = (Wait-Until { [Dlg]::Click('Temporary support', 'Allow once') } 5); sound = [bool]$Sound }
     }
-    'WaitWindow' { Out-Json @{ found = (Wait-Until { [Dlg]::Exists($Title) } $Seconds) } }
+    'WaitWindow' { Out-Json @{ found = (Wait-Until { if ($Button) { [Dlg]::Shows($Title, $Button) } else { [Dlg]::Exists($Title) } } $Seconds) } }
     'Crash' {
         if ($Mode -eq 'all') { Beacon-Processes | Stop-Process -Force }
-        else { Get-Process -Name 'beacon-remote-host' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Stop-Process -Force }
+        else { Beacon-Processes | Where-Object { $_.ProcessName -eq 'beacon-remote-host' -and $_.MainWindowTitle } | Stop-Process -Force }
         Out-Json @{ crashed = $Mode }
     }
     'Resume' {

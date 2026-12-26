@@ -1368,6 +1368,7 @@ impl Worker {
             machine,
             instance: &self.instance,
             console: self.console,
+            worker_key: &self.public_key,
         };
         let lease = client.discover()?;
         if !allowed() {
@@ -1394,6 +1395,7 @@ impl Worker {
             machine,
             instance: &self.instance,
             console: self.console,
+            worker_key: &self.public_key,
         }
         .authorize(&lease)?;
         if !allowed() || !self.console_ok() {
@@ -1976,6 +1978,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                     console_session_id,
                     expires_at_tick,
                     controller,
+                    peer,
                 } => {
                     if !cfg!(feature = "signin-media") {
                         return Err("Sign-in media is not enabled in this build".into());
@@ -2025,6 +2028,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                                 machine,
                                 active.clone(),
                                 key,
+                                peer,
                             )?;
                             note(machine, "signaling started");
                             STAGE.store(23, std::sync::atomic::Ordering::Relaxed);

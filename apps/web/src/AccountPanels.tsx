@@ -155,7 +155,9 @@ function StrictIdentityChoice() {
         Only connect to computers that prove who they are
       </label>
       <p className="muted">
-        Also refuses a computer that sends no proof at all. A wrong proof is
+        Unattended access to a Windows computer always requires this proof, on
+        or off. Turn this on to also refuse computers that send no proof when
+        someone there approves the connection, and phones. A wrong proof is
         always refused, and a changed key always asks you first. Applies to this
         browser only.
       </p>

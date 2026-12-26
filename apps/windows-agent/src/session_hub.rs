@@ -7,7 +7,10 @@ use beacon_remote_session::ui_protocol::{self as wire, Prompt, SessionState, ToH
 use std::{
     io::{BufRead, Read, Write},
     process::{ChildStdin, ChildStdout},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        atomic::{AtomicIsize, Ordering},
+        Arc, Mutex, Weak,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -187,6 +190,15 @@ pub fn send(message: &ToHelper) {
     if let Some(pipe) = current_pipe() {
         write(&pipe, message);
     }
+}
+
+/// The window that shows requests and sessions, for whatever must open attached to it.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+pub fn set_window(window: isize) {
+    WINDOW.store(window, Ordering::Release);
+}
+pub(crate) fn window() -> isize {
+    WINDOW.load(Ordering::Acquire)
 }
 
 /// The host window's heartbeat, to every helper. The window's own UI thread sends it, so a hung window stops it.

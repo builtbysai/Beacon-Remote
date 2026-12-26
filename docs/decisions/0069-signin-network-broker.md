@@ -126,3 +126,9 @@ visible sharing, Stop and Disable, short leases and server-side policy.
 Whether the broker is a second binary or a mode of the agent binary started with a different token (the review may
 prefer a separate, smaller binary), and whether the desktop host's own connection (attended mode) moves to the same
 broker later.
+
+## Before it is turned on: signed offers (December 25, 2026)
+
+Viewers now refuse an unattended offer that the worker has not signed (ADR 0061). The broker makes its own offers and has
+no key for that, so its connections would all be refused. The worker must sign the broker's fingerprint, without handing
+over its key, before the broker can be turned on.

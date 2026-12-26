@@ -108,7 +108,7 @@ pub unsafe fn embed(parent: HWND, client: RECT, scale: f32) -> Result<HWND, io::
         prompt_id: 0,
     }));
     let window = CreateWindowExW(
-        0,
+        WS_EX_CONTROLPARENT,
         class.as_ptr(),
         wide("Beacon Remote session").as_ptr(),
         WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
@@ -594,6 +594,13 @@ unsafe extern "system" fn procedure(
                 SetFocus(GetDlgItem(window, DECLINE));
             }
             SetTimer(window, 7, 200, None);
+            return 0;
+        }
+        // Given the keyboard, a request puts it on Decline; a running session on nothing that could end it.
+        WM_SETFOCUS => {
+            if session_hub::view().prompt.is_some() {
+                SetFocus(GetDlgItem(window, DECLINE));
+            }
             return 0;
         }
         WM_ERASEBKGND => return 1,

@@ -31,6 +31,7 @@ import { attachRemoteInput } from "./remote-input.js";
 import type { TouchMode } from "./touch-input.js";
 import type { DisplayInfo, SessionPermission } from "@beacon-remote/protocol";
 import { api } from "./api.js";
+import { SharedFolder } from "./SharedFolder.js";
 import {
   DriveClient,
   driveOps,
@@ -397,6 +398,16 @@ export function LiveView({
   const [driveReady, setDriveReady] = useState(false);
   const [driveEntries, setDriveEntries] = useState<DriveEntry[] | null>(null);
   const [driveError, setDriveError] = useState("");
+  /** Changes the shared folder, then shows what is in it now. */
+  function changeFolder(change: (client: DriveClient) => Promise<unknown>) {
+    const client = drive.current;
+    if (!client) return;
+    setDriveError("");
+    change(client)
+      .then(() => client.list([]))
+      .then((entries) => setDriveEntries(entries))
+      .catch((error: Error) => setDriveError(error.message));
+  }
   // Printing (P2-1): the computer opens a print channel with each session and answers only while printing is allowed.
   const printer = useRef<PrintClient | null>(null);
   const [printReady, setPrintReady] = useState(false);
@@ -2329,100 +2340,35 @@ export function LiveView({
           {printStatus && <p role="status">{printStatus}</p>}
           {driveError && <p role="status">{driveError}</p>}
           {driveEntries && (
-            <ul data-g="files" aria-label="Shared folder">
-              {driveEntries.map((entry) => (
-                <li key={entry.name}>
-                  {entry.name}
-                  {entry.isDir ? "/" : ""}{" "}
-                  {!entry.isDir && (
-                    <button
-                      className="viewer-control"
-                      onClick={() => {
-                        const client = drive.current;
-                        if (!client) return;
-                        setDriveError("");
-                        readFile(client, [entry.name], entry.size)
-                          .then((bytes) => {
-                            const url = URL.createObjectURL(
-                              new Blob([bytes as Uint8Array<ArrayBuffer>]),
-                            );
-                            const link = document.createElement("a");
-                            link.href = url;
-                            link.download = entry.name;
-                            link.click();
-                            setTimeout(() => URL.revokeObjectURL(url), 1000);
-                          })
-                          .catch((error: Error) =>
-                            setDriveError(error.message),
-                          );
-                      }}
-                    >
-                      Download {entry.name}
-                    </button>
-                  )}{" "}
-                  <button
-                    className="viewer-control"
-                    onClick={() => {
-                      const client = drive.current;
-                      if (!client) return;
-                      if (
-                        !window.confirm(
-                          `Delete ${entry.name} from the shared folder? This cannot be undone.`,
-                        )
-                      )
-                        return;
-                      setDriveError("");
-                      driveOps
-                        .remove(client, [entry.name])
-                        .then(() => client.list([]))
-                        .then((entries) => setDriveEntries(entries))
-                        .catch((error: Error) => setDriveError(error.message));
-                    }}
-                  >
-                    Delete {entry.name}
-                  </button>
-                  <button
-                    className="viewer-control"
-                    onClick={() => {
-                      const client = drive.current;
-                      if (!client) return;
-                      const to = window
-                        .prompt(`Rename ${entry.name} to`, entry.name)
-                        ?.trim();
-                      if (!to || to === entry.name) return;
-                      setDriveError("");
-                      driveOps
-                        .rename(client, [entry.name], [to])
-                        .then(() => client.list([]))
-                        .then((entries) => setDriveEntries(entries))
-                        .catch((error: Error) => setDriveError(error.message));
-                    }}
-                  >
-                    Rename {entry.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {driveEntries && (
-            <button
-              data-g="files"
-              className="viewer-control"
-              onClick={() => {
+            <SharedFolder
+              entries={driveEntries}
+              onDownload={(entry) => {
                 const client = drive.current;
                 if (!client) return;
-                const name = window.prompt("New folder name")?.trim();
-                if (!name) return;
                 setDriveError("");
-                driveOps
-                  .mkdir(client, [name])
-                  .then(() => client.list([]))
-                  .then((entries) => setDriveEntries(entries))
+                readFile(client, [entry.name], entry.size)
+                  .then((bytes) => {
+                    const url = URL.createObjectURL(
+                      new Blob([bytes as Uint8Array<ArrayBuffer>]),
+                    );
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = entry.name;
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  })
                   .catch((error: Error) => setDriveError(error.message));
               }}
-            >
-              New folder
-            </button>
+              onDelete={(name) =>
+                changeFolder((client) => driveOps.remove(client, [name]))
+              }
+              onRename={(from, to) =>
+                changeFolder((client) => driveOps.rename(client, [from], [to]))
+              }
+              onNewFolder={(name) =>
+                changeFolder((client) => driveOps.mkdir(client, [name]))
+              }
+            />
           )}
           {controlReady && (
             <button

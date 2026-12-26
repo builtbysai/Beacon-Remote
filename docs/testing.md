@@ -136,8 +136,8 @@ The normal local-development supervisor clears inherited flags. Real sign-in
 acceptance requires its own isolated matching configuration and reviewed migration/
 backup plan; the existing paused fixture remains paused.
 
-`beacon-remote-host --sign-in-settings` opens the same settings as the paired
-host's header/tray. Opening/Refresh only reads local state. Review unpaired,
+The Windows sign-in settings open as a page of the paired host's window, from its
+header/tray. Opening/Refresh only reads local state. Review unpaired,
 missing owner control, absent/stopped/prepared/disabled service and failed
 status/action states; verify that prepared service never claims working media.
 Check narrow/short windows, long errors, Tab/Shift+Tab focus reveal, Escape,

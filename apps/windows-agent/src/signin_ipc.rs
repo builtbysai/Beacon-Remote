@@ -255,6 +255,8 @@ pub enum SignInMessage {
         console_session_id: u32,
         expires_at_tick: u64,
         controller: String,
+        /// How the service vouches for this worker's key on this lease (ADR 0061); public values only.
+        peer: Option<PeerDelegation>,
     },
     Stop {},
     Probe {
@@ -276,6 +278,23 @@ pub enum SignInMessage {
         process: u64,
         pid: u32,
     },
+}
+/// The sign-in service's signature over this worker's key for one lease, for the worker to send beside its offer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PeerDelegation {
+    pub(crate) expires_at_ms: u64,
+    pub(crate) signature: String,
+}
+impl PeerDelegation {
+    fn valid(&self) -> bool {
+        self.expires_at_ms > 0
+            && self.signature.len() == 86
+            && self
+                .signature
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }
 }
 impl SignInMessage {
     fn valid(&self, console: u32) -> bool {
@@ -321,6 +340,7 @@ impl SignInMessage {
                 console_session_id,
                 expires_at_tick,
                 controller,
+                peer,
             } => {
                 valid_id(lease_id)
                     && valid_id(instance_id)
@@ -329,6 +349,7 @@ impl SignInMessage {
                     && !controller.is_empty()
                     && controller.len() <= 254
                     && !controller.chars().any(char::is_control)
+                    && peer.as_ref().is_none_or(PeerDelegation::valid)
             }
             Self::SecureAttention {
                 instance_id,
@@ -453,6 +474,7 @@ impl SignInMessage {
                 )
                 .ok_or_else(invalid)?,
             controller: reply.controller,
+            peer: None,
         };
         if !message.valid_at(console, now) {
             return Err(invalid());
@@ -884,6 +906,7 @@ mod tests {
             console_session_id: 2,
             expires_at_tick: now + 15001 * crate::signin_scope::TICKS_PER_MILLISECOND,
             controller: "Owner".into(),
+            peer: None,
         };
         assert!(!authority.valid_at(2, now));
         assert!(authority.is_service_message());

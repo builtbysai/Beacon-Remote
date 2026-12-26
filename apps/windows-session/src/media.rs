@@ -935,12 +935,15 @@ pub(crate) fn apply_approved(
                 );
             } else {
                 let slot = print_slot.clone();
-                let flags = extras.clone();
+                // Held weakly while the dialog is open: when the connection ends, the dialog closes.
+                let connection = Arc::downgrade(extras);
                 tokio::spawn(async move {
-                    if let Ok(Some(name)) =
-                        tokio::task::spawn_blocking(crate::folder_picker::pick_printer_in_child)
-                            .await
+                    if let Some(name) =
+                        crate::folder_picker::pick_printer_in_child(connection.clone()).await
                     {
+                        let Some(flags) = connection.upgrade() else {
+                            return;
+                        };
                         let installed =
                             beacon_remote_session::printers::installed().unwrap_or_default();
                         if installed.iter().any(|printer| printer == &name) {
@@ -986,11 +989,14 @@ pub(crate) fn apply_approved(
                 );
             } else {
                 let slot = drive_slot.clone();
-                let flags = extras.clone();
+                let connection = Arc::downgrade(extras);
                 tokio::spawn(async move {
-                    if let Ok(Some(folder)) =
-                        tokio::task::spawn_blocking(crate::folder_picker::pick_in_child).await
+                    if let Some(folder) =
+                        crate::folder_picker::pick_in_child(connection.clone()).await
                     {
+                        let Some(flags) = connection.upgrade() else {
+                            return;
+                        };
                         if let Some(grant) =
                             crate::drive_transport::grant_for_chosen_folder(folder, Instant::now())
                         {

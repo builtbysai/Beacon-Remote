@@ -2,7 +2,15 @@ import {
   signinViewerSignal,
   type SignInReady,
   type SignInContext,
+  type HostProof,
+  type PinStore,
 } from "@beacon-remote/protocol";
+import {
+  admission,
+  browserPinStore,
+  judgeSignInOffer,
+  type IdentityVerdict,
+} from "./peer-trust.js";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
 import { SoundPlayer } from "./sound-player.js";
@@ -15,6 +23,10 @@ import {
 } from "./direct-video.js";
 
 type Callbacks = {
+  /** The key the server lists for this computer; the offer is checked against it and the remembered one (ADR 0061). */
+  identityKey: string | undefined;
+  /** What the check said. Anything but a verified computer also ends the connection with "identity". */
+  identity: (verdict: IdentityVerdict) => void;
   status: (message: string) => void;
   stream: (stream: MediaStream | null) => void;
   input: (channel: RTCDataChannel, scope: SignInInputScope) => () => void;
@@ -47,6 +59,7 @@ export type SignInConnectionPorts = {
   peer: (config: RTCConfiguration) => RTCPeerConnection;
   schedule: (callback: () => void) => () => void;
   origin: string;
+  pins: PinStore;
 };
 const defaults = (): SignInConnectionPorts => ({
   reserve: SignInLease.reserve,
@@ -57,6 +70,7 @@ const defaults = (): SignInConnectionPorts => ({
     return () => clearInterval(timer);
   },
   origin: window.location.origin,
+  pins: browserPinStore(),
 });
 function iceConfiguration(ready: SignInReady): RTCConfiguration {
   let relay = false;
@@ -132,6 +146,7 @@ export class SignInConnection {
   private readonly started = performance.now();
   private cancelTimer?: () => void;
   private constructor(
+    private readonly machine: string,
     private readonly lease: SignInLease,
     private readonly callbacks: Callbacks,
     private readonly ports: SignInConnectionPorts,
@@ -148,7 +163,7 @@ export class SignInConnection {
       (reason) => current.connection?.end(reason),
       signal,
     );
-    const connection = new SignInConnection(lease, callbacks, ports);
+    const connection = new SignInConnection(machine, lease, callbacks, ports);
     current.connection = connection;
     if (signal.aborted || !lease.live() || !lease.grant.connectable) {
       connection.end("unavailable");
@@ -505,6 +520,8 @@ export class SignInConnection {
       if (!this.peer || !this.paired || this.offered) throw new Error();
       this.offered = true;
       const peer = this.peer;
+      // Who made the offer is checked before anything is answered: only the computer this browser knows gets further.
+      if (!(await this.proven(message.sdp, message.peer))) return;
       await this.checked(
         peer.setRemoteDescription({ type: "offer", sdp: message.sdp }),
       );
@@ -531,6 +548,24 @@ export class SignInConnection {
         this.candidates.push(candidate);
       }
     }
+  }
+  private async proven(sdp: string, proof: HostProof | undefined) {
+    const verdict = await this.checked(
+      judgeSignInOffer({
+        store: this.ports.pins,
+        machineId: this.machine,
+        identityKey: this.callbacks.identityKey,
+        leaseId: this.lease.grant.id,
+        sdp,
+        binding: this.ready?.binding,
+        proof,
+        nowMs: Date.now(),
+      }),
+    );
+    this.callbacks.identity(verdict);
+    if (admission(verdict, true) === "admit") return true;
+    this.end("identity");
+    return false;
   }
   private publish() {
     if (!this.canInput() || !this.track) return;

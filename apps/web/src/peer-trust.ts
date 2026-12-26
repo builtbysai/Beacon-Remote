@@ -3,14 +3,17 @@ import {
   fromBase64url,
   keyFingerprint,
   verifyHostProof,
+  verifySignInProof,
+  type ChainProblem,
   type HostProof,
   type PinStore,
+  type SignInEndpointBinding,
 } from "@beacon-remote/protocol";
 
 // The viewer's side of peer authentication (ADR 0061). Given an offer and the proof a host sent beside it, this says
-// whether the offer really came from the computer whose key this browser pinned. It is advisory unless the person
-// turned strict mode on: an unsigned, mismatched or changed identity is shown clearly and the connection still goes
-// ahead, because older hosts do not sign yet.
+// whether the offer really came from the computer whose key this browser pinned. A wrong proof is always refused and a
+// changed key waits for the person. An unattended Windows connection (`judgeSignInOffer`) must always be proven; an
+// approved one from a host that sends no proof goes ahead with a notice, unless strict mode is on.
 
 export type IdentityVerdict =
   /** The proof checks out against the pinned key. `firstUse` means this browser had not seen the computer before. */
@@ -29,20 +32,76 @@ export type IdentityVerdict =
    */
   | { state: "unproven"; pinned: string };
 
-export async function judgeOffer(input: {
+type Known = {
   store: PinStore;
   machineId: string;
   /** The key the server lists for this computer, URL-safe base64. */
   identityKey: string | undefined;
-  sessionId: string;
-  generation: number;
-  sdp: string;
-  proof: HostProof | undefined;
-  nowMs: number;
-}): Promise<IdentityVerdict> {
+};
+type Check = (
+  machineKey: Uint8Array,
+) => Promise<{ ok: true } | { ok: false; problem: ChainProblem }>;
+
+export async function judgeOffer(
+  input: Known & {
+    sessionId: string;
+    generation: number;
+    sdp: string;
+    proof: HostProof | undefined;
+    nowMs: number;
+  },
+): Promise<IdentityVerdict> {
+  const { proof } = input;
+  return judge(
+    input,
+    proof &&
+      ((machineKey) =>
+        verifyHostProof({
+          machineKey,
+          sessionId: input.sessionId,
+          generation: input.generation,
+          sdp: input.sdp,
+          proof,
+          nowMs: input.nowMs,
+        })),
+  );
+}
+
+/** The same for an unattended connection, whose proof hangs from the sign-in service's key (`verifySignInProof`). */
+export async function judgeSignInOffer(
+  input: Known & {
+    leaseId: string;
+    sdp: string;
+    binding: SignInEndpointBinding | undefined;
+    proof: HostProof | undefined;
+    nowMs: number;
+  },
+): Promise<IdentityVerdict> {
+  const { binding, proof } = input;
+  return judge(
+    input,
+    binding &&
+      proof &&
+      ((machineKey) =>
+        verifySignInProof({
+          machineKey,
+          machineId: input.machineId,
+          binding,
+          leaseId: input.leaseId,
+          sdp: input.sdp,
+          proof,
+          nowMs: input.nowMs,
+        })),
+  );
+}
+
+async function judge(
+  input: Known,
+  check: Check | undefined,
+): Promise<IdentityVerdict> {
   const pinned = input.store.get(input.machineId);
   // Stripping the proof (or the listed key) must not turn a known, signing computer into an "older host".
-  if (!input.proof)
+  if (!check)
     return pinned !== undefined
       ? { state: "unproven", pinned }
       : { state: "unsigned" };
@@ -55,14 +114,7 @@ export async function judgeOffer(input: {
   // The proof is checked before the pin, so a forged proof under a new key is refused outright and is never offered
   // to the person as "Trust the new key". A pinned key that differs is reported and never replaced here; a first key
   // is remembered only once its proof has checked out.
-  const result = await verifyHostProof({
-    machineKey: key,
-    sessionId: input.sessionId,
-    generation: input.generation,
-    sdp: input.sdp,
-    proof: input.proof,
-    nowMs: input.nowMs,
-  });
+  const result = await check(key);
   if (!result.ok) return { state: "failed", problem: result.problem };
   if (pinned !== undefined && pinned !== code)
     return { state: "changed", code, pinned };
@@ -164,6 +216,8 @@ export function identityNotice(verdict: IdentityVerdict): string | null {
     case "changed":
       return `This computer's identity key changed (was ${verdict.pinned}, now ${verdict.code}). Check the code in the Beacon Remote window on the computer before you trust this connection.`;
     case "failed":
+      if (verdict.problem === "unsupported")
+        return "This browser is too old to check who the computer is. Update the browser and connect again.";
       return "This computer could not prove who it is. The connection may not be from the computer you chose.";
     case "unproven":
       return `This computer proved its identity (key ${verdict.pinned}) before but did not this time. The connection may not be from the computer you chose.`;
@@ -190,5 +244,16 @@ export function admission(
     case "unsigned":
     case "no-key":
       return strict ? "refuse" : "admit";
+  }
+}
+
+/** What an unattended connection that was not admitted says. Nothing was shown or sent. */
+export function signInRefusal(verdict: IdentityVerdict): string {
+  switch (verdict.state) {
+    case "unsigned":
+    case "unproven":
+      return "This computer did not prove who it is, so nothing was shown or sent. If Beacon Remote was just updated there, open it on that computer, remove Windows sign-in access and set it up again.";
+    default:
+      return identityNotice(verdict) ?? "The connection ended.";
   }
 }

@@ -1,5 +1,6 @@
-use crate::{display_version, trust, OWNED};
+use crate::{display_version, trust, window::Window, OWNED};
 use std::{
+    cell::OnceCell,
     env, fs, io,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
@@ -19,13 +20,7 @@ use windows::{
                 KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
             },
         },
-        UI::{
-            Shell::{IShellLinkW, ShellLink},
-            WindowsAndMessaging::{
-                MessageBoxW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK,
-                MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
-            },
-        },
+        UI::Shell::{IShellLinkW, ShellLink},
     },
 };
 
@@ -49,10 +44,10 @@ pub(crate) fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
 const UNINSTALLER: &str = "Uninstall Beacon Remote.exe";
 const RUN_VALUE: &str = "BeaconRemoteHost";
 const NO_WINDOW: u32 = 0x0800_0000;
-const TITLE: &str = "Beacon Remote";
 
 struct Context {
     silent: bool,
+    window: OnceCell<Option<Window>>,
     sandbox: bool,
     install: PathBuf,
     credentials: PathBuf,
@@ -65,6 +60,7 @@ impl Context {
         let appdata = PathBuf::from(env::var_os("APPDATA").ok_or("APPDATA is not set")?);
         Ok(Self {
             silent,
+            window: OnceCell::new(),
             sandbox: env::var("BEACON_SETUP_SANDBOX").is_ok_and(|value| value == "1"),
             install: local.join("Programs").join("Beacon Remote"),
             credentials: local.join("BeaconRemote"),
@@ -98,29 +94,28 @@ impl Context {
             "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
         }
     }
-    fn say(&self, text: &str, flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) {
-        if !self.silent {
-            unsafe {
-                // Started from the host or Settings, the box must not open behind another window.
-                MessageBoxW(
-                    None,
-                    &HSTRING::from(text),
-                    &HSTRING::from(TITLE),
-                    flags | MB_SETFOREGROUND | MB_TOPMOST,
-                );
-            }
+    /// The one window, opened with the first thing to show. Never in silent mode.
+    fn window(&self) -> Option<&Window> {
+        if self.silent {
+            return None;
+        }
+        self.window.get_or_init(Window::open).as_ref()
+    }
+    fn say(&self, title: &str, body: &str) {
+        if let Some(window) = self.window() {
+            window.say(title, body);
         }
     }
-    fn ask(&self, text: &str) -> bool {
+    fn working(&self, title: &str, body: &str) {
+        if let Some(window) = self.window() {
+            window.working(title, body);
+        }
+    }
+    fn ask(&self, title: &str, body: &str, accept: &'static str, caution: bool) -> bool {
         self.silent
-            || unsafe {
-                MessageBoxW(
-                    None,
-                    &HSTRING::from(text),
-                    &HSTRING::from(TITLE),
-                    MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
-                ) == IDYES
-            }
+            || self
+                .window()
+                .is_some_and(|window| window.ask(title, body, accept, caution))
     }
 }
 
@@ -161,7 +156,7 @@ pub fn run() {
         });
     if let Some(token) = support {
         if let Err(error) = crate::support::run(&token) {
-            fail(false, &error);
+            fail(None, &error);
         }
         return;
     }
@@ -173,7 +168,13 @@ pub fn run() {
         .any(|argument| argument == "--removed-by-owner");
     let context = match Context::new(silent) {
         Ok(context) => context,
-        Err(error) => return fail(silent, &error),
+        Err(error) => {
+            if silent {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return fail(None, &error);
+        }
     };
     let result = if uninstall {
         remove(&context, by_owner)
@@ -182,20 +183,20 @@ pub fn run() {
     };
     match result {
         Ok(()) => {}
-        Err(error) => fail(silent, &error),
+        Err(error) => fail(Some(&context), &error),
     }
 }
 
-fn fail(silent: bool, error: &Error) {
+/// Says what went wrong in the window already open, or in a new one when nothing had opened yet.
+fn fail(context: Option<&Context>, error: &Error) {
     eprintln!("{error}");
-    if !silent {
-        unsafe {
-            MessageBoxW(
-                None,
-                &HSTRING::from(format!("Beacon Remote could not finish.\n\n{error}")),
-                &HSTRING::from(TITLE),
-                MB_OK | MB_ICONERROR,
-            );
+    let title = "Beacon Remote could not finish";
+    match context {
+        Some(context) => context.say(title, &error.to_string()),
+        None => {
+            if let Some(window) = Window::open() {
+                window.say(title, &error.to_string());
+            }
         }
     }
     std::process::exit(1);
@@ -206,12 +207,15 @@ fn add(context: &Context) -> Result<(), Error> {
         return Err("This is a development stub without the Beacon Remote programs inside.".into());
     }
     if !context.ask(
-        "Install Beacon Remote for this Windows account?\n\n\
-         It starts when you sign in to Windows. Next, your browser opens so you can add this computer \
+        "Install Beacon Remote?",
+        "It is installed for this Windows account and starts when you sign in to Windows. Next, your browser opens so you can add this computer \
          to your account.",
+        "Install",
+        false,
     ) {
         return Ok(());
     }
+    context.working("Installing Beacon Remote…", "This takes a few seconds.");
     let fresh = !context.install.exists();
     if !fresh {
         stop_running(&context.install);
@@ -270,12 +274,18 @@ fn lay_down(context: &Context, autostart: bool) -> Result<(), Error> {
 fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
     if !by_owner
         && !context.ask(
-        "Remove Beacon Remote from this computer?\n\n\
-         This stops Beacon Remote and deletes the sign-in it saved here. The computer stays in your \
+        "Remove Beacon Remote?",
+        "This stops Beacon Remote and deletes the sign-in it saved here. The computer stays in your \
          account until you remove it on the Beacon Remote website.",
+        "Remove",
+        true,
     ) {
         return Ok(());
     }
+    context.working(
+        "Removing Beacon Remote…",
+        "Windows may ask for administrator approval to remove its services.",
+    );
     // Remove the separately installed services before losing the identity or cleanup program. Sandbox acceptance must
     // never touch a real system service. Removal from the owner's account needs no approval here: each service removes
     // itself when the server tells it the computer was removed.
@@ -302,16 +312,14 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
     }
     stop_running(&context.install);
     clean(context, true);
-    if by_owner {
-        context.say(
-            "Beacon Remote was removed from this computer because its owner removed it in their account.
-
-Nothing else on this computer was changed.",
-            MB_OK | MB_ICONINFORMATION,
-        );
-        return Ok(());
-    }
-    context.say("Beacon Remote was removed.", MB_OK | MB_ICONINFORMATION);
+    context.say(
+        "Beacon Remote was removed",
+        if by_owner {
+            "The owner of this computer removed it in their account.\n\nNothing else on this computer was changed."
+        } else {
+            "Nothing else on this computer was changed."
+        },
+    );
     Ok(())
 }
 

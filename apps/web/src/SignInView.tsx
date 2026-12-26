@@ -7,6 +7,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
+import {
+  browserPinStore,
+  identityNotice,
+  signInRefusal,
+  trustChangedKey,
+  type IdentityVerdict,
+} from "./peer-trust.js";
 import { api } from "./api.js";
 import { signinAuthorityState } from "@beacon-remote/protocol";
 import {
@@ -51,6 +58,7 @@ import "./signin-view.css";
 export function SignInView({
   machineId,
   name,
+  identityKey,
   signal,
   onClose,
   onDesktop,
@@ -58,6 +66,8 @@ export function SignInView({
 }: {
   machineId: string;
   name: string;
+  /** The key the server lists for this computer, checked against the one this browser remembers (ADR 0061). */
+  identityKey: string | undefined;
   signal: AbortSignal;
   onClose: () => void;
   onDesktop: (grant: ViewGrant, transfer: () => void) => boolean;
@@ -680,6 +690,11 @@ export function SignInView({
     };
   }, [ended, machineId]);
   const reconnects = useRef(0);
+  const listedKey = useRef(identityKey);
+  listedKey.current = identityKey;
+  const identityVerdict = useRef<IdentityVerdict | null>(null);
+  // Who the computer proved to be: a first key (to compare) or a changed one (to accept) stays on screen.
+  const [identity, setIdentity] = useState<IdentityVerdict | null>(null);
   useEffect(() => {
     const abort = new AbortController();
     let disposed = false;
@@ -767,6 +782,14 @@ export function SignInView({
     void SignInConnection.start(
       machineId,
       {
+        identityKey: listedKey.current,
+        identity: (verdict) => {
+          identityVerdict.current = verdict;
+          if (disposed) return;
+          // A reconnection says nothing new about a key that was just shown.
+          if (verdict.state !== "verified" || verdict.firstUse)
+            setIdentity(verdict);
+        },
         status: (message) => {
           if (!disposed) setStatus(message);
         },
@@ -930,6 +953,16 @@ export function SignInView({
               setEnded(true);
               setStatus(
                 "Someone else signed in on this computer, so the connection ended.",
+              );
+              return;
+            }
+            // Not proven to be the computer that was chosen: nothing was answered, and it does not try again itself.
+            if (reason === "identity") {
+              setEnded(true);
+              setStatus(
+                identityVerdict.current
+                  ? signInRefusal(identityVerdict.current)
+                  : "The connection ended.",
               );
               return;
             }
@@ -1126,6 +1159,35 @@ export function SignInView({
         >
           {status}
         </p>
+        {identity?.state === "changed" && ended && (
+          <p className="viewer-status">
+            <button
+              type="button"
+              className="viewer-identity-trust"
+              onClick={() => {
+                trustChangedKey(browserPinStore(), machineId, identity);
+                setIdentity(null);
+                setEnded(false);
+                setStatus("Connecting to Windows sign-in…");
+                setAttempt((value) => value + 1);
+              }}
+            >
+              Trust the new key and connect
+            </button>
+          </p>
+        )}
+        {identity?.state === "verified" && !ended && (
+          <p className="viewer-status" role="status">
+            {identityNotice(identity)}{" "}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setIdentity(null)}
+            >
+              OK
+            </button>
+          </p>
+        )}
         {transfer && (
           <p className="viewer-status" role="status">
             {transferLine(transfer)}

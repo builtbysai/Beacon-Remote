@@ -1,9 +1,13 @@
 //! Worker-owned signaling; it cannot construct authority or connect the media gate.
-use crate::{signin_endpoint, signin_scope::SignInScope, validate_server, HostError};
+use crate::{
+    signin_endpoint, signin_ipc::PeerDelegation, signin_scope::SignInScope, validate_server,
+    HostError,
+};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
 };
+use beacon_remote_core::peer_identity;
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -43,11 +47,11 @@ pub(crate) enum Credential {
     Key {
         machine: String,
         key: Zeroizing<[u8; 32]>,
+        /// The service's word for this key on this lease, sent beside the offer (ADR 0061).
+        peer: Option<PeerDelegation>,
     },
-    Signed {
-        proof: String,
-        public_key: String,
-    },
+    /// The broker cannot sign offers, so a viewer refuses its connections: ADR 0069 needs that before it is turned on.
+    Signed { proof: String, public_key: String },
 }
 impl Credential {
     fn public_key(&self) -> String {
@@ -56,11 +60,52 @@ impl Credential {
             Self::Signed { public_key, .. } => public_key.clone(),
         }
     }
+    /// What signs this lease's one offer, if the service vouched for the key.
+    fn offer_signer(&self, binding: &Binding) -> Option<OfferSigner> {
+        let Self::Key {
+            key,
+            peer: Some(peer),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let key = SigningKey::from_bytes(key);
+        Some(OfferSigner {
+            delegation: peer_identity::Delegation {
+                session_id: binding.lease.clone(),
+                session_key: peer_identity::public_key_text(&key),
+                expires_at_ms: peer.expires_at_ms,
+            },
+            signature: peer.signature.clone(),
+            key,
+        })
+    }
     fn proof(&self, binding: &Binding) -> Result<String, HostError> {
         match self {
-            Self::Key { machine, key } => proof(machine, binding, key),
+            Self::Key { machine, key, .. } => proof(machine, binding, key),
             Self::Signed { proof, .. } => Ok(proof.clone()),
         }
+    }
+}
+/// Signs the connection fingerprint in the worker's own offer, so the server that relays it cannot replace it.
+struct OfferSigner {
+    key: SigningKey,
+    delegation: peer_identity::Delegation,
+    signature: String,
+}
+impl OfferSigner {
+    fn proof(&self, sdp: &str) -> Result<peer_identity::WireProof, HostError> {
+        peer_identity::host_proof(
+            &self.key,
+            &self.delegation,
+            &self.signature,
+            0,
+            sdp,
+            *uuid::Uuid::new_v4().as_bytes(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
+        )
+        .ok_or_else(rejected)
     }
 }
 fn public_key(key: &[u8; 32]) -> String {
@@ -235,6 +280,7 @@ enum Incoming {
     },
 }
 struct Protocol {
+    signer: Option<OfferSigner>,
     binding: Binding,
     public_key: String,
     ready: bool,
@@ -406,7 +452,11 @@ impl Protocol {
                 if self.answered && *generation == PERMISSION_GENERATION && canonical_uuid(id) => {}
             _ => return Err(rejected()),
         }
-        let body = serde_json::to_string(command).map_err(|_| rejected())?;
+        let mut body = serde_json::to_value(command).map_err(|_| rejected())?;
+        if let (Command::Offer { sdp }, Some(signer)) = (command, self.signer.take()) {
+            body["peer"] = serde_json::to_value(signer.proof(sdp)?).map_err(|_| rejected())?;
+        }
+        let body = body.to_string();
         if body.len() > 65536 {
             return Err(rejected());
         }
@@ -537,8 +587,10 @@ fn run(
         }
     };
     crate::signin_worker::trace("signaling connected");
+    let signer = credential.offer_signer(&binding);
     drop(credential); // No reconnect/re-signing under this lease.
     let mut protocol = Protocol {
+        signer,
         binding,
         public_key,
         ready: false,
@@ -643,6 +695,7 @@ impl SignInSignaling {
         machine: &str,
         scope: Arc<SignInScope>,
         key: Zeroizing<[u8; 32]>,
+        peer: Option<PeerDelegation>,
     ) -> Result<Self, HostError> {
         let (lease, instance, console) = scope.signaling_binding()?;
         let server = signin_endpoint::worker_server(machine).map_err(|_| {
@@ -659,6 +712,7 @@ impl SignInSignaling {
             Credential::Key {
                 machine: machine.into(),
                 key,
+                peer,
             },
             Arc::new(ScopeGate(scope)),
         )
@@ -779,6 +833,7 @@ mod tests {
     }
     fn protocol(binding: Binding, key: String) -> Protocol {
         Protocol {
+            signer: None,
             binding,
             public_key: key,
             ready: false,
@@ -965,7 +1020,8 @@ mod tests {
         assert!(SignInSignaling::start(
             "not-an-installed-machine",
             scope.clone(),
-            Zeroizing::new([42; 32])
+            Zeroizing::new([42; 32]),
+            None
         )
         .is_err());
         assert!(scope.authorize().is_err());
@@ -1033,6 +1089,7 @@ mod tests {
                 Credential::Key {
                     machine: uuid::Uuid::new_v4().to_string(),
                     key: Zeroizing::new(secret),
+                    peer: None,
                 },
                 gate.clone(),
             )
@@ -1067,6 +1124,15 @@ mod tests {
         let client_binding = binding.clone();
         let machine_for_server = machine.clone();
         let (pong_sent, pong_received) = mpsc::sync_channel(1);
+        let sdp = concat!(
+            "v=0\r\na=fingerprint:sha-256 01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:10:",
+            "11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20\r\n"
+        );
+        let peer = PeerDelegation {
+            expires_at_ms: 1_800_000_000_000,
+            signature: "s".repeat(86),
+        };
+        let vouched = peer.clone();
         let task = thread::spawn(move || {
             let mut socket = tungstenite::accept_hdr(
                 accept(listener),
@@ -1137,9 +1203,38 @@ mod tests {
             let offer: serde_json::Value =
                 serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(
-                offer,
-                serde_json::json!({"type":"offer","sdp":"synthetic-offer"})
+                (&offer["type"], &offer["sdp"]),
+                (&"offer".into(), &sdp.into())
             );
+            // The offer carries the service's word for this worker's key, and that key's signature over this SDP's
+            // fingerprint: what the viewer checks (ADR 0061).
+            let (delegation, statement) =
+                (&offer["peer"]["delegation"], &offer["peer"]["statement"]);
+            assert_eq!(delegation["signature"], vouched.signature);
+            assert_eq!(delegation["expiresAtMs"], vouched.expires_at_ms);
+            assert_eq!(delegation["sessionId"], binding.lease);
+            assert_eq!(
+                delegation["sessionKey"],
+                URL_SAFE_NO_PAD.encode(key.to_bytes())
+            );
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            peer_identity::verify(
+                &key.to_bytes(),
+                &peer_identity::Statement {
+                    session_id: binding.lease.clone(),
+                    generation: 0,
+                    role: peer_identity::Role::Host,
+                    fingerprint: peer_identity::sdp_fingerprint(sdp).unwrap(),
+                    nonce: statement["nonce"].as_str().unwrap().into(),
+                    expires_at_ms: statement["expiresAtMs"].as_u64().unwrap(),
+                },
+                statement["signature"].as_str().unwrap(),
+                now,
+            )
+            .unwrap();
             socket
                 .send(Message::Text(
                     r#"{"type":"answer","sdp":"synthetic-answer"}"#.into(),
@@ -1158,17 +1253,14 @@ mod tests {
             Credential::Key {
                 machine,
                 key: Zeroizing::new(secret),
+                peer: Some(peer),
             },
             gate.clone(),
         )
         .unwrap();
         assert!(matches!(next(&client), Event::Ready(_)));
         assert!(matches!(next(&client), Event::PeerReady));
-        client
-            .send(Command::Offer {
-                sdp: "synthetic-offer".into(),
-            })
-            .unwrap();
+        client.send(Command::Offer { sdp: sdp.into() }).unwrap();
         assert!(matches!(next(&client),Event::Answer(sdp) if sdp=="synthetic-answer"));
         assert!(
             matches!(next(&client),Event::Candidate(candidate) if candidate.candidate=="candidate:fixture")
