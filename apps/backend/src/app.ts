@@ -832,7 +832,7 @@ export async function createApp(
       }
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
-           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8
+           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9
          WHERE id=$1`,
         [
           body.machineId,
@@ -843,6 +843,7 @@ export async function createApp(
           body.instanceId ?? null,
           body.consoleSessionId ?? null,
           body.viewers ?? 1,
+          body.personTools === true,
         ],
       );
       // A host/context change permanently ends pinned grants. Returning to a

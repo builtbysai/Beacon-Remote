@@ -63,7 +63,9 @@ export function AssistPanel({
       setError(
         failure instanceof ApiError && failure.status === 409
           ? "That computer already has as many people connected as it can take."
-          : "Could not connect. The computer may be offline or access may have ended.",
+          : failure instanceof ApiError && failure.status === 412
+            ? "The owner limits what you may use, and that computer needs a newer Beacon Remote to keep to it."
+            : "Could not connect. The computer may be offline or access may have ended.",
       );
     } finally {
       setBusy(false);

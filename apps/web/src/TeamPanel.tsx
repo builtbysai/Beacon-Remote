@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { PersonTool } from "@beacon-remote/protocol";
 import { api, ApiError } from "./api.js";
+import { allTools, PersonTools, withheldText } from "./PersonTools.js";
 
 type Member = {
   id: string;
@@ -7,6 +9,8 @@ type Member = {
   role: "viewer" | "technician";
   group: string | null;
   computers: number;
+  // Null means no limit.
+  tools: PersonTool[] | null;
 };
 
 // The people who may help with this account's computers (ADR 0037): all of them or one group, as a viewer or a
@@ -18,6 +22,7 @@ export function TeamPanel() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Member["role"]>("viewer");
   const [group, setGroup] = useState("");
+  const [tools, setTools] = useState<readonly PersonTool[]>(allTools);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState(false);
@@ -58,8 +63,14 @@ export function TeamPanel() {
     setError("");
     setNotice("");
     try {
-      await api("team", { email: email.trim(), role, group: group || null });
+      await api("team", {
+        email: email.trim(),
+        role,
+        group: group || null,
+        tools,
+      });
       setEmail("");
+      setTools(allTools);
       await load();
       setNotice("Team access saved.");
     } catch (caught) {
@@ -121,6 +132,8 @@ export function TeamPanel() {
                   {member.group ? `group ${member.group}` : "all computers"} ·{" "}
                   {member.computers}{" "}
                   {member.computers === 1 ? "computer" : "computers"}
+                  {withheldText(member.tools) &&
+                    ` · ${withheldText(member.tools)}`}
                 </small>
               </span>
               <button
@@ -179,6 +192,7 @@ export function TeamPanel() {
             </select>
           </label>
         </div>
+        <PersonTools chosen={tools} onChange={setTools} disabled={busy} />
         {error && (
           <p className="error" role="alert">
             {error}
@@ -191,7 +205,8 @@ export function TeamPanel() {
           {busy ? "Saving…" : "Add to team"}
         </button>
         <p className="note">
-          Adding an existing member updates their role or group.
+          Adding an existing member updates their role, group and tools, and
+          ends their open connections.
         </p>
       </form>
     </div>

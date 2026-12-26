@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { PersonTool } from "@beacon-remote/protocol";
 import { api, ApiError } from "./api.js";
+import { allTools, PersonTools, withheldText } from "./PersonTools.js";
 
 type Relationship = {
   id: string;
@@ -8,6 +10,8 @@ type Relationship = {
   // Null for a share that comes from the team: it has no expiry of its own.
   expiresAtMillis: number | null;
   team?: boolean;
+  // Null means no limit.
+  tools?: PersonTool[] | null;
 };
 
 const dayLabel = (millis: number) =>
@@ -33,6 +37,7 @@ export function SupportAccess({
   const [capability, setCapability] =
     useState<Relationship["capability"]>("desktop:view");
   const [days, setDays] = useState(7);
+  const [tools, setTools] = useState<readonly PersonTool[]>(allTools);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // A failed load is not an empty list: who has access stays as last known (or unknown), with a way to retry.
@@ -62,8 +67,10 @@ export function SupportAccess({
         email: email.trim(),
         capability,
         days,
+        tools,
       });
       setEmail("");
+      setTools(allTools);
       await load();
     } catch (caught) {
       setError(
@@ -109,6 +116,8 @@ export function SupportAccess({
                   {entry.expiresAtMillis === null
                     ? "from your team"
                     : `until ${dayLabel(entry.expiresAtMillis)}`}
+                  {withheldText(entry.tools) &&
+                    ` · ${withheldText(entry.tools)}`}
                 </small>
               </span>
               {entry.team ? (
@@ -184,6 +193,7 @@ export function SupportAccess({
               </select>
             </label>
           </div>
+          <PersonTools chosen={tools} onChange={setTools} disabled={busy} />
           {error && (
             <p className="error" role="alert">
               {error}

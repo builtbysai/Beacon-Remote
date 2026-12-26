@@ -112,6 +112,8 @@ export const heartbeat = z
     displays: z.array(displayInfo).max(8).optional(),
     // How many people this computer can serve at once (ADR 0076); left out means one.
     viewers: z.number().int().min(1).max(8).optional(),
+    // This computer keeps each person to the tools the owner chose (ADR 0077); left out means it cannot.
+    personTools: z.boolean().optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
     network: z
       .object({

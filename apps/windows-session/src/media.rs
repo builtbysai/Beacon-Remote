@@ -72,6 +72,9 @@ pub struct Grant {
     // The display the viewer chose, from the list this computer reported. None is the primary.
     #[serde(default)]
     display_id: Option<String>,
+    // What the owner lets this person use (ADR 0077). Absent means everything the person at the computer allows.
+    #[serde(default)]
+    tools: Option<Vec<String>>,
     // How long the server waits for the viewer to reconnect; capture stays off meanwhile.
     #[serde(default)]
     reconnect_seconds: Option<u64>,
@@ -87,7 +90,37 @@ pub struct Grant {
     ice_transport_policy: String,
 }
 
+/// What this person may use, whatever anyone answers later. A name this version does not know allows nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Tools(u8);
+
+impl Tools {
+    const ALL: Self = Self(u8::MAX);
+    fn bit(name: &str) -> u8 {
+        match name {
+            "files" => 1,
+            "drive" => 2,
+            "clipboard" => 4,
+            "audio" => 8,
+            "recording" => 16,
+            "print" => 32,
+            "ui_tree" => 64,
+            _ => 0,
+        }
+    }
+    fn from_names(names: &[String]) -> Self {
+        Self(names.iter().fold(0, |bits, name| bits | Self::bit(name)))
+    }
+    fn may(self, name: &str) -> bool {
+        // Control is the capability, decided apart from the tools.
+        name == "control" || self.0 & Self::bit(name) != 0
+    }
+}
+
 impl Grant {
+    fn tools(&self) -> Tools {
+        self.tools.as_deref().map_or(Tools::ALL, Tools::from_names)
+    }
     /// The proof that this offer is from this computer, or `None` when the agent gave no session key.
     fn peer_proof(
         &self,
@@ -500,6 +533,7 @@ async fn stream(
     let indicator_control = Arc::new(AtomicBool::new(control_allowed));
     let extras = Arc::new(AtomicU8::new(0));
     let mut approval_window: Option<crate::ui_bridge::Session> = None;
+    let tools = grant.tools();
     if desktop && !by_policy {
         let unlimited = grant.expires_at_millis == 0;
         let controller = grant.controller.clone();
@@ -525,6 +559,11 @@ async fn stream(
             control,
             unlimited,
             display: display_label,
+            withheld: ["files", "recording", "audio"]
+                .into_iter()
+                .filter(|name| !tools.may(name))
+                .map(str::to_owned)
+                .collect(),
         };
         let window = crate::ui_bridge::Session::start_for_approval(
             active.clone(),
@@ -589,6 +628,10 @@ async fn stream(
         recording_allowed = chosen_recording.load(Ordering::Acquire);
         audio_allowed = chosen_audio.load(Ordering::Acquire);
     }
+    // The owner's limit for this person holds whatever was ticked here.
+    files_allowed &= tools.may("files");
+    recording_allowed &= tools.may("recording");
+    audio_allowed &= tools.may("audio");
     let deadline = (grant.expires_at_millis != 0).then_some(deadline);
     let _stop = StopOnDrop(active.clone());
     indicator_control.store(control_allowed, Ordering::Release);
@@ -841,6 +884,7 @@ impl LiveScope {
 /// Snapshot used by every step of one live request: prompt, local approval and commit.
 #[derive(Clone, Copy)]
 struct LiveState {
+    tools: Tools,
     desktop: bool,
     paused: bool,
     live: bool,
@@ -856,7 +900,7 @@ struct LiveState {
 
 impl LiveState {
     fn allows(self, scope: LiveScope) -> bool {
-        if !self.desktop || self.paused || !self.live {
+        if !self.desktop || self.paused || !self.live || !self.tools.may(scope.wire()) {
             return false;
         }
         match scope {
@@ -899,6 +943,7 @@ pub(crate) fn scope_allowed(
     extras: u8,
 ) -> bool {
     LiveState {
+        tools: Tools::ALL, // The owner's own connection.
         desktop: true,
         paused: false,
         live,
@@ -1263,6 +1308,8 @@ async fn media_cycle(
     generation: u64,
 ) -> Result<bool, Error> {
     let desktop = grant.source == "desktop";
+    // A tool the owner withholds from this person gets no channel at all.
+    let tools = grant.tools();
     let control_allowed = authorization.control_allowed;
     let indicator_control = authorization.indicator_control.clone();
     indicator_control.store(control_allowed, Ordering::Release);
@@ -1433,7 +1480,7 @@ async fn media_cycle(
     };
     // The channel always serves the viewer. File and recording permissions are read from the shared
     // flags, so a later local approval takes effect without renegotiating the connection.
-    let files_worker = if desktop {
+    let files_worker = if desktop && (tools.may("files") || tools.may("recording")) {
         let channel = pc
             .create_data_channel(
                 "beacon-files-v1",
@@ -1459,7 +1506,7 @@ async fn media_cycle(
     ));
     // Drive mapping (P1-4) gets its own channel, opened with the session and answered only while the drive
     // permission is granted for this connection.
-    let drive_worker = if desktop {
+    let drive_worker = if desktop && tools.may("drive") {
         let channel = pc
             .create_data_channel(
                 "beacon-drive-v1",
@@ -1486,7 +1533,7 @@ async fn media_cycle(
         preset_tools(&extras, &drive_slot, &print_slot);
     }
     // Printing (P2-1) gets its own channel, answered only while the print permission is granted.
-    let print_worker = if desktop {
+    let print_worker = if desktop && tools.may("print") {
         let channel = pc
             .create_data_channel(
                 "beacon-print-v1",
@@ -1506,7 +1553,7 @@ async fn media_cycle(
         None
     };
     // Clipboard sharing (ADR 0060) gets its own channel, answered according to the mode the person here chose.
-    let clipboard_worker = if desktop {
+    let clipboard_worker = if desktop && tools.may("clipboard") {
         let channel = pc
             .create_data_channel(
                 "beacon-clipboard-v1",
@@ -1526,7 +1573,7 @@ async fn media_cycle(
         None
     };
     // Semantic targets (ADR 0064): a channel that answers only once the person here has approved reading the screen's structure.
-    let ui_tree_worker = if desktop {
+    let ui_tree_worker = if desktop && tools.may("ui_tree") {
         let channel = pc
             .create_data_channel(
                 "beacon-ui-tree-v1",
@@ -1813,6 +1860,7 @@ async fn media_cycle(
                       files_channel: bool,
                       drive_channel: bool,
                       print_channel: bool| LiveState {
+        tools,
         desktop,
         paused: crate::pause::is_paused(),
         live: permission_version.load(Ordering::Acquire) && input_authority(false).live(),
@@ -2200,9 +2248,50 @@ a=fingerprint:sha-256 {}
     }
 
     #[test]
+    fn what_the_owner_withholds_from_a_person_cannot_be_asked_for_or_allowed() {
+        let everything = [
+            LiveScope::Files,
+            LiveScope::Recording,
+            LiveScope::Drive,
+            LiveScope::Print,
+            LiveScope::Clipboard,
+            LiveScope::UiTree,
+        ];
+        // No limit in the grant: whatever the person at the computer allows, as before.
+        let none = grant_with(json!({})).tools();
+        assert!(everything.iter().all(|scope| none.may(scope.wire())));
+        assert!(none.may("audio"));
+        // A limit keeps what it names. A name this version does not know allows nothing.
+        let some = grant_with(json!({"tools": ["print", "something-new"]})).tools();
+        for scope in everything {
+            assert_eq!(some.may(scope.wire()), scope == LiveScope::Print);
+        }
+        assert!(!some.may("audio") && !some.may("something-new"));
+        // Screen only: nothing at all, and control stays with the role.
+        let screen = grant_with(json!({"tools": []})).tools();
+        let state = LiveState {
+            tools: screen,
+            desktop: true,
+            paused: false,
+            live: true,
+            input_busy: false,
+            files_channel: true,
+            drive_channel: true,
+            print_channel: true,
+            clipboard_channel: true,
+            clipboard_mode: crate::clipboard::Mode::Button,
+            ui_tree_channel: true,
+            extras: 0,
+        };
+        assert!(everything.iter().all(|scope| !state.allows(*scope)));
+        assert!(state.allows(LiveScope::Control));
+    }
+
+    #[test]
     fn live_scopes_are_granted_independently_and_never_while_paused_or_detached() {
         use crate::files_transport::{FILES_BIT, RECORDING_BIT};
         let open = LiveState {
+            tools: Tools::ALL,
             desktop: true,
             paused: false,
             live: true,
