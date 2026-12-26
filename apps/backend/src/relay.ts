@@ -10,6 +10,34 @@ export function relayExpiry(sessionCap: Date, now = Date.now()) {
     Math.min(sessionCap.getTime(), now + RELAY_CREDENTIAL_MINUTES * 60_000),
   );
 }
+/**
+ * ADR 0079: one relayed connection's part of what the relay may carry in pictures, in bits per second. Whole numbers,
+ * between a usable picture and the most any picture takes.
+ */
+export function relayShare(total = 64_000_000, connections = 1) {
+  return Math.floor(
+    Math.min(16_000_000, Math.max(1_000_000, total / Math.max(1, connections))),
+  );
+}
+/** Divides the relay between the connections that say they use it, and tells each one when its share changes. */
+export class RelayDivision {
+  private readonly told = new Map<string, number>();
+  constructor(
+    private readonly total: number | undefined,
+    private readonly tell: (id: string, share: number) => void,
+  ) {}
+  set(id: string, relayed: boolean) {
+    // Told again when it comes back to the relay: a direct connection forgets its share.
+    if (!this.told.delete(id) && !relayed) return;
+    if (relayed) this.told.set(id, 0);
+    const share = relayShare(this.total, this.told.size);
+    for (const [other, before] of this.told) {
+      if (before === share) continue;
+      this.told.set(other, share);
+      this.tell(other, share);
+    }
+  }
+}
 // A reconnect passes its own `variant` so the relay sees a new user, not the dropped connection's
 // still-allocated one (the relay refuses extra allocations per user with error 486).
 export function relayCredentials(

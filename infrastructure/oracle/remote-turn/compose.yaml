@@ -34,5 +34,8 @@ services:
 networks:
   relay:
     driver: bridge
+    # A fixed name, for beacon-remote-relay-limit.service.
+    driver_opts:
+      com.docker.network.bridge.name: br-remote-turn
 volumes:
   state:

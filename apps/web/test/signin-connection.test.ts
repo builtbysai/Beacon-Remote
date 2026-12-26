@@ -214,7 +214,8 @@ async function pair(
   f.socket.receive({ type: "peer-ready", scope: "windows:sign-in" });
   f.socket.receive(offer);
   // The signatures are checked off the main thread, so wait for the verdict rather than a number of turns.
-  for (let n = 0; n < 2000 && !f.judged.length; n++) await flush();
+  const deadline = Date.now() + 5000;
+  while (!f.judged.length && Date.now() < deadline) await flush();
   await flush();
   await flush();
 }

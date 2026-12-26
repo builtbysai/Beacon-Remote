@@ -88,6 +88,14 @@ const schema = z.object({
     )
     .optional(),
   TURN_SECRET: z.string().min(32).max(256).optional(),
+  // What all relayed unattended pictures may use together, in bits per second (ADR 0079). Not set: 64 Mbit/s, half of
+  // what the relay itself is limited to, because support sessions, files and sound pass through it too.
+  RELAY_PICTURE_BPS: z.coerce
+    .number()
+    .int()
+    .min(1_000_000)
+    .max(1_000_000_000)
+    .optional(),
   ICE_TRANSPORT_POLICY: z.enum(["all", "relay"]).optional(),
   NODE_ENV: z
     .enum(["development", "test", "production"])

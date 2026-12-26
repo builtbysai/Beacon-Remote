@@ -1,0 +1,16 @@
+# The hard total for everything through Remote's relay (ADR 0079): 128 Mbit/s, which is 16,000,000 bytes/s. It is on the
+# relay's own bridge only, so View's relay and the rest of the server are untouched, and comes back whenever Docker
+# makes the bridge again. The relay sends on what it receives, so limiting what goes in limits both.
+[Unit]
+Description=Bandwidth limit of the Beacon Remote relay
+BindsTo=sys-subsystem-net-devices-br\x2dremote\x2dturn.device
+After=sys-subsystem-net-devices-br\x2dremote\x2dturn.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/tc qdisc replace dev br-remote-turn root tbf rate 128mbit burst 256kb latency 50ms
+ExecStop=-/usr/sbin/tc qdisc del dev br-remote-turn root
+
+[Install]
+WantedBy=sys-subsystem-net-devices-br\x2dremote\x2dturn.device

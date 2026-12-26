@@ -12,7 +12,7 @@ import {
 } from "../../../packages/protocol/src/index.js";
 import { sessionPermissionSignal } from "../../../packages/protocol/src/session-permissions.js";
 import type { Config } from "./config.js";
-import { relayCredentials } from "./relay.js";
+import { relayCredentials, RelayDivision } from "./relay.js";
 import { SessionPermissionRequests } from "./session-permissions.js";
 import {
   signinLiveLease,
@@ -92,6 +92,8 @@ const signals = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("stop") }).strict(),
+  // Whether the connection goes through the relay (ADR 0079); from the worker, for the server only.
+  z.object({ type: z.literal("route"), relayed: z.boolean() }).strict(),
   // ADR 0068 stage 2: live permission requests for the features the console connection carries on the owner's
   // desktop, arbitrated exactly as for a desktop session. Accepted only where console continuity is on.
   ...sessionPermissionSignal.options,
@@ -142,6 +144,7 @@ export function registerSigninSignaling(
     if (entry.closed) return Promise.resolve();
     entry.closed = true;
     clearInterval(entry.timer);
+    relay.set(id, false);
     closeSocket(entry.viewer);
     closeSocket(entry.worker);
     entry.ending = (async () => {
@@ -203,6 +206,12 @@ export function registerSigninSignaling(
       if (error) void finish(id);
     });
   }
+  const relay = new RelayDivision(config.RELAY_PICTURE_BPS, (id, share) =>
+    send(id, entries.get(id)?.worker, {
+      type: "bandwidth",
+      bitsPerSecond: share,
+    }),
+  );
   async function refresh(entry: Entry) {
     const started = performance.now();
     const current = (
@@ -250,15 +259,15 @@ export function registerSigninSignaling(
       credential?: string;
     }[] = [{ urls: [config.STUN_URL ?? "stun:129.213.128.206:3478"] }];
     if (config.TURN_URLS && config.TURN_SECRET) {
-      const relay = relayCredentials(
+      const credentials = relayCredentials(
         config,
         context.id,
         context.relay_deadline,
       );
       iceServers.push({
-        urls: relay.urls,
-        username: relay.username,
-        credential: relay.credential,
+        urls: credentials.urls,
+        username: credentials.username,
+        credential: credentials.credential,
       });
     }
     send(context.id, socket, {
@@ -514,6 +523,14 @@ export function registerSigninSignaling(
             const signal = parsed.data;
             if (signal.type === "stop") {
               await finish(live.context.id);
+              return;
+            }
+            if (signal.type === "route") {
+              if (auth.role !== "worker" || live.stage !== "answered") {
+                await finish(live.context.id);
+                return;
+              }
+              relay.set(live.context.id, signal.relayed);
               return;
             }
             if (PERMISSION_SIGNALS.has(signal.type)) {

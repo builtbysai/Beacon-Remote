@@ -5,6 +5,44 @@ import { Pool } from "pg";
 import { createApp } from "../src/app.js";
 import { parseConfig } from "../src/config.js";
 import { applyMigrations } from "../src/migrations.js";
+import { RelayDivision, relayShare } from "../src/relay.js";
+
+test("each relayed connection gets an equal, usable part of the relay", () => {
+  assert.equal(relayShare(64_000_000, 1), 16_000_000);
+  assert.equal(relayShare(64_000_000, 4), 16_000_000);
+  assert.equal(relayShare(64_000_000, 6), 10_666_666);
+  assert.equal(relayShare(64_000_000, 200), 1_000_000);
+});
+
+test("the relay is divided again whenever a connection starts or stops using it", () => {
+  let told: [string, number][] = [];
+  const relay = new RelayDivision(24_000_000, (id, share) =>
+    told.push([id, share]),
+  );
+  const after = (id: string, relayed: boolean) => {
+    told = [];
+    relay.set(id, relayed);
+    return told;
+  };
+  assert.deepEqual(after("a", true), [["a", 16_000_000]]);
+  assert.deepEqual(after("b", true), [
+    ["a", 12_000_000],
+    ["b", 12_000_000],
+  ]);
+  assert.deepEqual(after("c", true), [
+    ["a", 8_000_000],
+    ["b", 8_000_000],
+    ["c", 8_000_000],
+  ]);
+  // A direct connection takes nothing, and its end changes nothing.
+  assert.deepEqual(after("d", false), []);
+  assert.deepEqual(after("b", false), [
+    ["a", 12_000_000],
+    ["c", 12_000_000],
+  ]);
+  assert.deepEqual(after("b", false), []);
+  assert.deepEqual(after("c", false), [["a", 16_000_000]]);
+});
 
 test("relay configuration rejects partial credentials and unsafe URL formats", () => {
   const env = {

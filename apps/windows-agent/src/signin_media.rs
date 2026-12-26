@@ -5,6 +5,7 @@ use crate::{
     signin_fast::FastFrames,
     signin_input::SignInInput,
     signin_lane::{Direct, Lane},
+    signin_rate::{relay_address, Budget, RelayRate},
     signin_scope::SignInScope,
     signin_signaling::{Candidate, Command, Event, Ready, SignInSignaling},
     HostError,
@@ -14,10 +15,13 @@ use rtc::{
     interceptor::Registry,
     media::Sample,
     media_stream::MediaStreamTrack,
-    peer_connection::configuration::{
-        interceptor_registry::register_default_interceptors,
-        media_engine::{MediaEngine, MIME_TYPE_H264},
-        setting_engine::{SctpMaxMessageSize, SettingEngineBuilder},
+    peer_connection::{
+        configuration::{
+            interceptor_registry::register_default_interceptors,
+            media_engine::{MediaEngine, MIME_TYPE_H264},
+            setting_engine::{SctpMaxMessageSize, SettingEngineBuilder},
+        },
+        transport::RTCIceCandidateType,
     },
     rtp_transceiver::rtp_sender::{
         RTCRtpCodec, RTCRtpCodecParameters, RTCRtpCodingParameters, RTCRtpEncodingParameters,
@@ -46,7 +50,7 @@ use webrtc::{
         RTCIceCandidateInit, RTCIceServer, RTCIceTransportPolicy, RTCPeerConnectionIceEvent,
         RTCPeerConnectionState, RTCSessionDescription,
     },
-    rtp_transceiver::RTCRtpTransceiverDirection,
+    rtp_transceiver::{RTCRtpTransceiverDirection, RtpSender},
     runtime::TokioRuntime,
 };
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
@@ -148,6 +152,14 @@ fn bitrate_for(bitrate: u32, size: (u32, u32)) -> u32 {
     let pixels = u64::from(size.0) * u64::from(size.1);
     (u64::from(bitrate) * pixels / (u64::from(WIDTH) * u64::from(HEIGHT)))
         .clamp(1_000_000, NATIVE_BITRATE_MAX) as u32
+}
+/// The most the picture may use while the connection goes through the relay (ADR 0079); 0 on a direct connection.
+static RELAY_RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn within_relay(bitrate: u32) -> u32 {
+    match RELAY_RATE.load(Ordering::Acquire) {
+        0 => bitrate,
+        limit => bitrate.min(limit),
+    }
 }
 /// The frame rate, bitrate and pacing for what is on screen now.
 fn tier(smooth: bool) -> (u32, u32, Duration) {
@@ -532,6 +544,7 @@ static NOT_ON_CARD: AtomicBool = AtomicBool::new(false);
 /// An encoder for this connection: one that takes the picture where it is, on the graphics card, when there is one
 /// (ADR 0071), otherwise one that takes it from memory.
 fn open_encoder(size: (u32, u32), fps: u32, bitrate: u32) -> Result<Encoder, HostError> {
+    let bitrate = within_relay(bitrate);
     if crate::signin_worker::switched_on(crate::signin_endpoint::ON_CARD_SWITCH)
         && !NOT_ON_CARD.load(Ordering::Acquire)
     {
@@ -684,8 +697,25 @@ fn frames(
     let mut keyframe_sent = None::<Instant>;
     let mut keyframes_asked = 0u32;
     let mut pacer = Pacer::default();
+    let mut relay_rate = RELAY_RATE.load(Ordering::Acquire);
+    let mut budget = Budget::default();
     loop {
         scope.authorize()?;
+        // The relay's share changed: the same encoder goes on at the new rate if it can, without a large keyframe.
+        let limit = RELAY_RATE.load(Ordering::Acquire);
+        if limit != relay_rate {
+            relay_rate = limit;
+            let (fps, bitrate, _) = tier(smooth);
+            let bitrate = bitrate_for(bitrate, size);
+            if !encoder.set_bitrate(within_relay(bitrate)) {
+                let fresh = open_encoder(size, fps, bitrate)?;
+                replace_encoder(encoder, retired_encoder, fresh);
+                if index > 0 {
+                    capture.refresh()?;
+                    index = 0;
+                }
+            }
+        }
         // On the owner's desktop with a graphics-card encoder, switch to the smooth tier (and back if that ends). A
         // fresh encoder at the new rate also starts with a keyframe.
         // Asking Windows where the console stands costs a few calls, so look four times a second, not every frame.
@@ -715,6 +745,11 @@ fn frames(
                     ));
                 }
             }
+        }
+        // Through the relay, a picture that weighed more than its time is paid for before the next one is taken.
+        if relay_rate > 0 && budget.spent(Instant::now()) {
+            thread::sleep(Duration::from_millis(5));
+            continue;
         }
         let interval = tier(smooth).2;
         // The sender still has queued frames: skip this capture rather than encode a frame that cannot be sent. A
@@ -836,7 +871,8 @@ fn frames(
                     "video: hardware encoder failed: {error}; switching to software"
                 ));
                 scope.authorize()?;
-                let software = Encoder::software_on_request(WIDTH, HEIGHT, FPS, BITRATE)?;
+                let software =
+                    Encoder::software_on_request(WIDTH, HEIGHT, FPS, within_relay(BITRATE))?;
                 // Release the failed transform after capture teardown so a slow
                 // driver cannot block acknowledgement of the desktop handoff.
                 *retired_encoder = Some(std::mem::replace(encoder, software));
@@ -901,6 +937,10 @@ fn frames(
                 }
             ));
             encode_ms.clear();
+        }
+        if relay_rate > 0 {
+            let bytes = encoded.iter().map(|frame| frame.bytes.len()).sum();
+            budget.sent(bytes, relay_rate, Instant::now());
         }
         // Own every packet in zeroizing memory before rechecking authority.
         let encoded = encoded
@@ -1438,6 +1478,12 @@ async fn peer(
             let mut features=Features::default();
             let mut fast=None::<FastFrames>;
             let mut tick=tokio::time::interval(Duration::from_millis(10));
+            // The relay's share (ADR 0079): which way the connection goes, and how much the picture may use there.
+            RELAY_RATE.store(0,Ordering::Release);
+            let mut relays=Vec::<(String,u16)>::new();
+            let mut route=None::<bool>;
+            let mut relay_rate=None::<RelayRate>;
+            let mut route_checked=Instant::now();
             let result=async {loop {tokio::select! {biased;
                 // A finished frame goes out before the 10 ms housekeeping below (ADR 0071): it used to wait behind it.
                 packet=receiver.recv()=>{
@@ -1466,6 +1512,23 @@ async fn peer(
                         let lanes=PeerLanes{pc:&pc,scope:&scope};
                         for command in features.tick(&scope,&lanes).await? {signaling.send(command)?;}
                         fast_frames(&mut fast,&lanes,&scope).await;
+                        if route_checked.elapsed()>=Duration::from_secs(1) {
+                            route_checked=Instant::now();
+                            let found=timeout(Duration::from_millis(100),relayed(&sender,&relays)).await.ok().flatten();
+                            if found.is_some() && found!=route {
+                                route=found;
+                                let through=found==Some(true);
+                                crate::signin_worker::trace(if through {"route: through the relay"} else {"route: direct"});
+                                if !through {relay_rate=None;RELAY_RATE.store(0,Ordering::Release);}
+                                signaling.send(Command::Route{relayed:through})?;
+                            }
+                            if let Some(rate)=relay_rate.as_mut() {
+                                if let Ok(Some((loss,trip)))=timeout(Duration::from_millis(100),report(&sender)).await {rate.observe(loss,trip,Instant::now());}
+                                if RELAY_RATE.swap(rate.rate(),Ordering::AcqRel)!=rate.rate() {
+                                    crate::signin_worker::trace(&format!("relay: picture at most {} kbit/s",rate.rate()/1000));
+                                }
+                            }
+                        }
                     }
                     // A lease or signaling metadata alone cannot start capture: the thread opens the encoder and waits.
                     if video_thread.is_none() {
@@ -1482,6 +1545,7 @@ async fn peer(
                         },
                         Event::Candidate(candidate)=>{
                             if candidate.candidate.is_empty(){continue;}
+                            if relays.len()<16 {relays.extend(relay_address(&candidate.candidate));}
                             let candidate=RTCIceCandidateInit{candidate:candidate.candidate,sdp_mid:candidate.sdp_mid,sdp_mline_index:candidate.sdp_m_line_index,..Default::default()};
                             if lookups<MAX_LOOKUPS && hidden_name(&candidate.candidate).is_some() {
                                 lookups+=1;
@@ -1495,6 +1559,10 @@ async fn peer(
                             features.permission(step);
                         },
                         Event::Driver(driving)=>crate::signin_input::set_driving(driving),
+                        // Taken over at the next look above; the connection may have become direct in the meantime.
+                        Event::Bandwidth(share)=>if route==Some(true) {
+                            match relay_rate.as_mut() {Some(rate)=>rate.share(share),None=>relay_rate=Some(RelayRate::new(share,Instant::now()))}
+                        },
                         other=>{crate::signin_worker::trace(&format!("peer loop: unexpected signaling event ({})",match other {Event::Ready(_)=>"ready",Event::PeerReady=>"peer-ready",_=>"other"}));return Err(rejected());},
                     }}
                 },
@@ -1528,6 +1596,43 @@ async fn peer(
     scope.stop();
     let _ = timeout(Duration::from_millis(500), pc.close()).await;
     result
+}
+/// Whether the connection goes through the relay now; None until a path is chosen. `relays` are the viewer's own relayed
+/// addresses: one of those can also be found by a check first, and then says nothing about being a relay.
+async fn relayed(sender: &Arc<dyn RtpSender>, relays: &[(String, u16)]) -> Option<bool> {
+    let transport = sender.transport().await.ok()??;
+    let pair = transport
+        .ice_transport()
+        .get_selected_candidate_pair()
+        .await
+        .ok()??;
+    let (local, remote) = (pair.local(), pair.remote());
+    Some(
+        local.typ == RTCIceCandidateType::Relay
+            || remote.typ == RTCIceCandidateType::Relay
+            || relays
+                .iter()
+                .any(|(address, port)| *address == remote.address && *port == remote.port),
+    )
+}
+/// The part of the packets that got lost by the viewer's last report, and the path's last round trip in seconds. The
+/// library leaves the round trip out of the viewer's report; the connection's own checks measure it.
+async fn report(sender: &Arc<dyn RtpSender>) -> Option<(f64, f64)> {
+    use webrtc::peer_connection::RTCStatsReportEntry as Entry;
+    let report = sender.get_stats(Instant::now()).await.ok()?;
+    let loss = report.iter().find_map(|entry| match entry {
+        Entry::RemoteInboundRtp(stats) => Some(stats.fraction_lost),
+        _ => None,
+    })?;
+    // A path left behind keeps its last number, which must not hold the picture down.
+    let trip = report
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::IceCandidatePair(pair) if pair.nominated => Some(pair.current_round_trip_time),
+            _ => None,
+        })
+        .min_by(f64::total_cmp);
+    Some((loss, trip.unwrap_or(0.0)))
 }
 struct LinkLanes<'a> {
     link: &'a crate::broker_link::Link,

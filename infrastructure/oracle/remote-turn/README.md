@@ -42,9 +42,21 @@ unconditional. Test the actual public relay IP as well as forbidden app/host
 addresses before cutover.
 
 The configuration bounds memory to 128 MiB, CPU to 0.25, per-user allocations to
-4, total allocations to 20, per-session bandwidth to 4,000,000 bytes/s and server
-capacity to 16,000,000 bytes/s. Capacity reservation may reject allocations
-before the total allocation quota is reached. These are private-alpha limits,
+4, total allocations to 40 (one per relay port) and per-allocation bandwidth to
+4,000,000 bytes/s. The total of 16,000,000 bytes/s is a limit on the relay's own
+bridge, `br-remote-turn`, set by `beacon-remote-relay-limit.service`
+([ADR 0079](../../../docs/decisions/0079-divide-the-relay.md)). Install it before the
+relay starts:
+
+```sh
+sudo install -m 0644 beacon-remote-relay-limit.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable beacon-remote-relay-limit.service
+```
+
+It starts with the bridge; check with `tc qdisc show dev br-remote-turn`. A bridge
+made before it had that name has to be made again (`down`, then `up -d`, for this
+project only). These are private-alpha limits,
 not a throughput benchmark or a jointly approved VM budget. Validate that actual
 browser/helper ICE gathering fits this budget before cutover.
 

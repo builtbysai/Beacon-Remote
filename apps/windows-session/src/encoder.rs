@@ -325,6 +325,16 @@ impl Encoder {
         self.events.is_some()
     }
 
+    /// Goes on at another bitrate without starting over; false when this encoder cannot do that.
+    pub fn set_bitrate(&mut self, bitrate: u32) -> bool {
+        self.transform
+            .cast::<ICodecAPI>()
+            .and_then(|codec| unsafe {
+                codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate))
+            })
+            .is_ok()
+    }
+
     /// Makes the next frame a keyframe, which a viewer can start showing from (a fresh picture, a lost frame).
     pub fn force_keyframe(&mut self) {
         self.keyframe_next = true;
@@ -786,6 +796,37 @@ mod tests {
         drop(encoder);
         let mut encoder = Encoder::software(320, 240, 30, 500_000).unwrap();
         assert_eq!(keyframes(&mut encoder, u64::MAX), [0, 30, 60]);
+    }
+    /// The relay's share (ADR 0079) can change at any moment: the same encoder follows it, both ways, without a new
+    /// keyframe.
+    #[test]
+    fn a_running_encoder_follows_a_new_bitrate() {
+        let (width, height) = (640usize, 360usize);
+        let mut encoder = Encoder::software_on_request(640, 360, 30, 4_000_000).unwrap();
+        let mut seed = 1u32;
+        let mut second = |encoder: &mut Encoder, from: u64| {
+            let mut bytes = 0;
+            for index in from..from + 60 {
+                let mut nv12 = vec![128u8; width * height * 3 / 2];
+                for value in &mut nv12[..width * height] {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    *value = (seed >> 26) as u8 + 90;
+                }
+                let frames = encoder.encode(&nv12, index).unwrap();
+                // The first half still settles.
+                if index >= from + 30 {
+                    bytes += frames.iter().map(|frame| frame.bytes.len()).sum::<usize>();
+                }
+            }
+            bytes
+        };
+        let full = second(&mut encoder, 0);
+        assert!(encoder.set_bitrate(1_000_000));
+        let less = second(&mut encoder, 60);
+        assert!(encoder.set_bitrate(4_000_000));
+        let again = second(&mut encoder, 120);
+        assert!(less * 2 < full, "{full} then {less}");
+        assert!(again > less * 2, "{less} then {again}");
     }
     /// The same on this computer's graphics card, where there is one.
     #[test]

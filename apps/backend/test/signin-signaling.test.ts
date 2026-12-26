@@ -79,6 +79,7 @@ test(
       TURN_URLS: ["turn:relay.example.test:3478?transport=udp"],
       TURN_SECRET: randomBytes(32).toString("hex"),
       ICE_TRANSPORT_POLICY: "relay" as const,
+      RELAY_PICTURE_BPS: 8_000_000,
     };
     let app: Awaited<ReturnType<typeof createApp>> | undefined;
     const sockets: WebSocket[] = [];
@@ -426,8 +427,25 @@ test(
       };
       viewer.send(JSON.stringify(candidate));
       assert.deepEqual(await next(host, "candidate"), candidate);
+      // A relayed connection gets its share of the relay, again if it comes back to it; the viewer hears nothing.
+      for (const relayed of [true, false, true]) {
+        host.send(JSON.stringify({ type: "route", relayed }));
+        if (relayed)
+          assert.deepEqual(await next(host, "bandwidth"), {
+            type: "bandwidth",
+            bitsPerSecond: 8_000_000,
+          });
+      }
+      assert.deepEqual(messages.get(viewer), []);
       viewer.send(JSON.stringify(offer)); // The viewer cannot become an offer-producing worker.
       await ended(id, host, viewer);
+
+      // Only a computer with a connection says which way it goes.
+      for (const from of ["host", "viewer"] as const) {
+        const early = await freshPair();
+        early[from].send(JSON.stringify({ type: "route", relayed: true }));
+        await ended(early.id, early.host, early.viewer);
+      }
 
       const explicit = await freshPair();
       assert.equal(
