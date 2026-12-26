@@ -756,6 +756,11 @@ mod tests {
             unsafe { activate.ShutdownObject() }.unwrap();
             assert!(unsafe { source.GetCharacteristics() }.is_err());
         }
+        // Windows lets go of the last pictures on its own threads, a moment later on a busy machine.
+        let released = Instant::now();
+        while DllCanUnloadNow() != S_OK && released.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert_eq!(DllCanUnloadNow(), S_OK, "Windows can unload the DLL");
         unsafe { MFShutdown().unwrap() };
     }

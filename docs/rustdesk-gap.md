@@ -13,7 +13,8 @@ the note says how far it is.
 
 One desktop, seen by everyone connected. One person drives at a time. No separate desktop for each person.
 
-VM run of December 25 (Windows build `f947dc0c`, server `bb6a6bd`): the owner and two guests connected for 227 seconds with
+VM run of December 25 (Windows build `f947dc0c`, server `bb6a6bd`; repeated with 12 changes on the release build
+`900a4900`): the owner and two guests connected for 227 seconds with
 28 changes of driver and no dropped owner connection. Only the driver's typing arrived. The owner drove again within
 7 seconds of the driver leaving. A guest could not remove anyone; the owner could. All three viewers were browsers on one
 PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on average, with one capture per person.
@@ -28,11 +29,30 @@ PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on ave
 
 ## 3. The rest of the gap
 
-To be confirmed against RustDesk's current documentation before work starts.
+Compared on December 25, 2026 with RustDesk's own pages: [settings](https://rustdesk.com/docs/en/self-host/client-configuration/advanced-settings/),
+[control roles](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/control-role/),
+[address book](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/address-book/) and
+[logs](https://rustdesk.com/docs/en/self-host/rustdesk-server-pro/audit-logs/). Part of the settings page was read only as a
+summary, and the macOS, Linux and web client pages were not read.
 
-- [ ] Address book: names, notes, tags and search across computers
-- [ ] File transfer: both sides listed, folders, queue, resume
+In the proposed order:
+
+- [ ] Permissions per person, set by the owner: files, clipboard, sound, camera, printing, recording, restart (part of the
+      roles in section 2; RustDesk has 13 such switches)
+- [ ] Address book: notes, tags and favourites kept with the account. Today: search, a filter and groups, with favourites
+      kept in one browser only
+- [ ] File transfer: both sides listed, folders, queue. Today: send, receive and resume one file, and a shared folder
+- [ ] End an unattended connection after a chosen idle time
+- [ ] Warnings in the activity log: repeated failed sign-ins and refused connections
+- [ ] A terminal on the computer without the desktop
+- [ ] A tunnel to a port on the computer or its network. It widens what a stolen account can reach, so it needs its own
+      decision record and the owner's yes first
+- [ ] Newer video codecs (H.265, AV1). Today: H.264
 - [ ] Latency: 71 ms at the median on the test VM; the goal is 25 ms
+
+Already in Beacon Remote: sign-in codes from an app, text chat, sound, camera, printing, clipboard with files and images,
+recording, privacy screen with local input blocked, restart, wake on the network, all monitors at once, automatic updates,
+an Android computer. Not planned now: direct connection by address, macOS and Linux computers.
 
 ## Rules
 
