@@ -5,6 +5,7 @@ import type { Pool, PoolClient } from "pg";
 import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { Config } from "./config.js";
+import { viewerPolling } from "./machine-polling.js";
 import {
   displayInfo,
   hostProofWire,
@@ -1122,7 +1123,7 @@ export async function registerSessions(
       }
     },
   );
-  app.post("/api/sessions/:id/stop", async (request, reply) => {
+  app.post("/api/sessions/:id/stop", viewerPolling, async (request, reply) => {
     if (request.headers.origin !== config.WEB_ORIGIN)
       return reply.code(403).send({ error: "Origin rejected" });
     const account = await owner(request);
@@ -1142,62 +1143,66 @@ export async function registerSessions(
 
   // Only the original browser login can recover an ongoing local approval.
   // Nothing persisted here can revive an ended session or a restarted helper.
-  app.post("/api/sessions/:id/resume", async (request, reply) => {
-    if (request.headers.origin !== config.WEB_ORIGIN)
-      return reply.code(403).send({ error: "Origin rejected" });
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    const parsed = params.safeParse(request.params);
-    if (!enabled || !parsed.success)
-      return reply.code(403).send({ error: "Session unavailable" });
-    const entry = entries.get(parsed.data.id);
-    // A half-open connection can look attached long after the network dropped. The same browser
-    // login replaces it; any other login is refused below because the token hash differs.
-    if (
-      entry?.viewer &&
-      entry.resumable &&
-      !entry.closed &&
-      entry.viewerTokenHash === browserHash(request)
-    ) {
-      const stale = entry.viewer;
-      detachViewer(entry, stale);
-      stale.terminate();
-    }
-    if (
-      !entry?.resumable ||
-      entry.closed ||
-      // The viewer may come back while an unattended phone is still re-attaching.
-      (entry.machine?.readyState !== 1 &&
-        !hostReconnectOpen(entry.machineDetachedUntil, performance.now())) ||
-      entry.viewerTokenHash !== browserHash(request) ||
-      !entry.detachedUntil ||
-      performance.now() >= entry.detachedUntil
-    )
-      return reply.code(403).send({ error: "Session unavailable" });
-    const result = await pool.query<Session>(
-      `SELECT s.* FROM view_sessions s JOIN machines m ON m.id=s.machine_id WHERE s.id=$1 AND s.account_id=$2 AND s.status='active' AND ${liveDuration("s")} AND m.revoked_at IS NULL`,
-      [parsed.data.id, account],
-    );
-    const session = result.rows[0];
-    if (
-      !session ||
-      entry.closed ||
-      entries.get(session.id) !== entry ||
-      !entry.detachedUntil ||
-      performance.now() >= entry.detachedUntil
-    )
-      return reply.code(403).send({ error: "Session unavailable" });
-    return {
-      id: session.id,
-      machineId: session.machine_id,
-      source: session.source,
-      capability: session.capability,
-      expiresAtMillis: expiryMillis(),
-      reconnectSeconds: reconnectSeconds(session),
-      iceServers: sessionIce(session, randomBytes(4).toString("hex"), true),
-      iceTransportPolicy,
-    };
-  });
+  app.post(
+    "/api/sessions/:id/resume",
+    viewerPolling,
+    async (request, reply) => {
+      if (request.headers.origin !== config.WEB_ORIGIN)
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const parsed = params.safeParse(request.params);
+      if (!enabled || !parsed.success)
+        return reply.code(403).send({ error: "Session unavailable" });
+      const entry = entries.get(parsed.data.id);
+      // A half-open connection can look attached long after the network dropped. The same browser
+      // login replaces it; any other login is refused below because the token hash differs.
+      if (
+        entry?.viewer &&
+        entry.resumable &&
+        !entry.closed &&
+        entry.viewerTokenHash === browserHash(request)
+      ) {
+        const stale = entry.viewer;
+        detachViewer(entry, stale);
+        stale.terminate();
+      }
+      if (
+        !entry?.resumable ||
+        entry.closed ||
+        // The viewer may come back while an unattended phone is still re-attaching.
+        (entry.machine?.readyState !== 1 &&
+          !hostReconnectOpen(entry.machineDetachedUntil, performance.now())) ||
+        entry.viewerTokenHash !== browserHash(request) ||
+        !entry.detachedUntil ||
+        performance.now() >= entry.detachedUntil
+      )
+        return reply.code(403).send({ error: "Session unavailable" });
+      const result = await pool.query<Session>(
+        `SELECT s.* FROM view_sessions s JOIN machines m ON m.id=s.machine_id WHERE s.id=$1 AND s.account_id=$2 AND s.status='active' AND ${liveDuration("s")} AND m.revoked_at IS NULL`,
+        [parsed.data.id, account],
+      );
+      const session = result.rows[0];
+      if (
+        !session ||
+        entry.closed ||
+        entries.get(session.id) !== entry ||
+        !entry.detachedUntil ||
+        performance.now() >= entry.detachedUntil
+      )
+        return reply.code(403).send({ error: "Session unavailable" });
+      return {
+        id: session.id,
+        machineId: session.machine_id,
+        source: session.source,
+        capability: session.capability,
+        expiresAtMillis: expiryMillis(),
+        reconnectSeconds: reconnectSeconds(session),
+        iceServers: sessionIce(session, randomBytes(4).toString("hex"), true),
+        iceTransportPolicy,
+      };
+    },
+  );
 
   // Reissuance never extends the existing session or relay credential deadline.
   app.post(

@@ -28,6 +28,7 @@ import {
   supportRequest,
 } from "../../../packages/protocol/src/index.js";
 import type { Config } from "./config.js";
+import { machinePolling } from "./machine-polling.js";
 import { registerSessions } from "./sessions.js";
 import { registerAccountData } from "./account-data.js";
 import { registerTeam, syncTeam } from "./team.js";
@@ -748,7 +749,7 @@ export async function createApp(
     },
   );
 
-  app.post("/api/agent/heartbeat", async (request, reply) => {
+  app.post("/api/agent/heartbeat", machinePolling, async (request, reply) => {
     const query = z
       .object({ wait: z.literal("1").optional(), handled: z.uuid().optional() })
       .strict()

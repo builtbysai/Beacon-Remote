@@ -12,7 +12,7 @@ export const machinePolling = {
   config: { rateLimit: { max: 300, timeWindow: "1 minute" } },
 } as const;
 
-/** What an open viewer repeats to stay connected. A house or office shares one address, so these keep a budget of their
+/** What an open viewer repeats to stay connected, and what ends a connection. A house or office shares one address, so these keep a budget of their
  * own: a few viewers together must not use up the shared one and end each other's connections. */
 export const viewerPolling = {
   config: { rateLimit: { max: 300, timeWindow: "1 minute" } },
