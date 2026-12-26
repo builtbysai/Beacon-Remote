@@ -10,9 +10,9 @@ import {
 } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
-import { verify } from "@node-rs/argon2";
 import { z } from "zod";
 import type { Config } from "./config.js";
+import { NO_PASSWORD, passwordMatches } from "./passwords.js";
 
 // Two-step sign-in with an authenticator app (RFC 6238) and one-time recovery codes (ADR 0025).
 // The secret is stored encrypted under a key derived from SESSION_SECRET, so a copy of the
@@ -283,7 +283,8 @@ export function registerMfa(
     if (!key) return unavailable(reply);
     const body = z
       .object({
-        password: z.string().min(1).max(512),
+        // Left out by an account without one; the code is asked either way.
+        password: z.string().min(1).max(512).optional(),
         code: z.string().min(6).max(16),
       })
       .strict()
@@ -296,7 +297,13 @@ export function registerMfa(
     );
     if (
       !row.rowCount ||
-      !(await verify(row.rows[0]!.password_hash, body.data.password)) ||
+      !(
+        row.rows[0]!.password_hash === NO_PASSWORD ||
+        (await passwordMatches(
+          row.rows[0]!.password_hash,
+          body.data.password ?? "",
+        ))
+      ) ||
       !(await check(account, body.data.code))
     )
       return reply.code(401).send({ error: "Password or code did not work" });

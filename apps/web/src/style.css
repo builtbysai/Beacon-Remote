@@ -3839,3 +3839,14 @@ code.hash {
   min-height: 36px;
   font-size: 13px;
 }
+
+/* Ways to sign in (ADR 0075): one column of equal buttons, the password last. */
+.sign-in-methods {
+  display: grid;
+  gap: 10px;
+}
+.sign-in-methods > button,
+.sign-in-methods form > button {
+  width: 100%;
+  min-height: 44px;
+}

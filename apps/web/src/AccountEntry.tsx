@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api.js";
 
-type Config = { open: boolean; emailRecovery: boolean };
+type Config = { open: boolean; emailRecovery: boolean; google: boolean };
 export type EntryConfig = Config & {
   /** Loading, known, or unknown because the server could not be asked (not the same as "closed"). */
   state: "loading" | "ready" | "unavailable";
@@ -14,6 +14,7 @@ export function useEntryConfig(): EntryConfig {
   const [config, setConfig] = useState<Config>({
     open: false,
     emailRecovery: false,
+    google: false,
   });
   const [state, setState] = useState<EntryConfig["state"]>("loading");
   const [attempt, setAttempt] = useState(0);
@@ -55,9 +56,10 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
       setError(
         failure instanceof ApiError && failure.status === 503
           ? "We could not send the email just now. Try again in a few minutes."
-          : failure instanceof ApiError && failure.status === 429
+          : failure instanceof ApiError &&
+              (failure.status === 429 || failure.status === 422)
             ? failure.message
-            : "Check the address and use a password of at least 12 characters.",
+            : "Check the address and use a password of at least 8 characters.",
       );
     } finally {
       setBusy(false);
@@ -120,12 +122,12 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
           />
         </label>
         <label>
-          Password (at least 12 characters)
+          Password (at least 8 characters)
           <input
             name="password"
             type="password"
             autoComplete="new-password"
-            minLength={12}
+            minLength={8}
             maxLength={512}
             required
           />

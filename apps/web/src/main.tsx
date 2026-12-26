@@ -42,6 +42,12 @@ import {
   VerifyEmail,
   useEntryConfig,
 } from "./AccountEntry.js";
+import {
+  EmailedLink,
+  googleResult,
+  SignInMethods,
+  type SignedIn,
+} from "./SignInMethods.js";
 
 // How long Connect waits for a computer that is still starting.
 const STARTING_MS = 45_000;
@@ -56,7 +62,13 @@ const recovery = new URLSearchParams(window.location.hash.slice(1)).get(
 const verification = new URLSearchParams(window.location.hash.slice(1)).get(
   "verify",
 );
-if (invitation || recovery || verification)
+const emailedLink = new URLSearchParams(window.location.hash.slice(1)).get(
+  "login",
+);
+// Back from Google: how it went, and where that belongs.
+const googleBack = googleResult(window.location.hash);
+if (googleBack) window.history.replaceState(null, "", googleBack.page);
+if (invitation || recovery || verification || emailedLink)
   window.history.replaceState(null, "", window.location.pathname);
 
 // A computer asking to be added (#pair=…): read first, so the address is already #computers below.
@@ -132,6 +144,7 @@ function App() {
   const [groupFilter, setGroupFilter] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [usePassword, setUsePassword] = useState(false);
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
   useEffect(() => {
     const change = () => {
@@ -175,6 +188,7 @@ function App() {
   const [recoverToken, setRecoverToken] = useState(recovery);
   const [recovered, setRecovered] = useState(false);
   const [verifyToken, setVerifyToken] = useState(verification);
+  const [loginToken, setLoginToken] = useState(emailedLink);
   const [entry, setEntry] = useState<"signup" | "forgot" | null>(() =>
     window.location.hash === "#signup"
       ? "signup"
@@ -186,6 +200,7 @@ function App() {
   const entryConfig = useEntryConfig();
   const [machines, setMachines] = useState<Machine[] | null>(null);
   const [error, setError] = useState("");
+  const [googleNote, setGoogleNote] = useState(googleBack?.message ?? "");
   const [pairOpen, setPairOpen] = useState(false);
   const [pairRequest, setPairRequest] = useState(pairRequested);
   const addComputer = useRef<HTMLButtonElement>(null);
@@ -194,7 +209,9 @@ function App() {
   const [waking, setWaking] = useState<string | null>(null);
   // The computer whose Connect is waiting for it to finish starting.
   const [awaited, setAwaited] = useState<string | null>(null);
-  const [challenge, setChallenge] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<string | null>(
+    googleBack?.challenge ?? null,
+  );
   const [stale, setStale] = useState(false);
   const [, setClock] = useState(Date.now());
   const [mediaEnabled, setMediaEnabled] = useState(false);
@@ -385,7 +402,7 @@ function App() {
     signedIn && page !== "home" && page !== "support" && page !== "security";
   const entryVisible =
     !supportToken &&
-    (Boolean(invite || recoverToken || verifyToken) ||
+    (Boolean(invite || recoverToken || verifyToken || loginToken) ||
       page === "signin" ||
       (!signedIn &&
         ["computers", "sessions", "assist", "activity", "settings"].includes(
@@ -772,7 +789,8 @@ function App() {
       if (epoch !== assistEpoch.current) return;
       setUnconfirmed(failure instanceof ApiError && failure.status === 403);
       setError(
-        failure instanceof ApiError && failure.status === 429
+        failure instanceof ApiError &&
+          (failure.status === 429 || failure.status === 422)
           ? failure.message
           : failure instanceof ApiError && failure.status === 403
             ? "Confirm your email first. We sent you a link when you signed up."
@@ -798,8 +816,10 @@ function App() {
       if (epoch !== assistEpoch.current) return;
       setRecoverToken(null);
       setRecovered(true);
-    } catch {
+    } catch (failure) {
       if (epoch !== assistEpoch.current) return;
+      if (failure instanceof ApiError && failure.status === 422)
+        return setError(failure.message);
       setError(
         "That recovery link did not work. It may have expired or been used; ask for a new one.",
       );
@@ -824,6 +844,15 @@ function App() {
     ].includes(page)
       ? page
       : "computers";
+  }
+
+  // After a passkey, an emailed link or a password: signed in, or a code is still needed.
+  async function signedInWith(result: SignedIn) {
+    setLoginToken(null);
+    setGoogleNote("");
+    setError("");
+    if (result.mfaRequired && result.challenge) setChallenge(result.challenge);
+    else await finishSignIn();
   }
 
   async function submitCode(event: FormEvent<HTMLFormElement>) {
@@ -1045,6 +1074,7 @@ function App() {
       ) : !invite &&
         !recoverToken &&
         !verifyToken &&
+        !loginToken &&
         page !== "signin" &&
         !(
           ["computers", "sessions", "assist", "activity", "settings"].includes(
@@ -1093,7 +1123,8 @@ function App() {
         machines === null ||
         invite ||
         recoverToken ||
-        verifyToken ? (
+        verifyToken ||
+        loginToken ? (
         <section className="login" aria-busy={busy}>
           <Character tone="blue" mood="wave" className="login-char" />
           {error && (
@@ -1101,7 +1132,21 @@ function App() {
               {error}
             </p>
           )}
-          {verifyToken ? (
+          {googleNote && !error && (
+            <p className="notice warn" role="status">
+              {googleNote}
+            </p>
+          )}
+          {loginToken ? (
+            <EmailedLink
+              token={loginToken}
+              onSignedIn={signedInWith}
+              onBack={() => {
+                setLoginToken(null);
+                window.location.hash = "signin";
+              }}
+            />
+          ) : verifyToken ? (
             <VerifyEmail
               token={verifyToken}
               onDone={() => {
@@ -1115,7 +1160,7 @@ function App() {
           ) : entry === "forgot" ? (
             <ForgotForm onSignIn={() => setEntry(null)} />
           ) : null}
-          {!verifyToken && !entry && (
+          {!verifyToken && !loginToken && !entry && (
             <>
               <h1>
                 {recoverToken
@@ -1133,7 +1178,7 @@ function App() {
                     ? "This link works once and expires in 30 minutes."
                     : recovered
                       ? "Password changed. Other browsers were signed out."
-                      : "Use at least 16 characters. The invitation expires in 30 minutes."}
+                      : "Use at least 8 characters. The invitation expires in 30 minutes."}
                 </p>
               )}
               {recoverToken ? (
@@ -1142,10 +1187,10 @@ function App() {
                     New password
                     <input
                       name="password"
-                      placeholder="16 characters or more"
+                      placeholder="8 characters or more"
                       type="password"
                       autoComplete="new-password"
-                      minLength={16}
+                      minLength={8}
                       maxLength={512}
                       required
                       autoFocus
@@ -1180,6 +1225,12 @@ function App() {
                     Back
                   </button>
                 </form>
+              ) : !invite && !usePassword && entryConfig.state === "ready" ? (
+                <SignInMethods
+                  config={entryConfig}
+                  onSignedIn={signedInWith}
+                  onPassword={() => setUsePassword(true)}
+                />
               ) : (
                 <form key="password" onSubmit={signIn}>
                   <label>
@@ -1200,7 +1251,7 @@ function App() {
                       autoComplete={
                         invite ? "new-password" : "current-password"
                       }
-                      minLength={invite ? 16 : undefined}
+                      minLength={invite ? 8 : undefined}
                       maxLength={512}
                       required
                     />
@@ -1244,8 +1295,28 @@ function App() {
                     Try again
                   </button>
                 </p>
+              ) : !invite && !recoverToken && !challenge && !usePassword ? (
+                entryConfig.state === "ready" &&
+                !entryConfig.open && (
+                  <p className="note">Accounts are by invitation.</p>
+                )
               ) : (
                 <p className="note">
+                  {!invite && !recoverToken && !challenge && (
+                    <>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                          setUsePassword(false);
+                          setError("");
+                        }}
+                      >
+                        Other ways to sign in
+                      </button>
+                      <br />
+                    </>
+                  )}
                   {entryConfig.open ? (
                     <>
                       <a href="#signup" onClick={() => setEntry("signup")}>

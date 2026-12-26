@@ -9,7 +9,7 @@ import {
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
-import { hash, verify } from "@node-rs/argon2";
+import { hash } from "@node-rs/argon2";
 import { z } from "zod";
 import type { Pool } from "pg";
 // Relative import compiles into the same deployment tree; no runtime TS loader.
@@ -38,6 +38,14 @@ import { registerSupportWorkflow } from "./support-workflow.js";
 import { registerMfa } from "./mfa.js";
 import { createMailer, type Mailer } from "./mail.js";
 import { registerSignup } from "./signup.js";
+import { registerSignInMethods } from "./sign-in-methods.js";
+import { createGoogle, type Google } from "./google.js";
+import {
+  leakedPassword,
+  newPassword,
+  passwordMatches,
+  type LeakCheck,
+} from "./passwords.js";
 import { registerDevicePairing } from "./device-pairing.js";
 import { registerBootAvailability } from "./boot-availability.js";
 import { registerSigninAuthority } from "./signin-authority.js";
@@ -57,7 +65,11 @@ const login = z
 export async function createApp(
   pool: Pool,
   config: Config,
-  options: { mailer?: Mailer | null } = {},
+  options: {
+    mailer?: Mailer | null;
+    google?: Google | null;
+    leaked?: LeakCheck;
+  } = {},
 ) {
   const app = Fastify({
     bodyLimit: 4096,
@@ -76,7 +88,14 @@ export async function createApp(
   });
   await app.register(cookie);
   await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
-  const dummyHash = await hash(randomBytes(32).toString("base64url"));
+  const mailer =
+    options.mailer === undefined ? createMailer(config) : options.mailer;
+  const google =
+    options.google === undefined ? createGoogle(config) : options.google;
+  // A test never asks the outside service.
+  const leaked =
+    options.leaked ??
+    (config.NODE_ENV === "test" ? async () => false : leakedPassword);
   app.addHook("onSend", async (_request, reply) => {
     reply.header("Cache-Control", "no-store");
     reply.header("X-Content-Type-Options", "nosniff");
@@ -205,14 +224,16 @@ export async function createApp(
       maxAge: 8 * 3600,
     });
   }
-  registerSignup(
+  const signup = registerSignup(
     app,
     pool,
     config,
-    options.mailer === undefined ? createMailer(config) : options.mailer,
+    mailer,
     sameOrigin,
     startSession,
     setSessionCookie,
+    leaked,
+    Boolean(google),
   );
   const mfa = registerMfa(
     app,
@@ -223,8 +244,27 @@ export async function createApp(
     startSession,
     setSessionCookie,
   );
-  registerAccountData(app, pool, owner, sameOrigin, mfa, (reply) =>
-    reply.clearCookie("remote_session", { path: "/" }),
+  const { fresh } = registerSignInMethods(
+    app,
+    pool,
+    config,
+    mailer,
+    google,
+    signup,
+    owner,
+    sameOrigin,
+    mfa,
+    startSession,
+    setSessionCookie,
+  );
+  registerAccountData(
+    app,
+    pool,
+    owner,
+    sameOrigin,
+    mfa,
+    (reply) => reply.clearCookie("remote_session", { path: "/" }),
+    fresh,
   );
   const sessionRequests = await registerSessions(
     app,
@@ -298,11 +338,15 @@ export async function createApp(
       const parsed = login
         .extend({
           token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-          password: z.string().min(16).max(512),
+          password: newPassword,
         })
         .safeParse(request.body);
       if (!parsed.success)
         return reply.code(400).send({ error: "Invalid account setup" });
+      if (await leaked(parsed.data.password))
+        return reply
+          .code(422)
+          .send({ error: "That password is in a data leak" });
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -351,12 +395,16 @@ export async function createApp(
       const parsed = z
         .object({
           token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-          password: z.string().min(16).max(512),
+          password: newPassword,
         })
         .strict()
         .safeParse(request.body);
       if (!parsed.success)
         return reply.code(400).send({ error: "Invalid recovery" });
+      if (await leaked(parsed.data.password))
+        return reply
+          .code(422)
+          .send({ error: "That password is in a data leak" });
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -405,8 +453,8 @@ export async function createApp(
         [parsed.data.email.toLowerCase()],
       );
       const account = result.rows[0];
-      const valid = await verify(
-        account?.password_hash ?? dummyHash,
+      const valid = await passwordMatches(
+        account?.password_hash,
         parsed.data.password,
       );
       if (!valid || !account)

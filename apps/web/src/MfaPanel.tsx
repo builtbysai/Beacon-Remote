@@ -67,7 +67,7 @@ export function MfaPanel() {
     setError("");
     try {
       await api("mfa/disable", {
-        password: form.get("password"),
+        password: form.get("password") || undefined,
         code: form.get("code"),
       });
       await load();
@@ -103,12 +103,11 @@ export function MfaPanel() {
         <form onSubmit={disable} className="mfa-form">
           <p>Two-step sign-in is on.</p>
           <label>
-            Password
+            Password, if you have one
             <input
               name="password"
               type="password"
               autoComplete="current-password"
-              required
             />
           </label>
           <label>
@@ -145,7 +144,10 @@ export function MfaPanel() {
         </form>
       ) : (
         <>
-          <p>Ask for an authenticator code as well as your password.</p>
+          <p>
+            Ask for an authenticator code after your password, an emailed link
+            or Google. A passkey needs no code.
+          </p>
           <button disabled={busy} onClick={() => void begin()}>
             {busy ? "Starting setup…" : "Set up two-step sign-in"}
           </button>

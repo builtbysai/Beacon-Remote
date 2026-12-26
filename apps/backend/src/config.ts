@@ -10,6 +10,9 @@ const schema = z.object({
   RESEND_API_KEY: z.string().min(10).max(256).optional(),
   MAIL_FROM: z.string().min(5).max(200).optional(),
   PUBLIC_SIGNUP: z.literal("true").optional(),
+  // Google sign-in (ADR 0075): Remote's own OAuth client, never Beacon View's.
+  GOOGLE_CLIENT_ID: z.string().min(10).max(256).optional(),
+  GOOGLE_CLIENT_SECRET: z.string().min(10).max(256).optional(),
   SIGNUPS_PER_DAY: z.coerce.number().int().min(1).max(10000).optional(),
   // Remote control is off until an operator turns it on; viewing needs only SESSION_SECRET.
   CONTROL_ENABLED: z.literal("true").optional(),
@@ -129,6 +132,10 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
   if (Boolean(config.RESEND_API_KEY) !== Boolean(config.MAIL_FROM)) {
     throw new Error("RESEND_API_KEY and MAIL_FROM must be configured together");
   }
+  if (Boolean(config.GOOGLE_CLIENT_ID) !== Boolean(config.GOOGLE_CLIENT_SECRET))
+    throw new Error(
+      "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured together",
+    );
   if (config.PUBLIC_SIGNUP && !config.RESEND_API_KEY) {
     throw new Error("PUBLIC_SIGNUP requires a configured mail provider");
   }

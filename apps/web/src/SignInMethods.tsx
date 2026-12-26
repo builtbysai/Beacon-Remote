@@ -1,0 +1,399 @@
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  startAuthentication,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
+import { api, ApiError } from "./api.js";
+import type { EntryConfig } from "./AccountEntry.js";
+
+// Passkey, Google and an emailed link; the password is the fallback (ADR 0075).
+
+export type SignedIn = {
+  ok?: true;
+  mfaRequired?: true;
+  challenge?: string;
+};
+
+const passkeys = () => typeof window.PublicKeyCredential === "function";
+const failed = (failure: unknown, otherwise: string) =>
+  failure instanceof ApiError && failure.status === 429
+    ? failure.message
+    : otherwise;
+/** The person closed the browser's own passkey window, which needs no error. */
+const dismissed = (failure: unknown) =>
+  failure instanceof Error &&
+  (failure.name === "NotAllowedError" || failure.name === "AbortError");
+
+let settingsNote = "";
+/** How a trip to Google ended, from the address it came back to (#google=…); null for any other address. */
+export function googleResult(
+  hash: string,
+): { page: string; message: string; challenge?: string } | null {
+  const said = new URLSearchParams(hash.replace(/^#/, ""));
+  const result = said.get("google");
+  if (!result) return null;
+  if (result === "ok") return { page: "/#computers", message: "" };
+  if (result === "code")
+    return {
+      page: "/#signin",
+      message: "",
+      challenge: said.get("challenge") ?? undefined,
+    };
+  if (result === "connected" || result === "used") {
+    settingsNote =
+      result === "connected"
+        ? "Google is connected. You can sign in with it now."
+        : "That Google account already belongs to another Beacon Remote account.";
+    return { page: "/#settings", message: "" };
+  }
+  const messages: Record<string, string> = {
+    cancelled: "Google sign-in was cancelled.",
+    "connect-first":
+      "You already have an account with that address. Sign in another way, then connect Google in Settings.",
+    closed: "New accounts are not open here right now.",
+  };
+  return {
+    page: "/#signin",
+    message:
+      messages[result] ?? "Google sign-in did not work. Please try again.",
+  };
+}
+
+async function toGoogle(connect = false) {
+  const { url } = await api<{ url: string }>(
+    "auth/google/start",
+    connect ? { connect } : {},
+  );
+  window.location.assign(url);
+}
+
+export function SignInMethods({
+  config,
+  onSignedIn,
+  onPassword,
+}: {
+  config: EntryConfig;
+  onSignedIn: (result: SignedIn) => Promise<void>;
+  onPassword: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sentTo, setSentTo] = useState("");
+
+  async function attempt(work: () => Promise<void>, otherwise: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+    } catch (failure) {
+      if (!dismissed(failure)) setError(failed(failure, otherwise));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const passkey = () =>
+    attempt(async () => {
+      const optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>(
+        "auth/passkey/options",
+        {},
+      );
+      const response = await startAuthentication({ optionsJSON });
+      await onSignedIn(await api<SignedIn>("auth/passkey/login", response));
+    }, "That passkey did not work. Try another way to sign in.");
+  function email(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const address = String(
+      new FormData(event.currentTarget).get("email") ?? "",
+    ).trim();
+    void attempt(async () => {
+      await api("auth/link", { email: address });
+      setSentTo(address);
+    }, "We could not send the email just now. Try again in a few minutes.");
+  }
+
+  if (sentTo)
+    return (
+      <div className="sign-in-methods">
+        <p role="status">
+          If {sentTo} can sign in here, a link is on its way. It works once and
+          expires in 15 minutes.
+        </p>
+        <button className="secondary" onClick={() => setSentTo("")}>
+          Back
+        </button>
+      </div>
+    );
+  return (
+    <div className="sign-in-methods">
+      {passkeys() && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => void passkey()}
+        >
+          Sign in with a passkey
+        </button>
+      )}
+      {config.google && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() =>
+            void attempt(
+              () => toGoogle(),
+              "Google sign-in did not start. Please try again.",
+            )
+          }
+        >
+          Continue with Google
+        </button>
+      )}
+      {config.emailRecovery && (
+        <form onSubmit={email}>
+          <label>
+            Email address
+            <input
+              name="email"
+              type="email"
+              autoComplete="email"
+              maxLength={254}
+              required
+            />
+          </label>
+          <button disabled={busy}>Email me a sign-in link</button>
+        </form>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="secondary use-password"
+        onClick={onPassword}
+      >
+        Use a password
+      </button>
+      {config.open && config.emailRecovery && (
+        <p className="note">
+          New here? {config.google ? "Google or an" : "An"} emailed link makes
+          your account.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The page behind an emailed link. It waits for a press: mail scanners open links, and this one works once. */
+export function EmailedLink({
+  token,
+  onSignedIn,
+  onBack,
+}: {
+  token: string;
+  onSignedIn: (result: SignedIn) => Promise<void>;
+  onBack: () => void;
+}) {
+  const [state, setState] = useState<"ready" | "working" | "failed">("ready");
+  async function use() {
+    setState("working");
+    try {
+      await onSignedIn(await api<SignedIn>("auth/link/use", { token }));
+    } catch {
+      setState("failed");
+    }
+  }
+  return state === "failed" ? (
+    <>
+      <h1>That link did not work</h1>
+      <p role="alert">It may have expired or already been used.</p>
+      <button onClick={onBack}>Get a new one</button>
+    </>
+  ) : (
+    <>
+      <h1>Sign in to Beacon Remote</h1>
+      <button disabled={state === "working"} onClick={() => void use()}>
+        {state === "working" ? "Signing in…" : "Sign in"}
+      </button>
+    </>
+  );
+}
+
+type Methods = {
+  password: boolean;
+  google: boolean;
+  googleAvailable: boolean;
+  recent: boolean;
+  passkeys: {
+    id: string;
+    name: string;
+    createdAt: string;
+    lastUsedAt: string | null;
+  }[];
+};
+
+/** A name to tell passkeys apart by; the person sees it in the list. */
+export function deviceName(agent: string): string {
+  const system = /iPhone/.test(agent)
+    ? "iPhone"
+    : /iPad/.test(agent)
+      ? "iPad"
+      : /Android/.test(agent)
+        ? "Android"
+        : /Windows/.test(agent)
+          ? "Windows"
+          : /Mac OS/.test(agent)
+            ? "Mac"
+            : "This device";
+  const browser = /Edg\//.test(agent)
+    ? "Edge"
+    : /Firefox\//.test(agent)
+      ? "Firefox"
+      : /Chrome\//.test(agent)
+        ? "Chrome"
+        : /Safari\//.test(agent)
+          ? "Safari"
+          : "";
+  return browser ? `${system}, ${browser}` : system;
+}
+
+export function SignInSettings() {
+  const [methods, setMethods] = useState<Methods | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState(settingsNote);
+  useEffect(() => {
+    settingsNote = "";
+    void load();
+  }, []);
+  async function load() {
+    try {
+      setMethods(await api<Methods>("auth/methods"));
+    } catch {
+      setError("Could not load your sign-in methods.");
+    }
+  }
+  async function change(work: () => Promise<string>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      setNotice(await work());
+    } catch (failure) {
+      if (!dismissed(failure))
+        setError(
+          failure instanceof ApiError && failure.status === 403
+            ? "For your safety, sign out and in again first. Then you have ten minutes to change this."
+            : failure instanceof ApiError && failure.status === 409
+              ? "That is the only way you can sign in. Add another one first."
+              : failure instanceof Error && failure.name === "InvalidStateError"
+                ? "This device already has a passkey for your account."
+                : failed(failure, "That did not work. Please try again."),
+        );
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  }
+  const add = () =>
+    change(async () => {
+      const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>(
+        "auth/passkey/new",
+        {},
+      );
+      const response = await startRegistration({ optionsJSON });
+      await api("auth/passkey/add", {
+        name: deviceName(navigator.userAgent),
+        response,
+      });
+      return "Passkey added. You can sign in with it now.";
+    });
+  const remove = (what: { google: true } | { passkey: string }) =>
+    change(async () => {
+      await api("auth/methods/remove", what);
+      return "Removed.";
+    });
+
+  return (
+    <div className="quiet-panel">
+      <h2>Ways to sign in</h2>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="notice">
+          {notice}
+        </p>
+      )}
+      {!methods ? (
+        !error && <p role="status">Loading…</p>
+      ) : (
+        <>
+          <ul className="history-list">
+            {methods.passkeys.map((passkey) => (
+              <li key={passkey.id}>
+                <strong>Passkey: {passkey.name}</strong>
+                <span>
+                  Added {new Date(passkey.createdAt).toLocaleDateString()}
+                </span>
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void remove({ passkey: passkey.id })}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+            {methods.google && (
+              <li>
+                <strong>Google</strong>
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void remove({ google: true })}
+                >
+                  Remove
+                </button>
+              </li>
+            )}
+            <li>
+              <strong>Password</strong>
+              <span>
+                {methods.password
+                  ? "Set. Change it with Forgot password on the sign-in page."
+                  : "None. You don’t need one."}
+              </span>
+            </li>
+          </ul>
+          {passkeys() && (
+            <button disabled={busy} onClick={() => void add()}>
+              Add a passkey
+            </button>
+          )}{" "}
+          {methods.googleAvailable && !methods.google && (
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() =>
+                void change(async () => {
+                  await toGoogle(true);
+                  return "";
+                })
+              }
+            >
+              Connect Google
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
