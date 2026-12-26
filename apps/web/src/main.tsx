@@ -102,6 +102,7 @@ function App() {
     machineId: string;
     name: string;
     abort: AbortController;
+    terminal?: boolean;
     restart?: { active: boolean; abort: AbortController };
   };
   const signInContext = useRef<SignInIntent | null>(null);
@@ -476,7 +477,11 @@ function App() {
     label: string;
   } | null>(null);
 
-  function openSignIn(machine: Machine, endedDesktop?: string) {
+  function openSignIn(
+    machine: Machine,
+    endedDesktop?: string,
+    terminal = false,
+  ) {
     if (
       machine.revokedAt ||
       stale ||
@@ -495,6 +500,7 @@ function App() {
       machineId: machine.id,
       name: machine.name,
       abort: new AbortController(),
+      terminal,
     };
     signInContext.current = context;
     setSignInView(context);
@@ -527,7 +533,7 @@ function App() {
    * sign-in screen it brings the password prompt up if needed and opens the sign-in view, which continues to the
    * desktop after signing in; otherwise it opens the desktop.
    */
-  async function connect(machine: Machine) {
+  async function connect(machine: Machine, terminal = false) {
     // One way in at a time: a second Connect while a password prompt is being brought up replaces the first, and a
     // wake that finishes after the person moved on opens nothing.
     connecting.current?.abort();
@@ -575,7 +581,7 @@ function App() {
             return;
           }
           if (ready) {
-            openSignIn(machine);
+            openSignIn(machine, undefined, terminal);
             return;
           }
           // One connection throughout: no second (desktop helper) connection to fall back to; say what happened.
@@ -586,7 +592,7 @@ function App() {
             return;
           }
         } else {
-          openSignIn(machine);
+          openSignIn(machine, undefined, terminal);
           return;
         }
       }
@@ -606,7 +612,7 @@ function App() {
         );
         if (attempt.signal.aborted || connecting.current !== attempt) return;
         if (ready) {
-          openSignIn(machine);
+          openSignIn(machine, undefined, terminal);
           return;
         }
         setError(
@@ -614,6 +620,12 @@ function App() {
         );
         return;
       }
+    }
+    if (terminal) {
+      setError(
+        `A terminal needs unattended access. Turn it on in Beacon Remote on ${machine.name}.`,
+      );
+      return;
     }
     await testVideo(
       machine,
@@ -1687,6 +1699,12 @@ function App() {
                         displayId,
                       );
                     }}
+                    onRequestTerminal={() => {
+                      const machine = machines.find(
+                        (entry) => entry.id === selected,
+                      );
+                      if (machine) void connect(machine, true);
+                    }}
                     onRequestControl={(displayId) => {
                       const machine = machines.find(
                         (entry) => entry.id === selected,
@@ -1815,6 +1833,7 @@ function App() {
                     ?.identityKey
                 }
                 signal={signInView.abort.signal}
+                startWithTerminal={signInView.terminal}
                 onClose={() => {
                   if (bridging.current && view) {
                     void api(`sessions/${view.grant.id}/stop`, {}).catch(

@@ -77,6 +77,7 @@ export function ComputerInspector({
   stale,
   onRequestView,
   onRequestControl,
+  onRequestTerminal,
   viewEnabled = false,
   controlEnabled = false,
   requesting = false,
@@ -92,6 +93,7 @@ export function ComputerInspector({
   stale: boolean;
   onRequestView?: (displayId?: string) => void;
   onRequestControl?: (displayId?: string) => void;
+  onRequestTerminal?: () => void;
   viewEnabled?: boolean;
   controlEnabled?: boolean;
   requesting?: boolean;
@@ -491,6 +493,16 @@ export function ComputerInspector({
         >
           {requesting ? "Requesting…" : "View only"}
         </button>
+        {trusted && machine.allowControl && controlEnabled && (
+          <button
+            className="secondary"
+            disabled={cannotConnect || !onRequestTerminal}
+            onClick={() => onRequestTerminal?.()}
+            title="Open PowerShell on this computer without its desktop"
+          >
+            Terminal
+          </button>
+        )}
       </div>
       {unavailable && (
         <p className="inspector-availability" role="status">

@@ -18,6 +18,7 @@ import type { SignInInputScope } from "./signin-input.js";
 import { SoundPlayer } from "./sound-player.js";
 import { FolderShare, type FolderStatus } from "./folder-share.js";
 import { CameraSender } from "./camera-sender.js";
+import { TerminalClient } from "./terminal-client.js";
 import {
   DirectVideo,
   directVideoSupported,
@@ -138,6 +139,8 @@ export class SignInConnection {
   private folderRoot: FileSystemDirectoryHandle | null = null;
   private folderStatus: ((status: FolderStatus) => void) | null = null;
   private folder: FolderShare | null = null;
+  /** ADR 0080: the page asked for a terminal and takes its channel, once. */
+  private terminal: ((client: TerminalClient) => void) | null = null;
   /** Roadmap M6: this device's camera, turned on by the person on a click, and what sends it once the lane opens. */
   private camera: {
     stream: MediaStream;
@@ -435,6 +438,22 @@ export class SignInConnection {
           });
           return;
         }
+        // ADR 0080: the terminal, only after this page asked for it (ordered, everything arrives).
+        if (
+          channel.label === "beacon-terminal-v1" &&
+          this.live() &&
+          channel.ordered &&
+          channel.maxPacketLifeTime === null &&
+          channel.maxRetransmits === null &&
+          channel.protocol === ""
+        ) {
+          const take = this.terminal;
+          this.terminal = null;
+          // Closed again before the channel came: it is not needed, and nothing is wrong.
+          if (take) take(new TerminalClient(channel));
+          else channel.close();
+          return;
+        }
         // ADR 0071: copies of small frames, only for this page's own decoder (unordered, no retransmits).
         if (
           channel.label === "beacon-frames-v1" &&
@@ -613,6 +632,10 @@ export class SignInConnection {
       this.sound?.close();
       this.sound = null;
     }
+  }
+  /** The person opened a terminal, or closed it (null). */
+  expectTerminal(take: ((client: TerminalClient) => void) | null) {
+    this.terminal = take;
   }
   /** The person turned this device's camera on, or off (null). `ended` says it went off without them. */
   expectCamera(stream: MediaStream | null, ended: () => void = () => {}) {

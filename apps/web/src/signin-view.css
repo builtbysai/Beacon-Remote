@@ -39,3 +39,52 @@
 .signin-access p {
   margin-block: 0 8px;
 }
+/* ADR 0080: the terminal lies over the picture, which stays there underneath. */
+.live-view .terminal-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--v-bg);
+  text-align: left;
+}
+.live-view .terminal-panel[hidden] {
+  display: none;
+}
+.terminal-panel > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--v-line);
+}
+.terminal-panel > header > span {
+  flex: 1;
+  color: var(--v-muted);
+}
+.terminal-screen {
+  min-width: 0;
+  min-height: 0;
+  margin: 8px 4px 0 12px;
+  overflow: hidden;
+}
+.terminal-keys {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  overflow-x: auto;
+}
+.terminal-panel button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+  background: var(--v-raise);
+  color: var(--v-text);
+  white-space: nowrap;
+}
+.terminal-panel button:hover {
+  background: var(--v-hover);
+}

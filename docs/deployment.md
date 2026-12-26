@@ -5,9 +5,14 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 26, fifth release (website only in effect): `625dd62c892d7be34987e621ab2151b6691d0ea2` (main after PR #320: after
+Revoke or Uninstall the browser says at once that access was removed) is the current Remote production release. Backup
+success, rollback tags `rollback-61605455`, no new migration, verify passed, about 22 seconds down, ten health checks
+passed. The Windows downloads stay those of the fourth release.
+
 December 26, fourth release (backend, web and Windows downloads): `61605455bc2706df585fe24368918d5d277deba7` (main after
-PRs #317 and #318: the causes of the flaky CI, and removal only on the server's signed order, ADR 0081) is the current
-Remote production release. All four checks passed on it. The key was added first, piped over ssh; backup success; rollback
+PRs #317 and #318: the causes of the flaky CI, and removal only on the server's signed order, ADR 0081) was the
+Remote production release before. All four checks passed on it. The key was added first, piped over ssh; backup success; rollback
 tags `rollback-6bffee0d`; no new migration, verify passed, about 23 seconds down, `/health` and `/ready` 200, no backend
 errors, ten health checks passed. `/api/removal-key` answers with the key that is built into the programs. Downloads last:
 `BeaconRemoteSetup-d88d1e0f.exe` (SHA-256 `e928c419…`) with its update zip, from the same source as the release; the files

@@ -65,7 +65,10 @@ In the proposed order:
 - [x] One-time approval of each new browser or phone, so that the computer itself checks who connects
       ([0078](decisions/0078-approve-each-browser.md)). On the VM on December 26: a new browser got no picture until it was
       approved, a server that claimed the approval by itself was refused, and a removed browser stayed out
-- [ ] A terminal on the computer without the desktop. The owner said yes on December 26; needs its decision record
+- [x] A terminal on the computer without the desktop ([0080](decisions/0080-a-terminal-on-the-owners-connection.md)). On
+      the VM on December 26: PowerShell as the signed-in owner without administrator rights, Ctrl+C within 35 ms of an
+      endless output, Unicode, paste, resize, phone width, exit and start again; one picture a second while hidden; it
+      waits while the computer is locked; after eight dropped connections in a row it was back within 9 seconds
 - [ ] A tunnel to a port on the computer or its network. The owner said yes on December 26; needs its decision record
 - [ ] Newer video codecs (H.265, AV1). Today: H.264. Needs a physical computer with a graphics card: the test VM has none
 - [ ] Latency: 71 ms at the median on the test VM; the goal is 25 ms. About 38 ms of that is the VM's own screen

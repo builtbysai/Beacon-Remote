@@ -52,12 +52,13 @@ pub(crate) fn notice(controller: &str) -> String {
 
 /// The notice's two lines: what is happening (always whole), then who (a long name ends in an ellipsis) and what Stop
 /// does.
-pub(crate) fn lines(controller: &str, camera: bool) -> (&'static str, String) {
+pub(crate) fn lines(controller: &str, camera: bool, terminal: bool) -> (&'static str, String) {
     (
-        if camera {
-            "Controlled remotely · Your viewer's camera is on"
-        } else {
-            "This computer is being controlled remotely"
+        match (camera, terminal) {
+            (true, true) => "Controlled remotely · Camera and terminal are on",
+            (true, false) => "Controlled remotely · Your viewer's camera is on",
+            (false, true) => "Controlled remotely · A terminal is open",
+            (false, false) => "This computer is being controlled remotely",
         },
         format!("{} · Stop ends it now", controller_name(controller)),
     )
@@ -230,8 +231,14 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
         if window.is_null() {
             return Err(std::io::Error::last_os_error().into());
         }
-        let mut camera = crate::signin_media::camera_is_on();
-        let (title, detail) = lines(controller, camera);
+        let now = || {
+            (
+                crate::signin_media::camera_is_on(),
+                crate::signin_media::terminal_is_on(),
+            )
+        };
+        let mut shown = now();
+        let (title, detail) = lines(controller, shown.0, shown.1);
         let title_font = crate::native_ui::gdi_font(s(15), 600);
         let detail_font = crate::native_ui::gdi_font(s(12), 400);
         let button_font = crate::native_ui::gdi_font(s(14), 600);
@@ -293,9 +300,10 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
             if close.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
                 KillTimer(window, 1);
                 DestroyWindow(window);
-            } else if camera != crate::signin_media::camera_is_on() {
-                camera = !camera;
-                SetWindowTextW(title_window, wide(lines(controller, camera).0).as_ptr());
+            } else if shown != now() {
+                shown = now();
+                let (title, _) = lines(controller, shown.0, shown.1);
+                SetWindowTextW(title_window, wide(title).as_ptr());
             }
             while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
@@ -323,10 +331,11 @@ mod tests {
         );
         assert!(notice(&"x".repeat(500)).len() < 200);
         assert_eq!(
-            lines("ann@example.com\n", false).1,
+            lines("ann@example.com\n", false, false).1,
             "ann@example.com · Stop ends it now"
         );
-        assert!(lines("ann", false).0.contains("controlled"));
-        assert!(lines("ann", true).0.contains("camera is on"));
+        assert!(lines("ann", false, false).0.contains("controlled"));
+        assert!(lines("ann", true, false).0.contains("camera is on"));
+        assert!(lines("ann", false, true).0.contains("terminal is open"));
     }
 }

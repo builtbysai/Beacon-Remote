@@ -638,3 +638,29 @@ test("a server cannot put another computer, or itself, in place of the one this 
   await pair(first, { ready, offer: { ...offer, peer: undefined } });
   assert.deepEqual([first.judged, first.ended], [["unsigned"], ["identity"]]);
 });
+
+test("a terminal opens only after this page asked, once, and takes nothing else down", async () => {
+  const f = fixture();
+  const connection = await SignInConnection.start(
+    f.machine,
+    f.callbacks,
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  f.peer.state("connected");
+  f.peer.ondatachannel?.({ channel: inputChannel() });
+  const unasked = inputChannel("beacon-terminal-v1");
+  f.peer.ondatachannel?.({ channel: unasked });
+  let taken = 0;
+  connection.expectTerminal(() => taken++);
+  const asked = inputChannel("beacon-terminal-v1");
+  f.peer.ondatachannel?.({ channel: asked });
+  const second = inputChannel("beacon-terminal-v1");
+  f.peer.ondatachannel?.({ channel: second });
+  assert.deepEqual(
+    [unasked.closed, asked.closed, second.closed, taken],
+    [1, 0, 1, 1],
+  );
+  assert.equal(connection.canInput(), true);
+});

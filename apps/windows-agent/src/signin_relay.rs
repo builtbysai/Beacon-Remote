@@ -29,12 +29,13 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
 ];
 
 /// Lanes opened only when the viewer asks, after the feature lanes: the computer's sound (roadmap M5), the viewer's
-/// folder as a drive (roadmap M4, ADR 0072) and the viewer's camera (roadmap M6, ADR 0073).
+/// folder as a drive (roadmap M4, ADR 0072) the viewer's camera (roadmap M6, ADR 0073) and a terminal (ADR 0080).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LateLane {
     Sound,
     Folder,
     Camera,
+    Terminal,
 }
 impl LateLane {
     pub(crate) fn label(self) -> &'static str {
@@ -42,6 +43,7 @@ impl LateLane {
             LateLane::Sound => "beacon-sound-v1",
             LateLane::Folder => "beacon-folder-v1",
             LateLane::Camera => "beacon-camera-v1",
+            LateLane::Terminal => "beacon-terminal-v1",
         }
     }
     pub(crate) fn number(self) -> u8 {
@@ -50,12 +52,13 @@ impl LateLane {
                 LateLane::Sound => 1,
                 LateLane::Folder => 2,
                 LateLane::Camera => 3,
+                LateLane::Terminal => 4,
             }
     }
 }
 
 /// Copies of small frames, sent by the worker itself (`signin_fast`), only when the viewer asks.
-pub(crate) const FAST_LANE: u8 = FEATURE_LABELS.len() as u8 + 4;
+pub(crate) const FAST_LANE: u8 = FEATURE_LABELS.len() as u8 + 5;
 
 /// Every data channel this connection may carry, by lane: its name and how it is delivered. The network broker opens
 /// only these, whatever the worker or a compromised broker says.
@@ -79,15 +82,20 @@ pub(crate) fn lane_channel(lane: u8) -> Option<(&'static str, RTCDataChannelInit
     if lane == FAST_LANE {
         return Some(("beacon-frames-v1", lossy));
     }
-    let late = [LateLane::Sound, LateLane::Folder, LateLane::Camera]
-        .into_iter()
-        .find(|late| late.number() == lane)?;
+    let late = [
+        LateLane::Sound,
+        LateLane::Folder,
+        LateLane::Camera,
+        LateLane::Terminal,
+    ]
+    .into_iter()
+    .find(|late| late.number() == lane)?;
     Some((
         late.label(),
         match late {
             LateLane::Sound | LateLane::Camera => lossy,
             // Requests and answers must all arrive, in order.
-            LateLane::Folder => ordered,
+            LateLane::Folder | LateLane::Terminal => ordered,
         },
     ))
 }
@@ -414,8 +422,10 @@ pub(crate) async fn run(
                 let Some((lane, channel)) = wanted else { continue };
                 let number = lane.number();
                 let current = late_slots.lock().ok().and_then(|mut slots| slots.remove(&number));
-                if lane == LateLane::Camera {
-                    crate::signin_media::camera_on(channel.is_some());
+                match lane {
+                    LateLane::Camera => crate::signin_media::camera_on(channel.is_some()),
+                    LateLane::Terminal => crate::signin_media::terminal_on(channel.is_some()),
+                    _ => {}
                 }
                 if let Some(old) = current {
                     let _ = old.close().await;
@@ -436,8 +446,8 @@ pub(crate) async fn run(
                     tokio::spawn(async move {
                         while let Some(event) = channel.poll().await {
                             // File contents from the viewer's shared folder. Looking through it is not use: Windows
-                            // does that by itself.
-                            if lane == LateLane::Folder
+                            // does that by itself. In a terminal, what was typed.
+                            if matches!(lane, LateLane::Folder | LateLane::Terminal)
                                 && matches!(&event, DataChannelEvent::OnMessage(message) if !message.is_string)
                             {
                                 scope.used();
@@ -461,8 +471,10 @@ pub(crate) async fn run(
                                 break;
                             }
                             if write_frame(&mut *out, number, kind, &payload).await.is_err() || closing {
-                                if lane == LateLane::Camera {
-                                    crate::signin_media::camera_on(false);
+                                match lane {
+                                    LateLane::Camera => crate::signin_media::camera_on(false),
+                                    LateLane::Terminal => crate::signin_media::terminal_on(false),
+                                    _ => {}
                                 }
                                 break;
                             }
@@ -499,6 +511,7 @@ pub(crate) async fn run(
     set_control(None);
     crate::signin_media::offer_camera(false);
     crate::signin_media::camera_on(false);
+    crate::signin_media::terminal_on(false);
     crate::signin_worker::trace(&format!("relay: ended ({reason})"));
     Ok(())
 }
@@ -520,6 +533,35 @@ mod tests {
         ] {
             assert!(!is_owner_session_program(Path::new(refused)), "{refused}");
         }
+    }
+
+    #[test]
+    fn every_lane_has_one_channel_and_the_owners_side_knows_it_by_the_same_number() {
+        use super::{lane_channel, LateLane, FAST_LANE};
+        let labels: Vec<_> = (0..crate::broker_wire::MAX_LANES)
+            .map(|lane| lane_channel(lane).expect("a channel for every lane").0)
+            .collect();
+        let distinct: std::collections::HashSet<_> = labels.iter().collect();
+        assert_eq!(distinct.len(), labels.len());
+        assert!(lane_channel(crate::broker_wire::MAX_LANES).is_none());
+        // `relay_host.rs` in the session program: LANE_SOUND to LANE_TERMINAL. Small frames never go there.
+        assert_eq!(
+            [
+                LateLane::Sound,
+                LateLane::Folder,
+                LateLane::Camera,
+                LateLane::Terminal
+            ]
+            .map(LateLane::number),
+            [6, 7, 8, 9]
+        );
+        assert_eq!(FAST_LANE, 10);
+        // What is typed and shown must arrive whole and in order.
+        let (label, how) = lane_channel(9).unwrap();
+        assert_eq!(
+            (label, how.ordered, how.max_retransmits),
+            ("beacon-terminal-v1", true, None)
+        );
     }
 
     #[test]
