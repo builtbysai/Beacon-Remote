@@ -593,9 +593,16 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
         Ok(service) => {
             validate_service(&service, machine)?;
             stop(&service)?;
-            service.delete()?;
+            match service.delete() {
+                // Already going, because it is removing itself or an earlier try got this far.
+                Err(windows_service::Error::Winapi(error))
+                    if error.raw_os_error() == Some(1072) => {}
+                deleted => deleted?,
+            }
         }
-        Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060) => (),
+        // Not installed, or marked for deletion and only waiting for its process to end.
+        Err(windows_service::Error::Winapi(error))
+            if matches!(error.raw_os_error(), Some(1060 | 1072)) => {}
         Err(error) => return Err(error.into()),
     }
     let (programs, data) = roots()?;
