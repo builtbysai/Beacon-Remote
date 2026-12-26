@@ -17,8 +17,10 @@ pub struct Entry {
 /// One operation against a mapping. Paths are viewer segments relative to the mapped folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    /// The names in a folder, in order, from the `from`-th on: a long list goes in several answers.
     List {
         path: Vec<String>,
+        from: usize,
     },
     Stat {
         path: Vec<String>,
@@ -56,6 +58,10 @@ pub enum Reply {
 /// Largest single read or write the host performs, matching the protocol's bound.
 pub const MAX_TRANSFER: usize = 1024 * 1024;
 
+/// The most file bytes in one answer. As base64 it must fit one message of any connection (64 KiB on the smallest): a
+/// larger one cannot be sent and would end every tool on it. A viewer that asks for more gets this much and asks again.
+pub const MAX_ANSWER: usize = 45 * 1024;
+
 /// The Mark of the Web: Windows (SmartScreen, Office, the shell) treats the file as downloaded.
 pub fn mark_from_internet(path: &Path) {
     let mut stream = path.as_os_str().to_owned();
@@ -78,7 +84,7 @@ fn entry_for(path: &Path, name: String) -> Option<Entry> {
 pub fn execute(grant: &Grant, command: &Command, now: Instant) -> Result<Reply, Refusal> {
     use std::io::{Read, Seek, SeekFrom, Write};
     match command {
-        Command::List { path } => {
+        Command::List { path, from } => {
             let folder = grant.resolve(path, false, now)?;
             let read = std::fs::read_dir(&folder).map_err(|_| Refusal::UnsafePath)?;
             let mut entries: Vec<Entry> = read
@@ -89,6 +95,7 @@ pub fn execute(grant: &Grant, command: &Command, now: Instant) -> Result<Reply, 
                 })
                 .collect();
             entries.sort_by(|a, b| a.name.cmp(&b.name));
+            entries.drain(..(*from).min(entries.len()));
             Ok(Reply::Entries(entries))
         }
         Command::Stat { path } => {
@@ -110,7 +117,7 @@ pub fn execute(grant: &Grant, command: &Command, now: Instant) -> Result<Reply, 
             let mut file = std::fs::File::open(&target).map_err(|_| Refusal::UnsafePath)?;
             file.seek(SeekFrom::Start(*offset))
                 .map_err(|_| Refusal::UnsafePath)?;
-            let mut buffer = vec![0u8; *length];
+            let mut buffer = vec![0u8; (*length).min(MAX_ANSWER)];
             let mut filled = 0;
             while filled < buffer.len() {
                 let read = file
@@ -203,8 +210,14 @@ mod tests {
         let root = setup("read");
         let now = Instant::now();
         let grant = Grant::new(root.clone(), Rights::Read, Duration::from_secs(60), now).unwrap();
-        let Ok(Reply::Entries(entries)) = execute(&grant, &Command::List { path: vec![] }, now)
-        else {
+        let Ok(Reply::Entries(entries)) = execute(
+            &grant,
+            &Command::List {
+                path: vec![],
+                from: 0,
+            },
+            now,
+        ) else {
             panic!("list failed");
         };
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();

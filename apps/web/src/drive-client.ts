@@ -4,7 +4,7 @@
 export type DriveEntry = { name: string; isDir: boolean; size: number };
 
 export type DriveCommand =
-  | { op: "list"; path: string[] }
+  | { op: "list"; path: string[]; from?: number }
   | { op: "stat"; path: string[] }
   | { op: "read"; path: string[]; offset: number; length: number }
   | { op: "write"; path: string[]; offset: number; data: string }
@@ -13,7 +13,7 @@ export type DriveCommand =
   | { op: "delete"; path: string[] };
 
 export type DriveReply =
-  | { type: "entries"; entries: DriveEntry[]; write?: boolean }
+  | { type: "entries"; entries: DriveEntry[]; write?: boolean; next?: number }
   | { type: "stat"; entry: DriveEntry }
   | { type: "data"; data: string }
   | { type: "done" };
@@ -104,18 +104,28 @@ export class DriveClient {
     });
   }
 
-  list(path: string[]): Promise<DriveEntry[]> {
-    return this.run({ op: "list", path }).then((reply) => {
+  /** Everything in a folder. A long list comes in parts. */
+  async list(path: string[]): Promise<DriveEntry[]> {
+    const all: DriveEntry[] = [];
+    for (let from: number | undefined; ;) {
+      const reply = await this.run({
+        op: "list",
+        path,
+        ...(from ? { from } : {}),
+      });
       if (reply.type !== "entries")
         throw new Error("Unexpected reply to list.");
       this.mayChange = reply.write === true;
-      return reply.entries;
-    });
+      all.push(...reply.entries);
+      // Each part must move on, or a wrong answer would ask for ever.
+      if (!reply.next || reply.next <= (from ?? 0)) return all;
+      from = reply.next;
+    }
   }
 }
 
-/** Largest read or write one step asks for; matches the computer's bound. */
-export const DRIVE_CHUNK = 256 * 1024;
+/** What one read asks for: the most the computer puts in one answer. */
+export const DRIVE_CHUNK = 45 * 1024;
 
 function base64ToBytes(text: string): Uint8Array {
   const binary = atob(text);

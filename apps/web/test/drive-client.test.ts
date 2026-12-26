@@ -58,3 +58,33 @@ test("an unreadable or unknown reply rejects instead of answering the wrong comm
   client.receive(JSON.stringify({ type: "surprise" }));
   await assert.rejects(second, /unknown reply/);
 });
+
+test("a long list is asked for part by part, and an answer that does not move on ends it", async () => {
+  const { sent, transport } = fakeTransport();
+  const client = new DriveClient(transport);
+  const entry = (name: string) => ({ name, isDir: false, size: 1 });
+  const answer = (names: string[], next?: number) =>
+    client.receive(
+      JSON.stringify({
+        type: "entries",
+        entries: names.map(entry),
+        write: true,
+        ...(next ? { next } : {}),
+      }),
+    );
+  const listing = client.list(["docs"]);
+  answer(["a", "b"], 2);
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(sent[1]!), {
+    op: "list",
+    path: ["docs"],
+    from: 2,
+  });
+  answer(["c"], 2);
+  assert.deepEqual(
+    (await listing).map(({ name }) => name),
+    ["a", "b", "c"],
+  );
+  assert.equal(client.mayChange, true);
+  assert.equal(sent.length, 2);
+});

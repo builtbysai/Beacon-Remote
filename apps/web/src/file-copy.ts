@@ -17,7 +17,7 @@ export const MAX_FILES = 10_000;
 /** Without a folder to write to, a file is held in memory until it is complete. */
 const MAX_IN_MEMORY = 512 * 1024 * 1024;
 /** Reads under way at once, so a distant computer is not asked for one piece per round trip. */
-const READS = 4;
+const READS = 12;
 const tooMany = () =>
   new Error(
     `That is more than ${MAX_FILES.toLocaleString("en")} files. Choose a smaller folder.`,

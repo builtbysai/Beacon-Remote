@@ -80,6 +80,25 @@ test("a lost connection holds the list and it carries on once the connection is 
   assert.deepEqual(states(jobs), ["done", "done"]);
 });
 
+test("a file that loses the connection every time is given up, and the next one goes", async () => {
+  let jobs: Job[] = [];
+  const queue = new FileQueue((next) => (jobs = next));
+  queue.add([
+    copy("a", async (_, progress) => {
+      progress(5);
+      return { status: "interrupted" };
+    }),
+    copy("b", async () => ({ status: "done" })),
+  ]);
+  for (let n = 0; n < 4; n++) {
+    await settle();
+    assert.deepEqual(states(jobs), ["waiting", "waiting"]);
+    queue.resume();
+  }
+  await settle();
+  assert.deepEqual(states(jobs), ["failed", "done"]);
+});
+
 test("cancelling one file leaves the others; closing stops everything", async () => {
   let jobs: Job[] = [];
   const queue = new FileQueue((next) => (jobs = next));

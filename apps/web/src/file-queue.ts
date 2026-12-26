@@ -21,7 +21,10 @@ export type Outcome = {
 export type Copy = Pick<Job, "direction" | "name" | "folder" | "size"> & {
   run(signal: AbortSignal, progress: (done: number) => void): Promise<Outcome>;
 };
-type Entry = { job: Job; copy: Copy; abort: AbortController };
+type Entry = { job: Job; copy: Copy; abort: AbortController; lost: number };
+
+/** A file whose copying keeps ending with the connection may be the cause, so it does not go on for ever. */
+const MAX_LOST = 5;
 
 /** How often progress is shown, so thousands of small steps do not redraw the page each time. */
 const SHOW_EVERY_MS = 100;
@@ -51,6 +54,7 @@ export class FileQueue {
         },
         copy,
         abort: new AbortController(),
+        lost: 0,
       });
     }
     this.held = false;
@@ -83,6 +87,7 @@ export class FileQueue {
       if (entry.job.status !== "failed" && entry.job.status !== "cancelled")
         continue;
       entry.abort = new AbortController();
+      entry.lost = 0;
       entry.job = { ...entry.job, status: "waiting", done: 0, note: undefined };
     }
     this.resume();
@@ -117,6 +122,7 @@ export class FileQueue {
         const { job, abort } = entry;
         job.status = "active";
         job.note = undefined;
+        job.done = 0;
         this.show();
         let outcome: Outcome;
         try {
@@ -131,6 +137,13 @@ export class FileQueue {
           };
         }
         if (abort.signal.aborted) outcome = { status: "cancelled" };
+        // Only a copy that had begun counts; waiting for the connection does not.
+        if (outcome.status === "interrupted" && job.done > 0) entry.lost++;
+        if (entry.lost >= MAX_LOST)
+          outcome = {
+            status: "failed",
+            note: "The connection was lost each time.",
+          };
         if (outcome.status === "interrupted") {
           job.status = "waiting";
           job.note = "Waiting for the connection";

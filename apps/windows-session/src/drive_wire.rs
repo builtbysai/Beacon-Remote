@@ -37,7 +37,13 @@ pub fn parse(message: &[u8]) -> Option<Command> {
     let op = object.get("op")?.as_str()?;
     let path = || segments(object.get("path")?);
     Some(match op {
-        "list" => Command::List { path: path()? },
+        "list" => Command::List {
+            path: path()?,
+            from: match object.get("from") {
+                Some(_) => usize::try_from(number(&value, "from")?).ok()?,
+                None => 0,
+            },
+        },
         "stat" => Command::Stat { path: path()? },
         "mkdir" => {
             let path = path()?;
@@ -91,15 +97,29 @@ pub fn parse(message: &[u8]) -> Option<Command> {
 /// Encodes a reply, or the refusal that stopped the command, as one JSON message.
 pub fn encode(result: &Result<Reply, Refusal>) -> Value {
     match result {
-        Ok(Reply::Entries(entries)) => json!({
-            "type": "entries",
-            "entries": entries.iter().map(entry_json).collect::<Vec<_>>(),
-        }),
+        Ok(Reply::Entries(entries)) => encode_list(entries).0,
         Ok(Reply::Stat(entry)) => json!({"type": "stat", "entry": entry_json(entry)}),
         Ok(Reply::Data(bytes)) => json!({"type": "data", "data": encode_base64(bytes)}),
         Ok(Reply::Done) => json!({"type": "done"}),
         Err(refusal) => json!({"type": "refused", "reason": refusal_name(*refusal)}),
     }
+}
+
+/// As much of a long list as fits one message, and how many names that is. The rest is asked for with `from`.
+pub fn encode_list(entries: &[Entry]) -> (Value, usize) {
+    const FITS: usize = 56 * 1024;
+    let mut size = 0;
+    let mut out = Vec::new();
+    for entry in entries {
+        let value = entry_json(entry);
+        size += value.to_string().len() + 1;
+        if size > FITS && !out.is_empty() {
+            break;
+        }
+        out.push(value);
+    }
+    let count = out.len();
+    (json!({"type": "entries", "entries": out}), count)
 }
 
 fn entry_json(entry: &Entry) -> Value {
@@ -213,7 +233,10 @@ mod tests {
         );
         assert_eq!(
             parse(br#"{"op":"list","path":[]}"#),
-            Some(Command::List { path: vec![] })
+            Some(Command::List {
+                path: vec![],
+                from: 0
+            })
         );
     }
 
