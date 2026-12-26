@@ -257,6 +257,8 @@ pub enum SignInMessage {
         controller: String,
         /// How the service vouches for this worker's key on this lease (ADR 0061); public values only.
         peer: Option<PeerDelegation>,
+        /// The owner's choice: end the connection after this many minutes without use.
+        idle_minutes: Option<u32>,
     },
     Stop {},
     Probe {
@@ -341,6 +343,7 @@ impl SignInMessage {
                 expires_at_tick,
                 controller,
                 peer,
+                idle_minutes,
             } => {
                 valid_id(lease_id)
                     && valid_id(instance_id)
@@ -350,6 +353,7 @@ impl SignInMessage {
                     && controller.len() <= 254
                     && !controller.chars().any(char::is_control)
                     && peer.as_ref().is_none_or(PeerDelegation::valid)
+                    && idle_minutes.is_none_or(|minutes| (1..=24 * 60).contains(&minutes))
             }
             Self::SecureAttention {
                 instance_id,
@@ -446,6 +450,9 @@ impl SignInMessage {
             audio: bool,
             recording: bool,
             automation: bool,
+            // Left out by a server from before it.
+            #[serde(default)]
+            idle_minutes: Option<u32>,
         }
         if body.len() > MAX_MESSAGE || started > now {
             return Err(invalid());
@@ -475,6 +482,7 @@ impl SignInMessage {
                 .ok_or_else(invalid)?,
             controller: reply.controller,
             peer: None,
+            idle_minutes: reply.idle_minutes,
         };
         if !message.valid_at(console, now) {
             return Err(invalid());
@@ -833,6 +841,26 @@ mod tests {
                 expires_at_tick, ..
             } if expires_at_tick == 5000 * T
         ));
+        for (minutes, accepted) in [
+            (serde_json::json!(15), true),
+            (serde_json::Value::Null, true),
+            (serde_json::json!(0), false),
+        ] {
+            let mut timed = reply.clone();
+            timed["idleMinutes"] = minutes.clone();
+            let timed = decode(
+                &serde_json::to_vec(&timed).unwrap(),
+                &lease,
+                &instance,
+                2,
+                1000,
+                3000,
+            );
+            assert_eq!(timed.is_ok(), accepted);
+            if let Ok(SignInMessage::Authorization { idle_minutes, .. }) = timed {
+                assert_eq!(idle_minutes.map(u64::from), minutes.as_u64());
+            }
+        }
         assert!(grant.valid_at(2, 4999 * T));
         assert!(!grant.valid_at(2, 5000 * T));
         assert!(decode(&bytes, &lease, &instance, 2, 1000, 5000).is_err());
@@ -907,6 +935,7 @@ mod tests {
             expires_at_tick: now + 15001 * crate::signin_scope::TICKS_PER_MILLISECOND,
             controller: "Owner".into(),
             peer: None,
+            idle_minutes: None,
         };
         assert!(!authority.valid_at(2, now));
         assert!(authority.is_service_message());

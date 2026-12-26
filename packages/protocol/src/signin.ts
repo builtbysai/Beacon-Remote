@@ -4,6 +4,8 @@ import { viewerPermissionSignal } from "./session-permissions.js";
 
 export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("secure_attention") }).strict(),
+  // The person answered "Still there?" (sent only after the computer's `idle` message).
+  z.object({ type: z.literal("still_here") }).strict(),
   // ADR 0068: privacy mode on the owner's desktop (the local monitor blanked while the viewer works).
   z.object({ type: z.literal("local_privacy"), blank: z.boolean() }).strict(),
   // Show another of the owner's monitors (0 is the main one).
@@ -429,7 +431,16 @@ export const signinEnded = z
     type: z.literal("ended"),
     version: z.literal(1),
     ...signinContext,
-    reason: z.enum(["another-user"]),
+    reason: z.enum(["another-user", "idle"]),
+  })
+  .strict();
+// Nobody has used this connection for a while: it ends in this many seconds. 0 takes the warning back.
+export const signinIdle = z
+  .object({
+    type: z.literal("idle"),
+    version: z.literal(1),
+    ...signinContext,
+    seconds: z.number().int().min(0).max(60),
   })
   .strict();
 // The pointer for a viewer that draws it itself: its image and hotspot whenever it changes, or null to hide the

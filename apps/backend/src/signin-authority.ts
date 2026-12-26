@@ -928,10 +928,16 @@ export function registerSigninAuthority(
         return reply.code(409).send({ error: "Authorization rejected" });
       }
       const lease = (
-        await client.query<{ remaining: number; controller: string }>(
+        await client.query<{
+          remaining: number;
+          controller: string;
+          idle_end: boolean;
+          idle_minutes: number | null;
+        }>(
           `SELECT
         GREATEST(0,FLOOR(EXTRACT(epoch FROM (LEAST(s.expires_at,s.deadline,b.expires_at,e.last_seen_at+interval '15 seconds')-now()))*1000))::int AS remaining,
-        (SELECT email FROM accounts WHERE id=s.account_id) AS controller
+        (SELECT email FROM accounts WHERE id=s.account_id) AS controller,
+        m.idle_end,m.idle_minutes
         ${leaseJoins} WHERE s.id=$1 AND s.machine_id=$2 AND s.instance_id=$3 AND s.console_session_id=$4 AND ${liveLease}`,
           [
             proof.leaseId,
@@ -952,6 +958,8 @@ export function registerSigninAuthority(
         consoleSessionId: proof.consoleSessionId,
         remainingMillis: lease.remaining,
         controller: lease.controller,
+        // Only for a computer that knows the field: an older one refuses a reply with anything new in it.
+        ...(lease.idle_end ? { idleMinutes: lease.idle_minutes } : {}),
         files: false,
         clipboard: false,
         audio: false,

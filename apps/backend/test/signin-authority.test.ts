@@ -329,6 +329,37 @@ test(
         (await post("/api/signin/authorize", proof(workerLease.id))).statusCode,
         200,
       );
+      // Ending an unused connection: only for a computer that can, only by its owner, and in the next renewal.
+      const idlePath = `/api/machines/${machine}/idle`;
+      const authorized = async () =>
+        (await post("/api/signin/authorize", proof(workerLease.id))).json();
+      assert.ok(!("idleMinutes" in (await authorized())));
+      const setIdle = async (minutes: unknown, auth = headers) =>
+        (await post(idlePath, { minutes }, auth)).statusCode;
+      assert.equal(await setIdle(15), 412);
+      await pool.query("UPDATE machines SET idle_end=true WHERE id=$1", [
+        machine,
+      ]);
+      assert.equal((await authorized()).idleMinutes, null);
+      assert.equal(await setIdle(7), 400);
+      assert.equal(
+        await setIdle(15, { origin, cookie: `remote_session=${stranger}` }),
+        404,
+      );
+      assert.equal(await setIdle(15), 200);
+      assert.equal(await setIdle(15), 200);
+      assert.equal((await authorized()).idleMinutes, 15);
+      assert.equal(await setIdle(null), 200);
+      assert.equal((await authorized()).idleMinutes, null);
+      assert.deepEqual(
+        (
+          await pool.query(
+            "SELECT action FROM audit_events WHERE machine_id=$1 AND action LIKE 'machine.idle.%' ORDER BY id",
+            [machine],
+          )
+        ).rows.map((row) => row.action),
+        ["machine.idle.15", "machine.idle.off"],
+      );
       const replaced = workerBeat(replacementKey);
       assert.equal(
         (await post("/api/signin/heartbeat", replaced)).statusCode,

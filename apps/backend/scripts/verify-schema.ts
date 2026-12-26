@@ -126,6 +126,8 @@ try {
       "tags",
       "note",
       "favourite",
+      "idle_minutes",
+      "idle_end",
     ],
     heartbeat_nonces: ["machine_id", "nonce", "received_at"],
     audit_events: ["id", "account_id", "machine_id", "action", "occurred_at"],

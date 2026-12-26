@@ -114,6 +114,8 @@ export const heartbeat = z
     viewers: z.number().int().min(1).max(8).optional(),
     // This computer keeps each person to the tools the owner chose (ADR 0077); left out means it cannot.
     personTools: z.boolean().optional(),
+    // This computer can end the owner's connection when it is not used; left out means it cannot.
+    idleEnd: z.boolean().optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
     network: z
       .object({
@@ -223,6 +225,9 @@ export function accessMessage(
   return `beacon-remote:access:v1\n${machineId}\n${timestamp}\n${nonce}\n${mode}\n${allowControl}`;
 }
 
+export const IDLE_MINUTES = [5, 15, 30, 60] as const;
+export type IdleMinutes = (typeof IDLE_MINUTES)[number];
+
 export interface Machine {
   id: string;
   name: string;
@@ -241,6 +246,10 @@ export interface Machine {
   allowControl: boolean;
   helpersUnattended: "off" | "view" | "control";
   displays: DisplayInfo[];
+  /** Minutes without use after which the owner's connection ends; null keeps it open. */
+  idleMinutes?: IdleMinutes | null;
+  /** Whether the computer can do that. */
+  canEndIdle?: boolean;
   // A computer made by a one-use support link (ADR 0038); it lives in the support queue, not the everyday list.
   temporary?: boolean;
   // The owner asked to uninstall this computer (ADR 0039): pending until it confirms, then uninstalledAt is set.

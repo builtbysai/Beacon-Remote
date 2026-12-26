@@ -70,6 +70,16 @@ export function activityLabel(action: string) {
       return "Trusted control turned on";
     case "machine.access.control-off":
       return "Trusted control turned off";
+    case "machine.idle.off":
+      return "Connection stays open when not used";
+    case "machine.idle.5":
+      return "Connection ends after 5 minutes without use";
+    case "machine.idle.15":
+      return "Connection ends after 15 minutes without use";
+    case "machine.idle.30":
+      return "Connection ends after 30 minutes without use";
+    case "machine.idle.60":
+      return "Connection ends after 1 hour without use";
     case "machine.helpers.off":
       return "Helpers need approval again";
     case "machine.helpers.view":

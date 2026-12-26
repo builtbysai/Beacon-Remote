@@ -23,6 +23,7 @@ import {
   heartbeatMessage,
   helpersMessage,
   helpersRequest,
+  IDLE_MINUTES,
   SUPPORT_CODE_ALPHABET,
   supportMessage,
   supportRequest,
@@ -506,7 +507,7 @@ export async function createApp(
        m.host_console_session_id::double precision AS "hostConsoleSessionId",
        translate(encode(m.public_key,'base64'),'+/=','-_') AS "identityKey",
        ${interactiveReadySql} AS online,
-       COALESCE(a.mode,'attended') AS "accessMode",COALESCE(a.allow_control,false) AS "allowControl",COALESCE(a.helpers_unattended,'off') AS "helpersUnattended",m.displays,(m.support_link_id IS NOT NULL) AS temporary,
+       COALESCE(a.mode,'attended') AS "accessMode",COALESCE(a.allow_control,false) AS "allowControl",COALESCE(a.helpers_unattended,'off') AS "helpersUnattended",m.displays,m.idle_minutes AS "idleMinutes",m.idle_end AS "canEndIdle",(m.support_link_id IS NOT NULL) AS temporary,
        (m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false) AND COALESCE(cardinality(m.macs),0)>0
          AND EXISTS (SELECT 1 FROM machines v WHERE v.account_id=m.account_id AND v.id<>m.id AND v.revoked_at IS NULL
            AND v.support_link_id IS NULL AND v.lan_key=m.lan_key AND v.public_ip_hash=m.public_ip_hash
@@ -875,7 +876,7 @@ export async function createApp(
       }
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
-           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9
+           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10
          WHERE id=$1`,
         [
           body.machineId,
@@ -887,6 +888,7 @@ export async function createApp(
           body.consoleSessionId ?? null,
           body.viewers ?? 1,
           body.personTools === true,
+          body.idleEnd === true,
         ],
       );
       // A host/context change permanently ends pinned grants. Returning to a
@@ -1264,6 +1266,42 @@ export async function createApp(
     );
     // Nothing to lower is still a success: the computer is already at or below that level.
     return { ok: true, changed: (result.rowCount ?? 0) > 0 };
+  });
+
+  // After how long without use the owner's own connection ends. The computer keeps to it, also while connected.
+  app.post("/api/machines/:id/idle", async (request, reply) => {
+    if (!sameOrigin(request))
+      return reply.code(403).send({ error: "Origin rejected" });
+    const account = await owner(request);
+    if (!account) return reply.code(401).send({ error: "Sign in required" });
+    const path = z.object({ id: z.uuid() }).safeParse(request.params);
+    const body = z
+      .object({ minutes: z.literal(IDLE_MINUTES).nullable() })
+      .strict()
+      .safeParse(request.body);
+    if (!path.success || !body.success)
+      return reply.code(400).send({ error: "Invalid idle time" });
+    const { minutes } = body.data;
+    const machine = await pool.query<{ idle_end: boolean }>(
+      "SELECT idle_end FROM machines WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL",
+      [path.data.id, account],
+    );
+    if (!machine.rowCount)
+      return reply.code(404).send({ error: "Computer unavailable" });
+    // Never promise what the computer cannot do. Turning it off is always possible.
+    if (minutes !== null && !machine.rows[0]!.idle_end)
+      return reply
+        .code(412)
+        .send({ error: "Update Beacon Remote on this computer first" });
+    const changed = await pool.query(
+      `WITH changed AS (
+         UPDATE machines SET idle_minutes=$3 WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL
+           AND idle_minutes IS DISTINCT FROM $3::smallint RETURNING id)
+       INSERT INTO audit_events(account_id,machine_id,action)
+       SELECT $2,id,'machine.idle.'||COALESCE($3::smallint::text,'off') FROM changed RETURNING machine_id`,
+      [path.data.id, account, minutes],
+    );
+    return { ok: true, changed: (changed.rowCount ?? 0) > 0 };
   });
 
   app.post("/api/machines/:id/revoke", async (request, reply) => {

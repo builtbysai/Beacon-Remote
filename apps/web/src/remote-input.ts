@@ -11,6 +11,7 @@ import {
   signInDisplay,
   signInCursor,
   signInEnded,
+  signInIdle,
   signInWindows,
   signInAttentionReply,
   type SignInInputScope,
@@ -1140,6 +1141,15 @@ export function attachRemoteInput(
           );
         return;
       }
+      // Nobody used this connection for a while: the view asks whether someone is still there.
+      if (display && event.data.includes('"type":"idle"')) {
+        const seconds = signInIdle(event.data, signIn);
+        if (seconds !== null)
+          element.dispatchEvent(
+            new CustomEvent("beacon-idle", { detail: seconds }),
+          );
+        return;
+      }
       // The pointer this page draws itself (only after the computer offered it and this page asked).
       if (display && localCursor && event.data.includes('"type":"cursor"')) {
         // A pointer this page cannot use (too large, unexpected) is left out, never fatal: hide ours, carry on.
@@ -1561,6 +1571,10 @@ export function attachRemoteInput(
     }
   };
   element.addEventListener("beacon-window", appWindow);
+  const stillHere = () => {
+    if (signIn) send({ type: "still_here" });
+  };
+  element.addEventListener("beacon-still-here", stillHere);
   // Roadmap M5: the computer's sound on or off.
   const sound = (event: Event) => {
     if (signIn && canSound)
@@ -1688,6 +1702,7 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-pointer-lock", pointerLock);
     element.removeEventListener("beacon-window", appWindow);
+    element.removeEventListener("beacon-still-here", stillHere);
     element.removeEventListener("beacon-sound", sound);
     element.removeEventListener("beacon-camera", camera);
     // The next connection may be to a computer that has no camera to offer.

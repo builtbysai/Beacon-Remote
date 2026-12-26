@@ -299,8 +299,14 @@ pub(crate) async fn run(
         let lane = (index + 1) as u8;
         let channel = channel.clone();
         let writer = writer.clone();
+        let scope = scope.clone();
+        // Files, the shared folder, printing and picking things on screen are use; the clipboard may follow by itself.
+        let counts = FEATURE_LABELS[index] != "beacon-clipboard-v1";
         tokio::spawn(async move {
             while let Some(event) = channel.poll().await {
+                if counts && matches!(event, DataChannelEvent::OnMessage(_)) {
+                    scope.used();
+                }
                 let (kind, payload) = match event {
                     DataChannelEvent::OnOpen => (Kind::Open, Vec::new()),
                     DataChannelEvent::OnMessage(message) => (
@@ -335,8 +341,13 @@ pub(crate) async fn run(
     let reader_late = late_slots.clone();
     let reader_channels = channels.clone();
     let reader_from_owner = from_owner.clone();
+    let reader_scope = scope.clone();
     let reader = tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame(&mut input).await {
+            // A file on its way to the viewer (lane 1).
+            if frame.channel == 1 && frame.kind == Kind::Binary {
+                reader_scope.used();
+            }
             let late = reader_late
                 .lock()
                 .ok()
@@ -421,8 +432,16 @@ pub(crate) async fn run(
                     // Viewer to owner, as for the feature lanes: opening, messages and closing.
                     let writer = writer.clone();
                     let slots = late_slots.clone();
+                    let scope = scope.clone();
                     tokio::spawn(async move {
                         while let Some(event) = channel.poll().await {
+                            // File contents from the viewer's shared folder. Looking through it is not use: Windows
+                            // does that by itself.
+                            if lane == LateLane::Folder
+                                && matches!(&event, DataChannelEvent::OnMessage(message) if !message.is_string)
+                            {
+                                scope.used();
+                            }
                             let (kind, payload) = match event {
                                 DataChannelEvent::OnOpen => (Kind::Open, Vec::new()),
                                 DataChannelEvent::OnMessage(message) => (

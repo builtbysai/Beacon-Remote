@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMediaQuery, useModalSheet } from "./modal-sheet.js";
 import {
   fromBase64url,
+  IDLE_MINUTES,
   keyFingerprint,
   type Machine,
 } from "@beacon-remote/protocol";
@@ -171,6 +172,18 @@ export function ComputerInspector({
       await onUpdated();
     } catch {
       setError("Could not change access.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function endWhenIdle(minutes: number | null) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`machines/${machine.id}/idle`, { minutes });
+      await onUpdated();
+    } catch {
+      setError("Could not change when unused connections end.");
     } finally {
       setBusy(false);
     }
@@ -599,6 +612,32 @@ export function ComputerInspector({
                   </button>
                 )}
               </div>
+            )}
+          {trusted &&
+            machine.allowControl &&
+            !machine.revokedAt &&
+            (machine.canEndIdle || machine.idleMinutes) && (
+              <label className="idle-end">
+                <span>Disconnect me when I stop using it</span>
+                <select
+                  value={machine.idleMinutes ?? ""}
+                  disabled={busy}
+                  onChange={(event) =>
+                    void endWhenIdle(
+                      event.target.value ? Number(event.target.value) : null,
+                    )
+                  }
+                >
+                  <option value="">Never</option>
+                  {IDLE_MINUTES.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {minutes === 60
+                        ? "After 1 hour"
+                        : `After ${minutes} minutes`}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
           {!trusted && !machine.revokedAt && (
             <p className="note">
