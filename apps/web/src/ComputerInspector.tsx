@@ -5,6 +5,7 @@ import {
   keyFingerprint,
   type Machine,
 } from "@beacon-remote/protocol";
+import { parseTags } from "./address-book.js";
 import { api } from "./api.js";
 import { activityLabel, type Activity } from "./AccountPanels.js";
 import { sessionState, type SessionRecord } from "./SessionHistory.js";
@@ -81,8 +82,6 @@ export function ComputerInspector({
   sessionActive = false,
   onRestart,
   onRequestSignIn,
-  favourite,
-  onToggleFavourite,
   replacesRemoved = false,
 }: {
   machine: Machine;
@@ -100,9 +99,6 @@ export function ComputerInspector({
   onRequestSignIn?: () => void;
   /** Whether a removed computer has this one's name (see computer-replacement.ts). */
   replacesRemoved?: boolean;
-  // Starred computers are listed first (this browser only; grants nothing).
-  favourite?: boolean;
-  onToggleFavourite?: () => void;
 }) {
   const [display, setDisplay] = useState("");
   const displays = machine.displays ?? [];
@@ -123,6 +119,8 @@ export function ComputerInspector({
   }, [editing]);
   const [name, setName] = useState(machine.name);
   const [group, setGroup] = useState(machine.group ?? "");
+  const [tags, setTags] = useState((machine.tags ?? []).join(", "));
+  const [note, setNote] = useState(machine.note ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"overview" | "sharing" | "history" | "more">(
@@ -212,8 +210,19 @@ export function ComputerInspector({
     event.preventDefault();
     setBusy(true);
     setError("");
+    const chosen = parseTags(tags);
+    if (chosen.length > 10 || chosen.some((tag) => tag.length > 30)) {
+      setError("Up to 10 tags, each of 30 letters or fewer.");
+      setBusy(false);
+      return;
+    }
     try {
-      await api(`machines/${machine.id}/name`, { name, group });
+      await api(`machines/${machine.id}/name`, {
+        name,
+        group,
+        tags: chosen,
+        note,
+      });
       await onUpdated();
       setEditing(false);
     } catch (failure) {
@@ -222,6 +231,21 @@ export function ComputerInspector({
           ? failure.message
           : "Could not rename computer.",
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+  // Favourites are listed first; the star is kept with the account and grants nothing.
+  async function toggleFavourite() {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`machines/${machine.id}/favourite`, {
+        favourite: !machine.favourite,
+      });
+      await onUpdated();
+    } catch {
+      setError("Could not change the favourite. Try again.");
     } finally {
       setBusy(false);
     }
@@ -288,21 +312,20 @@ export function ComputerInspector({
           <h2 className="inspector-name" title={machine.name}>
             {machine.name}
           </h2>
-          {onToggleFavourite && (
-            <button
-              type="button"
-              className="inspector-favourite secondary"
-              aria-pressed={Boolean(favourite)}
-              title={
-                favourite
-                  ? "Remove from favourites"
-                  : "Add to favourites (listed first)"
-              }
-              onClick={onToggleFavourite}
-            >
-              {favourite ? "★ Favourite" : "☆ Favourite"}
-            </button>
-          )}
+          <button
+            type="button"
+            className="inspector-favourite secondary"
+            aria-pressed={Boolean(machine.favourite)}
+            disabled={busy}
+            title={
+              machine.favourite
+                ? "Remove from favourites"
+                : "Add to favourites (listed first)"
+            }
+            onClick={() => void toggleFavourite()}
+          >
+            {machine.favourite ? "★ Favourite" : "☆ Favourite"}
+          </button>
           <p className={`inspector-state${online ? " is-online" : ""}`}>
             <span className="inspector-status-dot" aria-hidden="true" />
             {stateLabel}
@@ -313,11 +336,13 @@ export function ComputerInspector({
             className="secondary inspector-edit"
             ref={editButton}
             aria-label={`Edit ${machine.name}`}
-            title="Rename"
+            title="Edit name, group, tags and note"
             disabled={busy || Boolean(machine.revokedAt)}
             onClick={() => {
               setName(machine.name);
               setGroup(machine.group ?? "");
+              setTags((machine.tags ?? []).join(", "));
+              setNote(machine.note ?? "");
               setEditing(true);
             }}
           >
@@ -370,6 +395,22 @@ export function ComputerInspector({
             maxLength={40}
             placeholder="Home, Office, Family…"
           />
+          <label htmlFor="computer-tags">Tags (optional)</label>
+          <input
+            id="computer-tags"
+            value={tags}
+            onChange={(event) => setTags(event.target.value)}
+            maxLength={340}
+            placeholder="Laptop, Windows 11…"
+          />
+          <label htmlFor="computer-note">Note (only you see it)</label>
+          <textarea
+            id="computer-note"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={1000}
+            rows={3}
+          />
           <div className="actions">
             <button disabled={busy}>{busy ? "Saving…" : "Save"}</button>
             <button
@@ -382,6 +423,17 @@ export function ComputerInspector({
             </button>
           </div>
         </form>
+      ) : machine.note || machine.tags?.length ? (
+        <div className="inspector-about">
+          {machine.tags && machine.tags.length > 0 && (
+            <ul aria-label="Tags">
+              {machine.tags.map((tag) => (
+                <li key={tag}>{tag}</li>
+              ))}
+            </ul>
+          )}
+          {machine.note && <p>{machine.note}</p>}
+        </div>
       ) : null}
       {error && (
         <p className="error" role="alert">
