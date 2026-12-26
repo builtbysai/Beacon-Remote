@@ -27,8 +27,8 @@ PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on ave
 - [x] Who is connected, on the computer's sharing notice and in the viewer; the owner can remove anyone
 - [ ] Capture and encode once for all viewers
 - [x] Every join, leave and change of driver in the activity log
-- [ ] Relay speed that adapts to how many devices are connected through the relay (owner, December 26). Today each relay
-      slot reserves 4 MB/s of 16 MB/s, so by the settings only four fit. The total for the shared server stays as it is
+- [x] Relay speed that adapts to how many devices are connected through the relay (owner, December 26). 40 relay slots
+      instead of four; the total for the shared server stays as it is
 
 ## 3. The rest of the gap
 
