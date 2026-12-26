@@ -43,6 +43,21 @@ pub(crate) fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
 
 const UNINSTALLER: &str = "Uninstall Beacon Remote.exe";
 const RUN_VALUE: &str = "BeaconRemoteHost";
+/// What the programs keep in `BeaconRemote` of the person's local data folder, besides `REMOVAL_ORDERED`: the pairing, the
+/// access choices, the settings and downloaded updates. Anything else there is not ours and stays.
+const SAVED: &[&str] = &[
+    "identity.dpapi",
+    "identity.tmp",
+    "access.dpapi",
+    "access.tmp",
+    "presence.lock",
+    "removal.server",
+    "clipboard-mode.txt",
+    "clipboard-last-write.txt",
+    "drive-folder.txt",
+    "print-printers.txt",
+    "updates",
+];
 /// The name of an uninstaller that has done its work and waits to be deleted, followed by its process id.
 const ASIDE: &str = "Uninstall Beacon Remote.";
 /// Starts the uninstaller again at the next sign-in while a removal by the owner is unfinished (ADR 0081).
@@ -408,14 +423,9 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
             .is_some_and(|name| name == "BeaconRemote")
     {
         // Everything but the marker first, so that an interruption here is still recognised as an unfinished removal.
-        for entry in fs::read_dir(&context.credentials)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            if entry.file_name() != REMOVAL_ORDERED {
-                check(&entry.path(), remove_tree(&entry.path()));
-            }
+        for name in SAVED {
+            let path = context.credentials.join(name);
+            check(&path, remove_tree(&path));
         }
         let marker = context.credentials.join(REMOVAL_ORDERED);
         check(&marker, remove_file(&marker));

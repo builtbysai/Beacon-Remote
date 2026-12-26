@@ -617,6 +617,9 @@ pub fn pair(server: &str, name: &str, code: String) -> Result<(), HostError> {
     if name.trim().is_empty() || name.chars().count() > 80 || code.len() > 256 {
         return Err("Enter a computer name and a valid pairing code".into());
     }
+    // Before the code is used up: a Windows sign-in that cannot protect a key would leave a computer in the account that
+    // never comes online.
+    credentials::protect(b"check")?;
     let key = SigningKey::generate(&mut rand::rng());
     let response = client.post(server.join("/api/agent/enroll")?).json(&serde_json::json!({
             "version": 1, "code": &*code, "name": name, "publicKey": STANDARD.encode(key.verifying_key().as_bytes()),

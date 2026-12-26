@@ -40,7 +40,7 @@ try {
     $env:APPDATA = "$profileRoot\Roaming"
     $env:BEACON_SETUP_SANDBOX = '1'
     $ownsRegistry = $true
-    Set-Content "$profileRoot\Local\BeaconRemote\identity.bin" 'saved sign-in'
+    Set-Content "$profileRoot\Local\BeaconRemote\identity.dpapi" 'saved sign-in'
     $install = "$profileRoot\Local\Programs\Beacon Remote"
     $link = "$profileRoot\Roaming\Microsoft\Windows\Start Menu\Programs\Beacon Remote.lnk"
     $realHost = (Get-FileHash "$payload\beacon-remote-host.exe").Hash
@@ -88,15 +88,20 @@ try {
     Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
     Check ((Get-FileHash "$install\beacon-remote-host.exe").Hash -eq $realHost) 'repair restores a missing program'
     Check ((Get-FileHash "$install\beacon-remote-session.exe").Hash -eq $realSession) 'repair restores a damaged program'
-    Check (Test-Path "$profileRoot\Local\BeaconRemote\identity.bin") 'upgrade and repair keep the saved sign-in'
+    Check (Test-Path "$profileRoot\Local\BeaconRemote\identity.dpapi") 'upgrade and repair keep the saved sign-in'
 
     Set-Content "$install\keep.txt" 'not ours'
+    $saved = "$profileRoot\Local\BeaconRemote"
+    Set-Content "$saved\keep.txt" 'not ours'
+    New-Item -ItemType Directory -Force "$saved\updates\staged" | Out-Null
+    foreach ($name in 'access.dpapi', 'presence.lock', 'removal.server', 'clipboard-mode.txt', 'clipboard-last-write.txt', 'drive-folder.txt', 'print-printers.txt', 'updates\staged\package.zip') { Set-Content "$saved\$name" 'ours' }
     $running = Start-StandIn
     Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--silent' -WindowStyle Hidden -Wait
     $running.Refresh()
     Check $running.HasExited 'uninstall stops the host that was running'
     Start-Sleep 5
-    Check (-not (Test-Path "$profileRoot\Local\BeaconRemote")) 'uninstall removes the saved sign-in'
+    Check (((Get-ChildItem $saved -Force).Name -join ',') -eq 'keep.txt') 'uninstall removes the saved sign-in and settings, and only those'
+    Remove-Item -LiteralPath $saved -Recurse
     Check (-not (Test-Path $link)) 'uninstall removes the shortcut'
     Check (-not (Test-Path "$key\Uninstall")) 'uninstall removes the Apps and features entry'
     $run = Get-ItemProperty "$key\Run" -ErrorAction SilentlyContinue
@@ -106,7 +111,7 @@ try {
     # Removal by the account owner (ADR 0039): the host that was told to remove itself starts the same uninstaller with
     # --removed-by-owner, which asks nothing. Install again, keep a program running, and check the same things go.
     New-Item -ItemType Directory -Force "$profileRoot\Local\BeaconRemote" | Out-Null
-    Set-Content "$profileRoot\Local\BeaconRemote\identity.bin" 'saved sign-in'
+    Set-Content "$profileRoot\Local\BeaconRemote\identity.dpapi" 'saved sign-in'
     Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
     Check (Test-Path "$install\Uninstall Beacon Remote.exe") 'a second install puts the uninstaller back'
     $running = Start-StandIn
@@ -122,7 +127,6 @@ try {
 
     # An interrupted removal (ADR 0081): one of our files cannot be deleted yet. What is needed to finish stays, the next
     # sign-in is told to carry on, and doing so removes the rest.
-    $saved = "$profileRoot\Local\BeaconRemote"
     function Get-RunValue($name) {
         $run = Get-ItemProperty "$key\Run" -ErrorAction SilentlyContinue
         if ($run -and $run.PSObject.Properties[$name]) { $run.$name }
