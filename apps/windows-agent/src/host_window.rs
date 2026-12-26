@@ -1,5 +1,5 @@
 //! Interactive host enrollment and presence. Closing waits for the worker to release sharing.
-use beacon_remote_agent::native_ui as ui;
+use beacon_remote_agent::{native_ui as ui, question};
 
 use beacon_remote_agent::{HostError, HostStatus, LocalAccess, SupportCode, UpdateOffer};
 use std::{
@@ -780,8 +780,14 @@ impl State {
         }
         self.show_clipboard();
     }
+    /// Asks inside this window. A connection request or closing the window takes over and answers no.
+    unsafe fn ask(&mut self, asked: &question::Question) -> bool {
+        let accepted = question::ask(self.window, self.scale, asked);
+        self.controls();
+        accepted && !self.closing
+    }
     // Remembered helpers skip the Allow only if this computer says so, after a confirmation.
-    unsafe fn choose_helpers(&mut self, window: HWND, level: u8) {
+    unsafe fn choose_helpers(&mut self, level: u8) {
         if self.helpers_job.is_some()
             || self.unattended_job.is_some()
             || self.closing
@@ -790,18 +796,23 @@ impl State {
             return;
         }
         if level > self.access.helpers {
-            let message = if level == 2 {
-                "Let people you chose to remember (in your workspace, under Support access) view and control this computer without asking each time?\r\n\r\nThe sharing indicator stays visible, you can Stop at any time, and you can turn this off here or from your workspace."
+            let body = if level == 2 {
+                "People you chose to remember (in your workspace, under Support access) could view and control this computer without asking each time.\n\nThe sharing indicator stays visible, you can Stop at any time, and you can turn this off here or from your workspace."
             } else {
-                "Let people you chose to remember (in your workspace, under Support access) view this computer without asking each time?\r\n\r\nControlling it will still ask. The sharing indicator stays visible and you can Stop at any time."
+                "People you chose to remember (in your workspace, under Support access) could view this computer without asking each time.\n\nControlling it will still ask. The sharing indicator stays visible and you can Stop at any time."
             };
-            if MessageBoxW(
-                window,
-                wide(message).as_ptr(),
-                wide("Remembered helpers without asking").as_ptr(),
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-            ) != IDYES
-            {
+            let accepted = self.ask(&question::Question {
+                title: if level == 2 {
+                    "Let remembered people control without asking?"
+                } else {
+                    "Let remembered people view without asking?"
+                },
+                body,
+                accept: Some("Allow"),
+                decline: Some("Keep asking"),
+                caution: false,
+            });
+            if !accepted {
                 self.show_helpers();
                 return;
             }
@@ -814,7 +825,7 @@ impl State {
         self.show_helpers();
     }
     // Updates are signed by the Beacon Remote update key and only ever installed when asked for.
-    unsafe fn update_clicked(&mut self, window: HWND) {
+    unsafe fn update_clicked(&mut self) {
         if self.update_check.is_some() || self.update_install.is_some() || self.closing {
             return;
         }
@@ -824,23 +835,20 @@ impl State {
             EnableWindow(self.update_button, 0);
             return;
         };
-        let message = format!(
-            "Install {}?
-
-Beacon Remote will close and start again. Any sharing stops while it updates, and the previous version is kept in case it needs to be put back.",
-            offer.version()
-        );
-        if MessageBoxW(
-            window,
-            wide(&message).as_ptr(),
-            wide("Install update").as_ptr(),
-            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
-        ) != IDYES
-        {
+        let title = format!("Install {}?", offer.version());
+        if !self.ask(&question::Question {
+            title: &title,
+            body: "Beacon Remote will close and start again. Any sharing stops while it updates, and the previous version is kept in case it needs to be put back.",
+            accept: Some("Install"),
+            decline: Some("Not now"),
+            caution: false,
+        }) {
             return;
         }
         text(self.status, "Downloading and checking the update…");
-        let offer = self.update_offer.take().unwrap();
+        let Some(offer) = self.update_offer.take() else {
+            return;
+        };
         self.update_install = Some(thread::spawn(move || {
             beacon_remote_agent::install_update(&offer)
         }));
@@ -937,7 +945,10 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
         SetFocus(self.action);
     }
     unsafe fn controls(&self) {
-        if !self.signin_page.is_null() || !self.session_page.is_null() {
+        if !self.signin_page.is_null()
+            || !self.session_page.is_null()
+            || !question::open_in(self.window).is_null()
+        {
             return;
         }
         text(
@@ -1246,6 +1257,7 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
         }
     }
     unsafe fn open_session(&mut self, view: &beacon_remote_agent::session_hub::View) {
+        question::dismiss(self.window);
         self.close_signin();
         self.before_session = if IsWindowVisible(self.window) == 0 {
             Placement::Hidden
@@ -2083,10 +2095,10 @@ unsafe extern "system" fn procedure(
                 }
                 SUPPORT_VIEW => (*state).ask_support(false),
                 SUPPORT_CONTROL => (*state).ask_support(true),
-                UPDATE => (*state).update_clicked(window),
-                HELPERS_OFF => (*state).choose_helpers(window, 0),
-                HELPERS_VIEW => (*state).choose_helpers(window, 1),
-                HELPERS_CONTROL => (*state).choose_helpers(window, 2),
+                UPDATE => (*state).update_clicked(),
+                HELPERS_OFF => (*state).choose_helpers(0),
+                HELPERS_VIEW => (*state).choose_helpers(1),
+                HELPERS_CONTROL => (*state).choose_helpers(2),
                 CLIP_OFF => (*state).choose_clipboard(0),
                 CLIP_BUTTON => (*state).choose_clipboard(1),
                 CLIP_AUTO => (*state).choose_clipboard(2),
@@ -2216,6 +2228,7 @@ unsafe extern "system" fn procedure(
             return 0;
         }
         WM_CLOSE if !state.is_null() => {
+            question::dismiss(window);
             (*state).close_signin();
             (*state).closing = true;
             if (*state).worker.is_some() {
@@ -2347,10 +2360,17 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 return Ok(());
             }
             // Bring the open window forward rather than putting a second window on screen.
-            let existing = FindWindowW(wide("BeaconRemoteHostWindow").as_ptr(), null());
-            if existing.is_null() {
-                MessageBoxW(null_mut(), wide("Beacon Remote host is already open. Use its existing window to start or stop sharing.").as_ptr(), wide("Beacon Remote").as_ptr(), MB_OK | MB_ICONINFORMATION);
-            } else {
+            // It may still be starting, so give its window a moment to appear.
+            let class = wide("BeaconRemoteHostWindow");
+            let mut existing = FindWindowW(class.as_ptr(), null());
+            for _ in 0..30 {
+                if !existing.is_null() {
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(100));
+                existing = FindWindowW(class.as_ptr(), null());
+            }
+            if !existing.is_null() {
                 if let Some(link) = link.as_deref().filter(|link| link.len() <= MAX_LINK) {
                     let units: Vec<u16> = link.encode_utf16().collect();
                     let data = COPYDATASTRUCT {
@@ -2501,6 +2521,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             return Err(io::Error::last_os_error());
         }
         state.window = window;
+        beacon_remote_agent::session_hub::set_window(window as isize);
         ui::style_title_bar(window as isize, ui::dark_mode());
         let child = |class: &str,
                      label: &str,

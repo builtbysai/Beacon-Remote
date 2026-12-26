@@ -44,6 +44,58 @@ pub fn store(folder: &Path, write: bool) -> std::io::Result<()> {
     std::fs::write(path, body)
 }
 
+/// What the pickers open on: an invisible window of this program, attached to the host window and over its middle. The
+/// picker then stays in front of the host window, but only the invisible one is disabled while it is open, so Stop on
+/// the host window keeps working.
+#[cfg(windows)]
+struct Anchor(windows_sys::Win32::Foundation::HWND);
+#[cfg(windows)]
+impl Anchor {
+    fn new() -> Self {
+        use windows_sys::Win32::{
+            Foundation::RECT, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
+        };
+        let owner = std::env::var(beacon_remote_session::OWNER_WINDOW)
+            .ok()
+            .and_then(|value| value.parse::<isize>().ok())
+            .unwrap_or(0) as windows_sys::Win32::Foundation::HWND;
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+        unsafe {
+            if owner.is_null() || IsWindow(owner) == 0 {
+                return Self(std::ptr::null_mut());
+            }
+            let mut over = RECT::default();
+            GetWindowRect(owner, &mut over);
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW | (GetWindowLongPtrW(owner, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST),
+                wide("STATIC").as_ptr(),
+                wide("Beacon Remote").as_ptr(),
+                WS_POPUP,
+                (over.left + over.right) / 2,
+                (over.top + over.bottom) / 2,
+                0,
+                0,
+                owner,
+                std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            );
+            SetForegroundWindow(window);
+            Self(window)
+        }
+    }
+}
+#[cfg(windows)]
+impl Drop for Anchor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0);
+            }
+        }
+    }
+}
+
 /// Shows the Windows folder picker. `Ok(None)` means the owner cancelled.
 #[cfg(windows)]
 pub fn pick() -> windows::core::Result<Option<PathBuf>> {
@@ -62,7 +114,9 @@ pub fn pick() -> windows::core::Result<Option<PathBuf>> {
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
-            if dialog.Show(None).is_err() {
+            let anchor = Anchor::new();
+            let owner = (!anchor.0.is_null()).then_some(windows::Win32::Foundation::HWND(anchor.0));
+            if dialog.Show(owner).is_err() {
                 return Ok(None);
             }
             let item: IShellItem = dialog.GetResult()?;
@@ -109,6 +163,8 @@ pub fn pick_printer() -> Option<String> {
     unsafe {
         let mut dialog: PRINTDLGW = std::mem::zeroed();
         dialog.lStructSize = std::mem::size_of::<PRINTDLGW>() as u32;
+        let anchor = Anchor::new();
+        dialog.hwndOwner = anchor.0;
         dialog.Flags = PD_NOSELECTION | PD_NOPAGENUMS | PD_NOCURRENTPAGE | PD_HIDEPRINTTOFILE;
         if PrintDlgW(&mut dialog) == 0 {
             return None;

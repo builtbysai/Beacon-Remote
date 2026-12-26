@@ -1,18 +1,8 @@
 import assert from "node:assert/strict";
-import {
-  generateKeyPairSync,
-  type KeyObject,
-  randomBytes,
-  randomUUID,
-  sign,
-} from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
-import {
-  base64url,
-  delegationBytes,
-  signinBindingMessage,
-  statementBytes,
-} from "@beacon-remote/protocol";
+import { base64url } from "@beacon-remote/protocol";
+import { owner, raw, sdp, signInProof } from "./signin-proof.js";
 import type { IdentityVerdict } from "../src/peer-trust.js";
 import {
   SignInConnection,
@@ -22,13 +12,6 @@ import { SignInLease } from "../src/signin-lease.js";
 import type { SignInInputScope } from "../src/signin-input.js";
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
-type KeyPair = { publicKey: KeyObject; privateKey: KeyObject };
-/** The computer's own key, which this browser has not seen before. */
-const owner = generateKeyPairSync("ed25519");
-const raw = (key: KeyPair) =>
-  new Uint8Array(
-    key.publicKey.export({ format: "der", type: "spki" }).subarray(-32),
-  );
 class Socket {
   readyState = 1;
   bufferedAmount = 0;
@@ -200,64 +183,9 @@ function fixture(connectable = true) {
     },
   };
 }
-const FINGERPRINT = Array(32).fill("AB").join(":");
-const sdp = (fingerprint = FINGERPRINT) =>
-  `v=0\r\na=fingerprint:sha-256 ${fingerprint}\r\n`;
-/** What an honest computer sends: its key vouches for the service's, the service's for the worker's, and that signs. */
+/** What an honest computer sends for this lease. */
 function honest(f: ReturnType<typeof fixture>, machineKey = owner) {
-  const service = generateKeyPairSync("ed25519"),
-    worker = generateKeyPairSync("ed25519");
-  const text = (key: KeyPair, bytes: Uint8Array) =>
-    sign(null, bytes, key.privateKey);
-  const bound = {
-    publicKey: Buffer.from(raw(service)).toString("base64"),
-    timestamp: Date.now() - 86_400_000,
-    nonce: randomUUID(),
-  };
-  const binding = {
-    ...bound,
-    signature: text(
-      machineKey,
-      Buffer.from(
-        signinBindingMessage({
-          version: 1,
-          machineId: f.machine,
-          ...bound,
-          signature: "",
-        }),
-      ),
-    ).toString("base64"),
-  };
-  const delegation = {
-    sessionId: f.id,
-    sessionKey: base64url(raw(worker)),
-    expiresAtMs: Date.now() + 300_000,
-  };
-  const statement = {
-    nonce: base64url(randomBytes(16)),
-    expiresAtMs: Date.now() + 30_000,
-  };
-  const peer = {
-    delegation: {
-      ...delegation,
-      signature: base64url(text(service, delegationBytes(delegation))),
-    },
-    statement: {
-      ...statement,
-      signature: base64url(
-        text(
-          worker,
-          statementBytes({
-            sessionId: f.id,
-            generation: 0,
-            role: "host",
-            fingerprint: `sha-256 ${FINGERPRINT}`,
-            ...statement,
-          }),
-        ),
-      ),
-    },
-  };
+  const { binding, peer } = signInProof(f.machine, f.id, sdp(), machineKey);
   return {
     ready: { ...f.ready, binding },
     offer: { type: "offer", sdp: sdp(), peer },

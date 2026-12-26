@@ -14,10 +14,19 @@
 
 #[cfg(windows)]
 mod install;
+// The same drawing and question page as the host program, so the installer looks and behaves like it.
+#[cfg(windows)]
+#[path = "../../windows-agent/src/native_ui.rs"]
+mod native_ui;
+#[cfg(windows)]
+#[path = "../../windows-agent/src/question.rs"]
+mod question;
 #[cfg(windows)]
 mod support;
 #[cfg(windows)]
 mod trust;
+#[cfg(windows)]
+mod window;
 
 #[cfg(windows)]
 fn main() {

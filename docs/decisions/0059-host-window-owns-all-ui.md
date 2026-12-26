@@ -66,3 +66,22 @@ The host already owns an anonymous stdin pipe to each helper (no discoverable en
 
 Stage 1 (this ADR's first change): protocol, headless helper, the host window's request and sharing screens on a new
 small layout toolkit, liveness lease. Stage 2: the home, pairing and settings screens move onto the same toolkit.
+
+## Questions are pages too (25 December 2026)
+
+The owner asked that alerts use the existing window, not another one on top of it. `question.rs` shows a question or a
+message as a page over the window that asks it; the installer includes the same file. The careful answer has the
+keyboard, and Escape, closing the window, or a connection request taking the window over all give it.
+
+- **Host window**: remembered helpers, installing an update, and sign-in setup, repair and removal ask on a page. The
+  standalone `--sign-in-settings` window is deleted, and starting the host twice brings its window forward, silently.
+- **Temporary support**: the first question and the closing messages are pages of the support window. It also now shows
+  requests and the sharing page itself. Since this record it had shown neither and sent no `alive`, so by invariants 2
+  and 3 every support session was declined; the conversation stays below the sharing page.
+- **Installer**: one window changes from the question to the progress to the result. `--silent` still shows nothing.
+- **Folder and printer pickers** are Windows' own dialogs in a separate process. They open attached to the host window,
+  through an invisible window of their own, so they stay in front of it without disabling Stop.
+- **Website**: deleting, renaming and creating in a shared folder ask in the list.
+
+Still separate, on purpose: the desktop sharing notice with Stop, the sign-in screen's notice and the privacy screen (each
+belongs to another program or desktop), the error when the host window itself cannot open, and Windows' own prompts.

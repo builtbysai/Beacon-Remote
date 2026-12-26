@@ -1,7 +1,7 @@
 //! Owner-visible sign-in setup. Actions reuse the protected endpoint lifecycle;
 //! opening/refreshing this window never installs, starts or enables anything.
 use crate::native_ui as ui;
-use crate::{signin_endpoint, HostError};
+use crate::{question, signin_endpoint, HostError};
 use std::{
     io,
     ptr::{null, null_mut},
@@ -17,13 +17,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{SetScrollInfo, DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
-        HiDpi::{
-            GetDpiForSystem, GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        },
-        Input::KeyboardAndMouse::{
-            EnableWindow, GetFocus, IsWindowEnabled, SetActiveWindow, SetFocus,
-        },
+        Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus},
         WindowsAndMessaging::*,
     },
 };
@@ -51,16 +45,6 @@ impl Drop for Brush {
         if !self.0.is_null() {
             unsafe {
                 DeleteObject(self.0);
-            }
-        }
-    }
-}
-struct DpiContext(DPI_AWARENESS_CONTEXT);
-impl Drop for DpiContext {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                SetThreadDpiAwarenessContext(self.0);
             }
         }
     }
@@ -195,10 +179,7 @@ struct Ui {
     palette: ui::Palette,
     background: Brush,
     content_height: i32,
-    fit_pending: bool,
     focus_after_job: HWND,
-    /// Shown as a page inside the host window instead of as its own window.
-    embedded: bool,
 }
 impl Ui {
     unsafe fn apply_fonts(&mut self, window: HWND) {
@@ -322,6 +303,30 @@ impl Ui {
                     "Windows sign-in uses a separate service. Enabling access requires administrator approval; Windows still checks your credentials."
                 },
             );
+        }
+    }
+    /// Asks on this page. False too when the page went away meanwhile (a connection request takes the window over).
+    unsafe fn ask(
+        &self,
+        window: HWND,
+        title: &str,
+        body: &str,
+        accept: &str,
+        caution: bool,
+    ) -> bool {
+        let scale = self.scale;
+        unsafe {
+            question::ask(
+                window,
+                scale,
+                &question::Question {
+                    title,
+                    body,
+                    accept: Some(accept),
+                    decline: Some("Cancel"),
+                    caution,
+                },
+            )
         }
     }
     unsafe fn start(&mut self, window: HWND, action: Action) {
@@ -453,34 +458,6 @@ impl Ui {
             }
         }
     }
-    unsafe fn fit(&mut self, window: HWND) {
-        if !self.fit_pending {
-            return;
-        }
-        self.fit_pending = false;
-        let mut client = RECT::default();
-        let mut outer = RECT::default();
-        let mut work = RECT::default();
-        unsafe {
-            GetClientRect(window, &mut client);
-            GetWindowRect(window, &mut outer);
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
-        }
-        let height = (self.content_height + outer.bottom - outer.top - client.bottom)
-            .min(work.bottom - work.top - 40)
-            .max((200.0 * self.scale).round() as i32);
-        unsafe {
-            SetWindowPos(
-                window,
-                null_mut(),
-                0,
-                0,
-                outer.right - outer.left,
-                height,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
-    }
     unsafe fn reveal(&mut self, window: HWND, control: HWND) {
         let mut rect = RECT::default();
         unsafe {
@@ -597,30 +574,6 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 windows_sys::Win32::Graphics::Gdi::InvalidateRect(window, null(), 1);
             }
         }
-        WM_ENTERSIZEMOVE => {
-            state.fit_pending = false;
-        }
-        WM_GETMINMAXINFO => {
-            let bounds = unsafe { &mut *(l as *mut MINMAXINFO) };
-            bounds.ptMinTrackSize.x = (260.0 * state.scale).round() as i32;
-            bounds.ptMinTrackSize.y = (200.0 * state.scale).round() as i32;
-        }
-        WM_DPICHANGED => {
-            state.scale = (w as u16) as f32 / 96.0;
-            let bounds = unsafe { &*(l as *const RECT) };
-            unsafe {
-                state.apply_fonts(window);
-                MoveWindow(
-                    window,
-                    bounds.left,
-                    bounds.top,
-                    bounds.right - bounds.left,
-                    bounds.bottom - bounds.top,
-                    1,
-                );
-                state.layout(window);
-            }
-        }
         WM_SIZE => unsafe {
             state.layout(window);
         },
@@ -676,13 +629,19 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                         return 0;
                     }
                     let confirmed = unsafe {
-                        MessageBoxW(window, wide(if cfg!(feature = "signin-media") {
-                            "Allow your account to control this computer at Windows sign-in?\r\n\r\nThis installs or repairs a separate service with Windows administrator approval. Windows authentication remains required."
-                        } else {
-                            "Allow your account to control this computer at Windows sign-in?\r\n\r\nThis installs or repairs a separate service with Windows administrator approval. Windows authentication remains required. Sign-in media remains unavailable in this development build."
-                        }).as_ptr(), wide("Windows sign-in access").as_ptr(), MB_OKCANCEL | MB_ICONINFORMATION | MB_DEFBUTTON2)
+                        state.ask(
+                            window,
+                            "Allow control at Windows sign-in?",
+                            if cfg!(feature = "signin-media") {
+                                "Your account could control this computer at the Windows sign-in screen.\n\nThis installs or repairs a separate service with Windows administrator approval. Windows still asks for your PIN or password."
+                            } else {
+                                "Your account could control this computer at the Windows sign-in screen.\n\nThis installs or repairs a separate service with Windows administrator approval. Windows still asks for your PIN or password. Sign-in media remains unavailable in this development build."
+                            },
+                            "Allow",
+                            false,
+                        )
                     };
-                    if confirmed == IDOK {
+                    if confirmed {
                         unsafe {
                             state.start(window, Action::Setup);
                         }
@@ -690,9 +649,15 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 }
                 REPAIR => {
                     let confirmed = unsafe {
-                        MessageBoxW(window, wide("Repair the sign-in service?\r\n\r\nCurrent Disable and backend access settings are preserved. Windows administrator approval is required.").as_ptr(), wide("Repair sign-in service").as_ptr(), MB_OKCANCEL | MB_ICONINFORMATION | MB_DEFBUTTON2)
+                        state.ask(
+                            window,
+                            "Repair the sign-in service?",
+                            "Your current settings are kept. Windows asks for administrator approval.",
+                            "Repair",
+                            false,
+                        )
                     };
-                    if confirmed == IDOK {
+                    if confirmed {
                         unsafe {
                             state.start(window, Action::Repair);
                         }
@@ -703,9 +668,15 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 },
                 REMOVE => {
                     let confirmed = unsafe {
-                        MessageBoxW(window, wide("Stop and remove the sign-in service? Ordinary host pairing is preserved. Windows administrator approval may be required.").as_ptr(), wide("Remove sign-in access").as_ptr(), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2)
+                        state.ask(
+                            window,
+                            "Remove sign-in access?",
+                            "This stops and removes the sign-in service. This computer stays in your account. Windows may ask for administrator approval.",
+                            "Remove",
+                            true,
+                        )
                     };
-                    if confirmed == IDOK {
+                    if confirmed {
                         unsafe {
                             state.start(window, Action::Remove);
                         }
@@ -715,11 +686,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                     state.start(window, Action::Refresh);
                 },
                 CLOSE | 2 => unsafe {
-                    if state.embedded {
-                        PostMessageW(GetParent(window), BACK, 0, 0);
-                    } else {
-                        DestroyWindow(window);
-                    }
+                    PostMessageW(GetParent(window), BACK, 0, 0);
                 },
                 _ => (),
             }
@@ -744,7 +711,6 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                     );
                     state.update(window);
                     state.layout(window);
-                    state.fit(window);
                     if GetForegroundWindow() == window
                         && (GetFocus().is_null() || GetFocus() == window)
                     {
@@ -762,18 +728,14 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
         }
         WM_CLOSE if state.job.is_none() => unsafe {
-            if state.embedded {
-                PostMessageW(GetParent(window), BACK, 0, 0);
-            } else {
-                DestroyWindow(window);
-            }
+            PostMessageW(GetParent(window), BACK, 0, 0);
         },
         WM_CLOSE => (),
         WM_DESTROY => unsafe {
             KillTimer(window, 1);
         },
-        WM_NCDESTROY if state.embedded => unsafe {
-            // An embedded page owns its state on the heap; free it with the window.
+        WM_NCDESTROY => unsafe {
+            // The page owns its state on the heap; free it with the window.
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);
             drop(Box::from_raw(pointer));
             return DefWindowProcW(window, message, w, l);
@@ -781,159 +743,6 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
     0
-}
-
-/// Opens the local settings dialog; the owner is disabled only for its lifetime.
-/// No service action runs until its explicit button is used.
-///
-/// # Safety
-/// `owner` must be null or a live window owned by the calling UI thread.
-pub unsafe fn show(owner: HWND) -> Result<(), HostError> {
-    unsafe {
-        let _dpi_context = DpiContext(SetThreadDpiAwarenessContext(
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        ));
-        let scale = GetDpiForSystem().max(96) as f32 / 96.0;
-        let instance = GetModuleHandleW(null());
-        let class = wide("BeaconRemoteSignInSettings");
-        let registration = WNDCLASSW {
-            lpfnWndProc: Some(procedure),
-            hInstance: instance,
-            lpszClassName: class.as_ptr(),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hIcon: LoadIconW(instance, 1 as _),
-            hbrBackground: null_mut(),
-            ..Default::default()
-        };
-        if RegisterClassW(&registration) == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        let mut state = Ui {
-            snapshot: None,
-            job: None,
-            scroll: 0,
-            scale,
-            fonts: None,
-            palette: ui::palette(),
-            background: Brush(CreateSolidBrush(ui::colorref(ui::palette().window))),
-            content_height: 0,
-            fit_pending: true,
-            focus_after_job: null_mut(),
-            embedded: false,
-        };
-        let mut work = RECT::default();
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
-        let window = CreateWindowExW(
-            WS_EX_CONTROLPARENT,
-            class.as_ptr(),
-            wide("Windows sign-in access — Beacon Remote").as_ptr(),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_VSCROLL,
-            work.left + 20,
-            work.top + 20,
-            ((470.0 * scale).round() as i32)
-                .min(work.right - work.left - 40)
-                .max(250),
-            ((600.0 * scale).round() as i32)
-                .min(work.bottom - work.top - 40)
-                .max(200),
-            owner,
-            null_mut(),
-            instance,
-            std::ptr::from_mut(&mut state).cast(),
-        );
-        if window.is_null() {
-            UnregisterClassW(class.as_ptr(), instance);
-            return Err(io::Error::last_os_error().into());
-        }
-        state.scale = GetDpiForWindow(window) as f32 / 96.0;
-        ui::style_title_bar(window as isize, ui::dark_mode());
-        let build = (|| -> Result<(), HostError> {
-            for (id, label) in [
-                (LABEL, "Checking installation…"),
-                (DETAIL, ""),
-                (SETUP, "Set up sign-in access…"),
-                (REPAIR, "Repair service…"),
-                (DISABLE, "Disable sign-in access"),
-                (REMOVE, "Remove sign-in service…"),
-                (OUTCOME, ""),
-                (REFRESH, "Refresh status"),
-                (CLOSE, "Close"),
-            ] {
-                let button = matches!(id, SETUP | REPAIR | DISABLE | REMOVE | REFRESH | CLOSE);
-                let child = CreateWindowExW(
-                    0,
-                    wide(if button { "BUTTON" } else { "STATIC" }).as_ptr(),
-                    wide(label).as_ptr(),
-                    WS_CHILD
-                        | WS_VISIBLE
-                        | if button {
-                            WS_TABSTOP | BS_NOTIFY as u32 | BS_OWNERDRAW as u32
-                        } else {
-                            windows_sys::Win32::System::SystemServices::SS_NOPREFIX
-                        },
-                    0,
-                    0,
-                    1,
-                    1,
-                    window,
-                    id as _,
-                    instance,
-                    null(),
-                );
-                if child.is_null() {
-                    return Err(io::Error::last_os_error().into());
-                }
-            }
-            state.apply_fonts(window);
-            state.layout(window);
-            state.start(window, Action::Refresh);
-            if SetTimer(window, 1, 100, None) == 0 {
-                return Err(io::Error::last_os_error().into());
-            }
-            Ok(())
-        })();
-        if let Err(error) = build {
-            DestroyWindow(window);
-            UnregisterClassW(class.as_ptr(), instance);
-            return Err(error);
-        }
-        let owner_enabled = !owner.is_null()
-            && windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(owner) != 0;
-        let previous_focus = GetFocus();
-        if owner_enabled {
-            EnableWindow(owner, 0);
-        }
-        ShowWindow(window, SW_SHOW);
-        SetFocus(GetDlgItem(window, CLOSE as i32));
-        let mut message = MSG::default();
-        while IsWindow(window) != 0 {
-            let result = GetMessageW(&mut message, null_mut(), 0, 0);
-            if result <= 0 {
-                if result == 0 {
-                    PostQuitMessage(message.wParam as i32);
-                }
-                break;
-            }
-            if message.message == WM_KEYDOWN && message.wParam == 27 && state.job.is_none() {
-                DestroyWindow(window);
-            } else if IsDialogMessageW(window, &message) == 0 {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
-        }
-        if IsWindow(window) != 0 {
-            DestroyWindow(window);
-        }
-        if owner_enabled && IsWindow(owner) != 0 {
-            EnableWindow(owner, 1);
-            SetActiveWindow(owner);
-            if IsWindow(previous_focus) != 0 {
-                SetFocus(previous_focus);
-            }
-        }
-        UnregisterClassW(class.as_ptr(), instance);
-        Ok(())
-    }
 }
 
 /// Creates the sign-in page as a child of `parent`, filling `area`. The page runs on the parent's message loop and
@@ -966,9 +775,7 @@ pub unsafe fn embed(parent: HWND, area: RECT, scale: f32) -> Result<HWND, HostEr
             palette: ui::palette(),
             background: Brush(CreateSolidBrush(ui::colorref(ui::palette().window))),
             content_height: 0,
-            fit_pending: false,
             focus_after_job: null_mut(),
-            embedded: true,
         }));
         let window = CreateWindowExW(
             WS_EX_CONTROLPARENT,

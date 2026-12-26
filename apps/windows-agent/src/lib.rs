@@ -27,6 +27,8 @@ pub mod incoming;
 pub mod native_ui;
 pub mod network;
 #[cfg(windows)]
+pub mod question;
+#[cfg(windows)]
 mod sas_policy;
 #[cfg(windows)]
 mod self_removal;

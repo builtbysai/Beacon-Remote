@@ -28,4 +28,7 @@ pub mod relay_wire;
 pub mod sessions;
 pub mod text_keys;
 pub mod ui_protocol;
+
+/// Names the host window to this program, so what Windows shows for it opens attached to that window.
+pub const OWNER_WINDOW: &str = "BEACON_OWNER_WINDOW";
 pub mod ui_tree;

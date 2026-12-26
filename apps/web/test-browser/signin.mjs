@@ -56,6 +56,8 @@ let stops = 0,
   browser;
 const sockets = new Set();
 const signalErrors = [];
+// Set to have the server strip the computer's proof from its offer.
+let unsigned = false;
 const ws = new WebSocketServer({ noServer: true });
 const server = await createServer({
   configFile: false,
@@ -110,6 +112,7 @@ const server = await createServer({
                   allowControl: standingControl,
                   bootState,
                   displays: [],
+                  identityKey,
                 },
               ],
             };
@@ -186,6 +189,11 @@ const server = await createServer({
   ],
 });
 await server.listen();
+// The computer's identity proof, from the same code as the unit tests.
+const identity = await server.ssrLoadModule("/test/signin-proof.ts");
+const identityKey = Buffer.from(identity.raw(identity.owner)).toString(
+  "base64url",
+);
 const address = server.httpServer.address();
 const origin = `http://127.0.0.1:${address.port}`;
 server.httpServer.on("upgrade", (request, socket, head) => {
@@ -200,6 +208,7 @@ server.httpServer.on("upgrade", (request, socket, head) => {
 });
 ws.on("connection", (socket, request) => {
   const ordinary = request.url.startsWith("/api/sessions/");
+  const proof = ordinary ? null : identity.signInProof(machine, lease, offer);
   socket.fixtureOrdinary = ordinary;
   sockets.add(socket);
   socket.on("close", () => sockets.delete(socket));
@@ -219,6 +228,7 @@ ws.on("connection", (socket, request) => {
         scope: "windows:sign-in",
         ...context,
         workerPublicKey: randomBytes(32).toString("base64"),
+        binding: proof.binding,
         iceServers: [{ urls: ["stun:127.0.0.1:9"] }],
         iceTransportPolicy: "all",
         files: false,
@@ -233,7 +243,19 @@ ws.on("connection", (socket, request) => {
       JSON.stringify({ type: "peer-ready", scope: "windows:sign-in" }),
     );
   socket.send(
-    JSON.stringify({ type: "offer", sdp: ordinary ? desktopOffer : offer }),
+    JSON.stringify(
+      ordinary
+        ? {
+            type: "offer",
+            sdp: desktopOffer,
+            peer: identity.offerProof(desktopId, desktopOffer),
+          }
+        : {
+            type: "offer",
+            sdp: offer,
+            ...(unsigned ? {} : { peer: proof.peer }),
+          },
+    ),
   );
   for (const candidate of ordinary ? desktopCandidates : workerCandidates)
     socket.send(JSON.stringify({ type: "candidate", ...candidate }));
@@ -394,6 +416,37 @@ try {
     cookie: "synthetic-fixture-only",
     port: await freePort(),
   });
+  // A server that strips the computer's proof shows nothing and gets no answer.
+  unsigned = true;
+  offer = identity.sdp();
+  const openSignIn =
+    "[...document.querySelectorAll('button')].some(button=>button.textContent==='Open sign-in'&&!button.disabled)";
+  await browser.goto(`${origin}/#computers`);
+  await browser.evaluate(
+    `document.getElementById('device-${machine}').click()`,
+  );
+  await waitFor(openSignIn);
+  assert.equal(await browser.clickText("Open sign-in"), true);
+  await waitFor(
+    "/identity|prove/i.test(document.querySelector('.signin-view')?.textContent??'')",
+  );
+  assert.equal(
+    await browser.evaluate(
+      "document.querySelector('.signin-view video')?.readyState??0",
+    ),
+    0,
+  );
+  const refusedShot = await browser.command("Page.captureScreenshot", {
+    format: "png",
+  });
+  await writeFile(
+    join(artifacts, "identity-refused.png"),
+    Buffer.from(refusedShot.result.data, "base64"),
+  );
+  await browser.goto("about:blank");
+  unsigned = false;
+  stops = 0;
+  signInReservations = 0;
   await browser.goto(`${origin}/#computers`);
   await browser.evaluate(`(()=>{
     window.fixturePeerEvents=[];

@@ -109,3 +109,24 @@ Worked out November 26 from how the code is arranged today; not built.
   clock must not make the real computer look like an impostor, least of all in strict mode.
 - **Not done:** the Android signing has not run on a phone; the key code is not yet shown in the host
   window or on the computer's page; a changed key is reported and the pin is replaced only when the person presses "Trust the new key" in the viewer (the new key's proof is checked on the next connection); strict mode is a per-browser setting under Account and is not the default; no device has run any of it.
+
+## Unattended connections (December 25, 2026)
+
+The chain above covered approved connections only: an unattended one (the sign-in service and its worker) checked nothing,
+although the setting read as if it did. Now:
+
+- **The computer's own key vouches for the sign-in service's key.** Setup already signed that binding for the server
+  (`beacon-remote:signin-binding:v1`); the server now keeps the signature and gives it to the viewer in `ready`.
+- **The service vouches for the worker's key** with a delegation for exactly this lease, five minutes long, and **the
+  worker signs** the fingerprint in its one offer. The service's key never reaches the worker.
+- **The viewer checks before it answers** (`peer-trust.ts`, `signin-connection.ts`), against the key it has pinned. Only a
+  verified computer is admitted, whatever the strict setting says: nobody is at the computer to notice something odd. A
+  changed key ends the connection and offers "Trust the new key and connect".
+- **Computers set up before this** have no stored binding and must set up unattended access once more; Repair keeps the
+  old binding.
+- **Tests** play the hostile server: another fingerprint under a real proof, a proof from another connection, a service the
+  computer never vouched for, a new key listed as the computer's, and no proof. None is answered.
+
+**Still open: step 4.** This proves the computer to the browser. The computer still takes the server's word for who the
+viewer is, so a server under someone else's control could still open an unattended session itself. The strict setting
+covers approved connections and phones, where it is still off by default.
