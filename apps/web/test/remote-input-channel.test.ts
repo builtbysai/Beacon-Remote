@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { attachRemoteInput } from "../src/remote-input.js";
+import type { SignInInputScope } from "../src/signin-input.js";
 
-function channelFixture(t: TestContext, latencySupport = false) {
+function channelFixture(
+  t: TestContext,
+  latencySupport = false,
+  signIn?: SignInInputScope,
+) {
   const sent: { input: Record<string, unknown> }[] = [];
   const copied: string[] = [];
   let failures = 0;
@@ -81,6 +86,10 @@ function channelFixture(t: TestContext, latencySupport = false) {
     () => {
       failures++;
     },
+    undefined,
+    undefined,
+    undefined,
+    signIn,
   );
   let detached = false;
   const detach = () => {
@@ -105,7 +114,7 @@ function channelFixture(t: TestContext, latencySupport = false) {
       platform: "android",
       latencyProbe: latencySupport,
     });
-  display(1080, 2400);
+  if (!signIn) display(1080, 2400);
   const key = (type: string, code: string, flags = {}) => {
     video.dispatchEvent(
       Object.assign(new Event(type, { cancelable: true }), {
@@ -714,4 +723,50 @@ test("plain Escape reaches the remote computer; Shift+Escape gives the keyboard 
       ),
     false,
   );
+});
+
+test("a terminal asked for before the first picture is asked for once the picture is there", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const scope = {
+    leaseId: "11111111-1111-4111-8111-111111111111",
+    instanceId: "22222222-2222-4222-8222-222222222222",
+    consoleSessionId: 1,
+    live: () => true,
+  };
+  const { video, sent, message, failures } = channelFixture(t, false, scope);
+  Object.assign(video, { videoWidth: 0, videoHeight: 0 });
+  // Opened with the connection: the page asks the moment the computer says that it has one.
+  video.addEventListener("beacon-terminal-offered", () => {
+    video.dispatchEvent(new CustomEvent("beacon-terminal", { detail: true }));
+    video.dispatchEvent(new CustomEvent("beacon-picture", { detail: false }));
+  });
+  message({
+    type: "display",
+    version: 1,
+    scope: "windows:sign-in",
+    leaseId: scope.leaseId,
+    instanceId: scope.instanceId,
+    consoleSessionId: 1,
+    id: "signin-primary",
+    width: 1920,
+    height: 1080,
+    encodedWidth: 1920,
+    encodedHeight: 1080,
+    cursorComposited: true,
+    terminal: true,
+  });
+  const asked = () =>
+    sent
+      .map(({ input }) => input)
+      .filter(({ type }) => type === "terminal" || type === "picture");
+  t.mock.timers.tick(400);
+  assert.deepEqual(asked(), []);
+  Object.assign(video, { videoWidth: 1920, videoHeight: 1080 });
+  t.mock.timers.tick(400);
+  t.mock.timers.tick(400);
+  assert.deepEqual(asked(), [
+    { type: "terminal", on: true },
+    { type: "picture", on: false },
+  ]);
+  assert.equal(failures(), 0);
 });

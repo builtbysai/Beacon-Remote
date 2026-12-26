@@ -727,6 +727,8 @@ export function SignInView({
     };
   }, [ended, machineId]);
   const reconnects = useRef(0);
+  /** When this connection's picture came, 0 before that. */
+  const held = useRef(0);
   const listedKey = useRef(identityKey);
   listedKey.current = identityKey;
   const identityVerdict = useRef<IdentityVerdict | null>(null);
@@ -782,6 +784,10 @@ export function SignInView({
         endedReason.current === "idle"
       )
         return;
+      // Five attempts in a row. A connection that held its picture for a while starts the count again.
+      if (held.current && performance.now() - held.current > 10_000)
+        reconnects.current = 0;
+      held.current = 0;
       if (reconnects.current >= 5) {
         endForGood();
         return;
@@ -1109,7 +1115,9 @@ export function SignInView({
         connection.current = active;
       })
       .catch(() => {
-        if (!disposed) {
+        // Coming back after a drop, one refused attempt is not the end: the old connection may still be closing.
+        if (!disposed && reconnects.current > 0) rewake();
+        else if (!disposed) {
           setEnded(true);
           setStatus(
             "Windows sign-in is unavailable. Check this computer’s access and try again.",
@@ -1651,6 +1659,7 @@ export function SignInView({
             tabIndex={input && picture && !ended ? 0 : -1}
             aria-label={`${showingDesktop ? "Desktop" : "Windows sign-in screen"}. Shift+Escape stops control.`}
             onLoadedData={() => {
+              held.current ||= performance.now();
               if (connection.current?.canInput()) setPicture(true);
             }}
           />

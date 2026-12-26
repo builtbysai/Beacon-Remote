@@ -1588,15 +1588,22 @@ export function attachRemoteInput(
       send({ type: "sound", on: (event as CustomEvent).detail === true });
   };
   element.addEventListener("beacon-sound", sound);
-  // ADR 0080: a terminal on or off, and the picture shown or hidden behind it.
+  // ADR 0080: a terminal on or off, and the picture shown or hidden behind it. Nothing can be sent before the first
+  // picture, and a terminal opened with the connection is asked for before that: kept until it has been sent.
+  const unsent = new Map<"terminal" | "picture", boolean>();
+  const tellAsked = () => {
+    if (!signIn || !canTerminal) return;
+    for (const [type, on] of unsent)
+      if (send({ type, on }) !== undefined) unsent.delete(type);
+  };
   const terminal = (event: Event) => {
-    if (signIn && canTerminal)
-      send({ type: "terminal", on: (event as CustomEvent).detail === true });
+    unsent.set("terminal", (event as CustomEvent).detail === true);
+    tellAsked();
   };
   element.addEventListener("beacon-terminal", terminal);
   const picture = (event: Event) => {
-    if (signIn && canTerminal)
-      send({ type: "picture", on: (event as CustomEvent).detail === true });
+    unsent.set("picture", (event as CustomEvent).detail === true);
+    tellAsked();
   };
   element.addEventListener("beacon-picture", picture);
   // Roadmap M6: this device's camera on or off.
@@ -1677,6 +1684,7 @@ export function attachRemoteInput(
   document.addEventListener("visibilitychange", visibility);
   const heartbeat = setInterval(() => {
     send({ type: "keep_alive" });
+    tellAsked();
     latency.tick((android || (Boolean(signIn) && canPing)) && !document.hidden);
   }, 400);
   return () => {
