@@ -1,8 +1,16 @@
 # Deployment gates
 
+December 25, fifth release (backend and web only): `39a0c80dd2e9380f0b26654a6a6177f5fa548a86` (main after PR #300:
+passkeys, Google, emailed sign-in links and passwords, ADR 0075). Backup first (success); rollback tags
+`rollback-078c5ae`; migration 033, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors,
+`current` and `DEPLOYED_RELEASE` repointed, nine health checks passed. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` were
+added to `/etc/beacon-remote/production-media.env` just before. The live sign-in page offers all four ways and its Google
+button leads to Google with the registered callback. Not run on the live site: a completed Google sign-in, a passkey on a
+physical device, and an emailed link. Downloads are still those of `078c5ae7`.
+
 December 25, fourth release (backend, web and Windows downloads): `078c5ae7499288054c0e3c837b33d508fa451656` (main after
 PR #295: unattended connections prove the computer, ADR 0061; questions stay in one window; temporary support connects
-again) is the current Remote production release, one connection on. Backup first (success); rollback tags
+again) was the Remote production release, one connection on. Backup first (success); rollback tags
 `rollback-b690be0`; migration 032 (three added columns), verify passed, about 23 seconds down, `/health` and `/ready`
 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed, restore drill passed. The
 website and server went out before the installer. A computer set up before this release is refused until unattended

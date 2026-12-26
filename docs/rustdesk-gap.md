@@ -6,8 +6,8 @@ the note says how far it is.
 
 ## 1. Ways to sign in
 
-- [ ] Passkey, emailed link, password of 8 characters with a leak check: built and tested, merged (pull request 300), not live
-- [ ] Google: built; needs the owner's Google OAuth client before the button shows
+- [x] Passkey, emailed link, password of 8 characters with a leak check: live in `39a0c80d`
+- [ ] Google: the button is live; not ticked until a real sign-in has been completed
 
 ## 2. Several people on one computer
 
