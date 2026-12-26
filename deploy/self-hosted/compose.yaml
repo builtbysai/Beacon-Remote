@@ -46,6 +46,8 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       MAIL_FROM: ${MAIL_FROM:-}
       PUBLIC_SIGNUP: ${PUBLIC_SIGNUP:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       NODE_OPTIONS: --max-old-space-size=256
     networks: [private]
     depends_on: { postgres: { condition: service_healthy } }
