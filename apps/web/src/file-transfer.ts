@@ -840,7 +840,7 @@ export class FileSender {
       this.channel.send(frame);
       hash.update(bytes);
       state.sent += bytes.length;
-      this.changed({ ...state });
+      show({});
     };
     try {
       while (
