@@ -1,5 +1,5 @@
 import { signinAuthorityState } from "@beacon-remote/protocol";
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js";
 
 const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -44,7 +44,13 @@ export async function wakeSignIn(
         undefined,
         AbortSignal.any([signal, AbortSignal.timeout(3000)]),
       );
-    } catch {
+    } catch (error) {
+      // Revoked, removed or signed out: an answer, not a passing fault, and waiting does not change it.
+      if (
+        error instanceof ApiError &&
+        (error.status === 404 || error.status === 401)
+      )
+        return false;
       raw = null;
     }
     const state = signinAuthorityState.safeParse(raw);
