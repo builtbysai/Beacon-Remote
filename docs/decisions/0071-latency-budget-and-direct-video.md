@@ -128,6 +128,22 @@ with, 70 to 86 ms in six runs without: the VM's own part varies by 13 ms between
 The first VM runs had no copies at all: the viewer asked before the picture had its size, and a key press changed about
 9 KB against a limit of 8.
 
+### A low-latency canvas instead of the video element (December 25, step 6, measured, not built)
+
+From handing over a decoded Full HD picture to Windows having composed it (desktop duplication), in Chrome on the
+development computer (Intel graphics, 60 Hz), without a connection, 80 changes per way and run:
+
+| Shown through                            | Runs | Median       | p90         |
+| ---------------------------------------- | ---- | ------------ | ----------- |
+| The video element (today)                | 5    | 12 to 20 ms  | 22 to 24 ms |
+| An ordinary canvas                       | 3    | 15 to 18 ms  | 23 to 24 ms |
+| A `desynchronized` canvas alone          | 3    | 9.5 to 11 ms | 13 to 15 ms |
+| A `desynchronized` canvas over the video | 2    | 12 to 13 ms  | 22 to 23 ms |
+
+So it takes about 8 ms off the slow cases, but only when it replaces the video element: laid over a playing one, that part
+of the gain is gone. The element also carries input, sizes and the last still picture, so replacing it is a change of its
+own. Not known: whether the viewer's rounded corners, shadow and drawn pointer cost the gain, and other graphics cards.
+
 IPv6 waits for an IPv6 STUN address: a browser hides its IPv6 address too, so offering ours alone opens nothing.
 
 ## Decision: the order of work
