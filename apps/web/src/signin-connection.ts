@@ -4,6 +4,7 @@ import {
   type SignInContext,
   type HostProof,
   type PinStore,
+  type ViewerProofWire,
 } from "@beacon-remote/protocol";
 import {
   admission,
@@ -11,6 +12,7 @@ import {
   judgeSignInOffer,
   type IdentityVerdict,
 } from "./peer-trust.js";
+import { answerProof, viewerKey } from "./viewer-key.js";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
 import { SoundPlayer } from "./sound-player.js";
@@ -60,6 +62,12 @@ export type SignInConnectionPorts = {
   schedule: (callback: () => void) => () => void;
   origin: string;
   pins: PinStore;
+  /** This browser's word for its answer (ADR 0078). */
+  prove: (
+    leaseId: string,
+    offerNonce: string,
+    sdp: string,
+  ) => Promise<ViewerProofWire>;
 };
 const defaults = (): SignInConnectionPorts => ({
   reserve: SignInLease.reserve,
@@ -71,6 +79,7 @@ const defaults = (): SignInConnectionPorts => ({
   },
   origin: window.location.origin,
   pins: browserPinStore(),
+  prove: async (...answer) => answerProof(await viewerKey(), ...answer),
 });
 function iceConfiguration(ready: SignInReady): RTCConfiguration {
   let relay = false;
@@ -530,7 +539,15 @@ export class SignInConnection {
       const answer = await this.checked(peer.createAnswer());
       await this.checked(peer.setLocalDescription(answer));
       if (!answer.sdp || answer.sdp.length > 32768) throw new Error();
-      this.send({ type: "answer", sdp: answer.sdp });
+      // Signed for exactly this offer: the computer accepts the answer only from a browser it approved.
+      const proof = await this.checked(
+        this.ports.prove(
+          this.lease.grant.id,
+          message.peer!.statement.nonce,
+          answer.sdp,
+        ),
+      );
+      this.send({ type: "answer", sdp: answer.sdp, peer: proof });
       this.answered = true;
       this.publish();
     } else if (message.type === "candidate") {

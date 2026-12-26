@@ -20,3 +20,18 @@ export const hostProofWire = z.strictObject({
   }),
 });
 export type HostProofWire = z.infer<typeof hostProofWire>;
+
+/** What a browser sends beside its answer: the key the computer approved, and its statement over that answer (ADR 0078). */
+export const viewerKeyWire = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const viewerProofWire = z.strictObject({
+  key: viewerKeyWire,
+  expiresAtMs: instant,
+  signature,
+});
+export type ViewerProofWire = z.infer<typeof viewerProofWire>;
+export const viewerApprovalWire = z.strictObject({
+  viewerKey: viewerKeyWire,
+  approverKey: viewerKeyWire,
+  issuedAtMs: instant,
+  signature,
+});

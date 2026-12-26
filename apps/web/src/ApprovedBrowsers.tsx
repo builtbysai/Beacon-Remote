@@ -1,0 +1,319 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { fromBase64url, keyFingerprint } from "@beacon-remote/protocol";
+import { api } from "./api.js";
+import { wakeSignIn } from "./signin-wake.js";
+import {
+  approveOn,
+  browserLabel,
+  forgetViewerKey,
+  viewerKey,
+  type Browsers,
+  type ViewerKey,
+} from "./viewer-key.js";
+
+// ADR 0078: the computer lets in only browsers it approved. This asks for that once, and lets an approved browser approve or
+// remove others.
+
+async function change(method: "PUT" | "DELETE", path: string, body?: unknown) {
+  const response = await fetch(`/api/${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return response.status;
+}
+/** Tells the server which key this browser uses, with a new key if the old one was removed. */
+async function registered(): Promise<ViewerKey> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const viewer = await viewerKey();
+    const status = await change("PUT", "browsers/this", {
+      viewerKey: viewer.key,
+      label: browserLabel(navigator.userAgent),
+    });
+    if (status === 200) return viewer;
+    if (status !== 410) break;
+    await forgetViewerKey();
+  }
+  throw new Error("Could not register this browser");
+}
+
+const APPROVED = "beacon-remote-approved-on";
+const remembered = (machineId: string) => {
+  try {
+    return localStorage.getItem(`${APPROVED}:${machineId}`) === "1";
+  } catch {
+    return false;
+  }
+};
+const remember = (machineId: string, approved: boolean) => {
+  try {
+    if (approved) localStorage.setItem(`${APPROVED}:${machineId}`, "1");
+    else localStorage.removeItem(`${APPROVED}:${machineId}`);
+  } catch {
+    // Only saves a moment at the next connection.
+  }
+};
+
+type State = "checking" | "open" | "waiting" | "approved" | "error";
+
+/** Shows the connection once the computer has approved this browser; until then, how to approve it. */
+export function ApprovedBrowser({
+  machineId,
+  name,
+  onClose,
+  children,
+}: {
+  machineId: string;
+  name: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  // What was true last time opens the connection at once; the computer still decides, and the check below corrects it.
+  const [state, setState] = useState<State>(() =>
+    remembered(machineId) ? "open" : "checking",
+  );
+  const [others, setOthers] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  const [code, setCode] = useState("");
+  useEffect(() => {
+    let done = false;
+    let waited = false;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let viewer: ViewerKey | undefined;
+    const look = async () => {
+      try {
+        viewer ??= await registered();
+        const all = await api<Browsers>("browsers");
+        if (done) return;
+        setCode(viewer.code);
+        const machine = all.machines.find((item) => item.id === machineId);
+        // Without a sign-in service there is no list to be on; the connection says what is missing itself.
+        const approved = !machine || machine.approved.includes(viewer.key);
+        remember(machineId, approved && machine !== undefined);
+        setOthers((machine?.approved.length ?? 0) > 0);
+        if (approved && waited) {
+          // The computer got ready when Connect was pressed and stopped waiting after a minute: ask it again.
+          setState("approved");
+          await wakeSignIn(machineId, abort.signal);
+          if (done) return;
+        }
+        setState(approved ? "open" : "waiting");
+        if (approved) return;
+        waited = true;
+      } catch {
+        if (done) return;
+        setState((now) => (now === "open" ? now : "error"));
+      }
+      timer = setTimeout(() => void look(), 2000);
+    };
+    void look();
+    return () => {
+      done = true;
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [machineId]);
+  useEffect(() => {
+    if (state === "waiting")
+      card.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [state]);
+  if (state === "open") return children;
+  return (
+    <section
+      ref={card}
+      className="quiet-panel approve-browser"
+      aria-live="polite"
+    >
+      <h2>
+        {state === "waiting"
+          ? `Approve this browser on ${name}`
+          : state === "approved"
+            ? "Approved. Connecting…"
+            : "Checking this browser…"}
+      </h2>
+      {state === "waiting" && (
+        <>
+          <p>
+            {name} has not seen this browser before. Approve it once
+            {others ? ", either way" : ""}:
+          </p>
+          <ul>
+            {others && (
+              <li>
+                In a browser you already use with {name}, open{" "}
+                <strong>Settings</strong> and find{" "}
+                <strong>Approved browsers</strong>.
+              </li>
+            )}
+            <li>
+              {others ? "Or on" : "On"} {name} itself, open Beacon Remote, then{" "}
+              <strong>Unattended</strong>, <strong>Sign-in access</strong> and{" "}
+              <strong>Approve a browser</strong>.
+            </li>
+          </ul>
+          <p>Approve it only if that screen shows this code:</p>
+          <p className="approve-browser-code">
+            <code>{code}</code>
+          </p>
+          <p role="status">
+            Waiting. This page connects by itself once it is approved.
+          </p>
+        </>
+      )}
+      {state === "error" && (
+        <p role="alert" className="error">
+          This browser could not be checked. Trying again. Private windows and
+          very old browsers cannot keep the key they need.
+        </p>
+      )}
+      <button type="button" className="secondary" onClick={onClose}>
+        Cancel
+      </button>
+    </section>
+  );
+}
+
+/** Settings: the account's browsers, with Approve for new ones and Remove. */
+export function BrowserApprovals() {
+  const [all, setAll] = useState<Browsers | null>(null);
+  const [viewer, setViewer] = useState<ViewerKey | null>(null);
+  const [codes, setCodes] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    const own = await registered();
+    const next = await api<Browsers>("browsers");
+    const named = await Promise.all(
+      next.browsers.map(async ({ viewerKey: key }) => {
+        const raw = fromBase64url(key);
+        return [key, raw ? await keyFingerprint(raw) : ""] as const;
+      }),
+    );
+    setViewer(own);
+    setCodes(Object.fromEntries(named));
+    setAll(next);
+    setFailed(false);
+  }, []);
+  useEffect(() => {
+    const again = () => void load().catch(() => setFailed(true));
+    again();
+    const timer = setInterval(again, 5000);
+    return () => clearInterval(timer);
+  }, [load]);
+  if (failed && !all)
+    return (
+      <div className="quiet-panel">
+        <h2>Approved browsers</h2>
+        <p role="alert" className="error">
+          Could not load your browsers.
+        </p>
+      </div>
+    );
+  if (!all || !viewer) return null;
+  // Where this browser may speak for another.
+  const mine = all.machines.filter((item) =>
+    item.approved.includes(viewer.key),
+  );
+  const approve = async (key: string) => {
+    setBusy(true);
+    setNote("");
+    try {
+      const wanted = mine.filter((item) => !item.approved.includes(key));
+      const made = await Promise.all(
+        wanted.map((item) => approveOn(item, viewer, key)),
+      );
+      const good = made.filter((item) => item !== null);
+      if (good.length) await api("browsers/approvals", { approvals: good });
+      setNote(
+        good.length === wanted.length
+          ? "Approved. Each computer that is on picks it up in a few seconds."
+          : "Some computers were not approved: connect to them from this browser once, then approve again.",
+      );
+      await load();
+    } catch {
+      setNote("That did not work. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (id: string) => {
+    setBusy(true);
+    const status = await change("DELETE", `browsers/${id}`).catch(() => 0);
+    setNote(
+      status === 200
+        ? "Removed and signed out. Each computer that is on drops it in a few seconds."
+        : "That did not work. Please try again.",
+    );
+    await load().catch(() => setFailed(true));
+    setBusy(false);
+  };
+  return (
+    <div className="quiet-panel">
+      <h2>Approved browsers</h2>
+      <p>
+        Your computers let in only browsers approved here or on the computer
+        itself. Approve one only if its screen shows the same code.
+      </p>
+      {note && (
+        <p role="status" className="notice">
+          {note}
+        </p>
+      )}
+      <ul className="history-list">
+        {all.browsers.map((browser) => {
+          const own = browser.viewerKey === viewer.key;
+          const on = all.machines.filter((item) =>
+            item.approved.includes(browser.viewerKey),
+          );
+          const missing = mine.some(
+            (item) => !item.approved.includes(browser.viewerKey),
+          );
+          return (
+            <li key={browser.id}>
+              <strong>
+                {browser.label}
+                {own ? " (this browser)" : ""}
+              </strong>
+              <span>
+                <code>{codes[browser.viewerKey]}</code>
+              </span>
+              <span>
+                {on.length
+                  ? `Approved on ${on.map((item) => item.name).join(", ")}`
+                  : "Not approved on any computer"}
+              </span>
+              {!own && missing && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void approve(browser.viewerKey)}
+                >
+                  Approve
+                </button>
+              )}
+              {!own && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void remove(browser.id)}
+                >
+                  Remove
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

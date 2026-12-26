@@ -623,7 +623,7 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
     // The service's own diagnostic log (and its one rotated copy) and its switch are ours to delete too; anything else
     // stops cleanup.
     let mut logs = Vec::new();
-    for entry in fs::read_dir(&data)?.take(6) {
+    for entry in fs::read_dir(&data)? {
         let path = entry?.path();
         match path.file_name().and_then(|name| name.to_str()) {
             Some(name) if private_state_name(name) == PrivateState::Log => {
@@ -632,6 +632,11 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
             }
             Some(name) if private_state_name(name) == PrivateState::Secret => {
                 signin_files::verify(&path, signin_files::PRIVATE_FILE)?;
+            }
+            // The approved browsers go with the service whose key their approvals name (ADR 0078).
+            Some(name) if private_state_name(name) == PrivateState::Viewer => {
+                signin_files::verify(&path, signin_files::PRIVATE_FILE)?;
+                logs.push(path);
             }
             _ => return Err("Unexpected sign-in private state; files were preserved".into()),
         }
@@ -698,6 +703,7 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
 enum PrivateState {
     Secret,
     Log,
+    Viewer,
     Unknown,
 }
 /// The empty file an administrator creates in the private folder to keep the picture on the graphics card (ADR 0071: a
@@ -708,11 +714,18 @@ fn private_state_name(name: &str) -> PrivateState {
     match name {
         "identity.dpapi" | "maintenance.lock" => PrivateState::Secret,
         "supervisor.log" | "supervisor.old.log" | ON_CARD_SWITCH => PrivateState::Log,
+        name if crate::signin_viewers::is_state_name(name) => PrivateState::Viewer,
         _ => PrivateState::Unknown,
     }
 }
 
-fn elevate(action: &str, machine: &str, server: &str, owner: &str) -> Result<(), HostError> {
+fn elevate(
+    action: &str,
+    machine: &str,
+    server: &str,
+    owner: &str,
+    viewer: Option<&str>,
+) -> Result<(), HostError> {
     if !matches!(
         action,
         "signin-install"
@@ -720,6 +733,7 @@ fn elevate(action: &str, machine: &str, server: &str, owner: &str) -> Result<(),
             | "signin-uninstall"
             | "unattended-install"
             | "unattended-repair"
+            | "viewer-approve"
     ) {
         return Err("Unsupported sign-in setup action".into());
     }
@@ -731,7 +745,13 @@ fn elevate(action: &str, machine: &str, server: &str, owner: &str) -> Result<(),
             .with_file_name("beacon-remote-agent.exe")
             .to_string_lossy(),
     );
-    let parameters = wide(&format!("{action} {machine} \"{server}\" {owner}"));
+    let mut line = format!("{action} {machine} \"{server}\" {owner}");
+    if let Some(viewer) = viewer {
+        crate::signin_viewers::key(viewer).ok_or("Invalid browser key")?;
+        line.push(' ');
+        line.push_str(viewer);
+    }
+    let parameters = wide(&line);
     let verb = wide("runas");
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -781,7 +801,127 @@ fn bind(public: Option<&str>) -> Result<(), HostError> {
     }
     Ok(())
 }
-pub fn setup() -> Result<(), HostError> {
+/// A browser signed in to this computer's account, as the server lists it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountBrowser {
+    viewer_key: String,
+    label: String,
+    /// What this computer last told the server; only decides what to ask about.
+    approved: bool,
+}
+fn account_browsers(user: &crate::Identity) -> Result<Vec<AccountBrowser>, HostError> {
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let message = format!(
+        "beacon-remote:host-viewers:v1\n{}\n{timestamp}\n{nonce}",
+        user.machine_id
+    );
+    let signature = STANDARD.encode(
+        SigningKey::from_bytes(&user.secret_key)
+            .sign(message.as_bytes())
+            .to_bytes(),
+    );
+    let response = crate::client()?
+        .post(validate_server(&user.server)?.join("/api/agent/browsers")?)
+        .json(
+            &serde_json::json!({"version":1,"machineId":user.machine_id,"timestamp":timestamp,
+            "nonce":nonce,"signature":signature}),
+        )
+        .send()?;
+    if !response.status().is_success() {
+        return Err("Your browsers could not be listed. Try again".into());
+    }
+    #[derive(Deserialize)]
+    struct Reply {
+        browsers: Vec<AccountBrowser>,
+    }
+    let mut body = Vec::new();
+    response.take(32_769).read_to_end(&mut body)?;
+    if body.len() > 32_768 {
+        return Err("Your browsers could not be listed. Try again".into());
+    }
+    Ok(serde_json::from_slice::<Reply>(&body)?.browsers)
+}
+/// Asks the person about each browser not approved here yet, newest first, until they pick one.
+fn choose_browser(browsers: &[AccountBrowser], ask: impl Fn(&str, &str) -> bool) -> Option<String> {
+    browsers
+        .iter()
+        .filter(|browser| !browser.approved)
+        .filter_map(|browser| Some((browser, crate::signin_viewers::key(&browser.viewer_key)?)))
+        .take(5)
+        .find(|(browser, key)| {
+            // The name is only what that browser called itself; the code is what counts.
+            let label: String = browser
+                .label
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(64)
+                .collect();
+            ask(
+                &label,
+                &beacon_remote_core::peer_identity::key_fingerprint(key),
+            )
+        })
+        .map(|(browser, _)| browser.viewer_key.clone())
+}
+fn ask_about_browser(window: isize) -> impl Fn(&str, &str) -> bool {
+    move |label, code| {
+        crate::question::ask_from(
+            window,
+            "Is this your browser?",
+            &format!("{label}\n\n{code}\n\nApprove it only if Beacon Remote in that browser shows the same code, on the page you are connecting from or in Settings under Approved browsers. It can then connect to this computer without asking.\n\nWindows asks for administrator approval next."),
+            "Approve",
+            "Not this one",
+        )
+    }
+}
+/// Approves one more browser at this computer (ADR 0078). `window` is where the question appears.
+pub fn approve_browser(window: isize) -> Result<(), HostError> {
+    let user = load_identity()?;
+    let owner = availability::current_sid()?;
+    let browsers = account_browsers(&user)?;
+    if browsers.iter().all(|browser| browser.approved) {
+        return Err("No new browser is waiting. Sign in to Beacon Remote in the new browser and choose this computer first".into());
+    }
+    let viewer =
+        choose_browser(&browsers, ask_about_browser(window)).ok_or("No browser was approved")?;
+    elevate(
+        "viewer-approve",
+        &user.machine_id,
+        &user.server,
+        &owner,
+        Some(&viewer),
+    )
+}
+/// Elevated: puts one browser on this computer's list. The service reads the list again before it is next used.
+fn approve_elevated(
+    machine: &str,
+    server: &str,
+    owner: &str,
+    viewer: &str,
+) -> Result<(), HostError> {
+    require_admin()?;
+    valid_machine(machine)?;
+    valid_owner(owner)?;
+    let viewer = crate::signin_viewers::key(viewer).ok_or("Invalid browser key")?;
+    let binding = read_binding(machine)?;
+    if binding.owner_sid != owner || binding.server != validate_server(server)?.to_string() {
+        return Err("Sign-in endpoint belongs to a different server/owner".into());
+    }
+    let identity = private_identity(machine)?;
+    let data = paths(machine)?.1;
+    let _maintenance = signin_files::maintenance_lock(&data.join("maintenance.lock"))?;
+    crate::signin_viewers::Viewers::open(
+        &data,
+        &beacon_remote_core::peer_identity::public_key_text(&SigningKey::from_bytes(
+            &identity.secret,
+        )),
+    )?
+    .add_local(viewer)
+}
+/// `window` is where the person is asked which browser to approve first; without one, none is.
+pub fn setup(window: Option<isize>) -> Result<(), HostError> {
     let user = load_identity()?;
     let policy = crate::local_access();
     if !policy.trusted || !policy.allow_control {
@@ -792,7 +932,21 @@ pub fn setup() -> Result<(), HostError> {
     let owner = availability::current_sid()?;
     // One administrator approval sets up both services unattended access needs: boot status before sign-in, and
     // sign-in access itself.
-    elevate("unattended-install", &user.machine_id, &user.server, &owner)?;
+    // The same approval lets in the browser the person is using (ADR 0078). Without one, setup still completes and the
+    // browser asks for its approval when it first connects.
+    let viewer = window.and_then(|window| {
+        choose_browser(
+            &account_browsers(&user).unwrap_or_default(),
+            ask_about_browser(window),
+        )
+    });
+    elevate(
+        "unattended-install",
+        &user.machine_id,
+        &user.server,
+        &owner,
+        viewer.as_deref(),
+    )?;
     finish_unattended()
 }
 
@@ -941,7 +1095,13 @@ pub fn repair() -> Result<(), HostError> {
         return Err("The sign-in binding does not match this pairing".into());
     }
     // The same single approval also brings the boot status service up to this build (or installs it if missing).
-    elevate("unattended-repair", &user.machine_id, &user.server, &owner)?;
+    elevate(
+        "unattended-repair",
+        &user.machine_id,
+        &user.server,
+        &owner,
+        None,
+    )?;
     availability::finish_setup()
 }
 
@@ -1024,6 +1184,7 @@ pub fn remove() -> Result<(), HostError> {
         &user.machine_id,
         &user.server,
         &availability::current_sid()?,
+        None,
     )
 }
 pub fn remove_for_user(interactive: bool) -> Result<(), HostError> {
@@ -1050,7 +1211,7 @@ pub fn remove_for_user(interactive: bool) -> Result<(), HostError> {
         if !interactive {
             return Err("Installed sign-in access needs an interactive uninstall with Windows administrator approval".into());
         }
-        elevate("signin-uninstall", &machine, &binding.server, &owner)?;
+        elevate("signin-uninstall", &machine, &binding.server, &owner, None)?;
     }
     Ok(())
 }
@@ -1651,6 +1812,12 @@ fn run_service() -> Result<(), HostError> {
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         let key = SigningKey::from_bytes(&identity.secret);
+        // ADR 0078: who may connect unattended is decided by this list, not by the server.
+        let mut viewers = crate::signin_viewers::Viewers::open(
+            &paths(machine)?.1,
+            &beacon_remote_core::peer_identity::public_key_text(&key),
+        )?;
+        let mut next_viewers = Instant::now();
         // Stops the wake listener when this loop ends (it also ends with the process).
         let listener_stop = Arc::new(AtomicBool::new(false));
         struct StopListener(Arc<AtomicBool>);
@@ -2062,11 +2229,22 @@ fn run_service() -> Result<(), HostError> {
                         diag(machine, &note);
                         last_ack_note = note;
                     }
+                    // Now and then without a connection too, so the website shows what this computer really allows.
+                    if acknowledged && Instant::now() >= next_viewers {
+                        next_viewers = Instant::now() + Duration::from_secs(10);
+                        let _ = crate::signin_lease::sync_viewers(
+                            &http,
+                            &server,
+                            &key,
+                            machine,
+                            &mut viewers,
+                        );
+                    }
                     if !acknowledged {
                         worker.take();
                     } else if let Some(active) = worker.as_mut().filter(|_| media_allowed) {
                         let failed = active
-                            .refresh_lease(&http, &server, &key, machine, || {
+                            .refresh_lease(&http, &server, &key, machine, &mut viewers, || {
                                 !cancel.load(Ordering::Acquire)
                                     && session_epoch.load(Ordering::Acquire) == observed_epoch
                                     && revoke.pending().is_ok_and(|pending| !pending)
@@ -2125,7 +2303,7 @@ fn run_service() -> Result<(), HostError> {
 pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
     match arguments.get(1).map(String::as_str) {
         Some("signin-setup") if arguments.len() == 2 => Some((|| {
-            setup()?;
+            setup(None)?;
             println!(
                 "{}",
                 if cfg!(feature = "signin-media") {
@@ -2156,11 +2334,23 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
         Some("signin-install-enable") if arguments.len() == 5 => {
             Some(install(&arguments[2], &arguments[3], &arguments[4], true))
         }
-        Some("unattended-install") if arguments.len() == 5 => Some((|| {
+        Some("unattended-install") if (5..=6).contains(&arguments.len()) => Some((|| {
             trust_certificate();
             availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
-            install(&arguments[2], &arguments[3], &arguments[4], true)
+            install(&arguments[2], &arguments[3], &arguments[4], true)?;
+            match arguments.get(5) {
+                Some(viewer) => {
+                    approve_elevated(&arguments[2], &arguments[3], &arguments[4], viewer)
+                }
+                None => Ok(()),
+            }
         })()),
+        Some("viewer-approve") if arguments.len() == 6 => Some(approve_elevated(
+            &arguments[2],
+            &arguments[3],
+            &arguments[4],
+            &arguments[5],
+        )),
         Some("unattended-repair") if arguments.len() == 5 => Some((|| {
             trust_certificate();
             availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
@@ -2196,6 +2386,50 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_person_is_asked_only_about_new_browsers_and_by_their_code() {
+        let browser = |seed: u8, label: &str, approved| AccountBrowser {
+            viewer_key: beacon_remote_core::peer_identity::public_key_text(
+                &SigningKey::from_bytes(&[seed; 32]),
+            ),
+            label: label.into(),
+            approved,
+        };
+        let mut broken = browser(4, "Broken", false);
+        broken.viewer_key.push('"');
+        let list = [
+            browser(1, "Known", true),
+            broken,
+            browser(2, "Edge\non Windows", false),
+            browser(3, "Phone", false),
+        ];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |accept: &'static str| {
+            let asked = &asked;
+            move |label: &str, code: &str| {
+                asked.borrow_mut().push((label.to_owned(), code.to_owned()));
+                label == accept
+            }
+        };
+        assert_eq!(
+            choose_browser(&list, ask("Phone")),
+            Some(list[3].viewer_key.clone())
+        );
+        assert_eq!(choose_browser(&list, ask("Known")), None);
+        let seen = asked.into_inner();
+        assert_eq!(
+            seen.iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            ["Edgeon Windows", "Phone", "Edgeon Windows", "Phone"]
+        );
+        assert_eq!(
+            seen[1].1,
+            beacon_remote_core::peer_identity::key_fingerprint(
+                &crate::signin_viewers::key(&list[3].viewer_key).unwrap()
+            )
+        );
+    }
     #[test]
     fn a_handoff_waits_for_signing_in_and_only_for_its_own_console() {
         // Still on the lock or sign-in screen, or between states: keep waiting.
@@ -2238,7 +2472,15 @@ mod tests {
         assert_eq!(private_state_name("supervisor.log"), PrivateState::Log);
         assert_eq!(private_state_name("supervisor.old.log"), PrivateState::Log);
         assert_eq!(private_state_name("picture-on-card"), PrivateState::Log);
-        for other in ["notes.txt", "supervisor.log.bak", "Identity.dpapi", ""] {
+        let viewer = format!("viewer-{}.approved", "0a".repeat(32));
+        assert_eq!(private_state_name(&viewer), PrivateState::Viewer);
+        for other in [
+            "notes.txt",
+            "viewer-0a.approved",
+            "supervisor.log.bak",
+            "Identity.dpapi",
+            "",
+        ] {
             assert_eq!(private_state_name(other), PrivateState::Unknown, "{other}");
         }
     }

@@ -1,7 +1,9 @@
 //! Supervisor-only discovery/authorization. No private identity crosses worker IPC.
 use crate::{
     signin_ipc::{PeerDelegation, SignInMessage},
-    signin_scope, HostError,
+    signin_scope,
+    signin_viewers::{self, Delivered, Viewers},
+    HostError,
 };
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -99,19 +101,19 @@ impl LeaseClient<'_> {
     pub fn discover(&self) -> Result<Option<String>, HostError> {
         discovery(&self.exchange(None)?)
     }
-    pub fn authorize(&self, lease: &str) -> Result<SignInMessage, HostError> {
+    pub fn authorize(&self, lease: &str, viewers: Vec<String>) -> Result<SignInMessage, HostError> {
         let started = signin_scope::tick();
         let body = self.exchange(Some(lease))?;
         let mut message =
             SignInMessage::authorization_reply(&body, lease, self.instance, self.console, started)?;
         if let SignInMessage::Authorization { peer, .. } = &mut message {
-            *peer = Some(self.delegate(lease)?);
+            *peer = Some(self.delegate(lease, viewers)?);
         }
         Ok(message)
     }
     /// ADR 0061: the viewer trusts the worker's offer because this service's key, which the computer's own key signed at
     /// setup, names the worker's key for exactly this lease.
-    fn delegate(&self, lease: &str) -> Result<PeerDelegation, HostError> {
+    fn delegate(&self, lease: &str, viewers: Vec<String>) -> Result<PeerDelegation, HostError> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
         let expires_at_ms = now + DELEGATION_MS;
         let signature = peer_identity::sign_delegation(
@@ -126,8 +128,85 @@ impl LeaseClient<'_> {
         Ok(PeerDelegation {
             expires_at_ms,
             signature,
+            viewers,
         })
     }
+}
+
+/// The most the server may say about browsers in one answer: every approval and removal it could have for one computer.
+const MAX_VIEWERS_REPLY: usize = 128 * 1024;
+
+/// ADR 0078: tells the server which browsers this computer lets in, and applies what it delivers. Removals apply as they
+/// come; an approval only with the signature of a browser already on the list. A server that cannot be reached changes
+/// nothing.
+pub(crate) fn sync_viewers(
+    http: &reqwest::blocking::Client,
+    server: &reqwest::Url,
+    key: &SigningKey,
+    machine: &str,
+    viewers: &mut Viewers,
+) -> Result<(), HostError> {
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    viewers.reload()?;
+    let approved = viewers.approved();
+    let message = format!(
+        "beacon-remote:signin-viewers:v1\n{machine}\n{timestamp}\n{nonce}\n{}",
+        approved.join(",")
+    );
+    let response = http
+        .post(server.join("/api/signin/viewers")?)
+        .json(&serde_json::json!({"version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,
+            "approved":approved,"signature":STANDARD.encode(key.sign(message.as_bytes()).to_bytes())}))
+        .send()
+        .map_err(|_| rejected())?;
+    if !response.status().is_success() {
+        return Err(rejected());
+    }
+    let mut body = Vec::new();
+    response
+        .take(MAX_VIEWERS_REPLY as u64 + 1)
+        .read_to_end(&mut body)
+        .map_err(|_| rejected())?;
+    apply_viewers(&body, viewers, timestamp)
+}
+fn apply_viewers(body: &[u8], viewers: &mut Viewers, now_ms: u64) -> Result<(), HostError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Approval {
+        viewer_key: String,
+        approver_key: String,
+        issued_at_ms: u64,
+        signature: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Reply {
+        approvals: Vec<Approval>,
+        removed: Vec<String>,
+    }
+    if body.len() > MAX_VIEWERS_REPLY {
+        return Err(rejected());
+    }
+    let reply: Reply = serde_json::from_slice(body).map_err(|_| rejected())?;
+    // Removals first, so nobody is added by a browser taken off in the same answer.
+    for removed in &reply.removed {
+        viewers.remove(signin_viewers::key(removed).ok_or_else(rejected)?)?;
+    }
+    for approval in reply.approvals {
+        let delivered = Delivered {
+            approval: peer_identity::ViewerApproval {
+                endpoint_key: viewers.endpoint().to_owned(),
+                viewer_key: approval.viewer_key,
+                issued_at_ms: approval.issued_at_ms,
+            },
+            approver: approval.approver_key,
+            signature: approval.signature,
+        };
+        // One bad approval must not keep a good one out.
+        let _ = viewers.accept(&delivered, now_ms);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -286,7 +365,7 @@ mod tests {
             expires_at_tick,
             peer,
             ..
-        } = client.authorize(&lease).unwrap()
+        } = client.authorize(&lease, Vec::new()).unwrap()
         else {
             panic!("wrong message");
         };

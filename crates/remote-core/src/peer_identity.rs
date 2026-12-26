@@ -253,6 +253,63 @@ pub fn delegate(
     Ok((delegation, signature))
 }
 
+/// One approved browser's word that another may connect to this computer unattended (ADR 0078). The computer accepts it
+/// only from a key already on its own list; the server carries it and cannot make one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewerApproval {
+    /// The public key of the computer's sign-in service, URL-safe base64 without padding. It is new after every fresh
+    /// setup, so approvals from before it count for nothing.
+    pub endpoint_key: String,
+    /// The new browser's public key, URL-safe base64 without padding.
+    pub viewer_key: String,
+    pub issued_at_ms: u64,
+}
+
+impl ViewerApproval {
+    pub fn bytes(&self) -> Result<Vec<u8>, Problem> {
+        let key_ok = |text: &str| {
+            URL_SAFE_NO_PAD
+                .decode(text)
+                .is_ok_and(|raw| raw.len() == 32)
+        };
+        if !key_ok(&self.endpoint_key)
+            || !key_ok(&self.viewer_key)
+            || self.issued_at_ms == 0
+            || self.issued_at_ms >= (1u64 << 53)
+        {
+            return Err(Problem::Malformed);
+        }
+        Ok(format!(
+            "beacon-viewer-approval-v1\ncomputer:{}\nkey:{}\nissued:{}",
+            self.endpoint_key, self.viewer_key, self.issued_at_ms
+        )
+        .into_bytes())
+    }
+}
+
+/// Checks an approval against the key of a browser this computer already approved. An approval from the future is
+/// refused beyond the usual clock difference; an old one stays good, because removals are kept on the computer.
+pub fn verify_approval(
+    approver: &[u8; 32],
+    approval: &ViewerApproval,
+    signature: &str,
+    now_ms: u64,
+) -> Result<(), Problem> {
+    let bytes = approval.bytes()?;
+    if approval.issued_at_ms > now_ms.saturating_add(CLOCK_SKEW_MS) {
+        return Err(Problem::Expired);
+    }
+    let raw: [u8; 64] = URL_SAFE_NO_PAD
+        .decode(signature)
+        .ok()
+        .and_then(|raw| raw.try_into().ok())
+        .ok_or(Problem::Malformed)?;
+    VerifyingKey::from_bytes(approver)
+        .map_err(|_| Problem::WrongKey)?
+        .verify_strict(&bytes, &Signature::from_bytes(&raw))
+        .map_err(|_| Problem::WrongSignature)
+}
+
 /// A session key's 32-byte secret as text for the private pipe to the helper, and back.
 pub fn secret_text(key: &SigningKey) -> String {
     URL_SAFE_NO_PAD.encode(key.to_bytes())
@@ -762,5 +819,61 @@ a=fingerprint:sha-256 AA:CC
         );
         assert!(secret_from_text("short").is_none());
         assert!(delegate(&machine, &session, "not a session", 1).is_err());
+    }
+
+    #[test]
+    fn an_approval_counts_only_from_the_approver_for_this_computer_and_this_key() {
+        let json: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../packages/protocol/test-vectors/viewer-approval-v1.json"
+        ))
+        .unwrap();
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_string();
+        let public = |name: &str| -> [u8; 32] {
+            let hex = text(&json[name]);
+            std::array::from_fn(|at| u8::from_str_radix(&hex[at * 2..at * 2 + 2], 16).unwrap())
+        };
+        let approval = ViewerApproval {
+            endpoint_key: URL_SAFE_NO_PAD.encode(public("endpointPublicHex")),
+            viewer_key: URL_SAFE_NO_PAD.encode(public("viewerPublicHex")),
+            issued_at_ms: json["issuedAtMs"].as_u64().unwrap(),
+        };
+        let approver = public("approverPublicHex");
+        let signature = text(&json["signature"]);
+        let now = approval.issued_at_ms;
+        assert_eq!(
+            approval.bytes().unwrap(),
+            text(&json["approvalText"])
+                .replace("{endpoint}", &approval.endpoint_key)
+                .replace("{viewer}", &approval.viewer_key)
+                .into_bytes()
+        );
+        assert_eq!(
+            verify_approval(&approver, &approval, &signature, now),
+            Ok(())
+        );
+        let other_machine = ViewerApproval {
+            endpoint_key: URL_SAFE_NO_PAD.encode(approver),
+            ..approval.clone()
+        };
+        let other_key = ViewerApproval {
+            viewer_key: URL_SAFE_NO_PAD.encode(approver),
+            ..approval.clone()
+        };
+        for changed in [other_machine, other_key] {
+            assert_eq!(
+                verify_approval(&approver, &changed, &signature, now),
+                Err(Problem::WrongSignature)
+            );
+        }
+        // A browser cannot approve itself.
+        let own = public("viewerPublicHex");
+        assert_eq!(
+            verify_approval(&own, &approval, &signature, now),
+            Err(Problem::WrongSignature)
+        );
+        assert_eq!(
+            verify_approval(&approver, &approval, &signature, now - CLOCK_SKEW_MS - 1),
+            Err(Problem::Expired)
+        );
     }
 }

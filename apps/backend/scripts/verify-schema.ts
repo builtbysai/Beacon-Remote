@@ -8,6 +8,7 @@ try {
     signin_links: ["token_hash", "email", "expires_at"],
     boot_agents: ["machine_id", "public_key", "last_seen_at", "state"],
     signin_endpoints: [
+      "approved_viewers",
       "machine_id",
       "public_key",
       "enabled",
@@ -71,6 +72,23 @@ try {
       "expires_at",
       "claimed_at",
     ],
+    viewer_browsers: [
+      "id",
+      "account_id",
+      "viewer_key",
+      "label",
+      "created_at",
+      "last_used_at",
+      "removed_at",
+    ],
+    viewer_approvals: [
+      "machine_id",
+      "endpoint_key",
+      "viewer_key",
+      "approver_key",
+      "issued_at_ms",
+      "signature",
+    ],
     sign_in_failures: ["account_id", "failures", "since", "warned_at"],
     account_mfa: [
       "account_id",
@@ -102,7 +120,7 @@ try {
     ],
     account_invitations: ["token_hash", "expires_at", "claimed_at"],
     accounts: ["id", "email", "password_hash", "created_at"],
-    browser_sessions: ["token_hash", "account_id", "expires_at"],
+    browser_sessions: ["token_hash", "account_id", "expires_at", "viewer_key"],
     enrollments: [
       "code_hash",
       "account_id",

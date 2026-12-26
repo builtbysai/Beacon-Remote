@@ -3924,3 +3924,19 @@ code.hash {
 .idle-end {
   margin-block: 12px;
 }
+.approve-browser {
+  max-width: 36rem;
+  margin: 2rem auto;
+}
+.approve-browser ul {
+  margin: 0.75rem 0 1rem;
+  padding-left: 1.25rem;
+}
+.approve-browser li + li {
+  margin-top: 0.5rem;
+}
+.approve-browser-code code {
+  font-size: 1.25rem;
+  letter-spacing: 0.05em;
+  overflow-wrap: anywhere;
+}

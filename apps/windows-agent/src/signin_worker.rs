@@ -1350,6 +1350,7 @@ impl Worker {
         server: &reqwest::Url,
         key: &ed25519_dalek::SigningKey,
         machine: &str,
+        viewers: &mut crate::signin_viewers::Viewers,
         allowed: impl Fn() -> bool,
     ) -> Result<(), HostError> {
         if !allowed() {
@@ -1388,6 +1389,18 @@ impl Worker {
         if self.disable_requested() {
             return Err("Sign-in was locally disabled".into());
         }
+        // Just before a new connection, so an approval given a moment ago counts. Without an answer the list stays as it
+        // is on this computer, which is what decides.
+        if self.lease.is_none() {
+            if let Err(error) =
+                crate::signin_lease::sync_viewers(http, server, key, machine, viewers)
+            {
+                signin_endpoint::diag(
+                    machine,
+                    &format!("could not update the approved browsers: {error}"),
+                );
+            }
+        }
         let authorization = crate::signin_lease::LeaseClient {
             http,
             server,
@@ -1397,7 +1410,7 @@ impl Worker {
             console: self.console,
             worker_key: &self.public_key,
         }
-        .authorize(&lease)?;
+        .authorize(&lease, viewers.approved())?;
         if !allowed() || !self.console_ok() {
             return Err("Sign-in authority ended".into());
         }

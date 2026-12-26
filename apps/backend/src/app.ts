@@ -54,6 +54,7 @@ import {
 import { registerDevicePairing } from "./device-pairing.js";
 import { registerBootAvailability } from "./boot-availability.js";
 import { registerSigninAuthority } from "./signin-authority.js";
+import { registerViewerBrowsers } from "./viewer-browsers.js";
 import { interactiveReadySql } from "./machine-readiness.js";
 
 // A support code is typed by hand, so it is short-lived and single-use.
@@ -288,6 +289,7 @@ export async function createApp(
     sessionRequests.stopSession,
     sessionRequests.tellDriver,
   );
+  registerViewerBrowsers(app, pool, owner, sameOrigin, signin.stopLeases);
   registerSessionPeople(app, pool, accountOrGuest, sameOrigin, {
     controlEnabled: sessionRequests.controlEnabled,
     tellDriver: (person, driving) =>

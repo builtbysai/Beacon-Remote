@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hostProofWire } from "./peer-wire.js";
+import { hostProofWire, viewerKeyWire } from "./peer-wire.js";
 import { viewerPermissionSignal } from "./session-permissions.js";
 
 export const signinAttentionInput = z.discriminatedUnion("type", [
@@ -66,6 +66,22 @@ export function signinDisableMessage(
   b: z.infer<typeof signinDisableProof>,
 ): string {
   return `beacon-remote:signin-disable:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}`;
+}
+// ADR 0078: the service says which browsers its computer lets in, and asks for approvals and removals.
+export const signinViewersProof = z
+  .object({ ...signed, approved: z.array(viewerKeyWire).max(32) })
+  .strict();
+export function signinViewersMessage(
+  b: z.infer<typeof signinViewersProof>,
+): string {
+  return `beacon-remote:signin-viewers:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${b.approved.join(",")}`;
+}
+// The signed-in host asks which browsers could be approved on the computer itself; signed with the machine key.
+export const hostViewersProof = z.object(signed).strict();
+export function hostViewersMessage(
+  b: z.infer<typeof hostViewersProof>,
+): string {
+  return `beacon-remote:host-viewers:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}`;
 }
 export const signinBinding = z
   .object({

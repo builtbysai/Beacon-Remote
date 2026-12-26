@@ -42,6 +42,49 @@ pub struct Question<'a> {
     pub caution: bool,
 }
 
+/// Sent to a window by [`ask_from`]; the window answers it with [`answer`].
+pub const ASK: u32 = WM_APP + 9;
+struct Waiting {
+    title: String,
+    body: String,
+    accept: String,
+    decline: String,
+}
+/// Kept here rather than in the message, so a message from anywhere else asks nothing and points at nothing.
+static WAITING: std::sync::Mutex<Option<Waiting>> = std::sync::Mutex::new(None);
+
+/// Asks inside `window` from another thread and waits for the answer. No when the window is gone.
+pub fn ask_from(window: isize, title: &str, body: &str, accept: &str, decline: &str) -> bool {
+    *WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Waiting {
+        title: title.into(),
+        body: body.into(),
+        accept: accept.into(),
+        decline: decline.into(),
+    });
+    unsafe { SendMessageW(window as HWND, ASK, 0, 0) == 1 }
+}
+/// The window's side of [`ask_from`].
+pub unsafe fn answer(window: HWND, scale: f32) -> LRESULT {
+    let waiting = WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    let Some(waiting) = waiting else { return 0 };
+    LRESULT::from(ask(
+        window,
+        scale,
+        &Question {
+            title: &waiting.title,
+            body: &waiting.body,
+            accept: Some(&waiting.accept),
+            decline: Some(&waiting.decline),
+            caution: false,
+        },
+    ))
+}
+
 struct Page {
     palette: ui::Palette,
     scale: f32,
