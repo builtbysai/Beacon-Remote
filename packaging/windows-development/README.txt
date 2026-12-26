@@ -8,7 +8,8 @@ If your policy blocks unsigned scripts, use an approved signing/testing process.
 1. Extract this archive into a directory you own.
 2. Run Install.ps1 through your normally approved PowerShell environment.
 3. Start menu > Beacon Remote Development > Host. Enter your Beacon Remote
-   server origin and a fresh pairing code from Computers > Add a computer.
+   server origin and a fresh pairing code from Computers > Add a computer,
+   or select Continue in browser and approve it there.
    Credentials and pairing codes are never supplied on command lines.
 4. The host goes online by itself when it opens on a paired computer; the native window and tray show actual connection status.
    Every attended desktop connection still needs local Allow and has local Stop.

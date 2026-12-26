@@ -49,15 +49,16 @@ const NAME: usize = 104;
 const CODE: usize = 105;
 /// "Change" beside the server address, which is read-only until it is pressed (review R11).
 const SERVER_CHANGE: usize = 106;
+/// Unpaired: shows the server and code boxes; while the browser is being waited for, opens it again.
+const OTHER_WAY: usize = 107;
 const AUTOSTART: usize = 120;
 const FILES: usize = 121;
 const BOOT_START: usize = 122;
-const BOOT_START_LABEL: &str = "Report boot status (administrator setup)";
+const BOOT_START_LABEL: &str = "Show as online before anyone signs in to Windows";
 const UPDATE: usize = 150;
 const UNATTENDED: usize = 151;
 const UNATTENDED_OFF: usize = 152;
 const SIGNIN_SETTINGS: usize = 153;
-const UNATTENDED_SIGNIN: usize = 154;
 const TAB_HOME: usize = 170;
 const TAB_ACCESS: usize = 171;
 const TAB_UNATTENDED: usize = 172;
@@ -96,7 +97,9 @@ const H_STATUS: i32 = 306;
 const H_INTRO: i32 = 307;
 // One size per state: a paired computer's tabs share a height so the window never jumps between them.
 const PAIRED_HEIGHT: i32 = 600;
-const UNPAIRED_HEIGHT: i32 = 436;
+const UNPAIRED_HEIGHT: i32 = 300;
+/// With the server and code boxes shown.
+const MANUAL_HEIGHT: i32 = 436;
 /// A control that belongs to some tabs of the paired view, at a fixed place (logical pixels).
 struct Member {
     window: HWND,
@@ -120,10 +123,17 @@ struct State {
     action: HWND,
     status: HWND,
     introduction: HWND,
-    /// "Set up this computer" until pairing, then "This computer" (updated in place, not on reopen).
+    /// "Add this computer" until pairing, then "This computer" (updated in place, not on reopen).
     heading: HWND,
     last_status: Option<HostStatus>,
     enrollment: Vec<HWND>,
+    /// The boxes only the other way of pairing needs: another server, or a code from the workspace.
+    manual_only: Vec<HWND>,
+    manual: bool,
+    other_way: HWND,
+    /// The code and page of the browser approval being waited for.
+    browser_opened: Option<Receiver<(String, String)>>,
+    browser_page: Option<String>,
     members: Vec<Member>,
     tab: u8,
     access_help: HWND,
@@ -442,13 +452,12 @@ fn pairing_link(typed: &str) -> Option<(Option<String>, String)> {
 }
 
 /// What to tell the person when the pairing form is incomplete, naming the first box that needs filling in.
-fn missing_field(server: &str, name: &str, code: &str) -> Option<&'static str> {
+/// The code may stay empty: the browser asks instead.
+fn missing_field(server: &str, name: &str) -> Option<&'static str> {
     if server.trim().is_empty() {
         Some("Enter the server address.")
     } else if name.trim().is_empty() {
         Some("Give this computer a name.")
-    } else if code.trim().is_empty() {
-        Some("Enter the pairing code from your workspace, like AB3K-9PQ2.")
     } else {
         None
     }
@@ -458,8 +467,17 @@ fn primary_label(paired: bool, busy: bool, stopping: bool) -> &'static str {
         (_, true, true) => "Stopping…",
         (true, true, false) => "Stop host",
         (true, false, _) => "Start host",
-        (false, true, false) => "Pairing…",
-        (false, false, _) => "Pair computer",
+        (false, true, false) => "Cancel",
+        (false, false, _) => "Continue in browser",
+    }
+}
+
+/// The one button of the Unattended page: all of it, or the part that was declined or needs an update.
+fn unattended_label(configured: bool) -> &'static str {
+    if configured {
+        "Finish setting up the Windows sign-in screen"
+    } else {
+        "Turn on unattended access"
     }
 }
 
@@ -513,7 +531,6 @@ impl State {
             BOOT_START,
             FILES,
             UNATTENDED,
-            UNATTENDED_SIGNIN,
             UNATTENDED_OFF,
             SIGNIN_SETTINGS,
         ] {
@@ -522,26 +539,17 @@ impl State {
             InvalidateRect(control, null(), 0);
         }
         // Keep the setup shortcut only while it can add something. Revocation
-        // remains available even if a service's status could not be read.
+        // remains available even if a service's status could not be read. Starting with Windows is on from the
+        // installer and has its own checkbox, so alone it is nothing to turn off.
         let configured = desktop_unattended_configured(self.access, self.autostart_on);
         let on_unattended = self.on_tab(2);
+        let signin_missing = cfg!(feature = "signin-media")
+            && (self.signin_setup_incomplete || !self.signin_enabled || self.boot_on != Some(true));
+        let set_up = GetDlgItem(self.window, UNATTENDED as i32);
+        text(set_up, unattended_label(configured));
         ShowWindow(
-            GetDlgItem(self.window, UNATTENDED_SIGNIN as i32),
-            if on_unattended
-                && cfg!(feature = "signin-media")
-                && (!configured
-                    || self.signin_setup_incomplete
-                    || !self.signin_enabled
-                    || self.boot_on != Some(true))
-            {
-                SW_SHOW
-            } else {
-                SW_HIDE
-            },
-        );
-        ShowWindow(
-            GetDlgItem(self.window, UNATTENDED as i32),
-            if on_unattended && !configured {
+            set_up,
+            if on_unattended && (!configured || signin_missing) {
                 SW_SHOW
             } else {
                 SW_HIDE
@@ -551,7 +559,6 @@ impl State {
             GetDlgItem(self.window, UNATTENDED_OFF as i32),
             if on_unattended
                 && (self.access.trusted
-                    || self.autostart_on
                     || self.boot_on != Some(false)
                     || self.signin_installed
                     || self.signin_health.is_none())
@@ -564,9 +571,10 @@ impl State {
         text(
             self.unattended_status,
             &if configured && self.signin_setup_incomplete {
-                "Desktop access is on. Windows sign-in setup is incomplete.".to_owned()
+                "On, but not yet at the Windows sign-in screen.".to_owned()
             } else if configured && self.signin_enabled && self.boot_on == Some(true) {
-                "On · desktop and Windows sign-in access are set up.".to_owned()
+                "On · your account can connect at any time, also at the Windows sign-in screen."
+                    .to_owned()
             } else if configured {
                 "On · your account can connect after you sign in to Windows.".to_owned()
             } else if self.access.trusted {
@@ -604,7 +612,7 @@ impl State {
             if self.boot_on.is_some() {
                 BOOT_START_LABEL
             } else {
-                "Boot startup status unavailable · select to repair"
+                "Could not check this setting · select to repair"
             },
         );
         // Sending files without asking only makes sense once trusted access is on.
@@ -934,7 +942,7 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
         }
         text(
             self.introduction,
-            "Pair this computer with your workspace. Screen viewing and control require visible local approval.",
+            "Your browser opens. Sign in there and approve this computer to add it to your account.",
         );
         ShowWindow(
             self.introduction,
@@ -945,7 +953,13 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
         MoveWindow(
             self.status,
             px(if self.paired { 84 } else { 28 }),
-            px(if self.paired { 54 } else { 372 }),
+            px(if self.paired {
+                54
+            } else if self.manual {
+                372
+            } else {
+                236
+            }),
             px(if self.paired { 408 } else { 464 }),
             px(if self.paired { 36 } else { 44 }),
             1,
@@ -954,7 +968,13 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
         MoveWindow(
             self.action,
             px(28),
-            px(if self.paired { 268 } else { 322 }),
+            px(if self.paired {
+                268
+            } else if self.manual {
+                322
+            } else {
+                186
+            }),
             px(if self.paired { 464 } else { 220 }),
             px(if self.paired { 48 } else { 38 }),
             1,
@@ -974,6 +994,8 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             right: px(520),
             bottom: px(if self.paired {
                 PAIRED_HEIGHT
+            } else if self.manual {
+                MANUAL_HEIGHT
             } else {
                 UNPAIRED_HEIGHT
             }),
@@ -1000,6 +1022,37 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             ShowWindow(window, if self.paired { SW_HIDE } else { SW_SHOW });
             EnableWindow(window, i32::from(!busy && !self.closing));
         }
+        for &window in &self.manual_only {
+            if !self.manual {
+                ShowWindow(window, SW_HIDE);
+            }
+        }
+        // Beside the main button: the other way to pair, or the page again while the browser is waited for.
+        MoveWindow(
+            self.other_way,
+            px(260),
+            px(if self.manual { 322 } else { 186 }),
+            px(232),
+            px(38),
+            1,
+        );
+        text(
+            self.other_way,
+            if busy {
+                "Open the browser again"
+            } else {
+                "Use a pairing code"
+            },
+        );
+        ShowWindow(
+            self.other_way,
+            if !self.paired && (self.browser_page.is_some() || (!busy && !self.manual)) {
+                SW_SHOW
+            } else {
+                SW_HIDE
+            },
+        );
+        InvalidateRect(self.other_way, null(), 0);
         for member in &self.members {
             let shown = self.paired && member.tabs & (1 << self.tab) != 0;
             let (x, y, w, h) = member.rect;
@@ -1011,12 +1064,16 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             .worker
             .as_ref()
             .is_some_and(|worker| worker.cancel.load(Ordering::Acquire));
-        text(self.action, primary_label(self.paired, busy, stopping));
-        InvalidateRect(self.action, null(), 0);
-        EnableWindow(
+        text(
             self.action,
-            i32::from(!self.closing && !stopping && (self.paired || !busy)),
+            if self.manual && !self.paired && !busy {
+                "Continue"
+            } else {
+                primary_label(self.paired, busy, stopping)
+            },
         );
+        InvalidateRect(self.action, null(), 0);
+        EnableWindow(self.action, i32::from(!self.closing && !stopping));
         self.show_access();
         self.show_helpers();
     }
@@ -1034,9 +1091,11 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             text(self.server, &server);
         }
         text(self.code, &code);
+        self.manual = true;
+        self.controls();
         text(
             self.status,
-            "Filled in from the link. Check the server, then select Pair computer.",
+            "Filled in from the link. Check the server, then select Continue.",
         );
         SetFocus(self.action);
     }
@@ -1062,18 +1121,36 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
                 text(self.code, &linked_code);
                 text(
                     self.status,
-                    "Filled in from the link. Check the server, then select Pair computer.",
+                    "Filled in from the link. Check the server, then select Continue.",
                 );
                 return;
             }
             // Say which box is missing, and keep what was typed: a code that fails can be fixed, not retyped from scratch.
-            if let Some(missing) = missing_field(&server, &name, &code) {
+            if let Some(missing) = missing_field(&server, &name) {
                 code.zeroize();
                 text(self.status, missing);
                 return;
             }
-            text(self.status, "Pairing computer… Please wait.");
-            thread::spawn(move || beacon_remote_agent::pair(server.trim(), name.trim(), code))
+            self.browser_page = None;
+            if self.manual && !code.trim().is_empty() {
+                text(self.status, "Pairing computer… Please wait.");
+                thread::spawn(move || beacon_remote_agent::pair(server.trim(), name.trim(), code))
+            } else {
+                text(self.status, "Opening your browser…");
+                let (sender, opened) = mpsc::channel();
+                self.browser_opened = Some(opened);
+                let worker_cancel = cancel.clone();
+                thread::spawn(move || {
+                    beacon_remote_agent::pair_in_browser(
+                        server.trim(),
+                        name.trim(),
+                        &worker_cancel,
+                        |code, page| {
+                            let _ = sender.send((code, page));
+                        },
+                    )
+                })
+            }
         } else {
             text(self.status, "Connecting to your workspace…");
             let worker_cancel = cancel.clone();
@@ -1090,7 +1167,14 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
     unsafe fn stop(&mut self) {
         if let Some(worker) = &self.worker {
             worker.cancel.store(true, Ordering::SeqCst);
-            text(self.status, "Stopping host and releasing sharing…");
+            text(
+                self.status,
+                if worker.pairing {
+                    "Cancelling…"
+                } else {
+                    "Stopping host and releasing sharing…"
+                },
+            );
             self.controls();
         }
     }
@@ -1375,6 +1459,19 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             InvalidateRect(window, null(), 0);
             self.check_signin();
         }
+        if let Some((code, page)) = self
+            .browser_opened
+            .as_ref()
+            .and_then(|opened| opened.try_recv().ok())
+        {
+            self.browser_opened = None;
+            self.browser_page = Some(page);
+            text(
+                self.status,
+                &format!("Waiting for you to approve it in your browser. The page shows the code {code}."),
+            );
+            self.controls();
+        }
         if let Some(worker) = &self.worker {
             while let Ok(status) = worker.status.try_recv() {
                 self.last_status = Some(status);
@@ -1496,7 +1593,10 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
             .is_some_and(|worker| worker.handle.is_finished())
         {
             let worker = self.worker.take().unwrap();
-            let success = matches!(worker.handle.join(), Ok(Ok(())));
+            let result = worker.handle.join();
+            let success = matches!(result, Ok(Ok(())));
+            let in_browser = self.browser_page.take().is_some() || self.browser_opened.is_some();
+            self.browser_opened = None;
             if worker.pairing && success {
                 // The one-use code has done its job; it is not kept on screen.
                 text(self.code, "");
@@ -1504,6 +1604,10 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
                 self.check_signin();
                 if self.paired {
                     text(self.heading, "This computer");
+                    // The one choice left is whether it can be reached with nobody here; that page comes next, in front of
+                    // the browser the approval was given in.
+                    self.tab = 2;
+                    restore(window);
                 }
                 // The host starts by itself right after pairing (below).
                 text(self.status, "Computer paired · Starting…");
@@ -1514,6 +1618,19 @@ Beacon Remote will close and start again. Any sharing stops while it updates, an
                 text(
                     self.status,
                     "Stopped · Select Start host when you are ready.",
+                );
+            } else if worker.pairing && worker.cancel.load(Ordering::Acquire) {
+                text(self.status, "Cancelled. Nothing was added.");
+            } else if in_browser {
+                text(
+                    self.status,
+                    &match result {
+                        Ok(Err(error)) if error.downcast_ref::<reqwest::Error>().is_none() => {
+                            error.to_string()
+                        }
+                        _ => "Could not reach the server. Check your network and try again."
+                            .to_owned(),
+                    },
                 );
             } else if worker.pairing {
                 text(self.status, "Pairing failed. Check the code for a typo, or the server and network; if it still fails, ask for a new code in your workspace (each works once for five minutes).");
@@ -1606,7 +1723,12 @@ unsafe fn paint(window: HWND, state: &State) {
             // The tab strip's rule, under the tabs.
             canvas.line(28.0, 142.0, 492.0, 142.0, p.line, 1.0);
         } else {
-            for top in [124.0, 192.0, 260.0] {
+            let boxes: &[f32] = if state.manual {
+                &[124.0, 192.0, 260.0]
+            } else {
+                &[124.0]
+            };
+            for &top in boxes {
                 canvas.fill(28.0, top, 464.0, 34.0, 17.0, p.subtle);
                 canvas.stroke(28.0, top, 464.0, 34.0, 17.0, p.line, 1.0);
             }
@@ -1762,9 +1884,8 @@ unsafe fn draw_item(state: &State, item: &DRAWITEMSTRUCT) {
         let configured = desktop_unattended_configured(state.access, state.autostart_on);
         let role = match id {
             // Stopping is routine, so it is the quiet button; starting and pairing lead.
-            ACTION if label == "Stop host" => ui::Role::Secondary,
-            ACTION | UNATTENDED_SIGNIN => ui::Role::Primary,
-            UNATTENDED if !cfg!(feature = "signin-media") => ui::Role::Primary,
+            ACTION if label == "Stop host" || label == "Cancel" => ui::Role::Secondary,
+            ACTION | UNATTENDED => ui::Role::Primary,
             UNATTENDED_OFF if configured => ui::Role::Danger,
             _ => ui::Role::Secondary,
         };
@@ -1906,10 +2027,23 @@ unsafe extern "system" fn procedure(
                     ShowWindow(GetDlgItem(window, SERVER_CHANGE as i32), SW_HIDE);
                 }
                 ACTION => {
-                    if (*state).paired && (*state).worker.is_some() {
+                    if (*state).worker.is_some() {
                         (*state).stop();
                     } else {
                         (*state).start();
+                    }
+                }
+                OTHER_WAY => {
+                    if let Some(page) = &(*state).browser_page {
+                        beacon_remote_agent::open_in_browser(page);
+                    } else if (*state).worker.is_none() {
+                        (*state).manual = true;
+                        text(
+                            (*state).status,
+                            "In your workspace, select Add a computer for a code. Without one, your browser asks.",
+                        );
+                        (*state).controls();
+                        SetFocus((*state).code);
                     }
                 }
                 AUTOSTART => {
@@ -1959,8 +2093,7 @@ unsafe extern "system" fn procedure(
                 ACCESS_ASK => (*state).choose_access(window, 0),
                 ACCESS_VIEW => (*state).choose_access(window, 1),
                 ACCESS_CONTROL => (*state).choose_access(window, 2),
-                UNATTENDED => (*state).setup_unattended(false),
-                UNATTENDED_SIGNIN => (*state).setup_unattended(true),
+                UNATTENDED => (*state).setup_unattended(cfg!(feature = "signin-media")),
                 SIGNIN_SETTINGS => {
                     if (*state).unattended_job.is_none()
                         && (*state).access_job.is_none()
@@ -2182,7 +2315,8 @@ fn fit_factor(system: f32, available: f32, frame: f32, content: f32) -> f32 {
 
 /// `link`: a `beaconremote://pair?…` link this program was opened with (the web's "Open link"). It fills in the
 /// pairing form, in this window or in the one already open; pairing still waits for the person to select Pair.
-pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
+/// `first_run`: just installed, so an unpaired computer goes straight on to the browser.
+pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(), io::Error> {
     unsafe {
         // Draw at the screen's real scale instead of letting Windows stretch a 96 dpi bitmap, which blurs the text.
         // Per monitor (review R32): moving to a monitor with another scale redraws sharp at that scale (WM_DPICHANGED)
@@ -2277,6 +2411,11 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             heading: null_mut(),
             last_status: None,
             enrollment: Vec::new(),
+            manual_only: Vec::new(),
+            manual: false,
+            other_way: null_mut(),
+            browser_opened: None,
+            browser_page: None,
             members: Vec::new(),
             tab: 0,
             access_help: null_mut(),
@@ -2399,7 +2538,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 if paired {
                     "This computer"
                 } else {
-                    "Set up this computer"
+                    "Add this computer"
                 },
                 84,
                 22,
@@ -2416,10 +2555,10 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 if paired {
                     "Computer paired · Starting…"
                 } else {
-                    "Not paired. Generate a code in your signed-in workspace."
+                    "Nothing on this computer is shared until you choose that here."
                 },
                 28,
-                if paired { 58 } else { 372 },
+                if paired { 58 } else { 236 },
                 464,
                 if paired { 40 } else { 44 },
                 SS_NOPREFIX,
@@ -2447,11 +2586,11 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 )?);
                 child("EDIT", text, 40, top + 30, 440, 22, style, id)
             };
-            let server = labelled("Server", 100, DEFAULT_SERVER, field, SERVER)?;
-            let name = labelled("Computer name", 168, &computer, field, NAME)?;
+            let name = labelled("Computer name", 100, &computer, field, NAME)?;
+            let server = labelled("Server", 168, DEFAULT_SERVER, field, SERVER)?;
             // Shown in plain, capital letters: it is short, works once and expires, and a hidden code hides typos.
             let code = labelled(
-                "Pairing code, like AB3K-9PQ2",
+                "Pairing code from your workspace, like AB3K-9PQ2",
                 236,
                 "",
                 field | ES_UPPERCASE as u32,
@@ -2472,7 +2611,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             MoveWindow(
                 state.server,
                 scale(40),
-                scale(130),
+                scale(198),
                 scale(330),
                 scale(22),
                 0,
@@ -2481,13 +2620,31 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 "BUTTON",
                 "Change",
                 384,
-                125,
+                193,
                 96,
                 32,
                 owner_draw,
                 SERVER_CHANGE,
             )?;
             state.enrollment.push(change);
+            // Labels were pushed in order: name, server, code.
+            state.manual_only = vec![
+                state.enrollment[1],
+                state.enrollment[2],
+                state.server,
+                state.code,
+                change,
+            ];
+            state.other_way = child(
+                "BUTTON",
+                "Use a pairing code",
+                260,
+                186,
+                232,
+                38,
+                owner_draw,
+                OTHER_WAY,
+            )?;
 
             // Paired view: four tabs on one fixed-size page. Every control is created once, with the tabs it
             // belongs to and its place; `controls()` shows and moves them.
@@ -2711,7 +2868,11 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             )?;
             let unattended_text = add(
                 "STATIC",
-                "Connect without someone clicking Allow. Desktop access starts after you sign in. Access to the Windows password screen needs one administrator approval. Sharing and Stop stay visible.",
+                if cfg!(feature = "signin-media") {
+                    "Connect from your account with nobody here, also at the Windows sign-in screen. Needs one administrator approval, which also trusts Beacon Remote's certificate. Sharing always shows, with Stop."
+                } else {
+                    "Lets your own account connect with nobody here, once you have signed in to Windows. Sharing always shows here, with Stop."
+                },
                 UNATT,
                 (44, 194, 432, 62),
                 SS_NOPREFIX,
@@ -2727,25 +2888,17 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             )?;
             add(
                 "BUTTON",
-                "Set up desktop access only",
+                unattended_label(false),
                 UNATT,
-                (28, 300, 464, 44),
+                (28, 304, 464, 48),
                 owner_draw,
                 UNATTENDED,
             )?;
             add(
                 "BUTTON",
-                "Set up desktop and Windows sign-in access…",
-                UNATT,
-                (28, 352, 464, 44),
-                owner_draw,
-                UNATTENDED_SIGNIN,
-            )?;
-            add(
-                "BUTTON",
                 "Turn off unattended access",
                 UNATT,
-                (28, 404, 464, 44),
+                (28, 362, 464, 44),
                 owner_draw,
                 UNATTENDED_OFF,
             )?;
@@ -2753,7 +2906,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 "BUTTON",
                 "Start Beacon Remote when I sign in to Windows",
                 UNATT,
-                (28, 458, 464, 26),
+                (28, 428, 464, 26),
                 owner_draw,
                 AUTOSTART,
             )?;
@@ -2761,7 +2914,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 "BUTTON",
                 BOOT_START_LABEL,
                 UNATT,
-                (28, 488, 464, 26),
+                (28, 462, 464, 26),
                 owner_draw,
                 BOOT_START,
             )?;
@@ -2846,7 +2999,7 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
                 "BUTTON",
                 "Sign-in screen access…",
                 UNATT,
-                (28, 522, 464, 40),
+                (28, 510, 464, 44),
                 owner_draw,
                 SIGNIN_SETTINGS,
             )?;
@@ -2880,9 +3033,9 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             // The main button is shared by pairing and the host toggle; it is not a tab member.
             state.action = child(
                 "BUTTON",
-                "Pair computer",
+                primary_label(paired, false, false),
                 28,
-                if paired { 268 } else { 322 },
+                if paired { 268 } else { 186 },
                 220,
                 38,
                 owner_draw | WS_VISIBLE,
@@ -2946,15 +3099,11 @@ pub fn show(background: bool, link: Option<String>) -> Result<(), io::Error> {
             state.start();
         } else {
             ShowWindow(window, SW_SHOW);
-            if state.paired {
+            if state.paired || first_run {
                 state.start();
             }
         }
-        SetFocus(if state.paired {
-            state.action
-        } else {
-            state.code
-        });
+        SetFocus(state.action);
         if let Some(link) = link.as_deref() {
             state.fill_from_link(link);
         }
@@ -3062,25 +3211,14 @@ mod fit_tests {
 
     #[test]
     fn an_incomplete_pairing_form_names_the_first_box_to_fill_in() {
+        assert_eq!(missing_field("", "PC"), Some("Enter the server address."));
+        assert_eq!(missing_field("  ", "PC"), Some("Enter the server address."));
         assert_eq!(
-            missing_field("", "PC", "AB3K-9PQ2"),
-            Some("Enter the server address.")
-        );
-        assert_eq!(
-            missing_field("  ", "PC", "AB3K-9PQ2"),
-            Some("Enter the server address.")
-        );
-        assert_eq!(
-            missing_field("https://x", " ", "AB3K-9PQ2"),
+            missing_field("https://x", " "),
             Some("Give this computer a name.")
         );
-        assert!(missing_field("https://x", "PC", "")
-            .unwrap()
-            .contains("pairing code"));
-        assert!(missing_field("https://x", "PC", "   ").is_some());
-        assert_eq!(missing_field("https://x", "PC", "AB3K-9PQ2"), None);
-        // A code typed any way counts as present; the server decides whether it is valid.
-        assert_eq!(missing_field("https://x", "PC", "ab3k 9pq2"), None);
+        // No code is fine: the browser asks instead.
+        assert_eq!(missing_field("https://x", "PC"), None);
     }
 
     #[test]

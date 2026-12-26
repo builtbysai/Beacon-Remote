@@ -108,8 +108,8 @@ export function ProductPage({
               </span>
             </h1>
             <p className="hero-lede">
-              Open your Windows computers from any browser. The person at the
-              keyboard says yes, sees everything, and can stop it at any time.
+              Open your Windows computers from a browser. They ask first, unless
+              you let your own account in, and always show when they are shared.
             </p>
             <div className="actions">
               <a className="button" href={workspace}>
@@ -214,18 +214,18 @@ export function ProductPage({
             </li>
             <li>
               <Character tone="mint" mood="wave" className="path-char" />
-              <h3>Pair the computer</h3>
+              <h3>Add it to your account</h3>
               <p>
-                In Computers, choose Add a computer, then enter the one-use code
-                in the app.
+                Your browser opens. Sign in, or create an account, and add the
+                computer.
               </p>
             </li>
             <li>
               <Character tone="blue" mood="awake" className="path-char" />
               <h3>Connect</h3>
               <p>
-                Pick a computer, then Remote or View only. Whoever is at the
-                computer approves it, unless you turned on trusted access there.
+                Pick a computer, then Remote or View only. It asks whoever is
+                there, unless you turned on unattended access.
               </p>
             </li>
           </ol>
@@ -296,7 +296,7 @@ export function ProductPage({
             <h2>Asks first</h2>
             <p>
               Every connection needs approval on the computer, unless you turn
-              on trusted access.
+              on unattended access for your own account.
             </p>
           </article>
           <article className="tile sun">
@@ -309,8 +309,8 @@ export function ProductPage({
           <article className="tile blue">
             <h2>Keys stay put</h2>
             <p>
-              Pairing codes expire and work once. Device keys stay on the
-              computer, protected by Windows DPAPI.
+              Each device makes its own key, and the key stays there. Pairing
+              codes expire and work once.
             </p>
           </article>
           <article className="tile coral">

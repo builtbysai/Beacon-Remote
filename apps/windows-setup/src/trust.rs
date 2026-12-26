@@ -1,29 +1,18 @@
 //! One-time trust of Beacon Remote's own signing certificate (ADR 0035).
 //!
-//! The installer carries the public certificate. With the person's approval (one Windows administrator prompt) it
-//! is added to this computer's Trusted Root Certification Authorities and Trusted Publishers, after its SHA-256
+//! The installer carries the public certificate. When the person sets up unattended access, the same Windows
+//! administrator approval runs this program's worker, and the certificate is added to this computer's Trusted Root Certification Authorities and Trusted Publishers, after its SHA-256
 //! fingerprint is checked against the one fixed at build time. Certificates the owner has revoked are removed from
 //! both and added to Disallowed. Nothing here touches the machine's stores except from the elevated worker
-//! (`--trust-certificate`, `--remove-trust`), which the installer starts only after the person says yes.
+//! (`--trust-certificate`, `--remove-trust`), which only the approved setup and the uninstaller start.
 use sha2::{Digest, Sha256};
 use std::{env, ffi::c_void, iter::once};
-use windows::{
-    core::{w, HSTRING, PCWSTR},
-    Win32::{
-        Foundation::{CloseHandle, HANDLE},
-        Security::Cryptography::{
-            CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateContext,
-            CertDeleteCertificateFromStore, CertFindCertificateInStore, CertFreeCertificateContext,
-            CertOpenStore, CERT_FIND_EXISTING, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
-            CERT_STORE_ADD_REPLACE_EXISTING, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
-            CERT_SYSTEM_STORE_LOCAL_MACHINE, HCERTSTORE, X509_ASN_ENCODING,
-        },
-        System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
-        UI::{
-            Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
-            WindowsAndMessaging::SW_HIDE,
-        },
-    },
+use windows::Win32::Security::Cryptography::{
+    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateContext,
+    CertDeleteCertificateFromStore, CertFindCertificateInStore, CertFreeCertificateContext,
+    CertOpenStore, CERT_FIND_EXISTING, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
+    CERT_STORE_ADD_REPLACE_EXISTING, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
+    CERT_SYSTEM_STORE_LOCAL_MACHINE, HCERTSTORE, X509_ASN_ENCODING,
 };
 
 type Error = Box<dyn std::error::Error>;
@@ -45,20 +34,6 @@ pub fn fingerprint(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Four-character groups, two lines, easy to compare by eye.
-pub fn grouped(hex: &str) -> String {
-    let groups: Vec<&str> = hex
-        .as_bytes()
-        .chunks(4)
-        .map(|chunk| std::str::from_utf8(chunk).unwrap_or(""))
-        .collect();
-    groups
-        .chunks(8)
-        .map(|line| line.join(" "))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// The revoked certificates bundled at build time: each is a little-endian u32 length and its bytes.
 fn parse_revoked(mut blob: &[u8]) -> Vec<&[u8]> {
     let mut found = Vec::new();
@@ -77,10 +52,6 @@ fn parse_revoked(mut blob: &[u8]) -> Vec<&[u8]> {
 /// Whether this build carries a certificate whose bytes match the fingerprint it was built with.
 pub fn available() -> bool {
     !CERTIFICATE.is_empty() && fingerprint(CERTIFICATE) == EXPECTED_SHA256
-}
-
-pub fn certificate_fingerprint() -> String {
-    fingerprint(CERTIFICATE)
 }
 
 struct Store(HCERTSTORE);
@@ -199,6 +170,7 @@ impl Stores {
         self.root.contains(der) && self.publisher.contains(der)
     }
 
+    #[cfg(test)]
     fn revocations_pending(&self, revoked: &[&[u8]]) -> bool {
         revoked.iter().any(|der| {
             self.root.contains(der)
@@ -230,20 +202,6 @@ impl Stores {
     }
 }
 
-/// True when this computer has nothing left to do: the certificate is trusted and revocations are applied.
-/// Also true when this build has no certificate. Reads only; needs no administrator rights.
-pub fn settled() -> bool {
-    if !available() {
-        return true;
-    }
-    match Stores::machine(false) {
-        Ok(stores) => {
-            stores.is_trusted(CERTIFICATE) && !stores.revocations_pending(&parse_revoked(REVOKED))
-        }
-        Err(_) => false,
-    }
-}
-
 /// True when the certificate is trusted here (so uninstall can offer to withdraw it).
 pub fn trusted() -> bool {
     available()
@@ -269,31 +227,6 @@ pub fn withdraw_now() -> Result<(), Error> {
     Ok(())
 }
 
-/// Runs this executable again with `argument`, asking Windows for administrator approval first, and waits.
-/// Returns the worker's exit code; `Err` if the person declined the prompt or it could not start.
-pub fn elevated(argument: &str) -> Result<u32, Error> {
-    let exe = HSTRING::from(env::current_exe()?.as_os_str());
-    let parameters = HSTRING::from(argument);
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
-        lpVerb: w!("runas"),
-        lpFile: PCWSTR(exe.as_ptr()),
-        lpParameters: PCWSTR(parameters.as_ptr()),
-        nShow: SW_HIDE.0,
-        ..Default::default()
-    };
-    unsafe {
-        ShellExecuteExW(&mut info)?;
-        let process: HANDLE = info.hProcess;
-        WaitForSingleObject(process, INFINITE);
-        let mut code = 1u32;
-        let _ = GetExitCodeProcess(process, &mut code);
-        let _ = CloseHandle(process);
-        Ok(code)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,15 +244,12 @@ mod tests {
     }
 
     #[test]
-    fn fingerprints_are_upper_case_hex_in_readable_groups() {
+    fn fingerprints_are_upper_case_hex() {
         let hex = fingerprint(b"beacon");
         assert_eq!(hex.len(), 64);
         assert!(hex
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_lowercase()));
-        let shown = grouped(&hex);
-        assert_eq!(shown.lines().count(), 2);
-        assert_eq!(shown.replace([' ', '\n'], ""), hex);
     }
 
     #[test]

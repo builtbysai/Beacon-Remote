@@ -3808,6 +3808,10 @@ code.hash {
   margin-bottom: 8px;
 }
 
+.approve-actions {
+  margin-top: 20px;
+}
+
 /* Long names (review R16): two lines at most in the list and three in the details; the full name stays in the
    button's text for assistive technology and in its tooltip. */
 .device-name {

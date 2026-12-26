@@ -86,6 +86,7 @@ fn main() {
     let link = std::env::args().find(|argument| argument.starts_with("beaconremote:"));
     if host_window::show(
         std::env::args().any(|argument| argument == "--background"),
+        std::env::args().any(|argument| argument == "--first-run"),
         link,
     )
     .is_err()

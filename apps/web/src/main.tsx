@@ -20,6 +20,8 @@ import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
 import { PairComputer } from "./PairComputer.js";
+import { ApproveComputer } from "./ApproveComputer.js";
+import { clearPairRequest, takePairRequest } from "./pair-request.js";
 import { SessionHistory } from "./SessionHistory.js";
 import { ComputerInspector } from "./ComputerInspector.js";
 import { replacesRemoved } from "./computer-replacement.js";
@@ -56,6 +58,9 @@ const verification = new URLSearchParams(window.location.hash.slice(1)).get(
 );
 if (invitation || recovery || verification)
   window.history.replaceState(null, "", window.location.pathname);
+
+// A computer asking to be added (#pair=…): read first, so the address is already #computers below.
+const pairRequested = takePairRequest();
 
 // A technician's support link: the token stays in the address so a reload keeps the page working.
 function supportFromHash(): string | null {
@@ -130,6 +135,8 @@ function App() {
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
   useEffect(() => {
     const change = () => {
+      const asked = takePairRequest();
+      if (asked) setPairRequest(asked);
       assistEpoch.current++;
       connecting.current?.abort();
       closeSignIn();
@@ -140,7 +147,6 @@ function App() {
       setEntry(
         hash === "#signup" ? "signup" : hash === "#forgot" ? "forgot" : null,
       );
-      setSupportToken(supportFromHash());
       setSupportToken(supportFromHash());
       setPage(pageFromHash());
       setPairOpen(false);
@@ -181,6 +187,7 @@ function App() {
   const [machines, setMachines] = useState<Machine[] | null>(null);
   const [error, setError] = useState("");
   const [pairOpen, setPairOpen] = useState(false);
+  const [pairRequest, setPairRequest] = useState(pairRequested);
   const addComputer = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   // The computer being woken by "Wake & connect", if any.
@@ -1117,6 +1124,9 @@ function App() {
                     ? "Create account"
                     : "Sign in"}
               </h1>
+              {pairRequest && !recoverToken && !recovered && !invite && (
+                <p>Sign in, or create an account, to add your computer.</p>
+              )}
               {(recoverToken || recovered || invite) && (
                 <p>
                   {recoverToken
@@ -1274,7 +1284,7 @@ function App() {
             <button
               ref={addComputer}
               onClick={() => setPairOpen(true)}
-              disabled={busy || pairOpen}
+              disabled={busy || pairOpen || Boolean(pairRequest)}
             >
               Add a computer
             </button>
@@ -1300,7 +1310,21 @@ function App() {
               Connection lost. Status may be out of date.
             </p>
           )}
-          {pairOpen && (
+          {pairRequest && (
+            <ApproveComputer
+              key={pairRequest}
+              code={pairRequest}
+              onAdded={(id) => {
+                clearPairRequest();
+                void paired(id);
+              }}
+              onClose={() => {
+                clearPairRequest();
+                setPairRequest(null);
+              }}
+            />
+          )}
+          {pairOpen && !pairRequest && (
             <PairComputer
               onPaired={(id) => void paired(id)}
               onClose={() => {
@@ -1309,7 +1333,7 @@ function App() {
               }}
             />
           )}
-          {(machines.length > 0 || !pairOpen) && (
+          {(machines.length > 0 || (!pairOpen && !pairRequest)) && (
             <div
               className={
                 selected

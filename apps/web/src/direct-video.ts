@@ -10,7 +10,7 @@ export const directVideoStats = {
   frames: 0,
   decoded: 0,
   shown: 0,
-  /** Not decoded: waiting for a keyframe, too far behind, or already decoded from its copy. */
+  /** Not decoded: waiting for a keyframe, or already decoded from its copy. */
   skipped: 0,
   dropped: 0,
   /** Copies of small frames received on their own channel, and how many of them came before the video did. */
@@ -170,6 +170,9 @@ export class FrameOrder<T> {
 /** Baseline H.264 up to level 5.1 (4K), in Annex B form as the computer's encoder writes it. */
 const CODEC = "avc1.42E033";
 
+/** Frames waiting for the decoder before it is given up: half a second at 60 a second. */
+const BEHIND_MAX = 30;
+
 /** What an encoded frame from the receiver looks like here (Chrome's RTCEncodedVideoFrame). */
 export type EncodedFrame = {
   type: "key" | "delta" | "empty";
@@ -250,9 +253,11 @@ export class DirectVideo {
   private decode({ key, data }: Encoded) {
     const decoder = this.decoder;
     if (this.closed || !decoder || decoder.state !== "configured") return;
-    // Far behind (a slow decoder): wait for the next keyframe rather than show old pictures late.
-    if (!key && decoder.decodeQueueSize > 4) {
-      directVideoStats.skipped += 1;
+    // Every frame builds on the one before it, so none may be left out: a short pile-up is decoded and `show` drops the
+    // late pictures. A decoder this far behind will not catch up, and no keyframe comes unasked, so the ordinary track
+    // takes over.
+    if (decoder.decodeQueueSize > BEHIND_MAX) {
+      this.fail("decoder too far behind");
       return;
     }
     // This page's own clock: a copy does not carry the video's timestamp.

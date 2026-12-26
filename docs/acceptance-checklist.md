@@ -96,11 +96,9 @@ not the historical hosted APK. Attended and unattended paths have separate accep
 
 ## 8. Signed installer and trusting the certificate
 
-- [ ] Run `BeaconRemoteSetup-<commit>.exe` on a computer that does not trust the certificate. It offers once to
-      trust it and shows a fingerprint; compare it with the Downloads page. Choose Yes, approve the Windows
-      administrator prompt: Beacon Remote installs, and `Get-AuthenticodeSignature` on the installed programs says
-      Valid.
-- [ ] Run the installer again: it does not ask again.
+- [ ] Run `BeaconRemoteSetup-<commit>.exe` on a computer that does not trust the certificate. It asks one question and
+      no administrator approval; the browser opens and asks to add the computer. Turn on unattended access and approve
+      the one administrator prompt: `Get-AuthenticodeSignature` on the installed programs says Valid.
 - [ ] On another computer run `Trust-BeaconRemote.ps1 -Fingerprint <the Downloads page value>`; run it a second time
       and it says "Already trusted". `-Status` reports it; `-Remove` takes it away.
 - [ ] Publish a newer build and let an installed host update itself: the new programs are still signed.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FrameOrder, frameCount } from "../src/direct-video.js";
+import { DirectVideo, FrameOrder, frameCount } from "../src/direct-video.js";
 
 test("decoding starts at a keyframe and follows each frame after it", () => {
   const order = new FrameOrder<string>();
@@ -68,4 +68,61 @@ test("the computer's frame number is read from in front of the picture", () => {
   assert.equal(frameCount(unit(0x80, 0x80, 0x80, 0x02, 0xac)), null);
   assert.equal(frameCount(new Uint8Array([0, 0, 0, 1, 0x41, 9]).buffer), null);
   assert.equal(frameCount(new ArrayBuffer(0)), null);
+});
+
+test("a slow decoder gets every frame, and one that cannot catch up hands over to the ordinary track", async () => {
+  const fake = globalThis as Record<string, unknown>;
+  const decoded: string[] = [];
+  let queue = 0;
+  fake.MediaStreamTrackGenerator = class {
+    writable = new WritableStream();
+    stop() {}
+  };
+  fake.VideoDecoder = class {
+    state = "configured";
+    get decodeQueueSize() {
+      return queue;
+    }
+    configure() {}
+    decode(chunk: { type: string }) {
+      decoded.push(chunk.type);
+    }
+    close() {
+      this.state = "closed";
+    }
+  };
+  fake.EncodedVideoChunk = class {
+    type: string;
+    constructor(init: { type: string }) {
+      this.type = init.type;
+    }
+  };
+  try {
+    let failed = 0;
+    const video = new DirectVideo({
+      stream: () => undefined,
+      failed: () => failed++,
+    });
+    const feed = (type: "key" | "delta", frameId: number) =>
+      video.feed({
+        type,
+        timestamp: 0,
+        data: new ArrayBuffer(8),
+        getMetadata: () => ({ frameId }),
+      });
+    feed("key", 1);
+    queue = 10;
+    feed("delta", 2);
+    feed("delta", 3);
+    assert.deepEqual(decoded, ["key", "delta", "delta"]);
+    queue = 31;
+    feed("delta", 4);
+    feed("delta", 5);
+    assert.equal(decoded.length, 3);
+    assert.equal(failed, 1);
+  } finally {
+    delete fake.MediaStreamTrackGenerator;
+    delete fake.VideoDecoder;
+    delete fake.EncodedVideoChunk;
+  }
 });

@@ -625,6 +625,115 @@ pub fn pair(server: &str, name: &str, code: String) -> Result<(), HostError> {
     store_identity(&server, machine_id, &key)
 }
 
+/// Asks to join the account of whoever approves this computer in the browser: the server gives a short code, the
+/// browser opens on the page that asks about it, and this waits for the answer. `opened` gets the code (to compare with
+/// the page) and the page's address (to open again).
+pub fn pair_in_browser(
+    server: &str,
+    name: &str,
+    cancel: &AtomicBool,
+    opened: impl FnOnce(String, String),
+) -> Result<(), HostError> {
+    if state_path()?.exists() {
+        return Err("This computer is already paired".into());
+    }
+    let client = client()?;
+    let server = validate_server(server)?;
+    if name.trim().is_empty() || name.chars().count() > 80 {
+        return Err("Give this computer a name of up to 80 characters".into());
+    }
+    let key = SigningKey::generate(&mut rand::rng());
+    let response = client
+        .post(server.join("/api/device-pairing/start")?)
+        .json(&serde_json::json!({
+            "version": 1, "name": name, "publicKey": STANDARD.encode(key.verifying_key().as_bytes()),
+        }))
+        .send()?;
+    if !response.status().is_success() {
+        return Err("The server did not accept the request. Try again in a minute".into());
+    }
+    let body: serde_json::Value = response.json()?;
+    let code = body["userCode"].as_str().unwrap_or_default().to_owned();
+    let token = zeroize::Zeroizing::new(body["pollToken"].as_str().unwrap_or_default().to_owned());
+    let page = approval_page(&server, &code).ok_or("Unexpected answer from the server")?;
+    open_in_browser(&page);
+    opened(code, page);
+    let deadline = std::time::Instant::now()
+        + Duration::from_secs(body["expiresInSeconds"].as_u64().unwrap_or(600).min(900));
+    while !cancel.load(Ordering::Acquire) {
+        if std::time::Instant::now() >= deadline {
+            return Err(
+                "Nobody approved it in time. Select Continue in browser to try again".into(),
+            );
+        }
+        pause(cancel, Duration::from_secs(2));
+        // A dropped connection or a busy server is not an answer: ask again until the request runs out.
+        let Ok(response) = client
+            .post(server.join("/api/device-pairing/poll")?)
+            .json(&serde_json::json!({ "pollToken": &*token }))
+            .send()
+        else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let Ok(answer) = response.json::<serde_json::Value>() else {
+            continue;
+        };
+        match answer["status"].as_str() {
+            Some("approved") => {
+                let machine_id = answer["machineId"]
+                    .as_str()
+                    .ok_or("Unexpected answer from the server")?
+                    .to_owned();
+                uuid::Uuid::parse_str(&machine_id)?;
+                return store_identity(&server, machine_id, &key);
+            }
+            Some("pending") => {}
+            _ => {
+                return Err(
+                    "That request has ended. Select Continue in browser to try again".into(),
+                )
+            }
+        }
+    }
+    Err("Cancelled".into())
+}
+
+/// The page that asks the signed-in person about this code. The code is in the fragment, so it reaches no server log.
+fn approval_page(server: &reqwest::Url, code: &str) -> Option<String> {
+    let shape = code.len() == 9
+        && code.char_indices().all(|(at, c)| {
+            if at == 4 {
+                c == '-'
+            } else {
+                c.is_ascii_uppercase() || c.is_ascii_digit()
+            }
+        });
+    shape.then(|| format!("{server}#pair={code}"))
+}
+
+/// Opens a page made by `approval_page` in the person's own browser.
+pub fn open_in_browser(page: &str) {
+    #[cfg(windows)]
+    {
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                std::ptr::null_mut(),
+                wide("open").as_ptr(),
+                wide(page).as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = page;
+}
+
 /// Saves this computer's identity, readable only by this Windows account. It never replaces an existing one.
 fn store_identity(
     server: &reqwest::Url,
@@ -1335,5 +1444,20 @@ mod local_access_tests {
         };
         assert!(!tools_after(on, false, false));
         assert!(tools_after(on, true, false));
+    }
+}
+
+#[cfg(test)]
+mod browser_pairing_tests {
+    #[test]
+    fn the_approval_page_is_on_the_chosen_server_and_takes_only_a_code() {
+        let server = super::validate_server("https://remote.example.com").unwrap();
+        assert_eq!(
+            super::approval_page(&server, "AB3K-9PQ2").as_deref(),
+            Some("https://remote.example.com/#pair=AB3K-9PQ2")
+        );
+        for code in ["", "AB3K9PQ2", "ab3k-9pq2", "AB3K-9PQ2&x", "AB3K-9P\"2"] {
+            assert_eq!(super::approval_page(&server, code), None, "{code:?}");
+        }
     }
 }

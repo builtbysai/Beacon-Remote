@@ -249,6 +249,16 @@ const server = await createServer({
                   if (pairingMode === "expired") item.state = "expired";
                 }
                 result = item;
+              } else if (req.url === "/api/device-pairing/lookup") {
+                if (body.userCode !== "AB3K-9PQ2") {
+                  res.statusCode = 404;
+                  res.end("{}");
+                  return;
+                }
+                result = { name: pairingMachine.name, expiresInSeconds: 600 };
+              } else if (req.url === "/api/device-pairing/approve") {
+                pairedMachine = true;
+                result = { version: 1, machineId: pairingMachine.id };
               } else if (req.url === "/api/mfa/setup")
                 result = {
                   secret: "JBSWY3DPEHPK3PXP",
@@ -574,6 +584,9 @@ try {
   await waitFor(
     `document.documentElement.dataset.theme==='${systemIsDark ? "light" : "dark"}'`,
   );
+  await browser.command("Page.removeScriptToEvaluateOnNewDocument", {
+    identifier: injection.result.identifier,
+  });
   await browser.command("Emulation.setDeviceMetricsOverride", {
     width: 1440,
     height: 900,
@@ -657,13 +670,17 @@ try {
       "/downloads/BeaconRemoteHost-abcdef12.apk",
     ],
   );
-  assert.equal(
+  // Fingerprints are there for people who check them, closed until asked for.
+  assert.deepEqual(
     await browser.evaluate(
-      "document.querySelectorAll('.download-platform details').length",
+      "Array.from(document.querySelectorAll('.download-platform details')).map(el=>el.open)",
     ),
-    0,
+    [false, false],
   );
   await screenshot("downloads-desktop");
+  await browser.evaluate(
+    "document.querySelectorAll('.download-platform details').forEach(el=>{el.open=true})",
+  );
   for (const [width, height] of [
     [320, 480],
     [390, 640],
