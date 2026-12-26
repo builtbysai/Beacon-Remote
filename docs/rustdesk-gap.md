@@ -51,7 +51,10 @@ In the proposed order:
       150 MB file was sent, and another cancelled without leaving a part behind. Not live. Empty files are not sent, losing
       the connection in the middle of a list is covered only by unit tests, and listing a folder of this
       device needs Chrome or Edge
-- [ ] End an unattended connection after a chosen idle time
+- [ ] End an unattended connection after a chosen idle time. Built and passed on the VM on December 26 (Windows build
+      `685424d8`): the owner picks 5, 15, 30 or 60 minutes, or never, for each computer; "Still there?" came a minute
+      before, "Stay connected" kept it, and left alone it ended and did not reconnect. For the owner's own connection;
+      other unattended ones keep their fixed 30 minutes. Not live
 - [ ] Warnings in the activity log: repeated failed sign-ins and refused connections
 - [ ] A terminal on the computer without the desktop
 - [ ] A tunnel to a port on the computer or its network. It widens what a stolen account can reach, so it needs its own
