@@ -758,6 +758,14 @@ export function registerSigninAuthority(
           await client.query("ROLLBACK");
           return reply.code(404).send({ error: "Sign-in lease unavailable" });
         }
+        // Five minutes is the most for the Windows password screen. Once the computer reports its owner's own desktop,
+        // this is their whole session (ADR 0068), so it may last as long as any other: it used to drop and reconnect
+        // every five minutes. The 15 seconds between renewals stay.
+        await client.query(
+          `UPDATE signin_leases s SET deadline=GREATEST(s.deadline,s.created_at+make_interval(hours=>$2))
+           FROM signin_endpoints e WHERE s.id=$1 AND e.machine_id=s.machine_id AND e.state='owner-desktop'`,
+          [parsed.data.id, config.SESSION_MAX_HOURS ?? 12],
+        );
         const renewed = await client.query(
           `UPDATE signin_leases s SET expires_at=LEAST(now()+interval '15 seconds',s.deadline,b.expires_at)
         FROM browser_sessions b WHERE s.id=$1 AND b.token_hash=s.browser_token_hash RETURNING s.expires_at`,

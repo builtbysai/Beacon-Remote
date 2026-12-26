@@ -130,6 +130,22 @@ for (const continuity of [true, false])
         assert.equal(grant.statusCode, 200);
         const lease = grant.json().id as string;
         assert.equal(await live(lease), true);
+        // How long the renewals may go on for, in whole minutes from the start, and what the next one gives.
+        const renewed = async () => {
+          const reply = await post(`/api/signin/leases/${lease}/renew`);
+          assert.equal(reply.statusCode, 200);
+          const left = reply.json().expiresAtMillis - Date.now();
+          assert.ok(left > 0 && left <= 15_500);
+          return Number(
+            (
+              await pool.query(
+                "SELECT round(extract(epoch FROM deadline-created_at)/60) AS minutes FROM signin_leases WHERE id=$1",
+                [lease],
+              )
+            ).rows[0].minutes,
+          );
+        };
+        assert.equal(await renewed(), 5);
 
         // The owner signs in; the same worker reports that it continues on their desktop.
         const onward = await post(
@@ -139,6 +155,8 @@ for (const continuity of [true, false])
         assert.equal(onward.statusCode, continuity ? 200 : 409);
         assert.equal(await live(lease), continuity);
         if (continuity) {
+          // On the owner's desktop it is their whole session, still renewed every 15 seconds.
+          assert.equal(await renewed(), 12 * 60);
           const state = await app.inject({
             method: "GET",
             url: `/api/machines/${machine}/signin-authority`,

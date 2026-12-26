@@ -63,7 +63,7 @@ type Entry = {
 const queryContext = `SELECT s.id,s.account_id,s.machine_id,s.browser_token_hash,s.instance_id,s.console_session_id,e.worker_public_key,
   e.public_key,e.binding_timestamp,e.binding_nonce,e.binding_signature,
   GREATEST(0,FLOOR(EXTRACT(epoch FROM (LEAST(s.expires_at,s.deadline,b.expires_at,e.last_seen_at+interval '15 seconds')-now()))*1000))::int AS remaining,
-  LEAST(s.deadline,b.expires_at) AS relay_deadline
+  LEAST(s.deadline,b.expires_at,now()+interval '5 minutes') AS relay_deadline
   ${signinLeaseJoins} WHERE s.id=$1 AND ${signinLiveLease} AND e.worker_public_key IS NOT NULL`;
 const signals = z.discriminatedUnion("type", [
   z

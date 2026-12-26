@@ -436,7 +436,8 @@ domain and consumes replay nonces even when no lease matches. It returns only
 checks, and never renews a reservation or authorizes media. A fresh separate
 `/api/signin/authorize` proof is still required. Discovery responses are not cached.
 
-Leases last at most 15 seconds, have a five-minute absolute ceiling, and cannot
+Leases last at most 15 seconds, have a five-minute absolute ceiling (longer once the
+computer reports its owner's desktop, see ADR 0068), and cannot
 outlive the browser session or fresh endpoint presence. They bind the machine
 owner, exact browser token hash, ordinary standing-control policy version,
 separate endpoint generation, process instance and console session. A different
@@ -714,7 +715,7 @@ capture, OS input, GPU behavior, browser decoding or direct/relay acceptance.
 
 The browser now has a separate `SignInLease` lifecycle and strict shared HTTP
 response schemas. It anchors expiry before each request, clamps accepted lifetime
-to 15 seconds and retains the original five-minute monotonic/wall-clock cap.
+to 15 seconds and leaves the ceiling to the server, with a day as its own limit.
 Latency consumes that budget. Renewals are serialized, timeout/invalid metadata
 ends the context, and late replies cannot revive it. Stop first notifies local
 teardown and aborts pending work, then makes a bounded best-effort authenticated
