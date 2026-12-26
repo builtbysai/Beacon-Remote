@@ -1605,16 +1605,24 @@ async fn relayed(sender: &Arc<dyn RtpSender>, relays: &[(String, u16)]) -> Optio
                 .any(|(address, port)| *address == remote.address && *port == remote.port),
     )
 }
-/// The viewer's last report: the part of the packets that got lost, and the round trip in seconds.
+/// The part of the packets that got lost by the viewer's last report, and the path's last round trip in seconds. The
+/// library leaves the round trip out of the viewer's report; the connection's own checks measure it.
 async fn report(sender: &Arc<dyn RtpSender>) -> Option<(f64, f64)> {
+    use webrtc::peer_connection::RTCStatsReportEntry as Entry;
     let report = sender.get_stats(Instant::now()).await.ok()?;
-    let found = report.iter().find_map(|entry| match entry {
-        webrtc::peer_connection::RTCStatsReportEntry::RemoteInboundRtp(stats) => {
-            Some((stats.fraction_lost, stats.round_trip_time))
-        }
+    let loss = report.iter().find_map(|entry| match entry {
+        Entry::RemoteInboundRtp(stats) => Some(stats.fraction_lost),
         _ => None,
-    });
-    found
+    })?;
+    // A path left behind keeps its last number, which must not hold the picture down.
+    let trip = report
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::IceCandidatePair(pair) if pair.nominated => Some(pair.current_round_trip_time),
+            _ => None,
+        })
+        .min_by(f64::total_cmp);
+    Some((loss, trip.unwrap_or(0.0)))
 }
 struct LinkLanes<'a> {
     link: &'a crate::broker_link::Link,
