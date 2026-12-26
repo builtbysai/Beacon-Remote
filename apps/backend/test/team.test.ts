@@ -140,6 +140,34 @@ test(
       assert.equal(members.length, 1);
       assert.equal(members[0].group, "Office");
       assert.equal(members[0].computers, 1);
+      assert.equal(members[0].tools, null);
+
+      // Limiting a member's tools replaces their shares, so open connections end and none keeps the old limit.
+      const before = list[0]!.id;
+      const limit = (tools: string[] | null) =>
+        post(owner, "/api/team", {
+          email: member.email,
+          role: "technician",
+          group: "Office",
+          tools,
+        });
+      assert.equal((await limit(["print"])).statusCode, 200);
+      const limited = await shared();
+      assert.equal(limited.length, 1);
+      assert.notEqual(limited[0]!.id, before);
+      const tools = async () =>
+        (
+          await pool.query(
+            "SELECT tools FROM support_relationships WHERE id=$1",
+            [(await shared())[0]!.id],
+          )
+        ).rows[0].tools;
+      assert.deepEqual(await tools(), ["print"]);
+      // Saving the same limit again changes nothing.
+      assert.equal((await limit(["print"])).statusCode, 200);
+      assert.equal((await shared())[0]!.id, limited[0]!.id);
+      assert.equal((await limit(null)).statusCode, 200);
+      assert.equal(await tools(), null);
 
       // Putting the other computer in the group, or enrolling a new one there, brings it in.
       assert.equal(

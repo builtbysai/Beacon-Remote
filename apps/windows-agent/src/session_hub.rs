@@ -332,6 +332,7 @@ mod tests {
             display: "Primary display".into(),
             control: false,
             unlimited: false,
+            withheld: Vec::new(),
             detail: String::new(),
             deadline_ms: 5_000,
         };

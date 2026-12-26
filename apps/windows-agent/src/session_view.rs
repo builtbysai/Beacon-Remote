@@ -226,9 +226,19 @@ unsafe fn arrange(window: HWND, page: &mut Page) {
     place(CARD_VIEW, 28, 178, 226, 56, asked_control);
     place(CARD_CONTROL, 266, 178, 226, 56, asked_control);
     let top = if asked_control { 250 } else { 186 };
-    place(CK_FILES, 28, top, 464, 26, first.is_some());
-    place(CK_RECORD, 28, top + 30, 464, 26, first.is_some());
-    place(CK_AUDIO, 28, top + 60, 464, 26, first.is_some());
+    // What the owner withholds from this person is not offered; the rest closes up.
+    let mut row = top;
+    for (id, name) in [
+        (CK_FILES, "files"),
+        (CK_RECORD, "recording"),
+        (CK_AUDIO, "audio"),
+    ] {
+        let offered = first.is_some_and(|(p, _)| !p.withheld.iter().any(|held| held == name));
+        place(id, 28, row, 464, 26, offered);
+        if offered {
+            row += 30;
+        }
+    }
     place(
         DECLINE,
         28,
@@ -746,6 +756,7 @@ mod preview {
             display: "Primary display".into(),
             control: kind == PromptKind::First,
             unlimited: false,
+            withheld: Vec::new(),
             detail: "Allow mouse and keyboard for this connection".into(),
             deadline_ms: 120_000,
         }

@@ -52,6 +52,7 @@ try {
       "relationship_id",
       "handoff_browser_token_hash",
       "driving",
+      "tools",
       "control_asked_at",
       "host_instance_id",
       "host_console_session_id",
@@ -87,6 +88,7 @@ try {
       "expires_at",
       "created_at",
       "revoked_at",
+      "tools",
     ],
     support_invitations: [
       "code_hash",
@@ -120,6 +122,7 @@ try {
       "created_at",
       "displays",
       "viewer_limit",
+      "person_tools",
     ],
     heartbeat_nonces: ["machine_id", "nonce", "received_at"],
     audit_events: ["id", "account_id", "machine_id", "action", "occurred_at"],

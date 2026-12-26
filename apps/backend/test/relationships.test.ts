@@ -52,7 +52,7 @@ test(
     });
     let address = 1;
     const ip = () => `198.51.100.${address++}`;
-    const beat = async () => {
+    const beat = async (more: object = {}) => {
       const timestamp = Date.now();
       const nonce = randomUUID();
       const response = await app.inject({
@@ -68,11 +68,17 @@ test(
             Buffer.from(heartbeatMessage(machine, timestamp, nonce)),
             keys.privateKey,
           ).toString("base64"),
+          ...more,
         },
       });
       assert.equal(response.statusCode, 200);
       return response.json() as {
-        sessions: { id: string; approval: string; controller: string }[];
+        sessions: {
+          id: string;
+          approval: string;
+          controller: string;
+          tools?: string[];
+        }[];
       };
     };
     const statusOf = async (id: string) =>
@@ -272,6 +278,61 @@ test(
           remoteAddress: ip(),
           payload: { capability },
         });
+      // The owner's limit for one person travels with the connection, and only to a computer that keeps to it.
+      const limited = await grant("owner", {
+        ...share,
+        tools: ["clipboard", "files", "files"],
+      });
+      const limitedId = limited.json().id as string;
+      const ended = () =>
+        pool.query(
+          "UPDATE view_sessions SET status='ended' WHERE machine_id=$1",
+          [machine],
+        );
+      assert.equal((await asHelper(limitedId)).statusCode, 412);
+      await beat({ personTools: true });
+      const held = await asHelper(limitedId);
+      assert.equal(held.statusCode, 200);
+      const sent = (await beat({ personTools: true })).sessions[0]!;
+      assert.equal(sent.id, held.json().id);
+      assert.deepEqual(sent.tools, ["files", "clipboard"]);
+      await ended();
+      // A computer that goes back to an older version is refused again.
+      await beat();
+      assert.equal((await asHelper(limitedId)).statusCode, 412);
+      // "Everything" is no limit, control is not a tool, and an empty list is the screen only.
+      const every = [
+        "files",
+        "audio",
+        "recording",
+        "drive",
+        "print",
+        "clipboard",
+        "ui_tree",
+      ];
+      assert.equal(
+        (await grant("owner", { ...share, tools: ["control"] })).statusCode,
+        400,
+      );
+      const stored = async (tools: string[]) => {
+        const id = (await grant("owner", { ...share, tools })).json().id;
+        return (
+          await pool.query(
+            "SELECT tools FROM support_relationships WHERE id=$1",
+            [id],
+          )
+        ).rows[0].tools;
+      };
+      assert.equal(await stored(every), null);
+      assert.deepEqual(await stored([]), []);
+      await pool.query(
+        "UPDATE support_relationships SET revoked_at=now() WHERE machine_id=$1 AND id<>$2",
+        [machine, viewOnly],
+      );
+      await pool.query(
+        "UPDATE support_relationships SET revoked_at=NULL WHERE id=$1",
+        [viewOnly],
+      );
       // Before the computer agrees, the Allow is still required.
       const asked = await asHelper(viewOnly);
       assert.equal(asked.json().approval, "local");

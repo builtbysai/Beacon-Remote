@@ -32,6 +32,9 @@ pub struct Prompt {
     pub control: bool,
     /// The session has no fixed end (first requests).
     pub unlimited: bool,
+    /// Extras not offered, because the owner withholds them from this person: "files", "recording", "audio".
+    #[serde(default)]
+    pub withheld: Vec<String>,
     /// What the extra access is, in words (more requests).
     pub detail: String,
     /// Milliseconds the person has to answer.
@@ -184,6 +187,7 @@ mod tests {
             display: "Primary display".into(),
             control: true,
             unlimited: false,
+            withheld: Vec::new(),
             detail: String::new(),
             deadline_ms: 120_000,
         }

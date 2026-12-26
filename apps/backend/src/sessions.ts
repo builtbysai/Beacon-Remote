@@ -11,6 +11,8 @@ import {
   hostProofWire,
   sessionPermissionSignal,
   supportCode,
+  personTool,
+  personTools,
 } from "../../../packages/protocol/src/index.js";
 import { relayCredentials, relayExpiry } from "./relay.js";
 import { interactiveReadySql } from "./machine-readiness.js";
@@ -30,6 +32,7 @@ type Session = {
   policy_version: number | null;
   display_id: string | null;
   relationship_id: string | null;
+  tools: string[] | null;
   host_instance_id: string | null;
   host_console_session_id: number | string | null;
   handoff_browser_token_hash: string | null;
@@ -475,6 +478,7 @@ export async function registerSessions(
       displayId: string | null;
       support: boolean;
       relationshipId?: string;
+      tools?: string[] | null;
       hostContext?: { instanceId: string; consoleSessionId: number };
       handoffBrowser?: string;
     },
@@ -566,13 +570,14 @@ export async function registerSessions(
       policy_version: byPolicy ? policy!.version : null,
       display_id: input.displayId,
       relationship_id: input.relationshipId ?? null,
+      tools: input.tools ?? null,
       host_instance_id: input.hostContext?.instanceId ?? null,
       host_console_session_id: input.hostContext?.consoleSessionId ?? null,
       handoff_browser_token_hash: input.handoffBrowser ?? null,
       driving,
     };
     await client.query(
-      "INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,approval,policy_version,display_id,relationship_id,host_instance_id,host_console_session_id,handoff_browser_token_hash,driving) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+      "INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,approval,policy_version,display_id,relationship_id,host_instance_id,host_console_session_id,handoff_browser_token_hash,driving,tools) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
       [
         session.id,
         input.account,
@@ -590,6 +595,7 @@ export async function registerSessions(
         session.host_console_session_id,
         session.handoff_browser_token_hash,
         session.driving,
+        session.tools,
       ],
     );
     const action = `${session.capability === "desktop:control" ? "desktop.control" : "desktop.view"}.requested:${session.source}`;
@@ -907,6 +913,7 @@ export async function registerSessions(
         email: z.email().max(254),
         capability: z.enum(["desktop:view", "desktop:control"]),
         days: z.number().int().min(1).max(90),
+        tools: z.array(personTool).max(7).nullable().optional(),
       })
       .strict()
       .safeParse(request.body);
@@ -946,8 +953,15 @@ export async function registerSessions(
       const id = randomUUID();
       const expiresAt = new Date(Date.now() + body.data.days * 86_400_000);
       await client.query(
-        "INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at) VALUES ($1,$2,$3,$4,$5)",
-        [id, path.data.id, helper.rows[0]!.id, body.data.capability, expiresAt],
+        "INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,tools) VALUES ($1,$2,$3,$4,$5,$6)",
+        [
+          id,
+          path.data.id,
+          helper.rows[0]!.id,
+          body.data.capability,
+          expiresAt,
+          personTools(body.data.tools),
+        ],
       );
       await client.query(
         "INSERT INTO audit_events(account_id,machine_id,action) VALUES ($1,$2,$3)",
@@ -973,7 +987,7 @@ export async function registerSessions(
     if (!path.success)
       return reply.code(400).send({ error: "Invalid computer" });
     const result = await pool.query(
-      `SELECT r.id,a.email AS "helperEmail",r.capability,(r.team_member_id IS NOT NULL) AS team,
+      `SELECT r.id,a.email AS "helperEmail",r.capability,r.tools,(r.team_member_id IS NOT NULL) AS team,
               CASE WHEN r.team_member_id IS NULL THEN (extract(epoch FROM r.expires_at)*1000)::bigint END AS "expiresAtMillis"
        FROM support_relationships r JOIN accounts a ON a.id=r.helper_account_id
        JOIN machines m ON m.id=r.machine_id
@@ -1075,8 +1089,10 @@ export async function registerSessions(
           machine_id: string;
           capability: string;
           machine_name: string;
+          tools: string[] | null;
+          person_tools: boolean;
         }>(
-          `SELECT r.machine_id,r.capability,m.name AS machine_name FROM support_relationships r
+          `SELECT r.machine_id,r.capability,r.tools,m.person_tools,m.name AS machine_name FROM support_relationships r
            JOIN machines m ON m.id=r.machine_id
            WHERE r.id=$1 AND r.helper_account_id=$2 AND r.revoked_at IS NULL AND r.expires_at>now()
              AND ${interactiveReadySql}
@@ -1096,8 +1112,16 @@ export async function registerSessions(
           await client.query("ROLLBACK");
           return reply.code(403).send({ error: "Control unavailable" });
         }
+        // An older computer or a phone would ignore the owner's limit, so it gets no limited connection at all.
+        if (relationship.tools && !relationship.person_tools) {
+          await client.query("ROLLBACK");
+          return reply
+            .code(412)
+            .send({ error: "The computer needs an update first" });
+        }
         const opened = await openSession(client, {
           account,
+          tools: relationship.tools,
           machineId: relationship.machine_id,
           source: "desktop",
           capability: body.data.capability,
@@ -1802,6 +1826,7 @@ export async function registerSessions(
           approval: session.approval,
           displayId: session.display_id,
           viaRelationship: session.relationship_id !== null,
+          ...(session.tools ? { tools: session.tools } : {}),
           approvalExpiresAtMillis: session.created_at.getTime() + 120000,
           reconnectSeconds: reconnectSeconds(session),
           iceServers: sessionIce(session),

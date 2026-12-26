@@ -12,6 +12,16 @@ export const sessionPermission = z.enum([
 ]);
 export type SessionPermission = z.infer<typeof sessionPermission>;
 
+/** What the owner can withhold from one person (ADR 0077). Control is apart: it is the person's role. */
+export const personTool = sessionPermission.exclude(["control"]);
+export type PersonTool = z.infer<typeof personTool>;
+/** The chosen tools in one fixed order without repeats; all of them is null, which means no limit. */
+export function personTools(chosen: readonly PersonTool[] | null | undefined) {
+  if (!chosen) return null;
+  const kept = personTool.options.filter((tool) => chosen.includes(tool));
+  return kept.length === personTool.options.length ? null : kept;
+}
+
 const generation = z.number().int().min(0).max(1024);
 const options = z.strictObject({
   type: z.literal("permission-options"),

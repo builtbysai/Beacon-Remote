@@ -2,6 +2,10 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import {
+  personTool,
+  personTools,
+} from "../../../packages/protocol/src/session-permissions.js";
 
 export const MAX_TEAM_MEMBERS = 15;
 // Team shares carry no expiry of their own; they last until the member or the computer leaves the team's scope.
@@ -13,6 +17,7 @@ const memberBody = z
     email: z.email().max(254),
     role,
     group: z.string().trim().min(1).max(40).nullable().optional(),
+    tools: z.array(personTool).max(7).nullable().optional(),
   })
   .strict();
 const memberParams = z.object({ id: z.uuid() });
@@ -35,14 +40,15 @@ export async function syncTeam(
          SELECT 1 FROM team_members t JOIN machines m ON m.id=r.machine_id
          WHERE t.id=r.team_member_id AND t.removed_at IS NULL AND m.revoked_at IS NULL
            AND (t.group_name IS NULL OR m.group_name=t.group_name)
+           AND r.tools IS NOT DISTINCT FROM t.tools
            AND r.capability = CASE t.role WHEN 'technician' THEN 'desktop:control' ELSE 'desktop:view' END)
      RETURNING r.id`,
     [owner],
   );
   await client.query(
-    `INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,team_member_id)
+    `INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,team_member_id,tools)
      SELECT gen_random_uuid(), m.id, t.member_account_id,
-            CASE t.role WHEN 'technician' THEN 'desktop:control' ELSE 'desktop:view' END, $2::timestamptz, t.id
+            CASE t.role WHEN 'technician' THEN 'desktop:control' ELSE 'desktop:view' END, $2::timestamptz, t.id, t.tools
      FROM team_members t
      JOIN machines m ON m.account_id=t.owner_account_id AND m.revoked_at IS NULL AND m.support_link_id IS NULL
           AND (t.group_name IS NULL OR m.group_name=t.group_name)
@@ -67,7 +73,7 @@ export function registerTeam(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const result = await pool.query(
-      `SELECT t.id,a.email,t.role,t.group_name AS "group",
+      `SELECT t.id,a.email,t.role,t.tools,t.group_name AS "group",
               (extract(epoch FROM t.created_at)*1000)::bigint AS "addedAtMillis",
               (SELECT count(*)::int FROM support_relationships r
                 WHERE r.team_member_id=t.id AND r.revoked_at IS NULL) AS computers
@@ -108,14 +114,15 @@ export function registerTeam(
         return reply.code(404).send({ error: "Could not add that account" });
       }
       const group = body.data.group ?? null;
+      const tools = personTools(body.data.tools);
       const existing = await client.query<{ id: string }>(
         "SELECT id FROM team_members WHERE owner_account_id=$1 AND member_account_id=$2 AND removed_at IS NULL",
         [account, person.rows[0]!.id],
       );
       if (existing.rowCount) {
         await client.query(
-          "UPDATE team_members SET role=$2,group_name=$3 WHERE id=$1",
-          [existing.rows[0]!.id, body.data.role, group],
+          "UPDATE team_members SET role=$2,group_name=$3,tools=$4 WHERE id=$1",
+          [existing.rows[0]!.id, body.data.role, group, tools],
         );
       } else {
         const count = await client.query(
@@ -127,8 +134,8 @@ export function registerTeam(
           return reply.code(409).send({ error: "Too many team members" });
         }
         await client.query(
-          "INSERT INTO team_members(id,owner_account_id,member_account_id,role,group_name) VALUES (gen_random_uuid(),$1,$2,$3,$4)",
-          [account, person.rows[0]!.id, body.data.role, group],
+          "INSERT INTO team_members(id,owner_account_id,member_account_id,role,group_name,tools) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5)",
+          [account, person.rows[0]!.id, body.data.role, group, tools],
         );
       }
       const revoked = await syncTeam(client, account);

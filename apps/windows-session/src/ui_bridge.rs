@@ -83,6 +83,8 @@ pub struct FirstRequest {
     pub control: bool,
     pub unlimited: bool,
     pub display: String,
+    /// Extras the owner does not let this person use; the window does not offer them.
+    pub withheld: Vec<String>,
 }
 
 struct Answer {
@@ -607,6 +609,7 @@ impl Asker {
             display: request.display.clone(),
             control: request.control,
             unlimited: request.unlimited,
+            withheld: request.withheld.clone(),
             detail: String::new(),
             deadline_ms: 0,
         };
@@ -646,6 +649,7 @@ pub fn request_live_permission(
         display: display.to_owned(),
         control: false,
         unlimited: false,
+        withheld: Vec::new(),
         detail: scope.detail().to_owned(),
         deadline_ms: 0,
     };
@@ -682,6 +686,7 @@ pub(crate) fn declines_on_a_desktop_that_gets_no_input() -> bool {
         display: "Primary display".into(),
         control: false,
         unlimited: false,
+        withheld: Vec::new(),
         detail: String::new(),
         deadline_ms: 0,
     };
@@ -735,6 +740,7 @@ mod tests {
             display: "Primary display".into(),
             control: true,
             unlimited: false,
+            withheld: Vec::new(),
             detail: String::new(),
             deadline_ms: 0,
         }

@@ -880,6 +880,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             "consoleSessionId":console,
             "displays": local_displays(),
             "viewers": sessions::VIEWERS,
+            "personTools": true,
             "network": network_report(),
         })).send();
         match response {
