@@ -21,6 +21,14 @@ timestamp, and nonce; the server rejects forgery, stale timestamps and replay.
 Revocation prevents presence immediately on the server and terminates the agent
 when it next receives rejection. No desktop session is created by enrollment.
 
+The server relays how a viewer and a computer find each other, but it cannot
+pose as the computer on an unattended connection: the computer's own key vouches
+for the connection, and the viewer checks it against the key it has remembered
+before it answers ([ADR 0061](decisions/0061-peer-authentication-above-signaling.md)).
+Approved connections are checked the same way, and refused without a proof only
+once a proof was seen before or the strict setting is on. The computer does not
+yet check the viewer: it takes the server's word for who is connecting.
+
 Browser session tokens are random, stored hashed, eight-hour, HTTP-only,
 SameSite=Strict, Secure in production. Login and enrollment are rate-limited;
 write routes require an exact Origin. Account IDs constrain every inventory and
