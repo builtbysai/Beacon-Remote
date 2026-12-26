@@ -12,7 +12,7 @@ import {
 } from "../../../packages/protocol/src/index.js";
 import { sessionPermissionSignal } from "../../../packages/protocol/src/session-permissions.js";
 import type { Config } from "./config.js";
-import { relayCredentials, relayShare } from "./relay.js";
+import { relayCredentials, RelayDivision } from "./relay.js";
 import { SessionPermissionRequests } from "./session-permissions.js";
 import {
   signinLiveLease,
@@ -58,10 +58,6 @@ type Entry = {
   lastPong: Partial<Record<Role, number>>;
   announced: Partial<Record<Role, boolean>>;
   paired: boolean;
-  /** Goes through the relay, by the worker's word: it gets a share of it (ADR 0079). */
-  relayed: boolean;
-  /** The share the worker was last told, in bits per second. */
-  share?: number;
   /** ADR 0068 stage 2: live permission requests on a continuing lease (created on first use). */
   permissions?: SessionPermissionRequests;
 };
@@ -148,7 +144,7 @@ export function registerSigninSignaling(
     if (entry.closed) return Promise.resolve();
     entry.closed = true;
     clearInterval(entry.timer);
-    if (entry.relayed) divideRelay();
+    relay.set(id, false);
     closeSocket(entry.viewer);
     closeSocket(entry.worker);
     entry.ending = (async () => {
@@ -210,21 +206,12 @@ export function registerSigninSignaling(
       if (error) void finish(id);
     });
   }
-  /** Tells every relayed connection its part of the relay when the number of them changes (ADR 0079). */
-  function divideRelay() {
-    const relayed = [...entries.values()].filter(
-      (entry) => entry.relayed && !entry.closed,
-    );
-    const share = relayShare(config.RELAY_PICTURE_BPS, relayed.length);
-    for (const entry of relayed) {
-      if (entry.share === share) continue;
-      entry.share = share;
-      send(entry.context.id, entry.worker, {
-        type: "bandwidth",
-        bitsPerSecond: share,
-      });
-    }
-  }
+  const relay = new RelayDivision(config.RELAY_PICTURE_BPS, (id, share) =>
+    send(id, entries.get(id)?.worker, {
+      type: "bandwidth",
+      bitsPerSecond: share,
+    }),
+  );
   async function refresh(entry: Entry) {
     const started = performance.now();
     const current = (
@@ -272,15 +259,15 @@ export function registerSigninSignaling(
       credential?: string;
     }[] = [{ urls: [config.STUN_URL ?? "stun:129.213.128.206:3478"] }];
     if (config.TURN_URLS && config.TURN_SECRET) {
-      const relay = relayCredentials(
+      const credentials = relayCredentials(
         config,
         context.id,
         context.relay_deadline,
       );
       iceServers.push({
-        urls: relay.urls,
-        username: relay.username,
-        credential: relay.credential,
+        urls: credentials.urls,
+        username: credentials.username,
+        credential: credentials.credential,
       });
     }
     send(context.id, socket, {
@@ -452,7 +439,6 @@ export function registerSigninSignaling(
           lastPong: {},
           announced: {},
           paired: false,
-          relayed: false,
         };
         entries.set(auth.context.id, entry);
         const live = entry;
@@ -544,9 +530,7 @@ export function registerSigninSignaling(
                 await finish(live.context.id);
                 return;
               }
-              live.relayed = signal.relayed;
-              live.share = undefined;
-              divideRelay();
+              relay.set(live.context.id, signal.relayed);
               return;
             }
             if (PERMISSION_SIGNALS.has(signal.type)) {
