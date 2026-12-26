@@ -26,8 +26,11 @@ pose as the computer on an unattended connection: the computer's own key vouches
 for the connection, and the viewer checks it against the key it has remembered
 before it answers ([ADR 0061](decisions/0061-peer-authentication-above-signaling.md)).
 Approved connections are checked the same way, and refused without a proof only
-once a proof was seen before or the strict setting is on. The computer does not
-yet check the viewer: it takes the server's word for who is connecting.
+once a proof was seen before or the strict setting is on. On an unattended
+connection the computer also checks the browser: only a browser on the
+computer's own list gets in, and the server cannot add one
+([ADR 0078](decisions/0078-approve-each-browser.md)). People a person at the
+computer lets in are still named by the server.
 
 Browser session tokens are random, stored hashed, eight-hour, HTTP-only,
 SameSite=Strict, Secure in production. Login and enrollment are rate-limited;
