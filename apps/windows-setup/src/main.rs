@@ -5,8 +5,8 @@
 //! sign-in, then opens the host. The same executable, copied into the install folder, uninstalls: it stops the
 //! host, removes everything it added and this computer's local credentials.
 //!
-//! On a fresh computer it offers, once, to trust Beacon Remote's own signing certificate (one administrator
-//! approval; ADR 0035). `--silent` never asks for or performs that.
+//! It never runs as administrator: what needs that approval is done by the agent program, from a protected copy where
+//! there is one (ADR 0081).
 //!
 //! `--silent` skips the dialogs (for automation). `BEACON_SETUP_SANDBOX=1` keeps every registry write under a
 //! private test key so tests never touch a real install; paths still follow `LOCALAPPDATA` and `APPDATA`.
@@ -23,8 +23,6 @@ mod native_ui;
 mod question;
 #[cfg(windows)]
 mod support;
-#[cfg(windows)]
-mod trust;
 #[cfg(windows)]
 mod window;
 

@@ -7,6 +7,11 @@ fn main() {
     embed_resource::compile("beacon.rc", embed_resource::NONE)
         .manifest_optional()
         .unwrap();
+    // Libraries that Windows loads before any of our code runs come only from its own folder: this program is started as
+    // administrator from a folder its user can write to (ADR 0081).
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     println!("cargo:rerun-if-changed=beacon.rc");
     println!("cargo:rerun-if-changed=beacon.ico");
     println!("cargo:rerun-if-env-changed=BEACON_CAMERA_DLL");

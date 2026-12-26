@@ -115,6 +115,12 @@ and nothing here was changed.
   rates after a connection is accepted (bounded by the session and lease rules, not by a separate limit), and the TURN
   relay's own limits, which belong to the relay.
 
+## Removing a computer (December 26, 2026)
+
+Only an order signed by the server for one computer, component, key and request makes Beacon Remote uninstall itself; HTTP
+statuses never do. What runs as administrator is checked against Beacon Remote's certificate while nobody can change it.
+Design and limits: [ADR 0081](decisions/0081-signed-removal.md).
+
 ## Dependency advisories under review
 
 - **GHSA-fc5q-39xc-vjpf (picomatch, high).** Present only in the development tool chain, with no published patch;

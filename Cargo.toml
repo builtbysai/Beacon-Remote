@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/remote-core", "apps/windows-agent", "apps/windows-camera", "apps/windows-session", "apps/windows-setup"]
+members = ["crates/remote-core", "crates/windows-trust", "apps/windows-agent", "apps/windows-camera", "apps/windows-session", "apps/windows-setup"]
 resolver = "2"
 
 [workspace.package]

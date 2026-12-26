@@ -8,6 +8,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// Largest single file, and the most one session may receive.
@@ -125,6 +126,43 @@ struct Parked {
 }
 static PARKED: std::sync::Mutex<Vec<Parked>> = std::sync::Mutex::new(Vec::new());
 const MAX_PARKED: usize = 4;
+
+/// Runs `change` until Windows allows it, for at most `limit`. A virus scanner or the search index often holds a file
+/// for a moment right after it is closed; that must not cost someone a complete upload.
+fn when_free(limit: Duration, mut change: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+    const HELD: [i32; 3] = [5, 32, 33];
+    let started = Instant::now();
+    loop {
+        match change() {
+            Err(error)
+                if error
+                    .raw_os_error()
+                    .is_some_and(|code| HELD.contains(&code))
+                    && started.elapsed() < limit =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Renames without ever replacing a file that is already there (`fs::rename` would).
+fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide =
+        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (from, to) = (wide(from), wide(to));
+    unsafe {
+        windows::Win32::Storage::FileSystem::MoveFileExW(
+            windows::core::PCWSTR(from.as_ptr()),
+            windows::core::PCWSTR(to.as_ptr()),
+            windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(|_| io::Error::last_os_error())
+}
 
 /// Deletes every interrupted file kept for resuming.
 pub fn discard_parked() {
@@ -347,7 +385,18 @@ impl Incoming {
         file.flush()?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&self.part, &self.target)?;
+        when_free(Duration::from_secs(3), || {
+            // A file that took this name while ours was arriving stays; ours gets the next free one.
+            for _ in 0..16 {
+                match move_to_new(&self.part, &self.target) {
+                    Err(error) if matches!(error.raw_os_error(), Some(80 | 183)) => {
+                        self.target = unique_path(&self.key.0, &self.key.1);
+                    }
+                    moved => return moved,
+                }
+            }
+            Err(io::Error::other("no free name"))
+        })?;
         self.done = true;
         beacon_remote_session::drive_exec::mark_from_internet(&self.target);
         note_received(&self.target);
@@ -359,7 +408,7 @@ impl Drop for Incoming {
     fn drop(&mut self) {
         if !self.done && !self.parked {
             self.file.take();
-            let _ = fs::remove_file(&self.part);
+            let _ = when_free(Duration::from_millis(500), || fs::remove_file(&self.part));
         }
     }
 }
@@ -594,6 +643,36 @@ mod tests {
     }
 
     #[test]
+    fn a_file_another_program_holds_for_a_moment_is_still_completed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = temp();
+        let mut incoming = Incoming::begin(&folder, "held.bin", 4).unwrap();
+        incoming.write(b"data").unwrap();
+        // As a virus scanner does: read it, and let nobody rename or delete it meanwhile.
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&incoming.part)
+            .unwrap();
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let sha = hex(&Sha256::digest(b"data"));
+        assert_eq!(incoming.finish(&sha).unwrap(), "held.bin");
+        assert_eq!(fs::read(folder.join("held.bin")).unwrap(), b"data");
+        scanner.join().unwrap();
+        // One that is never let go still ends, and says why.
+        let start = Instant::now();
+        let refused = when_free(Duration::from_millis(100), || {
+            Err(io::Error::from_raw_os_error(32))
+        });
+        assert_eq!(refused.unwrap_err().raw_os_error(), Some(32));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn names_are_one_safe_path_component() {
         assert_eq!(safe_name("report.pdf").as_deref(), Some("report.pdf"));
         assert_eq!(
@@ -723,5 +802,22 @@ mod tests {
         assert!(Outgoing::open(&folder.join("empty")).is_err());
         assert!(Outgoing::open(&folder).is_err());
         let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_file_that_took_the_name_meanwhile_is_not_replaced() {
+        let folder = std::env::temp_dir().join(format!("beacon-taken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let mut incoming = Incoming::begin(&folder, "a.txt", 4).unwrap();
+        incoming.write(b"ours").unwrap();
+        fs::write(folder.join("a.txt"), "theirs").unwrap();
+        fs::write(folder.join("a (1).txt"), "theirs too").unwrap();
+        let name = incoming.finish(&hex(&Sha256::digest(b"ours"))).unwrap();
+        assert_eq!(name, "a (2).txt");
+        assert_eq!(fs::read(folder.join("a.txt")).unwrap(), b"theirs");
+        assert_eq!(fs::read(folder.join("a (1).txt")).unwrap(), b"theirs too");
+        assert_eq!(fs::read(folder.join(name)).unwrap(), b"ours");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

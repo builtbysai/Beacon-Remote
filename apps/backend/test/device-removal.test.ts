@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import {
   createHash,
+  createPublicKey,
   generateKeyPairSync,
   randomBytes,
   randomUUID,
   sign,
+  verify,
 } from "node:crypto";
 import { test } from "node:test";
 import { Pool } from "pg";
 import { createApp } from "../src/app.js";
 import { applyMigrations } from "../src/migrations.js";
+import { removalPublicKey } from "../src/removal-order.js";
 import {
   heartbeatMessage,
+  removalOrderMessage,
   uninstallMessage,
 } from "../../../packages/protocol/src/index.js";
 
@@ -26,7 +30,9 @@ test(
     const pool = new Pool({ connectionString: url });
     await applyMigrations(pool);
     const origin = "https://remote.example.test";
+    const removalSeed = randomBytes(32).toString("hex");
     const app = await createApp(pool, {
+      REMOVAL_SIGNING_KEY: removalSeed,
       DATABASE_URL: url,
       WEB_ORIGIN: origin,
       NODE_ENV: "test",
@@ -60,9 +66,11 @@ test(
     ).subarray(12);
     const signWith = (key: typeof keys.privateKey, message: string) =>
       sign(null, Buffer.from(message), key).toString("base64");
+    let lastNonce = "";
     const beat = (key = keys.privateKey) => {
       const timestamp = Date.now();
       const nonce = randomUUID();
+      lastNonce = nonce;
       return app.inject({
         method: "POST",
         url: "/api/agent/heartbeat",
@@ -126,6 +134,36 @@ test(
       assert.equal(instruction.statusCode, 200);
       assert.equal(instruction.json().uninstall, true);
       assert.deepEqual(instruction.json().sessions, []);
+      // The order is signed for this very request, by the server's own key and no other.
+      const orderFor = (nonce: string, id = machine) =>
+        Buffer.from(
+          removalOrderMessage({
+            origin,
+            component: "host",
+            machineId: id,
+            componentKey: publicKey.toString("base64"),
+            requestNonce: nonce,
+            requestedAt: instruction.json().removal.requestedAt,
+          }),
+        );
+      const serverKey = createPublicKey({
+        key: Buffer.concat([
+          Buffer.from("302a300506032b6570032100", "hex"),
+          Buffer.from(removalPublicKey(removalSeed), "base64"),
+        ]),
+        format: "der",
+        type: "spki",
+      });
+      const holds = (message: Buffer) =>
+        verify(
+          null,
+          message,
+          serverKey,
+          Buffer.from(instruction.json().removal.signature, "base64"),
+        );
+      assert.ok(holds(orderFor(lastNonce)));
+      assert.ok(!holds(orderFor(randomUUID())));
+      assert.ok(!holds(orderFor(lastNonce, randomUUID())));
       assert.equal((await beat(other.privateKey)).statusCode, 401);
       assert.equal((await done(other.privateKey)).statusCode, 401);
 
@@ -141,7 +179,7 @@ test(
       assert.equal(row.uninstallPending, false);
       assert.notEqual(row.uninstalledAt, null);
 
-      // The instruction is bounded: after 30 days an old, unconfirmed one is no longer honoured.
+      // A computer that was off for months still gets its order; one that was only revoked never does.
       const stale = randomUUID();
       const staleKeys = generateKeyPairSync("ed25519");
       await pool.query(
@@ -174,7 +212,37 @@ test(
           ),
         },
       });
-      assert.equal(late.statusCode, 401);
+      assert.equal(late.statusCode, 200);
+      assert.equal(typeof late.json().removal.signature, "string");
+      await pool.query(
+        "UPDATE machines SET uninstall_requested_at=NULL WHERE id=$1",
+        [stale],
+      );
+      const again = randomUUID();
+      const revoked = await app.inject({
+        method: "POST",
+        url: "/api/agent/heartbeat",
+        payload: {
+          version: 1,
+          machineId: stale,
+          timestamp,
+          nonce: again,
+          signature: signWith(
+            staleKeys.privateKey,
+            heartbeatMessage(stale, timestamp, again),
+          ),
+        },
+      });
+      assert.equal(revoked.statusCode, 401);
+      assert.equal(revoked.json().removal, undefined);
+      // Removing it is still possible after it was revoked.
+      const later = await app.inject({
+        method: "POST",
+        url: `/api/machines/${stale}/uninstall`,
+        headers: owner.headers,
+        payload: {},
+      });
+      assert.equal(later.statusCode, 200);
     } finally {
       await pool.query("DELETE FROM accounts WHERE id=ANY($1::uuid[])", [made]);
       await app.close();

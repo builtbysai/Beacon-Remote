@@ -661,10 +661,8 @@ mod tests {
                     .send(Message::Text(message.to_string().into()))
                     .unwrap();
             }
-            socket
-                .get_ref()
-                .set_read_timeout(Some(Duration::from_millis(10)))
-                .unwrap();
+            // Not a read timeout: Windows now and then reports one as another error.
+            socket.get_ref().set_nonblocking(true).unwrap();
             let mut pinged = std::time::Instant::now();
             loop {
                 // As the real server does: the worker gives up on one that is silent for five seconds.
@@ -688,10 +686,10 @@ mod tests {
                     }
                     Ok(_) => {}
                     Err(tungstenite::Error::Io(error))
-                        if matches!(
-                            error.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) => {}
+                        if error.kind() == std::io::ErrorKind::WouldBlock =>
+                    {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     Err(_) => return,
                 }
             }
@@ -700,7 +698,8 @@ mod tests {
     }
 
     async fn opened(lane: &Arc<dyn Lane>) {
-        assert!(matches!(lane.poll().await, Some(DataChannelEvent::OnOpen)));
+        let event = lane.poll().await;
+        assert!(matches!(event, Some(DataChannelEvent::OnOpen)), "{event:?}");
     }
     async fn said(lane: &Arc<dyn Lane>) -> Vec<u8> {
         match lane.poll().await {
