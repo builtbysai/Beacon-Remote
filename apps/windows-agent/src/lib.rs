@@ -19,6 +19,8 @@ pub mod broker_wire;
 mod camera_setup;
 mod credentials;
 #[cfg(windows)]
+mod elevation;
+#[cfg(windows)]
 mod helper_lifetime;
 #[cfg(windows)]
 mod host_start;
@@ -28,6 +30,7 @@ pub mod native_ui;
 pub mod network;
 #[cfg(windows)]
 pub mod question;
+mod removal;
 #[cfg(windows)]
 mod sas_policy;
 #[cfg(windows)]
@@ -868,6 +871,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
     let mut polling = PresencePolling::default();
     let mut helpers = sessions::Helpers::new(cancel.clone());
     let mut handled_request: Option<String> = None;
+    let mut server_key = kept_server_key(&identity.machine_id);
     let instance = uuid::Uuid::new_v4().to_string();
     println!("Beacon Remote is reporting presence. No desktop capture or remote control is active. Ctrl+C stops this process.");
     while !cancel.load(Ordering::Acquire) {
@@ -891,15 +895,30 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
         match response {
             Ok(response) if response.status().is_success() => {
                 let body: serde_json::Value = response.json()?;
-                // The owner asked to uninstall: confirm to the server with this computer's own key, then remove it.
-                if body["uninstall"] == true {
-                    if confirm_removal(&client, &identity, &server, &key) {
-                        let _ = status.try_send(HostStatus::Removed);
-                        drop(helpers);
-                        remove_this_computer();
-                        return Ok(());
-                    }
-                    pause(&cancel, Duration::from_secs(15));
+                let asked = removal::Asked {
+                    server: &server,
+                    component: removal::Component::Host,
+                    machine: &identity.machine_id,
+                    key: &key.verifying_key(),
+                    nonce: &nonce,
+                    server_key: server_key.get(),
+                };
+                // The owner asked to uninstall, and the server signed that for this request (ADR 0081).
+                if asked.ordered_in(&body) {
+                    let _ = status.try_send(HostStatus::Removed);
+                    drop(helpers);
+                    remove_this_computer(&identity.machine_id);
+                    return Ok(());
+                }
+                // Said, but not signed for: nothing is removed, and nothing else in such an answer counts.
+                if body["uninstall"] != true {
+                    server_key.learn(&client, &server, |key| {
+                        keep_server_key(&identity.machine_id, key)
+                    });
+                } else {
+                    helpers.end_all();
+                    let _ = status.try_send(HostStatus::Retrying);
+                    pause(&cancel, Duration::from_secs(60));
                     continue;
                 }
                 // A restart the owner asked for (ADR 0043): only where this computer itself trusts the owner with
@@ -968,6 +987,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             }
             Ok(response) if response.status() == reqwest::StatusCode::UNAUTHORIZED => {
                 let _ = status.try_send(HostStatus::Rejected);
+                watch_for_removal(&identity);
                 return Err("Identity rejected or clock out of sync. Presence stopped; check revocation and Windows time.".into());
             }
             _ => {
@@ -986,41 +1006,146 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
     Ok(())
 }
 
-/// Tells the server this computer is removing itself, signed with its own key. Only then is anything deleted.
-fn confirm_removal(
-    client: &reqwest::blocking::Client,
-    identity: &Identity,
-    server: &reqwest::Url,
-    key: &SigningKey,
-) -> bool {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+/// After access was revoked nothing runs any more, but the owner may still ask for the removal (ADR 0081). While this
+/// program stays open, asks once a minute, for the pairing that was rejected and no other.
+fn watch_for_removal(rejected: &Identity) {
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    if support::is_temporary() || WATCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let machine = rejected.machine_id.clone();
+    std::thread::spawn(move || {
+        while load_identity().is_ok_and(|identity| identity.machine_id == machine) {
+            if ask_for_removal().unwrap_or(false) {
+                remove_this_computer(&machine);
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        WATCHING.store(false, Ordering::Release);
+    });
+}
+
+/// The kept key of a self-hosted server, with the pairing it was learned for: pairing again learns it again.
+fn kept_server_key(machine: &str) -> removal::ServerKey {
+    let kept = state_path()
+        .and_then(|path| fs::read(path.with_file_name(removal::SERVER_KEY)))
+        .ok()
+        .and_then(|bytes| bytes.strip_prefix(machine.as_bytes()).map(<[u8]>::to_vec));
+    removal::ServerKey::kept(kept)
+}
+fn keep_server_key(machine: &str, key: &[u8]) -> bool {
+    state_path().is_ok_and(|path| {
+        fs::write(
+            path.with_file_name(removal::SERVER_KEY),
+            [machine.as_bytes(), key].concat(),
+        )
+        .is_ok()
+    })
+}
+
+fn ask_for_removal() -> Result<bool, HostError> {
+    let identity = load_identity()?;
+    let server = validate_server(&identity.server)?;
+    let key = SigningKey::from_bytes(&identity.secret_key);
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let instance = uuid::Uuid::new_v4().to_string();
+    let message = presence_message(&identity.machine_id, timestamp, &nonce, &instance, None);
+    let answer = client()?
+        .post(server.join("/api/agent/heartbeat")?)
+        .json(&serde_json::json!({
+            "version": 1, "machineId": identity.machine_id, "timestamp": timestamp, "nonce": nonce,
+            "instanceId": instance, "consoleSessionId": null,
+            "signature": STANDARD.encode(key.sign(message.as_bytes()).to_bytes()),
+        }))
+        .send()?;
+    let kept = kept_server_key(&identity.machine_id);
+    let asked = removal::Asked {
+        server: &server,
+        component: removal::Component::Host,
+        machine: &identity.machine_id,
+        key: &key.verifying_key(),
+        nonce: &nonce,
+        server_key: kept.get(),
+    };
+    Ok(removal::read_answer(answer).is_some_and(|answer| asked.ordered(&answer)))
+}
+
+/// Tells the server that this computer is removed, signed with its own key. `Ok(false)`: the server does not wait for it.
+fn confirm_removal(identity: &Identity) -> Result<bool, HostError> {
+    let key = SigningKey::from_bytes(&identity.secret_key);
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let nonce = uuid::Uuid::new_v4().to_string();
     let message = format!(
-        "beacon-remote:uninstall:v1\n{}\n{}\n{}",
-        identity.machine_id, timestamp, nonce
+        "beacon-remote:uninstall:v1\n{}\n{timestamp}\n{nonce}",
+        identity.machine_id
     );
-    server
-        .join("/api/agent/uninstall-done")
+    let response = client()?
+        .post(validate_server(&identity.server)?.join("/api/agent/uninstall-done")?)
+        .json(&serde_json::json!({
+            "version": 1, "machineId": identity.machine_id, "timestamp": timestamp,
+            "nonce": nonce, "signature": STANDARD.encode(key.sign(message.as_bytes()).to_bytes()),
+        }))
+        .send()?;
+    match response.status() {
+        status if status.is_success() => Ok(true),
+        // Told already, or the owner's account is gone.
+        reqwest::StatusCode::UNAUTHORIZED => Ok(false),
+        status => Err(format!("The server answered {status}").into()),
+    }
+}
+
+/// Next to the saved sign-in, once a removal order for it was checked. Names the computer it was for, so it can never
+/// remove one that was paired afterwards.
+const REMOVAL_ORDERED: &str = "removal.ordered";
+
+/// Carries on with a removal that was interrupted. True if there is one.
+pub fn resume_removal() -> bool {
+    let ordered = state_path()
+        .and_then(|path| fs::read_to_string(path.with_file_name(REMOVAL_ORDERED)))
+        .ok();
+    let machine = load_identity()
         .ok()
-        .and_then(|url| {
-            client
-                .post(url)
-                .json(&serde_json::json!({
-                    "version": 1, "machineId": identity.machine_id, "timestamp": timestamp,
-                    "nonce": nonce, "signature": STANDARD.encode(key.sign(message.as_bytes()).to_bytes()),
-                }))
-                .send()
-                .ok()
-        })
-        .is_some_and(|response| response.status().is_success())
+        .map(|identity| identity.machine_id.clone());
+    match (ordered, machine) {
+        (Some(ordered), Some(machine)) if ordered == machine => {
+            remove_this_computer(&machine);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether the installed uninstaller ends with `removal-finish`: setup since ADR 0081 notes that in its Apps entry.
+#[cfg(windows)]
+fn uninstaller_finishes() -> bool {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BeaconRemote");
+    let name = wide("BeaconRemovalStep");
+    let mut value = [0u16; 8];
+    let mut size = std::mem::size_of_val(&value) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            value.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    status == 0 && value[..2] == [u16::from(b'1'), 0]
 }
 
 /// Removes Beacon Remote from this computer: the installed copy through its own uninstaller (which says so on screen),
 /// otherwise just this computer's saved sign-in. Only Beacon-owned files are touched.
-fn remove_this_computer() {
+fn remove_this_computer(machine: &str) {
+    if let Ok(path) = state_path() {
+        let _ = fs::write(path.with_file_name(REMOVAL_ORDERED), machine);
+    }
     let uninstaller = std::env::current_exe()
         .ok()
         .and_then(|exe| {
@@ -1030,13 +1155,60 @@ fn remove_this_computer() {
         .filter(|path| path.is_file());
     match uninstaller {
         Some(path) => {
+            // An older uninstaller (an update replaces the programs, not it) deletes everything without a last question,
+            // so the server has to be told now.
+            #[cfg(windows)]
+            if !uninstaller_finishes() {
+                if let Ok(identity) = load_identity() {
+                    let _ = confirm_removal(&identity);
+                }
+            }
             let _ = std::process::Command::new(path)
                 .args(["--uninstall", "--removed-by-owner"])
                 .spawn();
         }
         None => {
+            if let Ok(identity) = load_identity() {
+                let _ = confirm_removal(&identity);
+            }
             for path in [state_path(), access_path()].into_iter().flatten() {
                 let _ = fs::remove_file(path);
+            }
+            if let Ok(path) = state_path() {
+                let _ = fs::remove_file(path.with_file_name(REMOVAL_ORDERED));
+            }
+        }
+    }
+}
+
+/// The uninstaller's last question, when only this program and the saved sign-in are left (ADR 0081): are this computer's
+/// services gone, and does the server know? The services remove themselves on their own signed order; this waits a while
+/// for them. An error means "not yet": the uninstaller then keeps what is needed to ask again at the next sign-in.
+fn finish_removal() -> Result<(), HostError> {
+    // Nothing that can be read: there is no pairing left to finish.
+    let Ok(identity) = load_identity() else {
+        return Ok(());
+    };
+    #[cfg(windows)]
+    {
+        let started = std::time::Instant::now();
+        while signin_endpoint::installed(&identity.machine_id)
+            || availability::installed(&identity.machine_id)
+        {
+            if started.elapsed() > Duration::from_secs(90) {
+                return Err("The services of this computer are still being removed".into());
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    let mut tries = 0;
+    loop {
+        match confirm_removal(&identity) {
+            Ok(_) => return Ok(()),
+            Err(error) if tries >= 5 => return Err(error),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_secs(2));
             }
         }
     }
@@ -1107,6 +1279,8 @@ pub fn cli() -> Result<(), HostError> {
             println!("Paired. Open Beacon Remote Host or run the agent.");
             Ok(())
         }
+        // Started by the uninstaller after the owner removed this computer; does nothing to an ordinary installation.
+        "removal-finish" => finish_removal(),
         "run" => {
             let (status, _receiver) = std::sync::mpsc::sync_channel(8);
             run(Arc::new(AtomicBool::new(false)), status)

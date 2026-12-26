@@ -1,5 +1,10 @@
 # Deployment gates
 
+**Before the first release with [ADR 0081](decisions/0081-signed-removal.md):** the backend and the migration step do not
+start without `REMOVAL_SIGNING_KEY`. Add it to the root-only `/etc/beacon-remote/production.env` first (the value is the
+content of `remote/signing/removal-signing-key.hex` in the private folder; pipe it over ssh, never print it), check that
+the encrypted backup holds the file, and deploy the website before the installer. Computers accept no other key.
+
 December 26, third release (relay, backend, web and Windows downloads): `6bffee0dab33a30caca29f4d0ba668bf8195cb43` (main
 after PR #315: the relay is divided between the connections that use it, ADR 0079) is the current Remote production
 release, one connection on. Backup first (success). The relay went first: release folder of the same name under

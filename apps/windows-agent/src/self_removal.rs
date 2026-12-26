@@ -1,51 +1,102 @@
-//! A SYSTEM service removing itself after its owner removed the computer in their account and the server said so to
-//! a correctly signed heartbeat (410). Lower-only: nothing is started, raised or kept, and no folder is deleted
-//! recursively. The running program cannot delete itself, so a short detached command does that once it has exited.
-use crate::HostError;
+//! Deleting an installation, including the program that is doing it (ADR 0081). Every step can be repeated, so a removal
+//! that was interrupted is simply done again. Only files Beacon Remote made are named; a folder goes when it is empty, and
+//! nothing is ever deleted recursively.
+use crate::{availability, HostError};
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    ptr::null,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT},
+    System::SystemInformation::GetSystemDirectoryW,
+    UI::Shell::FOLDERID_ProgramFiles,
 };
 
-/// Marks `service` for deletion (Windows removes it once it stops), deletes `files` now, and after this process exits
-/// deletes the running program and then each of `folders` (deepest first) if it is empty.
-pub(crate) fn remove_after_exit(
-    service: &str,
-    files: &[PathBuf],
-    folders: &[PathBuf],
-) -> Result<(), HostError> {
-    use windows_service::{
-        service::ServiceAccess,
-        service_manager::{ServiceManager, ServiceManagerAccess},
-    };
-    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
-    match manager.open_service(service, ServiceAccess::DELETE) {
-        Ok(service) => service.delete()?,
-        Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060) => {}
-        Err(error) => return Err(error.into()),
-    }
-    for file in files {
-        match fs::remove_file(file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+/// Written into a service's private folder once a removal order was checked. It has done its work when the folder is
+/// gone; until then the service carries on with the removal whenever it starts, without asking the server again.
+pub(crate) const ORDERED: &str = "removal.ordered";
+
+/// Deletes one file. One that is already gone is fine, and one another program holds for a moment is tried again.
+pub(crate) fn delete(path: &Path) -> Result<(), HostError> {
+    availability::reject_reparse(path)?;
+    let started = Instant::now();
+    loop {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            // Access denied, in use, or partly locked: a virus scanner, or a process that is just ending.
+            Err(error)
+                if matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                    && started.elapsed() < Duration::from_secs(5) =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => return Err(format!("{}: {error}", path.display()).into()),
         }
     }
+}
+
+/// Deletes a folder if nothing is left in it. Something that is not ours keeps it.
+pub(crate) fn delete_if_empty(folder: &Path) -> Result<(), HostError> {
+    availability::reject_reparse(folder)?;
+    let started = Instant::now();
+    loop {
+        match fs::remove_dir(folder) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                if fs::read_dir(folder)?.next().is_some() {
+                    return Ok(());
+                }
+                // Empty but still open somewhere.
+                if started.elapsed() > Duration::from_secs(5) {
+                    return Err(format!("{}: {error}", folder.display()).into());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+/// Windows does not let a running program be deleted, but does let it be moved. If this program is inside `folder`, moves
+/// it to a protected folder of its own, from where it goes as soon as this process has ended (or, if that is prevented, at
+/// the next restart).
+pub(crate) fn step_aside(folder: &Path) -> Result<(), HostError> {
     let exe = std::env::current_exe()?;
-    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let powershell = PathBuf::from(system)
-        .join("System32")
-        .join("WindowsPowerShell")
-        .join("v1.0")
-        .join("powershell.exe");
+    if !exe.starts_with(folder) || !exe.exists() {
+        return Ok(());
+    }
+    let aside = availability::known_folder(&FOLDERID_ProgramFiles)?.join("Beacon Remote Cleanup");
+    availability::secure_directory(&aside, availability::PUBLIC_ACL)?;
+    let moved = aside.join(format!("{}.exe", uuid::Uuid::new_v4()));
+    fs::rename(&exe, &moved)?;
+    for path in [&moved, &aside] {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe { MoveFileExW(wide.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+    }
+    delete_after_exit(&moved, &aside)
+}
+
+fn delete_after_exit(exe: &Path, folder: &Path) -> Result<(), HostError> {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new(powershell)
+    // Asked from Windows, not from the environment, which the person's own settings can change.
+    let mut buffer = [0u16; 300];
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err(io::Error::last_os_error().into());
+    }
+    let system = PathBuf::from(String::from_utf16(&buffer[..length])?);
+    std::process::Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            &script(std::process::id(), &exe, folders),
+            &script(std::process::id(), exe, folder),
         ])
+        .current_dir(system)
         // CREATE_NO_WINDOW | DETACHED_PROCESS
         .creation_flags(0x0800_0000 | 0x0000_0008)
         .spawn()?;
@@ -56,44 +107,62 @@ fn quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
-/// Waits for `pid` (at most two minutes), deletes `exe`, then removes each folder only when it is empty.
-fn script(pid: u32, exe: &Path, folders: &[PathBuf]) -> String {
-    let mut text = format!(
+/// Waits for `pid` (at most two minutes), deletes `exe`, then removes the folder only when it is empty.
+fn script(pid: u32, exe: &Path, folder: &Path) -> String {
+    format!(
         "Wait-Process -Id {pid} -Timeout 120 -ErrorAction SilentlyContinue; \
          for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath {exe}); $i++) {{ \
-         Remove-Item -LiteralPath {exe} -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }}",
-        exe = quote(exe)
-    );
-    for folder in folders {
-        let folder = quote(folder);
-        text.push_str(&format!(
-            "; if (-not (Get-ChildItem -LiteralPath {folder} -Force -ErrorAction SilentlyContinue)) {{ \
-             Remove-Item -LiteralPath {folder} -Force -ErrorAction SilentlyContinue }}"
-        ));
-    }
-    text
+         Remove-Item -LiteralPath {exe} -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }}; \
+         if (-not (Get-ChildItem -LiteralPath {folder} -Force -ErrorAction SilentlyContinue)) {{ \
+         Remove-Item -LiteralPath {folder} -Force -ErrorAction SilentlyContinue }}",
+        exe = quote(exe),
+        folder = quote(folder)
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::script;
-    use std::path::PathBuf;
+    use super::*;
 
     #[test]
-    fn the_program_goes_after_exit_and_folders_only_when_empty() {
+    fn the_program_goes_after_exit_and_its_folder_only_when_empty() {
         let text = script(
             77,
-            &PathBuf::from(r"C:\Program Files\Beacon Remote Sign-in\m\v\beacon-remote-agent.exe"),
-            &[
-                PathBuf::from(r"C:\Program Files\Beacon Remote Sign-in\m\v"),
-                PathBuf::from(r"C:\Program Files\Beacon Remote Sign-in\m"),
-            ],
+            Path::new(r"C:\Program Files\Beacon Remote Cleanup\a.exe"),
+            Path::new(r"C:\Program Files\Beacon Remote Cleanup"),
         );
         assert!(text.starts_with("Wait-Process -Id 77 "));
         assert!(!text.to_lowercase().contains("-recurse"));
-        assert_eq!(text.matches("if (-not (Get-ChildItem").count(), 2);
-        assert!(
-            text.contains(r"'C:\Program Files\Beacon Remote Sign-in\m\v\beacon-remote-agent.exe'")
-        );
+        assert_eq!(text.matches("if (-not (Get-ChildItem").count(), 1);
+        assert!(text.contains(r"'C:\Program Files\Beacon Remote Cleanup\a.exe'"));
+    }
+
+    #[test]
+    fn deleting_can_be_repeated_waits_for_a_held_file_and_leaves_what_is_not_ours() {
+        let folder = std::env::temp_dir().join(format!("beacon-delete-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&folder).unwrap();
+        let ours = folder.join("ours");
+        fs::write(&ours, "x").unwrap();
+        fs::write(folder.join("theirs"), "x").unwrap();
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&ours)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        delete(&ours).unwrap();
+        release.join().unwrap();
+        assert!(!ours.exists());
+        delete(&ours).unwrap();
+        delete_if_empty(&folder).unwrap();
+        assert!(folder.join("theirs").exists());
+        fs::remove_file(folder.join("theirs")).unwrap();
+        delete_if_empty(&folder).unwrap();
+        assert!(!folder.exists());
+        delete_if_empty(&folder).unwrap();
     }
 }

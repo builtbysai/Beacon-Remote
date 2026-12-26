@@ -266,6 +266,11 @@ pub fn end() {
     }
 }
 
+/// Whether this program serves temporary support (ADR 0038), which ends and cleans up in its own way.
+pub fn is_temporary() -> bool {
+    std::env::var_os("BEACON_REAL_LOCALAPPDATA").is_some()
+}
+
 /// Only a folder this program makes is ever removed: `<local app data>\BeaconSupport\<16 hex digits>`.
 pub fn is_support_root(root: &Path) -> bool {
     let real = std::env::var_os("BEACON_REAL_LOCALAPPDATA")

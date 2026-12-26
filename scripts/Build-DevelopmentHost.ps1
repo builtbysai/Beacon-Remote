@@ -34,7 +34,13 @@ try {
     $camera = Join-Path "$output-camera" 'beacon_camera_source.dll'
     New-Item -ItemType Directory -Path "$output-camera" -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'target\release\beacon_camera_source.dll') -Destination $camera -Force
-    if ($signed) { & $signingScript -Action Sign -Path $camera }
+    $trust = "$output-trust"
+    if ($signed) {
+        & $signingScript -Action Sign -Path $camera
+        # The programs carry the public certificate, to trust it and to recognise each other by it (ADR 0081).
+        & $signingScript -Action Package -Output $trust
+        $env:BEACON_TRUST_DIR = $trust
+    }
     $env:BEACON_CAMERA_DLL = $camera
     # Build both endpoint binaries from this exact native source before copying.
     & (Join-Path $PSScriptRoot 'Test-RemoteCi.ps1') -NativeOnly -SignInMedia:$SignInMedia -NetworkBroker:$NetworkBroker
@@ -50,12 +56,9 @@ try {
     foreach ($name in @('Install.ps1', 'Uninstall.ps1', 'README.txt')) { Copy-Item -LiteralPath (Join-Path $root "packaging\windows-development\$name") -Destination $output }
     # Sign with Beacon Remote's own certificate (ADR 0035) before anything is hashed, so the update feed's SHA-256
     # and the installer carry the signed files. The key comes from the secrets folder or BEACON_SIGNING_PFX.
-    $trust = "$output-trust"
     if ($signed) {
         $toSign = @($names + @('Install.ps1', 'Uninstall.ps1')) | ForEach-Object { Join-Path $output $_ }
         & $signingScript -Action Sign -Path $toSign
-        & $signingScript -Action Package -Output $trust
-        $env:BEACON_TRUST_DIR = $trust
     }
     $files = foreach ($name in @('beacon-remote-agent.exe', 'beacon-remote-host.exe', 'beacon-remote-session.exe', 'Uninstall.ps1')) {
         @{ name = $name; sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $output $name)).Hash }
@@ -68,7 +71,7 @@ try {
     Get-FileHash -Algorithm SHA256 -LiteralPath "$output.zip" | Format-List
     # The double-click installer carries the same three programs and manifest. The zip stays the update payload.
     $env:BEACON_PAYLOAD_DIR = $output
-    try { & cargo build --release -p beacon-remote-setup; if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' } } finally { Remove-Item Env:BEACON_PAYLOAD_DIR -ErrorAction SilentlyContinue; Remove-Item Env:BEACON_TRUST_DIR -ErrorAction SilentlyContinue }
+    try { & cargo build --release -p beacon-remote-setup; if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' } } finally { Remove-Item Env:BEACON_PAYLOAD_DIR -ErrorAction SilentlyContinue }
     & (Join-Path $PSScriptRoot 'Test-NativeRuntime.ps1') -Path (Join-Path $root 'target\release\beacon-remote-setup.exe')
     $setup = Join-Path $root "dist\BeaconRemoteSetup-$($commit.Substring(0, 8))$variant.exe"
     Copy-Item -LiteralPath (Join-Path $root 'target\release\beacon-remote-setup.exe') -Destination $setup
@@ -80,4 +83,4 @@ try {
         Write-Host "Unsigned installer: $setup (create a certificate with scripts\Beacon-Signing.ps1 -Action New)"
     }
     Write-Host "Internal development package: $output.zip"
-} finally { Remove-Item Env:BEACON_CAMERA_DLL -ErrorAction SilentlyContinue; Pop-Location }
+} finally { Remove-Item Env:BEACON_CAMERA_DLL, Env:BEACON_TRUST_DIR -ErrorAction SilentlyContinue; Pop-Location }

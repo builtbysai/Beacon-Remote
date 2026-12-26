@@ -1,4 +1,4 @@
-use crate::{display_version, trust, window::Window, OWNED};
+use crate::{display_version, window::Window, OWNED};
 use std::{
     cell::OnceCell,
     env, fs, io,
@@ -43,6 +43,11 @@ pub(crate) fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
 
 const UNINSTALLER: &str = "Uninstall Beacon Remote.exe";
 const RUN_VALUE: &str = "BeaconRemoteHost";
+/// Starts the uninstaller again at the next sign-in while a removal by the owner is unfinished (ADR 0081).
+const REMOVAL_VALUE: &str = "BeaconRemoteRemoval";
+/// What the last step of a removal by the owner needs: the agent, to tell the server, and the saved sign-in it signs with.
+const AGENT_FILE: &str = "beacon-remote-agent.exe";
+const REMOVAL_ORDERED: &str = "removal.ordered";
 const NO_WINDOW: u32 = 0x0800_0000;
 
 struct Context {
@@ -119,31 +124,8 @@ impl Context {
     }
 }
 
-/// The hidden, elevated side of the trust step: no dialogs, just an exit code.
-fn worker(result: Result<(), Error>) -> ! {
-    match result {
-        Ok(()) => std::process::exit(0),
-        Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
-    }
-}
-
 pub fn run() {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    if arguments
-        .iter()
-        .any(|argument| argument == trust::TRUST_FLAG)
-    {
-        worker(trust::trust_now());
-    }
-    if arguments
-        .iter()
-        .any(|argument| argument == trust::REMOVE_FLAG)
-    {
-        worker(trust::withdraw_now());
-    }
     // Started from a technician's link (the file is named for it): temporary support, not an install.
     let support = arguments
         .windows(2)
@@ -220,11 +202,21 @@ fn add(context: &Context) -> Result<(), Error> {
     if !fresh {
         stop_running(&context.install);
     }
-    let was_enabled = !fresh && autostart_value(context).is_some();
+    let mut was_enabled = !fresh && autostart_value(context).is_some();
+    // The owner had removed this computer and that was not finished yet. Installing again starts afresh: the pairing that
+    // was removed goes, and the unfinished removal must not take the new installation with it.
+    if context.credentials.join(REMOVAL_ORDERED).exists() {
+        delete_value(context.run_key(), REMOVAL_VALUE)?;
+        was_enabled = true;
+        for name in ["identity.dpapi", "access.dpapi", REMOVAL_ORDERED] {
+            remove_file(&context.credentials.join(name))?;
+        }
+    }
     let result = lay_down(context, fresh || was_enabled);
     if let Err(error) = result {
         if fresh {
-            clean(context, false);
+            clean(context, false, false);
+            remove_own_program(context);
         }
         return Err(error);
     }
@@ -301,17 +293,56 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
                 // One administrator approval removes every Beacon Remote service of this Windows user (old pairings
                 // too) and the certificate trust, so nothing else is asked.
                 command.arg("cleanup-local");
-                if trust::trusted() {
-                    command.arg(env::current_exe()?);
-                }
             }
             if !command.status()?.success() {
                 return Err("Beacon Remote's services could not be removed. Run uninstall again and approve the Windows administrator prompt; your files were preserved.".into());
             }
         }
     }
+    if by_owner {
+        // From here on a restart, a crash or no network only delays it: the next sign-in carries on.
+        set_string(
+            context.run_key(),
+            REMOVAL_VALUE,
+            &format!(
+                "\"{}\" --uninstall --removed-by-owner --silent",
+                context.install.join(UNINSTALLER).display()
+            ),
+        )?;
+    }
     stop_running(&context.install);
-    clean(context, true);
+    let left = clean(context, true, by_owner);
+    if by_owner {
+        let agent = context.install.join(AGENT_FILE);
+        let finished = left.is_empty()
+            && (!agent.exists()
+                || Command::new(&agent)
+                    .arg("removal-finish")
+                    .creation_flags(NO_WINDOW)
+                    .status()
+                    .is_ok_and(|status| status.success()));
+        if !finished {
+            context.say(
+                "Beacon Remote is being removed",
+                "The owner of this computer removed it in their account. Nobody can connect any more. The last files go when you next sign in to Windows.",
+            );
+            return Ok(());
+        }
+    }
+    let left = if by_owner {
+        clean(context, true, false)
+    } else {
+        left
+    };
+    if !left.is_empty() {
+        return Err(format!(
+            "Some files are still in use: {}. Close Beacon Remote and run uninstall again.",
+            left.join(", ")
+        )
+        .into());
+    }
+    delete_value(context.run_key(), REMOVAL_VALUE)?;
+    remove_own_program(context);
     context.say(
         "Beacon Remote was removed",
         if by_owner {
@@ -323,38 +354,101 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// Removes what this program added. `credentials` also deletes the saved sign-in (uninstall only).
-fn clean(context: &Context, credentials: bool) {
+/// Deletes one file; one that is already gone is fine, and one that is held for a moment is tried again.
+fn remove_file(path: &Path) -> io::Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error)
+                if matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                    && started.elapsed() < std::time::Duration::from_secs(5) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Removes what this program added, except the running uninstaller itself, and returns what could not be removed. It can
+/// be repeated. `credentials` also deletes the saved sign-in (uninstall only); `to_finish` keeps what the last step of a
+/// removal by the owner still needs.
+fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
+    let mut left = Vec::new();
+    let mut check = |path: &Path, result: io::Result<()>| {
+        if result.is_err() && path.exists() {
+            left.push(path.display().to_string());
+        }
+    };
     let _ = delete_value(context.run_key(), RUN_VALUE);
-    let _ = fs::remove_file(&context.shortcut);
+    check(&context.shortcut, remove_file(&context.shortcut));
     unsafe {
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(context.uninstall_key()));
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(context.protocol_key()));
     }
-    if credentials {
-        // A fixed child of the profile's local data folder; never a computed or user-supplied path.
-        if context
+    // A fixed child of the profile's local data folder; never a computed or user-supplied path.
+    if credentials
+        && !to_finish
+        && context
             .credentials
             .file_name()
             .is_some_and(|name| name == "BeaconRemote")
+    {
+        // Everything but the marker first, so that an interruption here is still recognised as an unfinished removal.
+        for entry in fs::read_dir(&context.credentials)
+            .into_iter()
+            .flatten()
+            .flatten()
         {
-            let _ = fs::remove_dir_all(&context.credentials);
+            if entry.file_name() != REMOVAL_ORDERED {
+                check(&entry.path(), remove_tree(&entry.path()));
+            }
+        }
+        let marker = context.credentials.join(REMOVAL_ORDERED);
+        check(&marker, remove_file(&marker));
+        let _ = fs::remove_dir(&context.credentials);
+        // The relay's log, in a folder the person may keep other things in.
+        if let Some(local) = context.credentials.parent() {
+            let logs = local.join("Beacon Remote");
+            let log = logs.join("feature-relay.log");
+            check(&log, remove_file(&log));
+            let _ = fs::remove_dir(logs);
         }
     }
     let own = env::current_exe().ok();
     for name in OWNED {
         let path = context.install.join(name);
-        if own.as_deref() == Some(path.as_path()) {
+        if own.as_deref() == Some(path.as_path()) || (to_finish && name == AGENT_FILE) {
             continue;
         }
-        if path.is_dir() {
-            let _ = fs::remove_dir_all(&path);
-        } else {
-            let _ = fs::remove_file(&path);
-        }
+        check(&path, remove_tree(&path));
     }
-    match own {
-        Some(exe) if exe.starts_with(&context.install) => {
+    left
+}
+
+/// One of our own files or folders. A link is removed itself; what it points to is left alone.
+fn remove_tree(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    const REPARSE_POINT: u32 = 0x400;
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(meta) if meta.file_attributes() & REPARSE_POINT != 0 && meta.file_type().is_dir() => {
+            fs::remove_dir(path)
+        }
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => remove_file(path).or_else(|_| fs::remove_dir(path)),
+    }
+}
+
+/// Last of all: this program, if it is the installed copy, and the folder when nothing else is in it.
+fn remove_own_program(context: &Context) {
+    // Until now, so that an uninstall that could not finish can be started again from Apps.
+    unsafe {
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(context.uninstall_key()));
+    }
+    match env::current_exe() {
+        Ok(exe) if exe.starts_with(&context.install) => {
             // The running uninstaller cannot delete itself. A detached command waits until this process has really
             // exited (its last questions can stay open for a while), then deletes it and the folder if it is empty.
             let _ = Command::new("powershell")
@@ -442,6 +536,8 @@ fn register(context: &Context, host: &Path, uninstaller: &Path) -> Result<(), Er
         "UninstallString",
         &format!("\"{}\" --uninstall", uninstaller.display()),
     )?;
+    // Tells the host that this uninstaller ends a removal by the owner with `removal-finish` (ADR 0081).
+    set_string(key, "BeaconRemovalStep", "1")?;
     set_dword(key, "NoModify", 1)?;
     set_dword(key, "NoRepair", 1)?;
     let size: u64 = [AGENT.len(), HOST.len(), SESSION.len()]
@@ -521,17 +617,23 @@ fn set_dword(path: &str, name: &str, value: u32) -> Result<(), Error> {
 fn delete_value(path: &str, name: &str) -> Result<(), Error> {
     let mut key = HKEY::default();
     unsafe {
-        RegOpenKeyExW(
+        const MISSING: u32 = 2;
+        let opened = RegOpenKeyExW(
             HKEY_CURRENT_USER,
             &HSTRING::from(path),
             None,
             KEY_SET_VALUE,
             &mut key,
-        )
-        .ok()?;
+        );
+        if opened.0 == MISSING {
+            return Ok(());
+        }
+        opened.ok()?;
         let result = RegDeleteValueW(key, &HSTRING::from(name));
         let _ = RegCloseKey(key);
-        result.ok()?;
+        if result.0 != MISSING {
+            result.ok()?;
+        }
     }
     Ok(())
 }

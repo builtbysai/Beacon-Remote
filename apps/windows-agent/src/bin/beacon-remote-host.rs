@@ -74,6 +74,10 @@ fn main() {
     if maintenance(&std::env::args().collect::<Vec<_>>()) {
         return;
     }
+    // The owner removed this computer and the uninstaller was interrupted: carry on with it instead of opening.
+    if beacon_remote_agent::resume_removal() {
+        return;
+    }
     #[cfg(windows)]
     // Opened from a `beaconremote://pair?…` link (the per-user protocol the installer registers).
     let link = std::env::args().find(|argument| argument.starts_with("beaconremote:"));
