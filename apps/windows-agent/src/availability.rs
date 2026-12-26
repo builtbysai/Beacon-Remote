@@ -398,11 +398,8 @@ pub fn remove() -> Result<(), HostError> {
     Ok(())
 }
 
-/// The uninstaller calls this before deleting the user's identity or installed binaries.
-/// Public manifests are administrator-controlled, so cleanup also works after local unpairing.
-/// Elevated part of one-step cleanup: removes every boot availability install that belongs to `owner` (old pairings
-/// included). Returns what could not be removed; other owners' installs are left alone.
-pub(crate) fn uninstall_owned(owner: &str) -> Vec<String> {
+/// Boot service files that belong to nothing any more; no Windows user's installation. Returns what could not be removed.
+pub(crate) fn remove_abandoned() -> Vec<String> {
     let mut problems = Vec::new();
     let Ok((programs, data)) = roots() else {
         return problems;
@@ -425,6 +422,18 @@ pub(crate) fn uninstall_owned(owner: &str) -> Vec<String> {
             }
         }
     }
+    problems
+}
+
+/// The uninstaller calls this before deleting the user's identity or installed binaries.
+/// Public manifests are administrator-controlled, so cleanup also works after local unpairing.
+/// Elevated part of one-step cleanup: removes every boot availability install that belongs to `owner` (old pairings
+/// included). Returns what could not be removed; other owners' installs are left alone.
+pub(crate) fn uninstall_owned(owner: &str) -> Vec<String> {
+    let mut problems = remove_abandoned();
+    let Ok((programs, _)) = roots() else {
+        return problems;
+    };
     let Ok(entries) = fs::read_dir(&programs) else {
         return problems;
     };

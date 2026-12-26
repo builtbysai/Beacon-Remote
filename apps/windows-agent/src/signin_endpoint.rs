@@ -719,6 +719,9 @@ fn remove_self(machine: &str) -> Result<(), HostError> {
     if only_installation(&programs, machine)? {
         crate::sas_policy::restore(&data)?;
         crate::camera_setup::remove()?;
+        // With the last installation go the abandoned files of earlier ones. They never hold up this removal.
+        let _ = remove_abandoned(&programs, &data);
+        let _ = availability::remove_abandoned();
         if beacon_remote_trust::trusted() {
             beacon_remote_trust::withdraw_now().map_err(|error| error.to_string())?;
         }
@@ -1065,6 +1068,37 @@ fn trust_certificate() {
     }
 }
 
+fn machines(root: &Path) -> Vec<String> {
+    fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|machine| valid_machine(machine).is_ok())
+        .collect()
+}
+
+/// Files with no installation, service or private identity belong to nothing any more: an interrupted removal left them,
+/// or one by a version before ADR 0081. The identity is the first thing setup writes, so none is of a setup under way.
+fn remove_abandoned(programs: &Path, data: &Path) -> Vec<String> {
+    let mut found = machines(programs);
+    found.extend(machines(data));
+    found.sort();
+    found.dedup();
+    let mut problems = Vec::new();
+    for machine in found {
+        if !installed(&machine)
+            && !data.join(&machine).join("identity.dpapi").exists()
+            && !availability::service_exists(&name(&machine))
+        {
+            if let Err(error) = remove_files(programs, data, &machine, None) {
+                problems.push(format!("sign-in {machine}: {error}"));
+            }
+        }
+    }
+    problems
+}
+
 /// Elevated: removes every sign-in and boot install that belongs to `owner`, old pairings and what an interrupted removal
 /// left included. Other Windows users' installs are never touched, and neither is what they share (the certificate, the
 /// camera, the Ctrl+Alt+Del policy) while they have one.
@@ -1073,15 +1107,6 @@ fn cleanup_all(owner: &str) -> Result<(), HostError> {
     valid_owner(owner)?;
     let mut problems = Vec::new();
     let (programs, data) = roots()?;
-    let machines = |root: &Path| -> Vec<String> {
-        fs::read_dir(root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|machine| valid_machine(machine).is_ok())
-            .collect()
-    };
     for machine in machines(&programs) {
         if !installed(&machine) {
             continue;
@@ -1096,26 +1121,18 @@ fn cleanup_all(owner: &str) -> Result<(), HostError> {
             Err(error) => problems.push(format!("sign-in {machine}: {error}")),
         }
     }
-    // Files without their installation, from a removal that was interrupted. Where the private identity is left it says
-    // whose they were; where it is gone they belong to nothing any more, as after a removal by a version before ADR 0081.
-    let mut leftovers = machines(&programs);
-    leftovers.extend(machines(&data));
-    leftovers.sort();
-    leftovers.dedup();
-    for machine in leftovers {
-        let ours = !installed(&machine)
+    // Files without their installation, from a removal that was interrupted. The private identity says whose they were.
+    for machine in machines(&data) {
+        if !installed(&machine)
             && !availability::service_exists(&name(&machine))
-            && if data.join(&machine).join("identity.dpapi").exists() {
-                private_identity(&machine).is_ok_and(|identity| identity.owner_sid == owner)
-            } else {
-                true
-            };
-        if ours {
+            && private_identity(&machine).is_ok_and(|identity| identity.owner_sid == owner)
+        {
             if let Err(error) = remove_files(&programs, &data, &machine, None) {
                 problems.push(format!("sign-in {machine}: {error}"));
             }
         }
     }
+    problems.extend(remove_abandoned(&programs, &data));
     problems.extend(availability::uninstall_owned(owner));
     if let Err(error) = restore_shared(true) {
         problems.push(error.to_string());
