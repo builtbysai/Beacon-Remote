@@ -227,13 +227,14 @@ pub fn image_message(
     if !context.control {
         return refuse(incoming, "needs-control");
     }
+    // On every piece, so that taking the permission away also stops an image that is on its way.
+    if !approved(context.mode, context.flags) {
+        return refuse(incoming, "needs-approval");
+    }
     if op == "write-image" {
         let size = value.get("size").and_then(Value::as_u64).unwrap_or(0) as usize;
         if size == 0 || size > crate::clipboard_image::MAX_IMAGE_BYTES {
             return refuse(incoming, "too-long");
-        }
-        if !approved(context.mode, context.flags) {
-            return refuse(incoming, "needs-approval");
         }
         if !limiter.allow(context.now) {
             return refuse(incoming, "too-fast");
@@ -315,6 +316,30 @@ async fn send(channel: &Arc<dyn Channel>, reply: &Value) -> Result<(), ()> {
     .map_err(|_| ())
 }
 
+/// Sends an image piece by piece while `allowed` says so. When it no longer does, the rest is not sent: an empty last
+/// piece ends it, and the viewer drops an image that is shorter than announced.
+async fn send_image(
+    channel: &Arc<dyn Channel>,
+    png: &[u8],
+    auto: bool,
+    allowed: impl Fn() -> bool,
+) -> Result<(), ()> {
+    for (at, message) in image_messages(png, auto).iter().enumerate() {
+        if !allowed() {
+            if at > 0 {
+                send(
+                    channel,
+                    &json!({"type": "image-part", "data": "", "more": false}),
+                )
+                .await?;
+            }
+            break;
+        }
+        send(channel, message).await?;
+    }
+    Ok(())
+}
+
 async fn run(
     channel: Arc<dyn Channel>,
     authority: &crate::input_transport::Authority,
@@ -359,9 +384,9 @@ async fn run(
                             // No text: an image, if the viewer can take one.
                             _ if viewer_images => {
                                 if let Some(png) = crate::clipboard_image::read_png() {
-                                    for message in image_messages(&png, true) {
-                                        send(&channel, &message).await?;
-                                    }
+                                    send_image(&channel, &png, true, || {
+                                        crate::clipboard::mode() == Mode::Auto && !crate::pause::is_paused() && authority.live()
+                                    }).await?;
                                 }
                             }
                             _ => {}
@@ -444,9 +469,12 @@ async fn run(
                         && reply.get("text").and_then(Value::as_str).is_some_and(str::is_empty);
                     if op == "read" && no_text && viewer_images && authority.live() {
                         if let Some(png) = crate::clipboard_image::read_png() {
-                            for message in image_messages(&png, false) {
-                                send(&channel, &message).await?;
-                            }
+                            send_image(&channel, &png, false, || {
+                                crate::clipboard::mode() != Mode::Off
+                                    && !crate::pause::is_paused()
+                                    && authority.live()
+                                    && control.load(Ordering::Acquire)
+                            }).await?;
                             continue;
                         }
                     }
@@ -533,6 +561,36 @@ mod tests {
         assert_eq!(reply, Some(json!({"type": "written-image", "bytes": 100})));
         assert_eq!(written, png);
         assert!(incoming.is_none());
+    }
+
+    #[test]
+    fn taking_the_permission_away_stops_an_image_on_its_way() {
+        use base64::Engine;
+        let now = Instant::now();
+        let mut limiter = Limiter::new(now);
+        let flags = AtomicU8::new(CLIPBOARD_BIT);
+        let context = Context {
+            mode: Mode::Button,
+            flags: &flags,
+            paused: false,
+            control: true,
+            now,
+        };
+        let data = base64::engine::general_purpose::STANDARD.encode([1u8; 30]);
+        let mut incoming = None;
+        let first = json!({"op": "write-image", "size": 60, "data": data, "more": true});
+        let last = json!({"op": "image-part", "data": data, "more": false});
+        let mut give = |message: &Value| {
+            image_message(message, &context, &mut incoming, &mut limiter, |_| {
+                panic!("must not write")
+            })
+        };
+        assert_eq!(give(&first), None);
+        flags.store(0, Ordering::Release);
+        assert_eq!(give(&last), Some(refused("needs-approval")));
+        // Granting it again does not bring the stopped image back.
+        flags.store(CLIPBOARD_BIT, Ordering::Release);
+        assert_eq!(give(&last), None);
     }
 
     #[test]

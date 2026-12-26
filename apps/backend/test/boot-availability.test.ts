@@ -32,6 +32,7 @@ test(
       HOST: "127.0.0.1",
       PORT: 3010,
       SESSION_SECRET: randomBytes(32).toString("hex"),
+      REMOVAL_SIGNING_KEY: randomBytes(32).toString("hex"),
       CONTROL_ENABLED: "true",
     });
     const account = randomUUID(),
@@ -193,7 +194,20 @@ test(
       ]);
       assert.equal(
         (await post("/api/boot/heartbeat", beat(boot))).statusCode,
-        410,
+        401,
+        "revoking leaves the service installed",
+      );
+      await pool.query(
+        "UPDATE machines SET uninstall_requested_at=now() WHERE id=$1",
+        [machine],
+      );
+      const removal = await post("/api/boot/heartbeat", beat(boot));
+      assert.equal(removal.statusCode, 410);
+      assert.equal(typeof removal.json().removal.signature, "string");
+      assert.equal(
+        (await post("/api/boot/heartbeat", beat(owner))).statusCode,
+        401,
+        "only the service's own key learns of it",
       );
       assert.equal(
         (

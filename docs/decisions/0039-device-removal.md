@@ -1,6 +1,8 @@
 # 0039: Disconnect, revoke, and uninstall and remove
 
-Status: accepted, 2026-10-14
+Status: accepted, 2026-10-14. [ADR 0081](0081-signed-removal.md) changes how removal is carried out: only a signed order
+removes anything, it does not expire, it also reaches a computer that was revoked first, the services remove themselves
+without an administrator prompt, and the computer confirms after the removal instead of before.
 
 ## Context
 

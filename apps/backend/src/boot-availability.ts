@@ -1,4 +1,5 @@
 // This route deliberately never calls the interactive heartbeat/session dispatcher.
+import type { SignRemoval } from "./removal-order.js";
 import { createPublicKey, verify } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
@@ -18,6 +19,7 @@ export function registerBootAvailability(
     message: string,
     signature: string,
   ) => Promise<boolean>,
+  signRemoval: SignRemoval,
 ) {
   app.post("/api/agent/boot-binding", async (request, reply) => {
     const parsed = bootBinding.safeParse(request.body);
@@ -106,8 +108,9 @@ export function registerBootAvailability(
       const result = await client.query<{
         public_key: Buffer;
         revoked_at: Date | null;
+        uninstall_requested_at: Date | null;
       }>(
-        `SELECT a.public_key,m.revoked_at FROM machines m JOIN boot_agents a ON a.machine_id=m.id
+        `SELECT a.public_key,m.revoked_at,m.uninstall_requested_at FROM machines m JOIN boot_agents a ON a.machine_id=m.id
         WHERE m.id=$1 AND m.support_link_id IS NULL FOR UPDATE OF m`,
         [b.machineId],
       );
@@ -138,7 +141,21 @@ export function registerBootAvailability(
       }
       if (result.rows[0]!.revoked_at) {
         await client.query("ROLLBACK");
-        return reply.code(410).send({ error: "This computer was removed" });
+        // Revoking access leaves the programs installed (ADR 0039). Only a removal is answered with its order; the
+        // 410 is for programs from before ADR 0081, and later ones ignore it.
+        const requestedAt = result.rows[0]!.uninstall_requested_at;
+        if (!requestedAt)
+          return reply.code(401).send({ error: "Presence rejected" });
+        return reply.code(410).send({
+          error: "This computer was removed",
+          removal: signRemoval({
+            component: "boot",
+            machineId: b.machineId,
+            componentKey: raw!,
+            requestNonce: b.nonce,
+            requestedAt,
+          }),
+        });
       }
       const nonce = await client.query(
         "INSERT INTO heartbeat_nonces(machine_id,nonce) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING nonce",

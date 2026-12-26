@@ -1,0 +1,44 @@
+[
+  {
+    "origin": "http://127.0.0.1:5176",
+    "component": "host",
+    "machineId": "3f1c2a34-5b6c-4d7e-8f90-a1b2c3d4e5f6",
+    "componentHex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "requestNonce": "0b9a4c1e-77aa-4f0e-9c55-1234567890a0",
+    "answer": {
+      "removal": {
+        "version": 1,
+        "requestedAt": 1798300000000,
+        "signature": "Z12gxrYZWjg71WLDhWr4Ddp8Pb2mYs1S+udwG8vEmeF94TkgfOgx8lEFsEH0WU6sqLlbv/gkJ9VwLRpoyJoZCA=="
+      }
+    }
+  },
+  {
+    "origin": "http://127.0.0.1:5176",
+    "component": "signin",
+    "machineId": "3f1c2a34-5b6c-4d7e-8f90-a1b2c3d4e5f6",
+    "componentHex": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "requestNonce": "0b9a4c1e-77aa-4f0e-9c55-1234567890a1",
+    "answer": {
+      "removal": {
+        "version": 1,
+        "requestedAt": 1798300000000,
+        "signature": "6n0PHZbZFAQJ+o4IS72teRcYlCVdBH4TWUkhvujYUZtw6QnoGwT5xPvPpUkQJgx+y9xVdwn1OnH1gKpftIXRDg=="
+      }
+    }
+  },
+  {
+    "origin": "http://127.0.0.1:5176",
+    "component": "boot",
+    "machineId": "3f1c2a34-5b6c-4d7e-8f90-a1b2c3d4e5f6",
+    "componentHex": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+    "requestNonce": "0b9a4c1e-77aa-4f0e-9c55-1234567890a2",
+    "answer": {
+      "removal": {
+        "version": 1,
+        "requestedAt": 1798300000000,
+        "signature": "Ttv4itmd85OtEIA78rNgGjdEEziCUkE6VXMpj32+JpoXUkuHBCZCJIbWSd0iUhVDziI/U3iSzr8hmZL3r5yUBw=="
+      }
+    }
+  }
+]

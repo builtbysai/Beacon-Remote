@@ -234,6 +234,15 @@ test(
       await pool.query("UPDATE machines SET revoked_at=now() WHERE id=$1", [
         machine,
       ]);
+      // Revoking alone leaves the service installed.
+      assert.equal(
+        (await post("/api/signin/heartbeat", beat("unavailable"))).statusCode,
+        401,
+      );
+      await pool.query(
+        "UPDATE machines SET uninstall_requested_at=now() WHERE id=$1",
+        [machine],
+      );
       const removed = await post("/api/signin/heartbeat", beat("unavailable"));
       assert.equal(removed.statusCode, 410);
       assert.equal(removed.json().removed, true);

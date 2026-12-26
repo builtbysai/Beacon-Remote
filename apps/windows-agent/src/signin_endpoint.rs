@@ -1,6 +1,7 @@
 //! Separate administrator-installed Windows sign-in endpoint (ADR 0048).
 //! Its scoped worker probes the active sign-in desktop. Media readiness stays
 //! false until remaining integration and SYSTEM/device acceptance are complete.
+use crate::self_removal::{delete, delete_if_empty, step_aside, ORDERED};
 use crate::{
     availability::{self, known_folder, reject_reparse, secure_directory},
     credentials, load_identity, signin_files, signin_revoke, validate_server, HostError,
@@ -43,14 +44,11 @@ use windows_sys::Win32::{
     System::{
         RemoteDesktop::*,
         Threading::{
-            GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
-            WaitForSingleObject, PROCESS_SYNCHRONIZE,
+            GetCurrentProcess, OpenProcess, OpenProcessToken, WaitForSingleObject,
+            PROCESS_SYNCHRONIZE,
         },
     },
-    UI::Shell::{
-        CommandLineToArgvW, FOLDERID_ProgramData, FOLDERID_ProgramFiles, ShellExecuteExW,
-        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    },
+    UI::Shell::{CommandLineToArgvW, FOLDERID_ProgramData, FOLDERID_ProgramFiles},
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -489,12 +487,8 @@ fn install(machine: &str, server: &str, owner: &str, enable: bool) -> Result<(),
         &serde_json::to_vec(&binding)?,
         signin_files::PUBLIC_FILE,
     )?;
-    let source = std::env::current_exe()?;
-    reject_reparse(&source)?;
-    if fs::metadata(&source)?.len() > MAX_BINARY as u64 {
-        return Err("Sign-in service binary is too large".into());
-    }
-    let bytes = fs::read(source)?;
+    // The program that was approved, checked again here: it ran from a folder its Windows user can write to.
+    let bytes = crate::elevation::Program::open(&std::env::current_exe()?)?.bytes(MAX_BINARY)?;
     let version = programs.join(hex_lower(&Sha256::digest(&bytes)));
     secure_directory(&version, availability::PUBLIC_ACL)?;
     let executable = version.join("beacon-remote-agent.exe");
@@ -576,71 +570,17 @@ fn install(machine: &str, server: &str, owner: &str, enable: bool) -> Result<(),
     Ok(())
 }
 
+/// Elevated or SYSTEM. Can be repeated: `public.json` goes last, so whatever an interrupted removal left is found again.
 fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
     require_admin()?;
     valid_machine(machine)?;
     valid_owner(owner)?;
-    let binding = read_binding(machine)?;
-    if binding.owner_sid != owner {
+    if read_binding(machine)?.owner_sid != owner {
         return Err("Sign-in installation belongs to a different Windows owner".into());
     }
-    let (programs, data) = paths(machine)?;
+    let (_, data) = paths(machine)?;
     secure_directory(&data, availability::PRIVATE_ACL)?;
     let maintenance = signin_files::maintenance_lock(&data.join("maintenance.lock"))?;
-    // Preflight the whole bounded, nonrecursive deletion plan before changing SCM.
-    let mut versions = Vec::new();
-    let entries: Vec<_> = fs::read_dir(&programs)?
-        .take(132)
-        .collect::<Result<_, _>>()?;
-    if entries.len() > 131 {
-        return Err("Too many sign-in versions for bounded cleanup; files were preserved".into());
-    }
-    for entry in entries {
-        if entry.file_name() == "public.json" {
-            continue;
-        }
-        if entry.file_name() == "disabled.latch" {
-            signin_revoke::validate(&entry.path())?;
-            continue;
-        }
-        if entry.file_name() == "enabled.marker" {
-            signin_revoke::validate_enable(&entry.path())?;
-            continue;
-        }
-        let path = entry.path();
-        reject_reparse(&path)?;
-        if versions.len() >= 128 || !entry.file_name().to_str().is_some_and(version_name) {
-            return Err("Unexpected sign-in installation content; files were preserved".into());
-        }
-        signin_files::verify_directory(&path, availability::PUBLIC_ACL)?;
-        let contents: Vec<_> = fs::read_dir(&path)?.take(2).collect::<Result<_, _>>()?;
-        if contents.len() != 1 || contents[0].file_name() != "beacon-remote-agent.exe" {
-            return Err("Unexpected sign-in version content; files were preserved".into());
-        }
-        validate_binary(machine, &path.join("beacon-remote-agent.exe"))?;
-        versions.push(path);
-    }
-    // The service's own diagnostic log (and its one rotated copy) and its switch are ours to delete too; anything else
-    // stops cleanup.
-    let mut logs = Vec::new();
-    for entry in fs::read_dir(&data)? {
-        let path = entry?.path();
-        match path.file_name().and_then(|name| name.to_str()) {
-            Some(name) if private_state_name(name) == PrivateState::Log => {
-                reject_reparse(&path)?;
-                logs.push(path);
-            }
-            Some(name) if private_state_name(name) == PrivateState::Secret => {
-                signin_files::verify(&path, signin_files::PRIVATE_FILE)?;
-            }
-            // The approved browsers go with the service whose key their approvals name (ADR 0078).
-            Some(name) if private_state_name(name) == PrivateState::Viewer => {
-                signin_files::verify(&path, signin_files::PRIVATE_FILE)?;
-                logs.push(path);
-            }
-            _ => return Err("Unexpected sign-in private state; files were preserved".into()),
-        }
-    }
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
     match manager.open_service(
         name(machine),
@@ -658,45 +598,179 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
         Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060) => (),
         Err(error) => return Err(error.into()),
     }
-    for version in versions {
-        fs::remove_file(version.join("beacon-remote-agent.exe"))?;
-        fs::remove_dir(version)?;
-    }
-    signin_revoke::remove_enable(&programs.join("disabled.latch"))?;
-    signin_revoke::reset(&programs.join("disabled.latch"))?;
-    fs::remove_file(programs.join("public.json"))?;
-    fs::remove_dir(programs)?;
-    let state = data.join("identity.dpapi");
-    if state.exists() {
-        fs::remove_file(state)?;
-    }
-    for log in logs {
-        fs::remove_file(log)?;
-    }
+    let (programs, data) = roots()?;
+    remove_files(&programs, &data, machine, Some(maintenance))?;
+    restore_shared(false)
+}
+
+/// Whether anything of this computer's sign-in service is still installed.
+pub(crate) fn installed(machine: &str) -> bool {
+    paths(machine).is_ok_and(|(programs, _)| programs.join("public.json").exists())
+}
+
+/// Only the files setup and the service made, by name; anything else stays, with its folder. The private key first, the
+/// public binding last.
+fn remove_files(
+    programs: &Path,
+    data: &Path,
+    machine: &str,
+    maintenance: Option<OwnedHandle>,
+) -> Result<(), HostError> {
+    remove_private_files(&data.join(machine))?;
+    remove_programs(&programs.join(machine), true)?;
+    let private = data.join(machine);
+    delete(&private.join(ORDERED))?;
     drop(maintenance);
-    fs::remove_file(data.join("maintenance.lock"))?;
-    fs::remove_dir(data)?;
-    // The last installation on this computer: put the Ctrl+Alt+Del policy back as it was before Beacon.
-    let (program_root, data_root) = roots()?;
-    let others = fs::read_dir(&program_root)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .any(|entry| entry.path().is_dir())
-        })
-        .unwrap_or(false);
-    if !others {
-        // Everything of this installation is already gone; a policy that cannot be put back is reported, not a
-        // failed removal.
-        // (Its own log folder is gone, so this goes to the elevated command's output.)
-        if let Err(error) = crate::sas_policy::restore(&data_root) {
-            eprintln!("Could not restore the Ctrl+Alt+Del policy: {error}");
-        }
-        if let Err(error) = crate::camera_setup::remove() {
-            eprintln!("Could not remove the camera: {error}");
+    delete(&private.join("maintenance.lock"))?;
+    delete_if_empty(&private)?;
+    delete(&programs.join(machine).join("public.json"))?;
+    delete_if_empty(&programs.join(machine))?;
+    delete_if_empty(programs)
+}
+fn remove_private_files(private: &Path) -> Result<(), HostError> {
+    delete(&private.join("identity.dpapi"))?;
+    if !private.exists() {
+        return Ok(());
+    }
+    reject_reparse(private)?;
+    for entry in fs::read_dir(private)? {
+        let entry = entry?;
+        // The approved browsers go with the service whose key their approvals name (ADR 0078).
+        if entry.file_name().to_str().is_some_and(|name| {
+            matches!(
+                private_state_name(name),
+                PrivateState::Log | PrivateState::Viewer
+            )
+        }) {
+            delete(&entry.path())?;
         }
     }
     Ok(())
+}
+/// Every version of the program, and the local switch. `running`: this one too.
+fn remove_programs(programs: &Path, running: bool) -> Result<(), HostError> {
+    if !programs.exists() {
+        return Ok(());
+    }
+    reject_reparse(programs)?;
+    let current = std::env::current_exe()?;
+    if running {
+        step_aside(programs)?;
+    }
+    for entry in fs::read_dir(programs)? {
+        let entry = entry?;
+        let version = entry.path();
+        if !entry.file_name().to_str().is_some_and(version_name)
+            || (!running && current.starts_with(&version))
+        {
+            continue;
+        }
+        delete(&version.join("beacon-remote-agent.exe"))?;
+        delete_if_empty(&version)?;
+    }
+    if running {
+        for marker in ["enabled.marker", "disabled.latch"] {
+            delete(&programs.join(marker))?;
+        }
+    }
+    Ok(())
+}
+
+/// When no sign-in installation of any Windows user is left on this computer: the Ctrl+Alt+Del policy as it was before
+/// Beacon, no camera and, with `trust`, no trusted certificate. Tried again by a repeated removal.
+fn restore_shared(trust: bool) -> Result<(), HostError> {
+    let (program_root, data_root) = roots()?;
+    if others_installed(&program_root)? {
+        return Ok(());
+    }
+    crate::sas_policy::restore(&data_root)?;
+    crate::camera_setup::remove()?;
+    if trust && beacon_remote_trust::trusted() {
+        beacon_remote_trust::withdraw_now().map_err(|error| error.to_string())?;
+    }
+    delete_if_empty(&data_root)
+}
+fn others_installed(program_root: &Path) -> Result<bool, HostError> {
+    match fs::read_dir(program_root) {
+        // One that cannot be read counts: it is not ours to undo for.
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry?.path();
+                if path.is_dir() && fs::read_dir(&path)?.next().is_some() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// This service, after a removal order was checked (ADR 0081). The rest of the installation first, and this service last,
+/// so that until the end a restart finds the marker and carries on.
+fn remove_self(machine: &str) -> Result<(), HostError> {
+    let (programs, data) = roots()?;
+    let private = data.join(machine);
+    let maintenance = signin_files::maintenance_lock(&private.join("maintenance.lock"))?;
+    availability::uninstall(machine)?;
+    remove_private_files(&private)?;
+    remove_programs(&programs.join(machine), false)?;
+    if only_installation(&programs, machine)? {
+        crate::sas_policy::restore(&data)?;
+        crate::camera_setup::remove()?;
+        if beacon_remote_trust::trusted() {
+            beacon_remote_trust::withdraw_now().map_err(|error| error.to_string())?;
+        }
+    }
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    match manager.open_service(name(machine), ServiceAccess::DELETE) {
+        Ok(service) => match service.delete() {
+            // Marked already, by an earlier try.
+            Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1072) => (),
+            deleted => deleted?,
+        },
+        Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060) => (),
+        Err(error) => return Err(error.into()),
+    }
+    remove_files(&programs, &data, machine, Some(maintenance))?;
+    delete_if_empty(&data)
+}
+fn only_installation(program_root: &Path, machine: &str) -> Result<bool, HostError> {
+    for entry in fs::read_dir(program_root)? {
+        let entry = entry?;
+        if entry.file_name() != machine
+            && entry.path().is_dir()
+            && fs::read_dir(entry.path())?.next().is_some()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// For the boot service, which got the removal order: this computer's sign-in service, if it is installed but not running
+/// to get the order itself.
+pub(crate) fn remove_if_stopped(machine: &str) -> Result<(), HostError> {
+    if !installed(machine) {
+        return Ok(());
+    }
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    match manager.open_service(name(machine), ServiceAccess::QUERY_STATUS) {
+        // Switched off here, it runs but no longer speaks for the computer.
+        Ok(service)
+            if service.query_status()?.current_state != ServiceState::Stopped
+                && !signin_revoke::blocked(&paths(machine)?.0.join("disabled.latch"))? =>
+        {
+            return Ok(())
+        }
+        Ok(_) => {}
+        Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let owner = read_binding(machine)?.owner_sid;
+    uninstall(machine, &owner)?;
+    restore_shared(true)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -712,8 +786,10 @@ pub(crate) const ON_CARD_SWITCH: &str = "picture-on-card";
 /// What uninstall may find in a sign-in endpoint's private ProgramData folder.
 fn private_state_name(name: &str) -> PrivateState {
     match name {
-        "identity.dpapi" | "maintenance.lock" => PrivateState::Secret,
-        "supervisor.log" | "supervisor.old.log" | ON_CARD_SWITCH => PrivateState::Log,
+        "identity.dpapi" | "maintenance.lock" | ORDERED => PrivateState::Secret,
+        "supervisor.log" | "supervisor.old.log" | ON_CARD_SWITCH | crate::removal::SERVER_KEY => {
+            PrivateState::Log
+        }
         name if crate::signin_viewers::is_state_name(name) => PrivateState::Viewer,
         _ => PrivateState::Unknown,
     }
@@ -740,43 +816,19 @@ fn elevate(
     valid_machine(machine)?;
     valid_owner(owner)?;
     let server = validate_server(server)?.to_string();
-    let executable = wide(
-        &std::env::current_exe()?
-            .with_file_name("beacon-remote-agent.exe")
-            .to_string_lossy(),
-    );
     let mut line = format!("{action} {machine} \"{server}\" {owner}");
     if let Some(viewer) = viewer {
         crate::signin_viewers::key(viewer).ok_or("Invalid browser key")?;
         line.push(' ');
         line.push_str(viewer);
     }
-    let parameters = wide(&line);
-    let verb = wide("runas");
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
-        lpVerb: verb.as_ptr(),
-        lpFile: executable.as_ptr(),
-        lpParameters: parameters.as_ptr(),
-        nShow: 0,
-        ..unsafe { std::mem::zeroed() }
-    };
-    if unsafe { ShellExecuteExW(&mut info) } == 0 {
-        return Err("Windows administrator setup was cancelled or unavailable".into());
-    }
-    let result = unsafe { WaitForSingleObject(info.hProcess, u32::MAX) };
-    let mut code = 1;
-    let ok = unsafe { GetExitCodeProcess(info.hProcess, &mut code) };
-    unsafe {
-        CloseHandle(info.hProcess);
-    }
-    if result != 0 || ok == 0 || code != 0 {
-        return Err(
+    match crate::elevation::installed_agent()?.run_as_administrator(&line) {
+        Some(true) => Ok(()),
+        Some(false) => Err(
             "Sign-in endpoint setup did not complete; existing identities were preserved".into(),
-        );
+        ),
+        None => Err("Windows administrator setup was cancelled or unavailable".into()),
     }
-    Ok(())
 }
 fn bind(public: Option<&str>) -> Result<(), HostError> {
     let user = load_identity()?;
@@ -966,114 +1018,97 @@ pub fn finish_unattended() -> Result<(), HostError> {
     availability::finish_setup()
 }
 
-/// Not elevated: asks Windows once for administrator approval and runs `cleanup-all` for this Windows user. `tool`
-/// is the uninstaller, run elevated afterwards with `--remove-trust` to withdraw the certificate it trusted.
-pub fn cleanup_local(tool: Option<&str>) -> Result<(), HostError> {
+/// Not elevated: asks Windows once for administrator approval and runs `cleanup-all` for this Windows user.
+pub fn cleanup_local() -> Result<(), HostError> {
     let owner = availability::current_sid()?;
     valid_owner(&owner)?;
-    if let Some(tool) = tool {
-        cleanup_tool(tool)?;
-    }
-    let executable = wide(
-        &std::env::current_exe()?
-            .with_file_name("beacon-remote-agent.exe")
-            .to_string_lossy(),
-    );
-    let parameters = wide(&match tool {
-        Some(tool) => format!("cleanup-all {owner} \"{tool}\""),
-        None => format!("cleanup-all {owner}"),
-    });
-    let verb = wide("runas");
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
-        lpVerb: verb.as_ptr(),
-        lpFile: executable.as_ptr(),
-        lpParameters: parameters.as_ptr(),
-        nShow: 0,
-        ..unsafe { std::mem::zeroed() }
+    let installed = crate::elevation::installed_agent()?;
+    // The copy only administrators can change, when it is this same version; otherwise the installed one, held
+    // unchangeable and checked. Neither ever starts another program from a folder the user can write to.
+    let program = match protected_agent(&owner, installed) {
+        Ok(program) | Err(program) => program,
     };
-    if unsafe { ShellExecuteExW(&mut info) } == 0 {
-        return Err("Windows administrator approval was cancelled".into());
+    match program.run_as_administrator(&format!("cleanup-all {owner}")) {
+        Some(true) => Ok(()),
+        Some(false) => {
+            Err("Some Beacon Remote services could not be removed; run uninstall again".into())
+        }
+        None => Err("Windows administrator approval was cancelled".into()),
     }
-    let result = unsafe { WaitForSingleObject(info.hProcess, u32::MAX) };
-    let mut code = 1;
-    let ok = unsafe { GetExitCodeProcess(info.hProcess, &mut code) };
-    unsafe {
-        CloseHandle(info.hProcess);
-    }
-    if result != 0 || ok == 0 || code != 0 {
-        return Err(
-            "Some Beacon Remote services could not be removed; files were preserved".into(),
-        );
-    }
-    Ok(())
+}
+
+/// This user's protected copy of the installed agent, if there is one of exactly the same version.
+fn protected_agent(
+    owner: &str,
+    mut installed: crate::elevation::Program,
+) -> Result<crate::elevation::Program, crate::elevation::Program> {
+    let find = |installed: &mut crate::elevation::Program| -> Option<crate::elevation::Program> {
+        let version = hex_lower(&Sha256::digest(installed.bytes(MAX_BINARY).ok()?));
+        fs::read_dir(roots().ok()?.0)
+            .ok()?
+            .flatten()
+            .find_map(|entry| {
+                let machine = entry.file_name().to_str()?.to_owned();
+                let binding = read_binding(&machine).ok()?;
+                let path = entry.path().join(&version).join(crate::elevation::AGENT);
+                (binding.owner_sid == owner && path.is_file()).then_some(())?;
+                validate_binary(&machine, &path).ok()?;
+                crate::elevation::Program::open(&path).ok()
+            })
+    };
+    find(&mut installed).ok_or(installed)
 }
 
 /// Elevated: lets Windows trust Beacon Remote's own certificate, in the same administrator approval as the services
-/// (ADR 0035). The installed setup program carries the certificate and checks its fingerprint. Access works without it,
-/// so a failure, or an install made without that program, stops nothing.
+/// (ADR 0035). This program carries the certificate and checks its fingerprint. Access works without it, so a failure, or
+/// a build without a certificate, stops nothing.
 fn trust_certificate() {
-    if require_admin().is_err() {
-        return;
-    }
-    let tool = std::env::current_exe()
-        .map(|exe| exe.with_file_name("Uninstall Beacon Remote.exe"))
-        .ok()
-        .and_then(|path| cleanup_tool(&path.to_string_lossy()).ok());
-    if let Some(tool) = tool {
-        let _ = std::process::Command::new(tool)
-            .arg("--trust-certificate")
-            .status();
+    if require_admin().is_ok() {
+        let _ = beacon_remote_trust::trust_now();
     }
 }
 
-/// The installed setup program, which elevated setup and `cleanup-all` may run: Beacon Remote's own, by name, an existing file, no link.
-fn cleanup_tool(tool: &str) -> Result<PathBuf, HostError> {
-    let path = PathBuf::from(tool);
-    if path.file_name().and_then(|name| name.to_str()) != Some("Uninstall Beacon Remote.exe")
-        || !path.is_absolute()
-        || !path.is_file()
-    {
-        return Err("Unexpected uninstaller".into());
-    }
-    reject_reparse(&path)?;
-    Ok(path)
-}
-
-/// Elevated: removes every sign-in and boot install that belongs to `owner`, old pairings included, then withdraws
-/// the certificate trust through the uninstaller. Other Windows users' installs are never touched.
-fn cleanup_all(owner: &str, tool: Option<&str>) -> Result<(), HostError> {
+/// Elevated: removes every sign-in and boot install that belongs to `owner`, old pairings and what an interrupted removal
+/// left included. Other Windows users' installs are never touched, and neither is what they share (the certificate, the
+/// camera, the Ctrl+Alt+Del policy) while they have one.
+fn cleanup_all(owner: &str) -> Result<(), HostError> {
     require_admin()?;
     valid_owner(owner)?;
     let mut problems = Vec::new();
-    if let Ok((programs, _)) = roots() {
-        if let Ok(entries) = fs::read_dir(&programs) {
-            for entry in entries.take(64).flatten() {
-                let machine = entry.file_name().to_string_lossy().into_owned();
-                if valid_machine(&machine).is_err() {
-                    continue;
+    let (programs, data) = roots()?;
+    let machines = |root: &Path| -> Vec<String> {
+        fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|machine| valid_machine(machine).is_ok())
+            .collect()
+    };
+    for machine in machines(&programs) {
+        match read_binding(&machine) {
+            Ok(binding) if binding.owner_sid == owner => {
+                if let Err(error) = uninstall(&machine, owner) {
+                    problems.push(format!("sign-in {machine}: {error}"));
                 }
-                match read_binding(&machine) {
-                    Ok(binding) if binding.owner_sid == owner => {
-                        if let Err(error) = uninstall(&machine, owner) {
-                            problems.push(format!("sign-in {machine}: {error}"));
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(error) => problems.push(format!("sign-in {machine}: {error}")),
-                }
+            }
+            Ok(_) => {}
+            Err(error) => problems.push(format!("sign-in {machine}: {error}")),
+        }
+    }
+    // Private files without their installation, from a removal that was interrupted.
+    for machine in machines(&data) {
+        if !installed(&machine)
+            && private_identity(&machine).is_ok_and(|identity| identity.owner_sid == owner)
+        {
+            if let Err(error) = remove_files(&programs, &data, &machine, None) {
+                problems.push(format!("sign-in {machine}: {error}"));
             }
         }
     }
     problems.extend(availability::uninstall_owned(owner));
-    if let Some(tool) = tool {
-        let status = std::process::Command::new(cleanup_tool(tool)?)
-            .arg("--remove-trust")
-            .status()?;
-        if !status.success() {
-            problems.push("certificate trust could not be withdrawn".into());
-        }
+    if let Err(error) = restore_shared(true) {
+        problems.push(error.to_string());
     }
     if problems.is_empty() {
         Ok(())
@@ -1412,66 +1447,41 @@ fn wake_answer(bytes: &[u8]) -> bool {
     }
     bytes.len() <= 4096 && serde_json::from_slice::<Answer>(bytes).is_ok_and(|answer| answer.wake)
 }
-fn removed_answer(bytes: &[u8]) -> bool {
-    #[derive(Deserialize)]
-    struct Answer {
-        removed: bool,
-    }
-    bytes.len() <= 4096
-        && serde_json::from_slice::<Answer>(bytes).is_ok_and(|answer| answer.removed)
-}
-
-/// After the owner removed the computer: other versions and private files go now; the service is marked for deletion
-/// and the running program with its folders goes once this process has exited.
-fn remove_after_owner_removal(machine: &str) -> Result<(), HostError> {
-    let (programs, data) = paths(machine)?;
-    reject_reparse(&programs)?;
-    reject_reparse(&data)?;
-    let current = std::env::current_exe()?;
-    let mut files = vec![
-        programs.join("public.json"),
-        programs.join("disabled.latch"),
-        programs.join("enabled.marker"),
-        data.join("identity.dpapi"),
-        data.join("maintenance.lock"),
-        data.join("supervisor.old.log"),
-        data.join("supervisor.log"),
-    ];
-    let mut folders = Vec::new();
-    for entry in fs::read_dir(&programs)?.take(132).flatten() {
-        let path = entry.path();
-        if !path.is_dir() || reject_reparse(&path).is_err() {
-            continue;
-        }
-        // Each version folder holds one program; the running one is deleted after exit, the others now.
-        if !current.starts_with(&path) {
-            files.push(path.join("beacon-remote-agent.exe"));
-        }
-        folders.push(path);
-    }
-    // The last installation on this computer also puts the Ctrl+Alt+Del policy back (the program folder still holds
-    // this installation until the detached cleanup runs, so it is the only one left when it is alone).
-    let (program_root, data_root) = roots()?;
-    let others = fs::read_dir(&program_root)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .any(|entry| entry.path().is_dir() && entry.path() != programs)
-        })
-        .unwrap_or(true);
-    if !others {
-        if let Err(error) = crate::sas_policy::restore(&data_root) {
-            diag(
-                machine,
-                &format!("could not restore the Ctrl+Alt+Del policy: {error}"),
-            );
-        }
-        if let Err(error) = crate::camera_setup::remove() {
-            diag(machine, &format!("could not remove the camera: {error}"));
-        }
-    }
-    folders.extend([programs, data]);
-    crate::self_removal::remove_after_exit(&name(machine), &files, &folders)
+/// Asks only whether this computer is to be removed: reports no worker and no console state, and takes nothing else from
+/// the answer.
+fn removal_ordered(
+    http: &reqwest::blocking::Client,
+    server: &reqwest::Url,
+    machine: &str,
+    key: &SigningKey,
+    instance: &str,
+    server_key: Option<&[u8; 32]>,
+) -> bool {
+    let console = console().map_or(1, |(console, _)| console);
+    let Ok(timestamp) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return false;
+    };
+    let timestamp = timestamp.as_millis() as u64;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let message = format!("beacon-remote:signin-heartbeat:v2\n{machine}\n{timestamp}\n{nonce}\n{instance}\n{console}\nunavailable\nunavailable\noff");
+    let Ok(url) = server.join("/api/signin/heartbeat") else {
+        return false;
+    };
+    let response = http.post(url).json(&serde_json::json!({"version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,
+        "instanceId":instance,"consoleSessionId":console,"state":"unavailable","workerReady":false,"workerPublicKey":null,
+        "signature":STANDARD.encode(key.sign(message.as_bytes()).to_bytes())})).send();
+    let asked = crate::removal::Asked {
+        server,
+        component: crate::removal::Component::Signin,
+        machine,
+        key: &key.verifying_key(),
+        nonce: &nonce,
+        server_key,
+    };
+    response
+        .ok()
+        .and_then(crate::removal::read_answer)
+        .is_some_and(|answer| asked.ordered(&answer))
 }
 
 fn send_local_disable(
@@ -1804,6 +1814,23 @@ fn run_service() -> Result<(), HostError> {
     };
     handle.set_service_status(status(ServiceState::Running, 0))?;
     let result = (|| -> Result<(), HostError> {
+        let ordered = paths(machine)?.1.join(ORDERED);
+        let remove = || {
+            // Until it is done: the next start carries on from the marker.
+            while !cancel.load(Ordering::Acquire) {
+                match remove_self(machine) {
+                    Ok(()) => break,
+                    Err(error) => {
+                        diag(machine, &format!("removal will be tried again: {error}"));
+                        crate::pause(&cancel, Duration::from_secs(60));
+                    }
+                }
+            }
+        };
+        if ordered.exists() {
+            remove();
+            return Ok(());
+        }
         let identity = identity(machine)?;
         validate_binary(machine, &std::env::current_exe()?)?;
         let server = validate_server(&identity.server)?;
@@ -1836,7 +1863,13 @@ fn run_service() -> Result<(), HostError> {
         )?;
         let instance = uuid::Uuid::new_v4().to_string();
         let mut acknowledged = false;
-        let mut ever_acknowledged = false;
+        // The server does not know this service, or no longer.
+        let mut refused = false;
+        let mut next_removal = Instant::now();
+        let server_key_file = paths(machine)?.1.join(crate::removal::SERVER_KEY);
+        let mut server_key = crate::removal::ServerKey::kept(
+            signin_files::read(&server_key_file, signin_files::PRIVATE_FILE, 32).ok(),
+        );
         let mut worker: Option<crate::signin_worker::Worker> = None;
         let mut observed_epoch = session_epoch.load(Ordering::Acquire);
         // Since when a continuing worker's console has been mid-sign-in (see `console_settling`).
@@ -1883,6 +1916,16 @@ fn run_service() -> Result<(), HostError> {
                     disable_acknowledged =
                         send_local_disable(&http, &server, machine, &key).is_ok();
                     next_disable = Instant::now() + Duration::from_secs(5);
+                }
+                // Switched off here, but still installed: the owner can still remove it.
+                if disable_acknowledged && Instant::now() >= next_removal {
+                    next_removal = Instant::now() + Duration::from_secs(60);
+                    if removal_ordered(&http, &server, machine, &key, &instance, server_key.get()) {
+                        worker.take();
+                        signin_files::create(&ordered, &[], signin_files::PRIVATE_FILE)?;
+                        remove();
+                        return Ok(());
+                    }
                 }
                 crate::pause(&cancel, Duration::from_millis(500));
                 continue;
@@ -2181,45 +2224,43 @@ fn run_service() -> Result<(), HostError> {
                     acknowledged = false;
                     let mut media_allowed = false;
                     if let Ok(response) = response {
-                        if response.status().as_u16() == 410 {
-                            let mut body = Vec::new();
-                            let _ = response.take(4097).read_to_end(&mut body);
-                            if removed_answer(&body) {
-                                // Signed heartbeat, explicit answer: the owner removed this computer.
-                                worker.take();
-                                diag(
-                                    machine,
-                                    "the owner removed this computer; removing the sign-in service",
-                                );
-                                if let Err(error) = remove_after_owner_removal(machine) {
-                                    diag(
-                                        machine,
-                                        &format!("could not remove the sign-in service: {error}"),
-                                    );
-                                }
-                            }
+                        let status = response.status();
+                        let answer = crate::removal::read_answer(response);
+                        // Only the server's signed order removes this computer, whatever the status says (ADR 0081).
+                        let asked = crate::removal::Asked {
+                            server: &server,
+                            component: crate::removal::Component::Signin,
+                            machine,
+                            key: &key.verifying_key(),
+                            nonce: &nonce,
+                            server_key: server_key.get(),
+                        };
+                        if answer
+                            .as_deref()
+                            .is_some_and(|answer| asked.ordered(answer))
+                        {
+                            worker.take();
+                            diag(machine, "the owner removed this computer; uninstalling");
+                            signin_files::create(&ordered, &[], signin_files::PRIVATE_FILE)?;
+                            remove();
                             break;
                         }
-                        if ever_acknowledged && matches!(response.status().as_u16(), 401 | 403) {
-                            break;
-                        }
-                        if response.status().is_success() {
-                            let mut body = Vec::new();
-                            if response.take(4097).read_to_end(&mut body).is_ok()
-                                && body.len() <= 4096
+                        if status.is_success() {
+                            if let Some((allowed, continues)) =
+                                answer.as_deref().and_then(heartbeat_reply)
                             {
-                                if let Some((allowed, continues)) = heartbeat_reply(&body) {
-                                    acknowledged = true;
-                                    media_allowed = allowed.unwrap_or(false);
-                                    // A reply without a worker says nothing about continuity: keep what we knew.
-                                    if let Some(continues) = continues {
-                                        continuity = continues;
-                                    }
+                                acknowledged = true;
+                                media_allowed = allowed.unwrap_or(false);
+                                // A reply without a worker says nothing about continuity: keep what we knew.
+                                if let Some(continues) = continues {
+                                    continuity = continues;
                                 }
                             }
                         }
+                        // Access was revoked: the worker ends just below. Keep asking, seldom, so that a removal asked
+                        // for later still arrives.
+                        refused = matches!(status.as_u16(), 401 | 403);
                     }
-                    ever_acknowledged |= acknowledged;
                     let note = format!(
                         "heartbeat console {console} state {state} acknowledged {acknowledged} worker {} | {}",
                         worker.is_some(),
@@ -2228,6 +2269,12 @@ fn run_service() -> Result<(), HostError> {
                     if note != last_ack_note {
                         diag(machine, &note);
                         last_ack_note = note;
+                    }
+                    if acknowledged {
+                        server_key.learn(&http, &server, |key| {
+                            signin_files::create(&server_key_file, key, signin_files::PRIVATE_FILE)
+                                .is_ok()
+                        });
                     }
                     // Now and then without a connection too, so the website shows what this computer really allows.
                     if acknowledged && Instant::now() >= next_viewers {
@@ -2265,6 +2312,8 @@ fn run_service() -> Result<(), HostError> {
                 next_heartbeat = Instant::now()
                     + if worker.as_ref().is_some_and(|active| !active.has_lease()) {
                         Duration::from_millis(500)
+                    } else if refused {
+                        Duration::from_secs(15)
                     } else {
                         Duration::from_secs(5)
                     };
@@ -2301,6 +2350,20 @@ fn run_service() -> Result<(), HostError> {
 }
 
 pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
+    if matches!(
+        arguments.get(1).map(String::as_str),
+        Some(
+            "signin-install"
+                | "signin-install-enable"
+                | "signin-uninstall"
+                | "unattended-install"
+                | "unattended-repair"
+                | "viewer-approve"
+                | "cleanup-all"
+        )
+    ) {
+        crate::elevation::only_system_libraries();
+    }
     match arguments.get(1).map(String::as_str) {
         Some("signin-setup") if arguments.len() == 2 => Some((|| {
             setup(None)?;
@@ -2371,13 +2434,9 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
         // Started only by the worker, sandboxed (ADR 0069); without the worker's pipe it does nothing.
         Some("network-broker") if arguments.len() == 2 => Some(crate::broker::run()),
         // One-step cleanup: the uninstaller asks for one administrator approval and everything goes.
-        Some("cleanup-local") if arguments.len() <= 3 => {
-            Some(cleanup_local(arguments.get(2).map(String::as_str)))
-        }
-        Some("cleanup-all") if (3..=4).contains(&arguments.len()) => Some(cleanup_all(
-            &arguments[2],
-            arguments.get(3).map(String::as_str),
-        )),
+        // An uninstaller from before ADR 0081 also names itself here, to be run as administrator. It is not.
+        Some("cleanup-local") if arguments.len() <= 3 => Some(cleanup_local()),
+        Some("cleanup-all") if arguments.len() == 3 => Some(cleanup_all(&arguments[2])),
         Some("signin-wake") => Some(crate::signin_worker::run_wake(arguments)),
         Some("unattended-finish") if arguments.len() == 2 => Some(finish_unattended()),
         _ => None,
@@ -2452,16 +2511,6 @@ mod tests {
             handoff_step(Some((2, "signed-in")), 2, true),
             HandoffStep::Abandon
         );
-    }
-
-    #[test]
-    fn only_an_explicit_removed_answer_makes_the_service_remove_itself() {
-        assert!(super::removed_answer(
-            br#"{"error":"This computer was removed","removed":true}"#
-        ));
-        assert!(!super::removed_answer(br#"{"error":"Presence rejected"}"#));
-        assert!(!super::removed_answer(br#"{"removed":false}"#));
-        assert!(!super::removed_answer(b""));
     }
 
     #[test]

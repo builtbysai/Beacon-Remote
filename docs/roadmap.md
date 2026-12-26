@@ -305,6 +305,8 @@ In this order; each needs its own decision record first.
 - No server media storage.
 - A terminal without the desktop and a tunnel to a port are approved (owner, December 26, 2026; this replaces the earlier
   "no terminal"), each with its own decision record, after the one-time approval of each new browser or phone.
+- Removing a computer from the website works while it is offline and needs nobody there; only the server's signed order
+  triggers it (owner, December 26, 2026; [ADR 0081](decisions/0081-signed-removal.md)).
 - Relay speed adapts to how many devices are connected through the relay (owner, December 26, 2026).
 
 ## Working boundaries

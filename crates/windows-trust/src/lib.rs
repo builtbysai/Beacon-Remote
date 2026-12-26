@@ -1,12 +1,16 @@
-//! One-time trust of Beacon Remote's own signing certificate (ADR 0035).
+//! Beacon Remote's own signing certificate (ADR 0035): trusting it, withdrawing that trust, and checking that a program
+//! was signed with it (ADR 0081).
 //!
-//! The installer carries the public certificate. When the person sets up unattended access, the same Windows
-//! administrator approval runs this program's worker, and the certificate is added to this computer's Trusted Root Certification Authorities and Trusted Publishers, after its SHA-256
-//! fingerprint is checked against the one fixed at build time. Certificates the owner has revoked are removed from
-//! both and added to Disallowed. Nothing here touches the machine's stores except from the elevated worker
-//! (`--trust-certificate`, `--remove-trust`), which only the approved setup and the uninstaller start.
+//! The programs carry the public certificate. When the person sets up unattended access, the same Windows administrator
+//! approval adds it to this computer's Trusted Root Certification Authorities and Trusted Publishers, after its SHA-256
+//! fingerprint is checked against the one fixed at build time. Certificates the owner has revoked are removed from both
+//! and added to Disallowed. Only the elevated setup and cleanup touch the machine's stores.
+#![cfg(windows)]
 use sha2::{Digest, Sha256};
-use std::{env, ffi::c_void, iter::once};
+use std::{ffi::c_void, iter::once};
+
+mod publisher;
+pub use publisher::check_publisher;
 use windows::Win32::Security::Cryptography::{
     CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateContext,
     CertDeleteCertificateFromStore, CertFindCertificateInStore, CertFreeCertificateContext,
@@ -22,9 +26,6 @@ const CERTIFICATE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signing.cer
 const REVOKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/revoked.bin"));
 /// Its SHA-256, fixed when the installer was built.
 const EXPECTED_SHA256: &str = env!("BEACON_CERT_SHA256");
-
-pub const TRUST_FLAG: &str = "--trust-certificate";
-pub const REMOVE_FLAG: &str = "--remove-trust";
 
 /// Upper-case hex SHA-256 of some bytes.
 pub fn fingerprint(bytes: &[u8]) -> String {
@@ -202,7 +203,7 @@ impl Stores {
     }
 }
 
-/// True when the certificate is trusted here (so uninstall can offer to withdraw it).
+/// True when the certificate is trusted here.
 pub fn trusted() -> bool {
     available()
         && Stores::machine(false)
@@ -210,7 +211,7 @@ pub fn trusted() -> bool {
             .unwrap_or(false)
 }
 
-/// The elevated worker for `--trust-certificate`. Checks the fingerprint, then trusts and applies revocations.
+/// Elevated. Checks the fingerprint, then trusts and applies revocations.
 pub fn trust_now() -> Result<(), Error> {
     if !available() {
         return Err("This installer has no certificate to trust.".into());
@@ -218,12 +219,16 @@ pub fn trust_now() -> Result<(), Error> {
     Stores::machine(true)?.apply(CERTIFICATE, &parse_revoked(REVOKED))
 }
 
-/// The elevated worker for `--remove-trust`.
+/// Elevated. Removes only this certificate, from both stores.
 pub fn withdraw_now() -> Result<(), Error> {
     if !available() {
         return Err("This installer has no certificate to remove.".into());
     }
-    Stores::machine(true)?.withdraw(CERTIFICATE);
+    let stores = Stores::machine(true)?;
+    stores.withdraw(CERTIFICATE);
+    if stores.root.contains(CERTIFICATE) || stores.publisher.contains(CERTIFICATE) {
+        return Err("The certificate is still trusted here.".into());
+    }
     Ok(())
 }
 

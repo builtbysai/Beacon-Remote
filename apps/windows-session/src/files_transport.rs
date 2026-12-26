@@ -195,6 +195,11 @@ impl Receiver {
                     self.current = Some((current, incoming));
                     return Ok(Reply::None);
                 }
+                if paused {
+                    drop(incoming);
+                    files::set_status("File transfer stopped");
+                    return Ok(Reply::Failed(id, "paused"));
+                }
                 let size = incoming.written();
                 match incoming.finish(&sha256) {
                     Ok(name) => {
@@ -677,6 +682,9 @@ async fn run(
                 Some(DataChannelEvent::OnMessage(message)) => {
                     if !opened || authority.ended() { return Err(()); }
                     let paused = crate::pause::is_paused() || !authority.live();
+                    // Taken away while this message was waited for: it does not count any more.
+                    permissions.files &= Permissions::read(flags).files;
+                    permissions.recording &= Permissions::read(flags).recording;
                     if !message.is_string { authority.last_activity.store(authority.epoch.elapsed().as_millis() as u64,Ordering::Release); }
                     last_message = Instant::now();
                     let reply = if message.is_string {

@@ -14,6 +14,11 @@ cd "$(dirname "$0")"
 compose() { docker compose "$@"; }
 need_env() { [ -f .env ] || { echo "No .env yet. Run: ./beaconctl setup <domain> <public-ip>" >&2; exit 1; }; }
 secret() { openssl rand -hex 32; }
+# Servers set up before this key existed get one the first time any command runs (ADR 0081).
+if [ -f .env ] && ! grep -q '^REMOVAL_SIGNING_KEY=.' .env; then
+  sed -i '/^REMOVAL_SIGNING_KEY=$/d' .env
+  printf '\nREMOVAL_SIGNING_KEY=%s\n' "$(secret)" >> .env
+fi
 
 case "${1:-help}" in
   setup)
@@ -29,6 +34,7 @@ PUBLIC_IP=$ip
 REMOTE_ADMIN_PASSWORD=$(secret)
 REMOTE_DB_PASSWORD=$(secret)
 SESSION_SECRET=$(secret)
+REMOVAL_SIGNING_KEY=$(secret)
 TURN_SECRET=$turn_secret
 STUN_URL=
 RESEND_API_KEY=
