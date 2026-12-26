@@ -1,3 +1,4 @@
+import { useInstall } from "./install-app.js";
 import { useState, type ReactNode } from "react";
 import { useReleaseStatus } from "./release.js";
 
@@ -62,6 +63,7 @@ function Steps({ children }: { children: ReactNode[] }) {
 }
 
 export function DownloadsPage({ workspace }: { workspace: string }) {
+  const [install, askToInstall] = useInstall();
   const { release, failed, retry } = useReleaseStatus();
   const windows = release?.installer ?? release;
   const android = release?.android;
@@ -215,6 +217,23 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
           )}
         </article>
       </div>
+      {install && (
+        <section className="install-site" aria-label="Install this site">
+          <div>
+            <h2>This site as an app</h2>
+            <p>
+              {install === "ask"
+                ? "Opens your computers from your home screen or taskbar, in its own window."
+                : "In Safari, tap Share, then Add to Home Screen. Your computers then open like any other app."}
+            </p>
+          </div>
+          {install === "ask" && (
+            <button type="button" onClick={() => void askToInstall()}>
+              Install
+            </button>
+          )}
+        </section>
+      )}
       <p className="downloads-release" role="status">
         {pending ? (
           "Checking for the current release…"

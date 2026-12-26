@@ -2047,7 +2047,15 @@ code.hash {
 }
 .inspector-panel {
   padding-top: 16px;
-  animation: fade 0.2s;
+  /* From the side its tab is on. */
+  animation: panel-in 0.26s cubic-bezier(0.25, 0.8, 0.3, 1);
+}
+.inspector-panels {
+  /* A panel's own margins count in the height that the sheet moves to. */
+  display: flow-root;
+}
+.inspector-panels[data-way="-1"] {
+  --from: -28px;
 }
 .facts {
   display: grid;
@@ -3152,6 +3160,7 @@ code.hash {
     margin: 0 -16px;
     padding: 0 16px;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
   }
   .filter-chips::-webkit-scrollbar {
@@ -3258,6 +3267,180 @@ code.hash {
   }
 }
 
+/* ---- Movement and the installed app ------------------------------------------------------------------------- */
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--from, 28px));
+  }
+}
+@keyframes settle-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes pop {
+  from {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.18);
+  }
+}
+/* One highlight for the whole row; motion.ts says where it is. */
+.slides {
+  position: relative;
+  isolation: isolate;
+}
+.slides[data-pill]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: var(--pill-w);
+  height: var(--pill-h);
+  border-radius: var(--pill-radius, 999px);
+  background: var(--ink);
+  transform: translate(var(--pill-x), var(--pill-y));
+}
+.slides[data-pill="slides"]::before {
+  transition:
+    transform 0.32s cubic-bezier(0.3, 0.9, 0.3, 1.06),
+    width 0.32s cubic-bezier(0.3, 0.9, 0.3, 1.06);
+}
+.slides[data-pill]
+  > :is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]) {
+  background: transparent;
+}
+.slides > * {
+  transition:
+    color 0.2s,
+    background-color 0.15s,
+    transform 0.2s var(--spring);
+}
+.slides.filter-chips > .chip:not([aria-pressed="true"]) {
+  /* The highlight passes behind the other chips. */
+  background: color-mix(in srgb, var(--tile) 88%, transparent);
+}
+.pop {
+  display: inline-block;
+  animation: pop 0.32s var(--spring);
+}
+.workspace-page-heading,
+.inventory-tools {
+  animation: settle-in 0.28s ease-out;
+}
+.notice,
+.inspector-availability,
+.app-shell > .error {
+  animation: settle-in 0.22s ease-out;
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(-6px);
+  }
+}
+.starting-up {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  min-height: 60dvh;
+  text-align: center;
+  color: var(--muted);
+}
+.starting-up .char {
+  width: 120px;
+}
+/* Only said when it takes a while. */
+.starting-late {
+  animation: fade 0.3s 0.8s backwards;
+}
+.install-site {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 24px 28px;
+  border-radius: 28px;
+  background: var(--tile);
+}
+.install-site > div {
+  flex: 1 1 260px;
+}
+.install-site h2 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+.install-site p {
+  margin: 0;
+  color: var(--muted);
+}
+/* A finger's tap answers at once and leaves no grey flash or selected label behind. */
+button,
+a,
+summary,
+label {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.workspace-nav-link,
+.chip,
+.inspector-tabs button {
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (max-width: 1100px) {
+  .device-inspector {
+    /* A swipe sideways changes the tab; without this Chrome takes it to go back a page. */
+    touch-action: pan-y pinch-zoom;
+  }
+  .inspector-top::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: calc(50% - 20px);
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--muted) 45%, transparent);
+  }
+}
+@media (min-width: 1101px) {
+  .device-inspector {
+    animation: settle-in 0.24s ease-out;
+  }
+}
+@media (max-width: 900px) {
+  .workspace-nav.slides {
+    position: fixed;
+    --pill-radius: 18px;
+    padding-inline: max(6px, env(safe-area-inset-left))
+      max(6px, env(safe-area-inset-right));
+  }
+}
+@media (display-mode: standalone) {
+  /* The page updates itself; pulling must not reload it in the middle of a session. */
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}
+/* A phone on its side: beside its camera. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .app-shell > header,
+  .app-shell > section,
+  .public-shell > header {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -3268,6 +3451,7 @@ code.hash {
   }
 }
 @media (forced-colors: active) {
+  .slides > :is([aria-selected="true"], [aria-pressed="true"]),
   .workspace-nav-link[aria-current="page"],
   .device-row.is-selected {
     outline: 2px solid Highlight;
@@ -3798,7 +3982,8 @@ code.hash {
   border-radius: 22px;
   background: var(--surface);
   box-shadow: var(--shadow);
-  animation: fade 0.15s;
+  transform-origin: top right;
+  animation: menu-in 0.16s ease-out;
 }
 .account-popover a,
 .account-popover button {
