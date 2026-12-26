@@ -404,9 +404,27 @@ pub fn remove() -> Result<(), HostError> {
 /// included). Returns what could not be removed; other owners' installs are left alone.
 pub(crate) fn uninstall_owned(owner: &str) -> Vec<String> {
     let mut problems = Vec::new();
-    let Ok((programs, _)) = roots() else {
+    let Ok((programs, data)) = roots() else {
         return problems;
     };
+    // Files whose installation is gone, from a removal that was interrupted or done by a version before ADR 0081. The
+    // key goes first in every removal, so where it still is, something is installed or being installed.
+    for root in [&programs, &data] {
+        for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+            let Ok(machine) = entry.file_name().into_string() else {
+                continue;
+            };
+            if valid_machine(&machine).is_ok()
+                && !installed(&machine)
+                && !data.join(&machine).join("identity.dpapi").exists()
+                && !service_exists(&name(&machine))
+            {
+                if let Err(error) = remove_files(&programs, &data, &machine) {
+                    problems.push(format!("boot {machine}: {error}"));
+                }
+            }
+        }
+    }
     let Ok(entries) = fs::read_dir(&programs) else {
         return problems;
     };
@@ -666,6 +684,16 @@ fn remove_files(programs: &Path, data: &Path, machine: &str) -> Result<(), HostE
     // The shared folders, with the last installation.
     delete_if_empty(data)?;
     delete_if_empty(programs)
+}
+
+/// Whether Windows has a service of this name. If that cannot be found out, it counts as one.
+pub(crate) fn service_exists(name: &str) -> bool {
+    let exists = || -> windows_service::Result<()> {
+        ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?
+            .open_service(name, ServiceAccess::QUERY_STATUS)
+            .map(|_| ())
+    };
+    !matches!(exists(), Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060))
 }
 
 /// Whether anything of this computer's boot service is still installed.

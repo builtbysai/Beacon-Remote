@@ -27,6 +27,13 @@ pub(crate) struct Program {
 }
 impl Program {
     pub(crate) fn open(path: &Path) -> Result<Self, HostError> {
+        let program = Self::hold(path)?;
+        beacon_remote_trust::check_publisher(&program.path, &program.file)
+            .map_err(|error| error.to_string())?;
+        Ok(program)
+    }
+
+    fn hold(path: &Path) -> Result<Self, HostError> {
         // Others may read (Windows has to, to run it); nobody may write, rename or delete it meanwhile. That also keeps
         // the folders above it in place.
         let file = OpenOptions::new()
@@ -36,7 +43,6 @@ impl Program {
             .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
         // Where the opened file really is, so a link in the path cannot be pointed elsewhere afterwards.
         let path = final_path(&file)?;
-        beacon_remote_trust::check_publisher(&path, &file).map_err(|error| error.to_string())?;
         Ok(Self { path, file })
     }
 
@@ -124,7 +130,12 @@ mod tests {
         let path = inner.join(AGENT);
         fs::write(&path, b"ours").unwrap();
         fs::write(folder.join("other.exe"), b"theirs").unwrap();
-        let mut program = Program::open(&path).unwrap();
+        // A build that carries our certificate accepts nothing else.
+        assert_eq!(
+            Program::open(&path).is_err(),
+            beacon_remote_trust::available()
+        );
+        let mut program = Program::hold(&path).unwrap();
         assert!(fs::write(&path, b"theirs").is_err());
         assert!(fs::remove_file(&path).is_err());
         assert!(fs::rename(&path, inner.join("aside.exe")).is_err());

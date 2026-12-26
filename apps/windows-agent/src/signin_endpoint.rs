@@ -695,8 +695,8 @@ fn others_installed(program_root: &Path) -> Result<bool, HostError> {
         // One that cannot be read counts: it is not ours to undo for.
         Ok(entries) => {
             for entry in entries {
-                let path = entry?.path();
-                if path.is_dir() && fs::read_dir(&path)?.next().is_some() {
+                // The binding goes last of all, so without it there are only leftovers.
+                if entry?.path().join("public.json").exists() {
                     return Ok(true);
                 }
             }
@@ -739,10 +739,7 @@ fn remove_self(machine: &str) -> Result<(), HostError> {
 fn only_installation(program_root: &Path, machine: &str) -> Result<bool, HostError> {
     for entry in fs::read_dir(program_root)? {
         let entry = entry?;
-        if entry.file_name() != machine
-            && entry.path().is_dir()
-            && fs::read_dir(entry.path())?.next().is_some()
-        {
+        if entry.file_name() != machine && entry.path().join("public.json").exists() {
             return Ok(false);
         }
     }
@@ -1086,6 +1083,9 @@ fn cleanup_all(owner: &str) -> Result<(), HostError> {
             .collect()
     };
     for machine in machines(&programs) {
+        if !installed(&machine) {
+            continue;
+        }
         match read_binding(&machine) {
             Ok(binding) if binding.owner_sid == owner => {
                 if let Err(error) = uninstall(&machine, owner) {
@@ -1096,11 +1096,21 @@ fn cleanup_all(owner: &str) -> Result<(), HostError> {
             Err(error) => problems.push(format!("sign-in {machine}: {error}")),
         }
     }
-    // Private files without their installation, from a removal that was interrupted.
-    for machine in machines(&data) {
-        if !installed(&machine)
-            && private_identity(&machine).is_ok_and(|identity| identity.owner_sid == owner)
-        {
+    // Files without their installation, from a removal that was interrupted. Where the private identity is left it says
+    // whose they were; where it is gone they belong to nothing any more, as after a removal by a version before ADR 0081.
+    let mut leftovers = machines(&programs);
+    leftovers.extend(machines(&data));
+    leftovers.sort();
+    leftovers.dedup();
+    for machine in leftovers {
+        let ours = !installed(&machine)
+            && !availability::service_exists(&name(&machine))
+            && if data.join(&machine).join("identity.dpapi").exists() {
+                private_identity(&machine).is_ok_and(|identity| identity.owner_sid == owner)
+            } else {
+                true
+            };
+        if ours {
             if let Err(error) = remove_files(&programs, &data, &machine, None) {
                 problems.push(format!("sign-in {machine}: {error}"));
             }
