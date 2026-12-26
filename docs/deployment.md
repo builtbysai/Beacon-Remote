@@ -1,8 +1,22 @@
 # Deployment gates
 
+December 26, second release (backend, web and Windows downloads): `efa97651c807b0b39cf6953f20fec9c2f8b5cbb9` (main after
+PR #313: the computer approves each browser, ADR 0078) is the current Remote production release, one connection on. Backup
+first (success); rollback tags `rollback-70507b88`; migration 039 (two tables, two columns), verify passed, about 22
+seconds down, `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health
+checks passed. Downloads, after the website: `BeaconRemoteSetup-9af902d1.exe` (SHA-256 `acc7a044…`) with its update zip;
+only one line of website text changed between it and the release. The files served by the site are byte-identical to the
+built ones. On the lab VM: an unapproved browser waits and gets no picture; a server that vouches for a browser by itself
+is refused by the computer; approval at the computer through Windows' prompt, and from an approved browser; removal, also
+with the old approval sent again; and setup from
+nothing, where the browser approved during setup connects and one approved before it is new again. An app older than this installer refuses the new website's signed answer, so it has to be
+updated first; production had no accounts and no computers. Not run: a session on the live site, the
+browser question inside the setup button (its administrator step was run directly), the self-update, a phone, a physical computer, and a relayed connection. The Android host is still
+`BeaconRemoteHost-92610474.apk`. Previous manifest kept as `manifest.json.2bc7d612`.
+
 December 26 (backend, web and Windows downloads): `70507b88c7d0c53da2511c8f95c9110ab97b6f46` (main after PR #310: several
 people on one computer, ADR 0076; permissions per person, ADR 0077; address book, two-sided files, ending when unused,
-warnings, declined requests recorded) is the current Remote production release, one connection on. The owner approved the
+warnings, declined requests recorded) was the Remote production release, one connection on. The owner approved the
 switch. An earlier try the same night, with `900a4900`, was rolled back, and `e74128fa` was prepared but never switched
 on. Backup first (success); rollback tags `rollback-117b7cc`; migrations 035 to 038, rehearsed before on a local
 database with production's schema; verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors,

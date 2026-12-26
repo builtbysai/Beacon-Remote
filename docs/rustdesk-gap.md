@@ -62,9 +62,9 @@ In the proposed order:
       December 26: five wrong passwords within 15 minutes, or sign-in codes wrong until the account locks, are listed
       once per six hours at most, and a Warnings filter finds them with declined connections in the whole history.
       Nothing is sent by email
-- [ ] One-time approval of each new browser or phone, so that the computer itself checks who connects
-      ([0061](decisions/0061-peer-authentication-above-signaling.md), step 4). The owner said yes on December 26. It comes
-      before the terminal and the tunnel, because both raise what a stolen account could reach
+- [x] One-time approval of each new browser or phone, so that the computer itself checks who connects
+      ([0078](decisions/0078-approve-each-browser.md)). On the VM on December 26: a new browser got no picture until it was
+      approved, a server that claimed the approval by itself was refused, and a removed browser stayed out
 - [ ] A terminal on the computer without the desktop. The owner said yes on December 26; needs its decision record
 - [ ] A tunnel to a port on the computer or its network. The owner said yes on December 26; needs its decision record
 - [ ] Newer video codecs (H.265, AV1). Today: H.264. Needs a physical computer with a graphics card: the test VM has none
