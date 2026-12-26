@@ -1,7 +1,21 @@
 # Deployment gates
 
+December 25, fourth release (backend, web and Windows downloads): `078c5ae7499288054c0e3c837b33d508fa451656` (main after
+PR #295: unattended connections prove the computer, ADR 0061; questions stay in one window; temporary support connects
+again) is the current Remote production release, one connection on. Backup first (success); rollback tags
+`rollback-b690be0`; migration 032 (three added columns), verify passed, about 23 seconds down, `/health` and `/ready`
+200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health checks passed, restore drill passed. The
+website and server went out before the installer. A computer set up before this release is refused until unattended
+access is removed and set up again there; production had no computers. Downloads: `BeaconRemoteSetup-078c5ae7.exe`
+(SHA-256 `54f17d89…`) with its update zip. On the lab VM this exact build, installed over `f0395378`, passed: the
+administrator prompt approved with Yes through the view, locked and unlocked Connect with the identity checked, a
+declined prompt, sound, folder, camera and latency (71 ms median, p90 97 ms, software encoder). The nine temporary
+support scenarios passed on `f0395378`, and a picker closing with its connection on `d9182593`, both the same source
+but for that picker fix. Not run: first-time setup on the live site, the self-update, a printer picker, and any physical
+computer. The Android host is still `BeaconRemoteHost-92610474.apk`. Previous manifest kept as `manifest.json.b690be08`.
+
 December 25, third release (backend, web and Windows downloads): `b690be083e56616ff3ade5339dcaf120e8a9750d` (main after
-PR #293: setup in one go, ADR 0074; a compressed installer; no skipped video frames) is the current Remote production
+PR #293: setup in one go, ADR 0074; a compressed installer; no skipped video frames) was the Remote production
 release, one connection on. Backup first (success); rollback tags `rollback-cc956fc`; no new migration, verify passed,
 about 22 seconds down, `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine
 health checks passed, restore drill passed. The website went out before the installer, which it must: only this website
