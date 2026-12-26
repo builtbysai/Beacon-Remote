@@ -1,7 +1,23 @@
 # Deployment gates
 
+December 26, third release (relay, backend, web and Windows downloads): `6bffee0dab33a30caca29f4d0ba668bf8195cb43` (main
+after PR #315: the relay is divided between the connections that use it, ADR 0079) is the current Remote production
+release, one connection on. Backup first (success). The relay went first: release folder of the same name under
+`/etc/beacon-remote/turn/releases`, its network made again as `br-remote-turn`, `beacon-remote-relay-limit.service`
+enabled and active (128 Mbit/s). Checked on the live relay: random bytes delivered between two allocations, private
+addresses and a wrong secret refused; View's relay kept running. Way back: `down` with the new compose file, `up -d` with
+`d9b7bc38…`, and disable the limit service. The website followed: rollback tags `rollback-efa97651`, no new migration,
+verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors, ten health checks passed. Downloads
+last: `BeaconRemoteSetup-ee9553ec.exe` (SHA-256 `8f46ae91…`) with its update zip; only a web test and a README changed
+between it and the release. The files served by the site are byte-identical to the built ones. On the lab VM, through a
+lab relay with a 2 Mbit/s total: a window of random noise used 13.6 Mbit/s before the limit held and 2.3 after, at 2
+pictures a second; short interruptions brought the share from 2 to 1 Mbit/s and it was back at 2 after about 50 seconds;
+the relayed connection held for over 12 minutes. Not run: a relayed session on the live site, several relayed computers at
+once outside the server's own tests, the relay's processor use under load, a real lossy network. Previous manifest kept
+as `manifest.json.9af902d1`.
+
 December 26, second release (backend, web and Windows downloads): `efa97651c807b0b39cf6953f20fec9c2f8b5cbb9` (main after
-PR #313: the computer approves each browser, ADR 0078) is the current Remote production release, one connection on. Backup
+PR #313: the computer approves each browser, ADR 0078) was the Remote production release, one connection on. Backup
 first (success); rollback tags `rollback-70507b88`; migration 039 (two tables, two columns), verify passed, about 22
 seconds down, `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine health
 checks passed. Downloads, after the website: `BeaconRemoteSetup-9af902d1.exe` (SHA-256 `acc7a044…`) with its update zip;
