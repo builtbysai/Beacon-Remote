@@ -1751,6 +1751,12 @@ export async function registerSessions(
             live.pendingFrames--;
           });
       });
+      // The computer answers "declined" and hangs up at once. What it said before hanging up counts first; otherwise
+      // the refusal is lost, and both the viewer and the activity only learn that the session ended.
+      const hungUp = () => {
+        const said = role === "machine" ? live.serial : Promise.resolve();
+        void said.then(() => finish(session.id)).catch(() => {});
+      };
       socket.on("close", () => {
         if (
           role === "viewer" &&
@@ -1765,14 +1771,14 @@ export async function registerSessions(
         } else if (hostMayReattach(live, socket)) {
           detachHost(live);
         } else if (role !== "viewer" || live.viewer === socket) {
-          void finish(session.id).catch(() => {});
+          hungUp();
         }
       });
       socket.on("error", () => {
         // The close event follows; a host that may re-attach is judged there.
         if (hostMayReattach(live, socket)) return;
         if (role === "machine" && live.machine !== socket) return;
-        void finish(session.id).catch(() => {});
+        hungUp();
       });
       send(socket, {
         type: "joined",

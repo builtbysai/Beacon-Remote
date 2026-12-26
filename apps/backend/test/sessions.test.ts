@@ -324,11 +324,13 @@ test(
         authorization: `Bearer ${deniedToken}`,
       });
       assert.deepEqual(
-        await received(deniedViewer, () =>
+        // As the computer does it: the answer, and gone.
+        await received(deniedViewer, () => {
           deniedNative.send(
             JSON.stringify({ type: "consent", accepted: false }),
-          ),
-        ),
+          );
+          deniedNative.terminate();
+        }),
         { type: "consent", accepted: false },
       );
       assert.equal(
