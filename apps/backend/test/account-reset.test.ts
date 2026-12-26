@@ -145,6 +145,9 @@ test(
         await client.query(
           "INSERT INTO account_invitations(token_hash,expires_at) VALUES ('unlinked-invitation',now()+interval '1 hour')",
         );
+        await client.query(
+          "INSERT INTO signin_links(token_hash,email,expires_at) VALUES ('unlinked-link','reset@example.test',now()+interval '15 minutes')",
+        );
         const unchanged = async () => {
           const row = (
             await client.query(

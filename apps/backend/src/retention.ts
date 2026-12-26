@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 
 export async function purgeStale(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM browser_sessions WHERE expires_at<now()");
+  await pool.query("DELETE FROM signin_links WHERE expires_at<now()");
   await pool.query(
     "DELETE FROM enrollments WHERE expires_at<now()-interval '1 day'",
   );
