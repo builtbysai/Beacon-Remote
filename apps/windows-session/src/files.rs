@@ -148,6 +148,22 @@ fn when_free(limit: Duration, mut change: impl FnMut() -> io::Result<()>) -> io:
     }
 }
 
+/// Renames without ever replacing a file that is already there (`fs::rename` would).
+fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide =
+        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (from, to) = (wide(from), wide(to));
+    unsafe {
+        windows::Win32::Storage::FileSystem::MoveFileExW(
+            windows::core::PCWSTR(from.as_ptr()),
+            windows::core::PCWSTR(to.as_ptr()),
+            windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(|_| io::Error::last_os_error())
+}
+
 /// Deletes every interrupted file kept for resuming.
 pub fn discard_parked() {
     if let Ok(mut parked) = PARKED.lock() {
@@ -370,7 +386,16 @@ impl Incoming {
         file.sync_all()?;
         drop(file);
         when_free(Duration::from_secs(3), || {
-            fs::rename(&self.part, &self.target)
+            // A file that took this name while ours was arriving stays; ours gets the next free one.
+            for _ in 0..16 {
+                match move_to_new(&self.part, &self.target) {
+                    Err(error) if matches!(error.raw_os_error(), Some(80 | 183)) => {
+                        self.target = unique_path(&self.key.0, &self.key.1);
+                    }
+                    moved => return moved,
+                }
+            }
+            Err(io::Error::other("no free name"))
         })?;
         self.done = true;
         beacon_remote_session::drive_exec::mark_from_internet(&self.target);
@@ -777,5 +802,22 @@ mod tests {
         assert!(Outgoing::open(&folder.join("empty")).is_err());
         assert!(Outgoing::open(&folder).is_err());
         let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_file_that_took_the_name_meanwhile_is_not_replaced() {
+        let folder = std::env::temp_dir().join(format!("beacon-taken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let mut incoming = Incoming::begin(&folder, "a.txt", 4).unwrap();
+        incoming.write(b"ours").unwrap();
+        fs::write(folder.join("a.txt"), "theirs").unwrap();
+        fs::write(folder.join("a (1).txt"), "theirs too").unwrap();
+        let name = incoming.finish(&hex(&Sha256::digest(b"ours"))).unwrap();
+        assert_eq!(name, "a (2).txt");
+        assert_eq!(fs::read(folder.join("a.txt")).unwrap(), b"theirs");
+        assert_eq!(fs::read(folder.join("a (1).txt")).unwrap(), b"theirs too");
+        assert_eq!(fs::read(folder.join(name)).unwrap(), b"ours");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -12,6 +12,7 @@ test("remote control is an operator switch that also needs enabled sessions", ()
     DATABASE_URL: "postgresql://localhost/unused",
     WEB_ORIGIN: "https://remote.example.test",
     NODE_ENV: "production",
+    REMOVAL_SIGNING_KEY: randomBytes(32).toString("hex"),
   };
   assert.equal(
     parseConfig({

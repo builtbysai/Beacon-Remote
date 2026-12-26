@@ -29,6 +29,7 @@ services:
       DATABASE_URL: postgresql://remote_app:${REMOTE_DB_PASSWORD:?required}@postgres:5432/beacon_remote
       WEB_ORIGIN: https://remote.builtbysai.com
       NODE_ENV: production
+      REMOVAL_SIGNING_KEY: ${REMOVAL_SIGNING_KEY:?required}
       HOST: 0.0.0.0
       PORT: "3010"
       TRUST_PROXY_CIDR: 172.30.88.0/28

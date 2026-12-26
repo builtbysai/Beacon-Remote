@@ -72,6 +72,10 @@ reachable. `./beaconctl logs [service]` follows logs; they are size-limited and 
 
 ## Secrets
 
+A server set up before December 26, 2026 has no `REMOVAL_SIGNING_KEY`. The first `update` stops and says so without
+changing what is running; run it again and the key is made. Your computers learn its public half once and accept no other,
+so keep `.env` in your backups.
+
 `.env` holds the secrets and `secrets/turnserver.conf` the relay's; both are created with `umask 077` and ignored by git. They
 are the only copy: back them up with the database, and never share them. Rotating the session or relay secret ends active
 sessions; delete `.env` yourself and run `setup` again only if you mean to start over (a new database password also needs the

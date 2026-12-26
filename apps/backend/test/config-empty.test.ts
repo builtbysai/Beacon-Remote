@@ -9,6 +9,7 @@ test("settings passed through empty (as Compose does) mean not set, not invalid"
     WEB_ORIGIN: "https://remote.example.test",
     NODE_ENV: "production",
     SESSION_SECRET: randomBytes(32).toString("hex"),
+    REMOVAL_SIGNING_KEY: randomBytes(32).toString("hex"),
     STUN_URL: "",
     RESEND_API_KEY: "",
     MAIL_FROM: "",
@@ -59,4 +60,16 @@ test("browser-only relay addresses are TCP or TLS and need the UDP relay configu
       TURN_BROWSER_URLS: "turns:relay.example.test:443?transport=tcp",
     }),
   );
+});
+
+test("a production server does not start without the key removed computers obey", () => {
+  const base = {
+    DATABASE_URL: "postgresql://u:p@localhost/db_test",
+    WEB_ORIGIN: "https://remote.example.test",
+  };
+  assert.throws(
+    () => parseConfig({ ...base, NODE_ENV: "production" }),
+    /REMOVAL_SIGNING_KEY/,
+  );
+  assert.equal(parseConfig(base).REMOVAL_SIGNING_KEY, undefined);
 });

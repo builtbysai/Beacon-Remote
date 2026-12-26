@@ -31,6 +31,12 @@ const schema = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  // Signs the order that makes a removed computer uninstall itself (ADR 0081). The programs carry the public half, so
+  // it cannot be replaced without new programs.
+  REMOVAL_SIGNING_KEY: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   STUN_URL: z
     .string()
     .regex(/^stun:[A-Za-z0-9.-]+:[0-9]+$/)
@@ -108,6 +114,11 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
     Object.entries(env).filter(([, value]) => value !== ""),
   );
   const config = schema.parse(set);
+  if (config.NODE_ENV === "production" && !config.REMOVAL_SIGNING_KEY) {
+    throw new Error(
+      "REMOVAL_SIGNING_KEY is required: removed computers obey only a signed order",
+    );
+  }
   if (config.CONTROL_ENABLED && !config.SESSION_SECRET) {
     throw new Error("Remote control requires enabled view sessions");
   }

@@ -376,16 +376,17 @@ impl Helpers {
         Ok(())
     }
 }
-impl Drop for Helpers {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+impl Helpers {
+    /// Ends every running session and the relay now, and waits for them.
+    pub fn end_all(&mut self) {
+        if let Some((mut relay, _, _)) = self.relay.take() {
+            let _ = relay.kill();
+            let _ = relay.wait();
+        }
         for (_, _, pipe) in self.children.values() {
             if let Ok(mut pipe) = pipe.lock() {
                 let _ = pipe.write_all(STOP_LINE.as_bytes());
             }
-        }
-        if let Some(watcher) = self.watcher.take() {
-            let _ = watcher.join();
         }
         let until = Instant::now() + Duration::from_secs(10);
         for (_, child, _) in self.children.values_mut() {
@@ -399,6 +400,16 @@ impl Drop for Helpers {
                 let _ = child.kill();
             }
             let _ = child.wait();
+        }
+        self.children.clear();
+    }
+}
+impl Drop for Helpers {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        self.end_all();
+        if let Some(watcher) = self.watcher.take() {
+            let _ = watcher.join();
         }
     }
 }

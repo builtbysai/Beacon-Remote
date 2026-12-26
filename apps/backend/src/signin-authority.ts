@@ -1,5 +1,6 @@
 // ADR 0048 authorization boundary. This module never captures, injects input,
 // launches a worker, or carries media. Readiness is not media proof.
+import type { SignRemoval } from "./removal-order.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
@@ -88,6 +89,7 @@ export function registerSigninAuthority(
   stopDesktop: (id: string) => Promise<void>,
   // Tells an ordinary connection whether its input counts; false when the computer cannot be told.
   tellDriver: (id: string, driving: boolean) => boolean,
+  signRemoval: SignRemoval,
 ) {
   const enabled =
     config.SIGNIN_AUTHORITY_ENABLED === "true" &&
@@ -296,9 +298,10 @@ export function registerSigninAuthority(
           console_session_id: string | null;
           worker_public_key: Buffer | null;
           revoked_at: Date | null;
+          uninstall_requested_at: Date | null;
         }>(
-          `SELECT e.public_key,e.instance_id,e.console_session_id,e.worker_public_key,m.revoked_at FROM machines m JOIN signin_endpoints e ON e.machine_id=m.id
-         WHERE m.id=$1 AND m.support_link_id IS NULL AND e.enabled FOR UPDATE OF m,e`,
+          `SELECT e.public_key,e.instance_id,e.console_session_id,e.worker_public_key,m.revoked_at,m.uninstall_requested_at FROM machines m JOIN signin_endpoints e ON e.machine_id=m.id
+         WHERE m.id=$1 AND m.support_link_id IS NULL AND (e.enabled OR m.uninstall_requested_at IS NOT NULL) FOR UPDATE OF m,e`,
           [b.machineId],
         )
       ).rows[0];
@@ -317,9 +320,21 @@ export function registerSigninAuthority(
       // itself. It is lower-only and never answered to an unsigned or mis-signed request.
       if (endpoint.revoked_at) {
         await client.query("ROLLBACK");
-        return reply
-          .code(410)
-          .send({ error: "This computer was removed", removed: true });
+        // As for the boot service: revoking alone removes nothing, and programs since ADR 0081 obey only the order.
+        const requestedAt = endpoint.uninstall_requested_at;
+        if (!requestedAt)
+          return reply.code(401).send({ error: "Presence rejected" });
+        return reply.code(410).send({
+          error: "This computer was removed",
+          removed: true,
+          removal: signRemoval({
+            component: "signin",
+            machineId: b.machineId,
+            componentKey: endpoint.public_key,
+            requestNonce: b.nonce,
+            requestedAt,
+          }),
+        });
       }
       if (!(await nonce(client, b.machineId, b.nonce))) {
         await client.query("ROLLBACK");

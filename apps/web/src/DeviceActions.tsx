@@ -39,11 +39,11 @@ export function DeviceActions({
   if (machine.uninstallPending)
     return (
       <p className="note inspector-revoke">
-        Removal requested. This computer can no longer be connected to. If it
-        comes online within 30 days it removes Beacon Remote itself.
+        Removal requested. This computer can no longer be connected to. Beacon
+        Remote removes itself from it as soon as it is online.
       </p>
     );
-  if (machine.revokedAt || machine.temporary) return null;
+  if (machine.temporary) return null;
 
   async function run(action: Action) {
     setBusy(true);
@@ -65,7 +65,7 @@ export function DeviceActions({
               ? "Any active session was ended. The computer stays available."
               : result.online
                 ? "Removal started. Beacon Remote is uninstalling itself."
-                : "Access revoked now. Beacon Remote removes itself if this computer comes online within 30 days.",
+                : "Access revoked now. Beacon Remote removes itself as soon as this computer is online.",
         );
         await onChanged();
       }
@@ -95,7 +95,7 @@ export function DeviceActions({
     },
     uninstall: {
       label: "Uninstall and remove…",
-      text: "Revoke access and remove Beacon Remote? If the computer is online it uninstalls itself and says so on screen. If not, access ends now and it uninstalls itself if it connects within 30 days.",
+      text: "Revoke access and remove Beacon Remote? If the computer is online it uninstalls itself and says so on screen. If not, access ends now and it uninstalls itself the next time it is online.",
       go: "Uninstall and remove",
     },
   };
@@ -120,7 +120,7 @@ export function DeviceActions({
 
   return (
     <div className="inspector-revoke">
-      {machine.canWake && !machine.online && (
+      {machine.canWake && !machine.online && !machine.revokedAt && (
         <div className="actions">
           <button disabled={busy} onClick={() => void wakeUp()}>
             Wake this computer
@@ -163,17 +163,18 @@ export function DeviceActions({
         </>
       ) : (
         <div className="actions">
-          {(
-            [
-              "disconnect",
-              ...(machine.online &&
-              machine.accessMode === "trusted" &&
-              machine.allowControl
-                ? ["restart"]
-                : []),
-              "revoke",
-              "uninstall",
-            ] as Action[]
+          {(machine.revokedAt
+            ? (["uninstall"] as Action[])
+            : ([
+                "disconnect",
+                ...(machine.online &&
+                machine.accessMode === "trusted" &&
+                machine.allowControl
+                  ? ["restart"]
+                  : []),
+                "revoke",
+                "uninstall",
+              ] as Action[])
           ).map((action) => (
             <button
               key={action}

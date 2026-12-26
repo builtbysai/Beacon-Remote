@@ -37,6 +37,7 @@ import { registerTeam, syncTeam } from "./team.js";
 import { registerSupportLinks } from "./support-links.js";
 import { purgeStale } from "./retention.js";
 import { registerDeviceRemoval } from "./device-removal.js";
+import { createRemovalSigner, registerRemovalKey } from "./removal-order.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
 import { registerMfa } from "./mfa.js";
 import { countWrongPassword } from "./sign-in-warnings.js";
@@ -192,7 +193,7 @@ export async function createApp(
     const result = await pool.query<{ public_key: Buffer }>(
       pendingUninstall
         ? `SELECT public_key FROM machines WHERE id=$1 AND uninstalled_at IS NULL
-           AND uninstall_requested_at>now()-interval '30 days'`
+           AND uninstall_requested_at IS NOT NULL`
         : "SELECT public_key FROM machines WHERE id=$1 AND revoked_at IS NULL",
       [machineId],
     );
@@ -280,7 +281,9 @@ export async function createApp(
     guests,
   );
 
-  registerBootAvailability(app, pool, signedByMachine);
+  const signRemoval = createRemovalSigner(config);
+  registerRemovalKey(app, config);
+  registerBootAvailability(app, pool, signedByMachine, signRemoval);
   const signin = registerSigninAuthority(
     app,
     pool,
@@ -288,6 +291,7 @@ export async function createApp(
     owner,
     sessionRequests.stopSession,
     sessionRequests.tellDriver,
+    signRemoval,
   );
   registerViewerBrowsers(app, pool, owner, sameOrigin, signin.stopLeases);
   registerSessionPeople(app, pool, accountOrGuest, sameOrigin, {
@@ -522,7 +526,7 @@ export async function createApp(
          AND EXISTS (SELECT 1 FROM machines v WHERE v.account_id=m.account_id AND v.id<>m.id AND v.revoked_at IS NULL
            AND v.support_link_id IS NULL AND v.lan_key=m.lan_key AND v.public_ip_hash=m.public_ip_hash
            AND v.last_seen_at>now()-interval '45 seconds')) AS "canWake",
-       (m.uninstall_requested_at IS NOT NULL AND m.uninstalled_at IS NULL AND m.uninstall_requested_at>now()-interval '30 days') AS "uninstallPending",
+       (m.uninstall_requested_at IS NOT NULL AND m.uninstalled_at IS NULL) AS "uninstallPending",
        m.uninstalled_at AS "uninstalledAt",
        CASE WHEN m.revoked_at IS NULL AND b.last_seen_at>now()-interval '45 seconds'
          THEN b.state ELSE NULL END AS "bootState"
@@ -854,11 +858,25 @@ export async function createApp(
           body.signature,
           true,
         )
-      )
+      ) {
+        const asked = (
+          await pool.query<{ public_key: Buffer; at: Date }>(
+            "SELECT public_key,uninstall_requested_at AS at FROM machines WHERE id=$1",
+            [body.machineId],
+          )
+        ).rows[0]!;
         return {
           ok: true,
           version: 1,
+          // Programs from before ADR 0081 look only at this; later ones obey nothing but the signed order.
           uninstall: true,
+          removal: signRemoval({
+            component: "host",
+            machineId: body.machineId,
+            componentKey: asked.public_key,
+            requestNonce: body.nonce,
+            requestedAt: asked.at,
+          }),
           access: {
             mode: "attended",
             allowControl: false,
@@ -868,6 +886,7 @@ export async function createApp(
           pollAfterMillis: 15000,
           sessions: [],
         };
+      }
       return reply.code(401).send({ error: "Heartbeat rejected" });
     }
     // Row lock serializes heartbeat and revocation. A replay cannot refresh presence.

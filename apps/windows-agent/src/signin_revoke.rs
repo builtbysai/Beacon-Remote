@@ -22,9 +22,6 @@ pub(crate) fn enable(path: &Path) -> Result<(), HostError> {
 fn enable_with_acl(path: &Path, acl: &str) -> Result<(), HostError> {
     signin_files::create(&enable_path(path), ENABLED, acl)
 }
-pub(crate) fn validate_enable(path: &Path) -> Result<(), HostError> {
-    validate_enable_with_acl(path, signin_files::ENABLE_FILE)
-}
 fn validate_enable_with_acl(path: &Path, acl: &str) -> Result<(), HostError> {
     if signin_files::read(path, acl, ENABLED.len())? != ENABLED {
         return Err("Unexpected sign-in enable marker; it was preserved".into());
@@ -141,12 +138,6 @@ impl LocalRevoke {
 /// preserves the latch; only explicit administrator enable invokes this.
 pub(crate) fn reset(path: &Path) -> Result<(), HostError> {
     reset_with_acl(path, signin_files::PUBLIC_FILE)
-}
-pub(crate) fn validate(path: &Path) -> Result<(), HostError> {
-    if signin_files::read(path, signin_files::PUBLIC_FILE, CONTENT.len())? != CONTENT {
-        return Err("Unexpected local sign-in disable state; it was preserved".into());
-    }
-    Ok(())
 }
 fn reset_with_acl(path: &Path, acl: &str) -> Result<(), HostError> {
     if present(path)? {

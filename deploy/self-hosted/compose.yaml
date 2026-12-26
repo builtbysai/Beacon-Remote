@@ -39,6 +39,7 @@ services:
       PORT: "3010"
       TRUST_PROXY_CIDR: 172.29.77.0/24
       SESSION_SECRET: ${SESSION_SECRET:?run ./beaconctl setup}
+      REMOVAL_SIGNING_KEY: ${REMOVAL_SIGNING_KEY:?run ./beaconctl update}
       CONTROL_ENABLED: "true"
       TURN_URLS: turn:${DOMAIN}:3478?transport=udp
       TURN_SECRET: ${TURN_SECRET:?run ./beaconctl setup}

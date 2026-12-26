@@ -29,6 +29,7 @@ flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 [target.'cfg(windows)'.dependencies]
 beacon-remote-session = { path = "../windows-session" }
 beacon-camera-source = { path = "../windows-camera" }
+beacon-remote-trust = { path = "../../crates/windows-trust" }
 webrtc = "=0.21.5"
 rtc = "=0.21.5"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }
