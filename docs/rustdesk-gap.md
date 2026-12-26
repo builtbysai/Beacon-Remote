@@ -25,7 +25,10 @@ PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on ave
 - [ ] Who is connected, on the computer's sharing notice and in the viewer; the owner can remove anyone
 - [ ] Capture and encode once for all viewers
 - [ ] Every join, leave and change of driver in the activity log: built and tested on the server, not live yet
-- [ ] Relay limits sized for it
+- [ ] Relay limits sized for it. The settings allow 4 MB/s for each relay slot and 16 MB/s together, and coturn reserves the
+      full amount, so by the settings only four slots fit; each person who cannot connect directly needs at least one.
+      Proposed: 2 MB/s each with the same total, so eight fit and the shared server carries no more than now. Not tested;
+      changing the live relay needs the owner's yes
 
 ## 3. The rest of the gap
 
@@ -63,8 +66,9 @@ In the proposed order:
       terminal or general command surface, so it needs the owner's yes and its own decision record first
 - [ ] A tunnel to a port on the computer or its network. It widens what a stolen account can reach, so it needs its own
       decision record and the owner's yes first
-- [ ] Newer video codecs (H.265, AV1). Today: H.264
-- [ ] Latency: 71 ms at the median on the test VM; the goal is 25 ms
+- [ ] Newer video codecs (H.265, AV1). Today: H.264. Needs a physical computer with a graphics card: the test VM has none
+- [ ] Latency: 71 ms at the median on the test VM; the goal is 25 ms. About 38 ms of that is the VM's own screen
+      ([0071](decisions/0071-latency-budget-and-direct-video.md)), so the next step is a physical computer
 
 Already in Beacon Remote: sign-in codes from an app, text chat, sound, camera, printing, clipboard with files and images,
 recording, privacy screen with local input blocked, restart, wake on the network, all monitors at once, automatic updates,
