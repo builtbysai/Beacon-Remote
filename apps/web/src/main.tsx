@@ -1861,6 +1861,8 @@ function App() {
             <a href="#downloads">Download</a>
             <a href="#support">Support</a>
             <a href="#security">Security</a>
+            <a href="/privacy">Privacy</a>
+            <a href="/terms">Terms</a>
           </nav>
         </footer>
       )}
