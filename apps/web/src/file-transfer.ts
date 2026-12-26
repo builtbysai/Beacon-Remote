@@ -276,6 +276,8 @@ const REASONS: Record<string, string> = {
 
 export class FileSender {
   ready = false;
+  /** Whether the computer takes whole folders. */
+  folders = false;
   maxFile = 0;
   private next = 1;
   private cancelled = false;
@@ -312,6 +314,7 @@ export class FileSender {
       if (message.t === "ready") {
         this.extras.downloads?.reconcile(message.downloadTransferId);
         this.ready = true;
+        this.folders = message.folders === true;
         this.maxFile = Number(message.maxFile) || 0;
         // Hosts that predate recording only open this channel for files.
         const files = message.files !== false;
@@ -406,6 +409,12 @@ export class FileSender {
       this.waiter?.({ t: "failed", reason: "closed" });
       this.readyChanged(false);
     };
+  }
+
+  /** Stops the file being sent; one being received goes on. */
+  cancelUpload() {
+    this.uploading?.abort();
+    this.waiter?.({ t: "cancel" });
   }
 
   cancel() {
@@ -675,12 +684,16 @@ export class FileSender {
   }
 
   /** Sends a file, carrying on from where an interrupted attempt stopped if the computer kept the start of it. */
-  async send(file: File): Promise<Transfer["status"]> {
+  async send(
+    file: File,
+    folder: string[] = [],
+    progress?: (transfer: Transfer) => void,
+  ): Promise<Transfer["status"]> {
     if (this.uploading) return "failed";
     const upload = new AbortController();
     this.uploading = upload;
     try {
-      return await this.upload(file, false, upload.signal);
+      return await this.upload(file, false, upload.signal, folder, progress);
     } finally {
       this.uploading = null;
       this.waiter = null;
@@ -708,6 +721,8 @@ export class FileSender {
     file: File,
     fresh: boolean,
     signal: AbortSignal,
+    folder: string[],
+    progress?: (transfer: Transfer) => void,
   ): Promise<Transfer["status"]> {
     const id = this.next;
     this.next += 2;
@@ -720,6 +735,7 @@ export class FileSender {
     const show = (patch: Partial<Transfer>): Transfer["status"] => {
       Object.assign(state, patch);
       this.changed({ ...state });
+      progress?.({ ...state });
       return state.status;
     };
     if (!this.ready || this.channel.readyState !== "open")
@@ -755,6 +771,7 @@ export class FileSender {
         name: file.name,
         size: file.size,
         ...(fresh ? { fresh: true } : {}),
+        ...(folder.length ? { folder } : {}),
       }),
     );
     const answer = await this.reply();
@@ -796,11 +813,11 @@ export class FileSender {
           show({ note: "Resuming" });
         } else {
           cancelOffer();
-          return this.upload(file, true, signal);
+          return this.upload(file, true, signal, folder, progress);
         }
       } else if (kept) {
         cancelOffer();
-        return this.upload(file, true, signal);
+        return this.upload(file, true, signal, folder, progress);
       }
     }
     show({ status: "sending" });

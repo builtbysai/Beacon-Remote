@@ -56,6 +56,11 @@ impl Grant {
         })
     }
 
+    /// Whether the person at this computer allows changes in the folder.
+    pub fn may_change(&self) -> bool {
+        self.rights == Rights::Write
+    }
+
     pub fn expired(&self, now: Instant) -> bool {
         now >= self.expires_at
     }
@@ -156,14 +161,14 @@ pub fn is_reserved_device(segment: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) fn is_reparse(meta: &std::fs::Metadata) -> bool {
+pub fn is_reparse(meta: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 #[cfg(not(windows))]
-pub(crate) fn is_reparse(meta: &std::fs::Metadata) -> bool {
+pub fn is_reparse(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 

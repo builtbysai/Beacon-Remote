@@ -63,3 +63,22 @@ transfer is cancelled, or the helper exits, and any older than a day are swept a
 them, so nothing is resumed under authority that ended. A kept part reserves its file name, so a different offer never lands on it.
 The viewer re-sends an interrupted file automatically when the files channel returns after a reconnect. Downloads to the viewer
 (computer to helper) do not resume.
+
+## Update 2026-12-26: folders, both sides and a list
+
+- **One Files panel** in both viewers replaces the separate file and shared folder buttons. It shows a folder of this
+  device (picked with the browser's own picker, Chrome and Edge only) and the folder the computer's owner shared, each
+  with its subfolders, and the list of everything being copied.
+- **Whole folders to the computer.** An offer may carry `folder`, the names of the folders the file sits in. Each must be a
+  plain folder name (the shared folder's rules), at most 32 deep, and nothing on the way may be a link. The files arrive in
+  that shape under `Downloads\Beacon Remote`, never overwriting. The computer says it can (`folders` in `ready`); an older
+  one is not offered folders.
+- **Whole folders from the computer** are read over the shared folder channel and written into the shown folder. Without
+  such a folder, single files up to 512 MB go through the browser's downloads. Nothing on this device is overwritten, and a
+  file that does not finish is removed.
+- **The list** copies one file at a time. A failed file does not stop the rest and can be tried again. A lost connection
+  holds the list until it is back.
+- **Changes in the shared folder** (new folder, rename, delete) are offered only where the computer allows them; it now says
+  so with each listing. A new file written there gets the Mark of the Web, like files sent into Downloads.
+
+Empty files are still not sent to the computer, and a session still takes at most 4 GiB.

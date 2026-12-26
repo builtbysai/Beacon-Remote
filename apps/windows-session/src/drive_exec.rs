@@ -56,6 +56,13 @@ pub enum Reply {
 /// Largest single read or write the host performs, matching the protocol's bound.
 pub const MAX_TRANSFER: usize = 1024 * 1024;
 
+/// The Mark of the Web: Windows (SmartScreen, Office, the shell) treats the file as downloaded.
+pub fn mark_from_internet(path: &Path) {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
 fn entry_for(path: &Path, name: String) -> Option<Entry> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if is_reparse(&meta) {
@@ -122,6 +129,7 @@ pub fn execute(grant: &Grant, command: &Command, now: Instant) -> Result<Reply, 
                 return Err(Refusal::TooLarge);
             }
             let target = grant.resolve(path, true, now)?;
+            let new = !target.exists();
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
@@ -131,6 +139,11 @@ pub fn execute(grant: &Grant, command: &Command, now: Instant) -> Result<Reply, 
             file.seek(SeekFrom::Start(*offset))
                 .map_err(|_| Refusal::UnsafePath)?;
             file.write_all(data).map_err(|_| Refusal::UnsafePath)?;
+            if new {
+                // Windows treats it like a download, as it does files sent into Downloads.
+                drop(file);
+                mark_from_internet(&target);
+            }
             Ok(Reply::Done)
         }
         Command::Mkdir { path } => {

@@ -13,7 +13,7 @@ export type DriveCommand =
   | { op: "delete"; path: string[] };
 
 export type DriveReply =
-  | { type: "entries"; entries: DriveEntry[] }
+  | { type: "entries"; entries: DriveEntry[]; write?: boolean }
   | { type: "stat"; entry: DriveEntry }
   | { type: "data"; data: string }
   | { type: "done" };
@@ -51,8 +51,14 @@ export type DriveTransport = {
 export class DriveClient {
   private queue: Pending[] = [];
   private closed = false;
+  /** Whether the computer said this folder may be changed; known after the first list. */
+  mayChange = false;
 
   constructor(private readonly transport: DriveTransport) {}
+
+  get connected(): boolean {
+    return !this.closed && this.transport.open;
+  }
 
   /** Called for every text message the computer sends on the drive channel. */
   receive(text: string): void {
@@ -102,6 +108,7 @@ export class DriveClient {
     return this.run({ op: "list", path }).then((reply) => {
       if (reply.type !== "entries")
         throw new Error("Unexpected reply to list.");
+      this.mayChange = reply.write === true;
       return reply.entries;
     });
   }
@@ -110,12 +117,6 @@ export class DriveClient {
 /** Largest read or write one step asks for; matches the computer's bound. */
 export const DRIVE_CHUNK = 256 * 1024;
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
 function base64ToBytes(text: string): Uint8Array {
   const binary = atob(text);
   const bytes = new Uint8Array(binary.length);
@@ -123,45 +124,19 @@ function base64ToBytes(text: string): Uint8Array {
   return bytes;
 }
 
-/** Reads a whole file from the shared folder in bounded steps. `onProgress` gets bytes so far. */
-export async function readFile(
+/** One piece of a file, exactly as long as asked for; a shorter one means the file changed. */
+export async function readBlock(
   client: DriveClient,
   path: string[],
-  size: number,
-  onProgress?: (done: number) => void,
+  offset: number,
+  length: number,
 ): Promise<Uint8Array> {
-  const out = new Uint8Array(new ArrayBuffer(size));
-  let offset = 0;
-  while (offset < size) {
-    const length = Math.min(DRIVE_CHUNK, size - offset);
-    const reply = await client.run({ op: "read", path, offset, length });
-    if (reply.type !== "data") throw new Error("Unexpected reply to read.");
-    const chunk = base64ToBytes(reply.data);
-    if (chunk.length === 0)
-      throw new Error("The file changed while it was read.");
-    out.set(chunk, offset);
-    offset += chunk.length;
-    onProgress?.(offset);
-  }
-  return out;
-}
-
-/** Writes a file into the shared folder in bounded steps, starting from an empty file. */
-export async function writeFile(
-  client: DriveClient,
-  path: string[],
-  bytes: Uint8Array,
-  onProgress?: (done: number) => void,
-): Promise<void> {
-  let offset = 0;
-  // An empty file is created by writing nothing useful; the computer rejects zero-length writes, so skip it.
-  if (bytes.length === 0) throw new Error("Empty files are not sent.");
-  while (offset < bytes.length) {
-    const chunk = bytes.subarray(offset, offset + DRIVE_CHUNK);
-    await client.run({ op: "write", path, offset, data: bytesToBase64(chunk) });
-    offset += chunk.length;
-    onProgress?.(offset);
-  }
+  const reply = await client.run({ op: "read", path, offset, length });
+  if (reply.type !== "data") throw new Error("Unexpected reply to read.");
+  const bytes = base64ToBytes(reply.data);
+  if (bytes.length !== length)
+    throw new Error("The file changed while it was read.");
+  return bytes;
 }
 
 export const driveOps = {

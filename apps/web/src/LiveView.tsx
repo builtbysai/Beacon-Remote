@@ -31,14 +31,9 @@ import { attachRemoteInput } from "./remote-input.js";
 import type { TouchMode } from "./touch-input.js";
 import type { DisplayInfo, SessionPermission } from "@beacon-remote/protocol";
 import { api } from "./api.js";
-import { SharedFolder } from "./SharedFolder.js";
-import {
-  DriveClient,
-  DriveRefused,
-  driveOps,
-  readFile,
-  type DriveEntry,
-} from "./drive-client.js";
+import { FileManager, useFileQueue } from "./FileManager.js";
+import { droppedFiles, sendCopies } from "./file-copy.js";
+import { DriveClient } from "./drive-client.js";
 import { lockKeyFor, type LockScreen } from "./lock-screen.js";
 import {
   addPermissionLog,
@@ -359,23 +354,17 @@ export function LiveView({
     recorder.current = active;
     setRecordingSince(Date.now());
   }
-  async function sendFiles(list: FileList | File[]) {
-    const current = sender.current;
-    if (!current || sending.current) return;
-    sending.current = true;
-    try {
-      const files = Array.from(list);
-      for (const [index, file] of files.entries()) {
-        const status = await current.send(file);
-        // Lost with the connection: send it again, from where it stopped, and the rest of the batch after it, once
-        // the channel is back.
-        interrupted.current =
-          status === "failed" && !current.ready ? files.slice(index) : null;
-        if (status !== "done") break;
-      }
-    } finally {
-      sending.current = false;
-    }
+  // Everything copied, both ways, one file at a time. It waits while the connection is away and then carries on.
+  const { queue, jobs } = useFileQueue();
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [fileError, setFileError] = useState("");
+  function sendDropped(data: DataTransfer) {
+    setFileError("");
+    droppedFiles(data)
+      .then((files) =>
+        queue.current?.add(sendCopies(files, () => sender.current)),
+      )
+      .catch((error: Error) => setFileError(error.message));
   }
   const [route, setRoute] = useState("Not established");
   const [iceState, setIceState] = useState<RTCIceConnectionState>("new");
@@ -395,24 +384,10 @@ export function LiveView({
   const [pictureHeight, setPictureHeight] = useState<number | null>(null);
   // File transfer exists only when the person at the computer allowed it for this session.
   const sender = useRef<FileSender | null>(null);
-  const interrupted = useRef<File[] | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const [fileReady, setFileReady] = useState(false);
   // The shared-folder channel (P1-4): exists once the computer opened it; answers only when drive access is granted.
   const drive = useRef<DriveClient | null>(null);
   const [driveReady, setDriveReady] = useState(false);
-  const [driveEntries, setDriveEntries] = useState<DriveEntry[] | null>(null);
-  const [driveError, setDriveError] = useState("");
-  /** Changes the shared folder, then shows what is in it now. */
-  function changeFolder(change: (client: DriveClient) => Promise<unknown>) {
-    const client = drive.current;
-    if (!client) return;
-    setDriveError("");
-    change(client)
-      .then(() => client.list([]))
-      .then((entries) => setDriveEntries(entries))
-      .catch((error: Error) => setDriveError(error.message));
-  }
   // Printing (P2-1): the computer opens a print channel with each session and answers only while printing is allowed.
   const printer = useRef<PrintClient | null>(null);
   const [printReady, setPrintReady] = useState(false);
@@ -439,7 +414,6 @@ export function LiveView({
   const [recordingSince, setRecordingSince] = useState<number | null>(null);
   const [recordingClock, setRecordingClock] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
-  const sending = useRef(false);
   const [roundTripMillis, setRoundTripMillis] = useState<number | null>(null);
   const [inputRoundTripMillis, setInputRoundTripMillis] = useState<
     number | null
@@ -1147,12 +1121,14 @@ export function LiveView({
         });
         drive.current = client;
         channel.onmessage = (message) => client.receive(String(message.data));
-        channel.onopen = () => setDriveReady(true);
+        channel.onopen = () => {
+          setDriveReady(true);
+          queue.current?.resume();
+        };
         channel.onclose = () => {
           client.close();
           drive.current = null;
           setDriveReady(false);
-          setDriveEntries(null);
         };
         if (channel.readyState === "open") setDriveReady(true);
         return;
@@ -1168,11 +1144,7 @@ export function LiveView({
           setTransfer,
           (ready) => {
             setFileReady(ready);
-            const files = interrupted.current;
-            if (ready && files?.length) {
-              interrupted.current = null;
-              void sendFiles(files);
-            }
+            if (ready) queue.current?.resume();
           },
           setOffer,
           {
@@ -1820,6 +1792,8 @@ export function LiveView({
         {transfer && (
           <span role="status" className="viewer-transfer">
             {transferLine(transfer)}
+            {jobs.some((job) => job.status === "waiting") &&
+              ` · ${jobs.filter((job) => job.status === "waiting").length} more waiting`}
             {transfer.status === "interrupted" && (
               <button
                 className="viewer-control"
@@ -1838,7 +1812,13 @@ export function LiveView({
                 {" "}
                 <button
                   className="viewer-control"
-                  onClick={() => sender.current?.cancel()}
+                  onClick={() =>
+                    transfer.incoming
+                      ? sender.current?.cancel()
+                      : queue.current?.cancel(
+                          jobs.find((job) => job.status === "active")?.id,
+                        )
+                  }
                 >
                   Cancel
                 </button>
@@ -1847,6 +1827,7 @@ export function LiveView({
           </span>
         )}
         {displayError && <span role="alert">{displayError}</span>}
+        {fileError && <span role="alert">{fileError}</span>}
       </div>
       <div className="v-body">
         {!ended && !minimized && frames > 0 && (
@@ -1908,12 +1889,12 @@ export function LiveView({
                 }
               />
             )}
-            {fileReady && (
+            {(fileReady || driveReady) && (
               <RailButton
                 icon="file"
-                label="Send a file"
-                disabled={transfer?.status === "sending"}
-                onClick={() => fileInput.current?.click()}
+                label="Files"
+                pressed={filesOpen}
+                onClick={() => setFilesOpen((open) => !open)}
               />
             )}
             {controlReady && phoneHost && (
@@ -2015,8 +1996,7 @@ export function LiveView({
           onDrop={(event) => {
             if (!fileReady) return;
             event.preventDefault();
-            if (event.dataTransfer.files.length)
-              void sendFiles(event.dataTransfer.files);
+            sendDropped(event.dataTransfer);
           }}
         >
           <video
@@ -2095,7 +2075,32 @@ export function LiveView({
             </button>
           )}
         </div>
-        <div className="viewer-actions" id="viewer-panel" hidden={!menuOpen}>
+        {filesOpen && !ended && (
+          <FileManager
+            sender={() => sender.current}
+            canSend={fileReady}
+            onAskToSend={
+              permissionView.options.includes("files")
+                ? () => permissions.current?.request("files")
+                : undefined
+            }
+            drive={() => drive.current}
+            hasDrive={driveReady}
+            onAskForFolder={
+              permissionView.options.includes("drive")
+                ? () => permissions.current?.request("drive")
+                : undefined
+            }
+            queue={queue}
+            jobs={jobs}
+            onClose={() => setFilesOpen(false)}
+          />
+        )}
+        <div
+          className="viewer-actions"
+          id="viewer-panel"
+          hidden={!menuOpen || filesOpen}
+        >
           <div className="v-session" data-g="session">
             <p className="v-session-title">Session</p>
             <dl className="v-stats">
@@ -2269,33 +2274,6 @@ export function LiveView({
                 {label}
               </button>
             ))}
-          {driveReady && (
-            <button
-              data-g="files"
-              className="viewer-control"
-              title="List the folder the owner shared. Asks for the Shared folder access first."
-              onClick={() => {
-                setDriveError("");
-                drive.current
-                  ?.list([])
-                  .then((entries) => setDriveEntries(entries))
-                  .catch((error: Error) => {
-                    setDriveEntries(null);
-                    // Not shared yet: ask the person there, who then picks the folder.
-                    if (
-                      error instanceof DriveRefused &&
-                      (error.reason === "not-permitted" ||
-                        error.reason === "no-folder") &&
-                      permissionView.options.includes("drive")
-                    )
-                      permissions.current?.request("drive");
-                    else setDriveError(error.message);
-                  });
-              }}
-            >
-              Browse shared folder
-            </button>
-          )}
           {clipMode !== null && !ended && frames > 0 && (
             <button
               data-g="control"
@@ -2362,38 +2340,6 @@ export function LiveView({
             </button>
           )}
           {printStatus && <p role="status">{printStatus}</p>}
-          {driveError && <p role="status">{driveError}</p>}
-          {driveEntries && (
-            <SharedFolder
-              entries={driveEntries}
-              onDownload={(entry) => {
-                const client = drive.current;
-                if (!client) return;
-                setDriveError("");
-                readFile(client, [entry.name], entry.size)
-                  .then((bytes) => {
-                    const url = URL.createObjectURL(
-                      new Blob([bytes as Uint8Array<ArrayBuffer>]),
-                    );
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.download = entry.name;
-                    link.click();
-                    setTimeout(() => URL.revokeObjectURL(url), 1000);
-                  })
-                  .catch((error: Error) => setDriveError(error.message));
-              }}
-              onDelete={(name) =>
-                changeFolder((client) => driveOps.remove(client, [name]))
-              }
-              onRename={(from, to) =>
-                changeFolder((client) => driveOps.rename(client, [from], [to]))
-              }
-              onNewFolder={(name) =>
-                changeFolder((client) => driveOps.mkdir(client, [name]))
-              }
-            />
-          )}
           {controlReady && (
             <button
               data-dup
@@ -2832,45 +2778,20 @@ export function LiveView({
                 </button>
               ))}
           {/* The task asks for what it needs (review R22): Send file requests file transfer alone, then is ready. */}
-          {!fileReady &&
-            !ended &&
+          {!ended &&
             frames > 0 &&
-            permissionView.options.includes("files") && (
+            (fileReady ||
+              driveReady ||
+              permissionView.options.includes("files")) && (
               <button
                 data-g="files"
                 className="viewer-control"
-                title="Ask the computer to allow file transfer for this session"
-                disabled={permissionView.busy || peerPaused}
-                onClick={() => permissions.current?.request("files")}
+                title="Send files and folders, and open the computer's shared folder"
+                onClick={() => setFilesOpen(true)}
               >
-                Send file…
+                Files…
               </button>
             )}
-          {fileReady && (
-            <>
-              <button
-                data-dup
-                data-g="files"
-                className="viewer-control"
-                title="Send a file to this computer. It is saved in Downloads\Beacon Remote."
-                disabled={transfer?.status === "sending"}
-                onClick={() => fileInput.current?.click()}
-              >
-                Send file
-              </button>
-              <input
-                ref={fileInput}
-                type="file"
-                multiple
-                hidden
-                onChange={(event) => {
-                  const picked = event.currentTarget.files;
-                  if (picked?.length) void sendFiles(picked);
-                  event.currentTarget.value = "";
-                }}
-              />
-            </>
-          )}
           <details className="viewer-diagnostics">
             <summary>
               Connection · {connectionAdvice(route, iceState, presentedFps)}

@@ -42,7 +42,14 @@ pub fn answer(message: &[u8], flags: &AtomicU8, grant: Option<&Grant>, now: Inst
         return json!({"type": "refused", "reason": "no-folder"});
     };
     match drive_wire::parse(message) {
-        Some(command) => drive_wire::encode(&execute(grant, &command, now)),
+        Some(command) => {
+            let mut reply = drive_wire::encode(&execute(grant, &command, now));
+            // Said with each list, so the viewer offers changes only where they are allowed.
+            if reply["type"] == "entries" {
+                reply["write"] = grant.may_change().into();
+            }
+            reply
+        }
         None => json!({"type": "refused", "reason": "invalid"}),
     }
 }

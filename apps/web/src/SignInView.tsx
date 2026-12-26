@@ -21,6 +21,8 @@ import {
   cancelSignInHandoff,
   signedIn,
 } from "./signin-handoff.js";
+import { FileManager, useFileQueue } from "./FileManager.js";
+import { droppedFiles, sendCopies } from "./file-copy.js";
 import { transferLine, type ViewGrant } from "./LiveView.js";
 import { SessionPeople } from "./SessionPeople.js";
 import {
@@ -41,12 +43,7 @@ import {
   type PermissionRequestView,
 } from "./permission-requests.js";
 import { PrintClient, PrintRefused } from "./print-client.js";
-import {
-  DriveClient,
-  DriveRefused,
-  readFile,
-  type DriveEntry,
-} from "./drive-client.js";
+import { DriveClient } from "./drive-client.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import {
@@ -129,7 +126,6 @@ export function SignInView({
   // Files over the same connection (stage 2): sending, and saving what the computer offers.
   const files = useRef<FileSender | null>(null);
   const downloads = useRef(new DownloadResume());
-  const fileInput = useRef<HTMLInputElement>(null);
   const [fileReady, setFileReady] = useState(false);
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -240,51 +236,13 @@ export function SignInView({
   // The folder the computer's owner shared, over the same connection: browse it and download files.
   const drive = useRef<DriveClient | null>(null);
   const [driveReady, setDriveReady] = useState(false);
-  const [driveEntries, setDriveEntries] = useState<DriveEntry[] | null>(null);
-  const browseDrive = async () => {
-    const client = drive.current;
-    if (!client) return;
-    setClipStatus("");
-    try {
-      setDriveEntries(await client.list([]));
-    } catch (error) {
-      setDriveEntries(null);
-      if (
-        error instanceof DriveRefused &&
-        (error.reason === "not-permitted" || error.reason === "no-folder")
-      ) {
-        askFor(
-          "drive",
-          "Approved. The computer's owner is choosing a folder; open Shared folder again once they have.",
-          "The computer's owner has not shared a folder for this connection.",
-        );
-        return;
-      }
-      setClipStatus(
-        error instanceof Error ? error.message : "The shared folder failed.",
-      );
-    }
-  };
-  const downloadEntry = async (entry: DriveEntry) => {
-    const client = drive.current;
-    if (!client) return;
-    setClipStatus(`Downloading ${entry.name}…`);
-    try {
-      const bytes = await readFile(client, [entry.name], entry.size);
-      const url = URL.createObjectURL(
-        new Blob([bytes as Uint8Array<ArrayBuffer>]),
-      );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = entry.name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setClipStatus(`Downloaded ${entry.name}.`);
-    } catch (error) {
-      setClipStatus(
-        error instanceof Error ? error.message : "The download failed.",
-      );
-    }
+  // Everything copied, both ways, one file at a time. It waits while the connection is away and then carries on.
+  const { queue, jobs } = useFileQueue();
+  const [filesOpen, setFilesOpen] = useState(false);
+  const sendDropped = (data: DataTransfer) => {
+    droppedFiles(data)
+      .then((list) => queue.current?.add(sendCopies(list, () => files.current)))
+      .catch((error: Error) => setClipStatus(error.message));
   };
   const sendClipboard = async () => {
     const client = clipboard.current;
@@ -381,29 +339,36 @@ export function SignInView({
       clipboardRefused(error);
     }
   };
-  const sendFiles = async (list: FileList | null) => {
-    const sender = files.current;
-    if (!sender || !list) return;
-    let sent = 0;
-    for (const file of Array.from(list)) {
-      if ((await sender.send(file)) !== "done") break;
-      sent++;
-    }
-    // Roadmap M2: what was sent is also on the computer's clipboard, ready to paste in Explorer (unless clipboard
-    // sharing is off there).
+  // Roadmap M2: what was sent is also on the computer's clipboard, ready to paste in Explorer (unless clipboard sharing
+  // is off there). Files of a folder stay together in Downloads instead.
+  const pasted = useRef(new Set<number>());
+  useEffect(() => {
+    const up = jobs.filter((job) => job.direction === "up");
+    if (up.some((job) => job.status === "active" || job.status === "waiting"))
+      return;
+    const sent = up.filter(
+      (job) => job.status === "done" && !pasted.current.has(job.id),
+    );
+    for (const job of sent) pasted.current.add(job.id);
     const client = clipboard.current;
-    if (sent > 0 && client?.files && clipMode !== "off")
-      await client
-        .writeFiles(sent)
-        .then(() =>
-          setClipStatus(
-            sent === 1
-              ? "Sent. The file is on the computer's clipboard: paste it in a folder there."
-              : `Sent. The ${sent} files are on the computer's clipboard: paste them in a folder there.`,
-          ),
-        )
-        .catch(() => undefined);
-  };
+    if (
+      !sent.length ||
+      sent.some((job) => job.folder.length > 0) ||
+      !client?.files ||
+      clipMode === "off"
+    )
+      return;
+    void client
+      .writeFiles(sent.length)
+      .then(() =>
+        setClipStatus(
+          sent.length === 1
+            ? "Sent. The file is on the computer's clipboard: paste it in a folder there."
+            : `Sent. The ${sent.length} files are on the computer's clipboard: paste them in a folder there.`,
+        ),
+      )
+      .catch(() => undefined);
+  }, [jobs, clipMode]);
   const [status, setStatus] = useState("Connecting to Windows sign-in…"),
     [ended, setEnded] = useState(false),
     [input, setInput] = useState(false),
@@ -830,14 +795,15 @@ export function SignInView({
             channel.onmessage = (message) =>
               client.receive(String(message.data));
             channel.onopen = () => {
-              if (!disposed) setDriveReady(true);
+              if (disposed) return;
+              setDriveReady(true);
+              queue.current?.resume();
             };
             channel.onclose = () => {
               client.close();
               if (drive.current === client) drive.current = null;
               if (!disposed) {
                 setDriveReady(false);
-                setDriveEntries(null);
               }
             };
             if (channel.readyState === "open") setDriveReady(true);
@@ -912,7 +878,9 @@ export function SignInView({
                 if (!disposed) setTransfer(value);
               },
               (ready) => {
-                if (!disposed) setFileReady(ready);
+                if (disposed) return;
+                setFileReady(ready);
+                if (ready) queue.current?.resume();
               },
               (value) => {
                 if (!disposed) setOffer(value);
@@ -1084,7 +1052,6 @@ export function SignInView({
       drive.current?.close();
       drive.current = null;
       setDriveReady(false);
-      setDriveEntries(null);
       permissions.current?.reset();
       approvedAt.current.clear();
       setFileReady(false);
@@ -1227,37 +1194,6 @@ export function SignInView({
             </button>
           </p>
         )}
-        {driveEntries && (
-          <div
-            className="viewer-status signin-drive"
-            role="region"
-            aria-label="Shared folder"
-          >
-            {driveEntries.length === 0 ? (
-              <p>The shared folder is empty.</p>
-            ) : (
-              <ul>
-                {driveEntries.map((entry) => (
-                  <li key={entry.name}>
-                    <span>
-                      {entry.name}
-                      {entry.isDir ? "/" : ""}
-                    </span>
-                    {!entry.isDir && (
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => void downloadEntry(entry)}
-                      >
-                        Download
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
       </div>
       <div className="v-body">
         {!ended && (
@@ -1297,27 +1233,17 @@ export function SignInView({
                   <ViewerIcon name="keyboard" />
                   <span>Keyboard</span>
                 </button>
-                {fileReady && (
-                  <>
-                    <button
-                      type="button"
-                      className="rail-button"
-                      onClick={() => fileInput.current?.click()}
-                    >
-                      <ViewerIcon name="file" />
-                      <span>Send file</span>
-                    </button>
-                    <input
-                      ref={fileInput}
-                      type="file"
-                      multiple
-                      hidden
-                      onChange={(event) => {
-                        void sendFiles(event.target.files);
-                        event.target.value = "";
-                      }}
-                    />
-                  </>
+                {(fileReady || driveReady) && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    aria-pressed={filesOpen}
+                    title="Send files and folders, and open the computer's shared folder"
+                    onClick={() => setFilesOpen((open) => !open)}
+                  >
+                    <ViewerIcon name="file" />
+                    <span>Files</span>
+                  </button>
                 )}
                 {monitors.count > 1 && (
                   <button
@@ -1413,20 +1339,6 @@ export function SignInView({
                   >
                     <ViewerIcon name="privacy" />
                     <span>{privacy ? "Privacy on" : "Privacy"}</span>
-                  </button>
-                )}
-                {driveReady && (
-                  <button
-                    type="button"
-                    className="rail-button"
-                    aria-expanded={driveEntries !== null}
-                    disabled={permissionView.busy}
-                    onClick={() =>
-                      driveEntries ? setDriveEntries(null) : void browseDrive()
-                    }
-                  >
-                    <ViewerIcon name="panel" />
-                    <span>Shared folder</span>
                   </button>
                 )}
                 {printReady && (
@@ -1601,8 +1513,7 @@ export function SignInView({
           onDrop={(event) => {
             if (!files.current || !showingDesktop) return;
             event.preventDefault();
-            if (event.dataTransfer.files.length)
-              void sendFiles(event.dataTransfer.files);
+            sendDropped(event.dataTransfer);
           }}
         >
           <video
@@ -1636,6 +1547,27 @@ export function SignInView({
             </button>
           )}
         </div>
+        {filesOpen && !ended && (
+          <FileManager
+            sender={() => files.current}
+            canSend={fileReady}
+            onAskToSend={
+              permissionView.options.includes("files")
+                ? () => permissions.current?.request("files")
+                : undefined
+            }
+            drive={() => drive.current}
+            hasDrive={driveReady}
+            onAskForFolder={
+              permissionView.options.includes("drive")
+                ? () => permissions.current?.request("drive")
+                : undefined
+            }
+            queue={queue}
+            jobs={jobs}
+            onClose={() => setFilesOpen(false)}
+          />
+        )}
       </div>
     </section>
   );
