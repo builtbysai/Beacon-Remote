@@ -149,6 +149,20 @@ try {
     Check (-not (Get-RunValue BeaconRemoteRemoval)) 'a finished removal does not start again'
     Check (Test-Path "$install\keep.txt") 'a repeated removal leaves files it did not create'
 
+    # Installing again while the uninstaller still shows its last message: its delayed deletion must not take the new
+    # uninstaller.
+    Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
+    $last = Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--removed-by-owner' -PassThru
+    for ($i = 0; $i -lt 60 -and (Test-Path "$key\Uninstall"); $i++) { Start-Sleep -Milliseconds 500 }
+    Start-Sleep 2
+    Check (-not $last.HasExited) 'the uninstaller still shows its last message'
+    Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
+    Start-Sleep 5
+    Check (Test-Path "$install\Uninstall Beacon Remote.exe") 'installing again keeps its own uninstaller'
+    Check (-not (Get-ChildItem $install -Filter 'Uninstall Beacon Remote.*.old')) 'the finished uninstaller is gone'
+    Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--silent' -WindowStyle Hidden -Wait
+    Start-Sleep 5
+
     # Installing again before an interrupted removal finished: a fresh start that the old removal cannot take away.
     Install-Removed
     Set-Content "$saved\clipboard-mode.txt" 'button'

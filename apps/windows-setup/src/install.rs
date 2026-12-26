@@ -43,6 +43,8 @@ pub(crate) fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
 
 const UNINSTALLER: &str = "Uninstall Beacon Remote.exe";
 const RUN_VALUE: &str = "BeaconRemoteHost";
+/// The name of an uninstaller that has done its work and waits to be deleted, followed by its process id.
+const ASIDE: &str = "Uninstall Beacon Remote.";
 /// Starts the uninstaller again at the next sign-in while a removal by the owner is unfinished (ADR 0081).
 const REMOVAL_VALUE: &str = "BeaconRemoteRemoval";
 /// What the last step of a removal by the owner needs: the agent, to tell the server, and the saved sign-in it signs with.
@@ -200,7 +202,18 @@ fn add(context: &Context) -> Result<(), Error> {
     context.working("Installing Beacon Remote…", "This takes a few seconds.");
     let fresh = !context.install.exists();
     if !fresh {
+        // An uninstaller that still shows its last message is about to be deleted once it ends. One from before ADR 0081
+        // would then take the new uninstaller with it, so that has to be over first.
+        const IN_USE: i32 = 32;
+        let ending = fs::OpenOptions::new()
+            .write(true)
+            .open(context.install.join(UNINSTALLER))
+            .is_err_and(|error| error.raw_os_error() == Some(IN_USE));
         stop_running(&context.install);
+        if ending {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+        }
+        fs::create_dir_all(&context.install)?;
     }
     let mut was_enabled = !fresh && autostart_value(context).is_some();
     // The owner had removed this computer and that was not finished yet. Installing again starts afresh: the pairing that
@@ -423,6 +436,20 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
         }
         check(&path, remove_tree(&path));
     }
+    for entry in fs::read_dir(&context.install)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let set_aside = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(ASIDE)?.strip_suffix(".old"))
+            .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()));
+        if set_aside {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
     left
 }
 
@@ -449,6 +476,15 @@ fn remove_own_program(context: &Context) {
     }
     match env::current_exe() {
         Ok(exe) if exe.starts_with(&context.install) => {
+            // Out of the way first (Windows lets a running program be renamed, not deleted): if Beacon Remote is installed
+            // again while the last message is still open, only this copy goes.
+            let aside = context
+                .install
+                .join(format!("{ASIDE}{}.old", std::process::id()));
+            let exe = match fs::rename(&exe, &aside) {
+                Ok(()) => aside,
+                Err(_) => exe,
+            };
             // The running uninstaller cannot delete itself. A detached command waits until this process has really
             // exited (its last questions can stay open for a while), then deletes it and the folder if it is empty.
             let _ = Command::new("powershell")
