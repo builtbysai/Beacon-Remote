@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::ErrorKind,
     net::{Shutdown, TcpStream, ToSocketAddrs},
-    os::windows::io::AsRawHandle,
+    os::windows::io::{AsRawHandle, AsRawSocket},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
@@ -29,7 +29,10 @@ use tungstenite::{
     stream::MaybeTlsStream,
     WebSocket,
 };
-use windows_sys::Win32::System::Threading::WaitForSingleObject;
+use windows_sys::Win32::{
+    Networking::WinSock::{WSAPoll, POLLRDNORM, POLLWRNORM, WSAPOLLFD},
+    System::Threading::WaitForSingleObject,
+};
 use zeroize::{Zeroize, Zeroizing};
 
 fn rejected() -> HostError {
@@ -585,6 +588,21 @@ fn tcp(stream: &MaybeTlsStream<TcpStream>) -> Result<&TcpStream, HostError> {
 fn idle(error: &tungstenite::Error) -> bool {
     matches!(error,tungstenite::Error::Io(error) if matches!(error.kind(),ErrorKind::WouldBlock|ErrorKind::TimedOut))
 }
+/// Waits until the socket has something to read (or room to write), or for `limit`. The socket itself never blocks:
+/// Windows leaves a socket undefined after a timed-out read, and now and then reports it as error 997 rather than as a
+/// timeout, which ended good connections on a busy computer.
+fn wait(socket: &Socket, events: i16, limit: Duration) -> Result<(), HostError> {
+    let mut poll = WSAPOLLFD {
+        fd: tcp(socket.get_ref())?.as_raw_socket() as usize,
+        events,
+        revents: 0,
+    };
+    // An ended or broken connection counts as ready: the next read or write says so.
+    if unsafe { WSAPoll(&mut poll, 1, limit.as_millis() as i32) } < 0 {
+        return Err(rejected());
+    }
+    Ok(())
+}
 fn connect(
     server: &reqwest::Url,
     binding: &Binding,
@@ -639,8 +657,7 @@ fn connect(
     let (socket, _) =
         client_tls_with_config(request, stream, Some(config), None).map_err(|_| rejected())?;
     gate.check()?;
-    tcp(socket.get_ref())?.set_read_timeout(Some(Duration::from_millis(50)))?;
-    tcp(socket.get_ref())?.set_write_timeout(Some(Duration::from_millis(250)))?;
+    tcp(socket.get_ref())?.set_nonblocking(true)?;
     Ok(socket)
 }
 fn flush(socket: &mut Socket, gate: &dyn Gate) -> Result<(), HostError> {
@@ -649,7 +666,9 @@ fn flush(socket: &mut Socket, gate: &dyn Gate) -> Result<(), HostError> {
         gate.check()?;
         match socket.flush() {
             Ok(()) => return gate.check(),
-            Err(error) if idle(&error) && Instant::now() < deadline => thread::yield_now(),
+            Err(error) if idle(&error) && Instant::now() < deadline => {
+                wait(socket, POLLWRNORM, Duration::from_millis(20))?
+            }
             _ => return Err(rejected()),
         }
     }
@@ -761,7 +780,7 @@ fn run(
                         }
                     }
                 }
-                Err(error) if idle(&error) => {}
+                Err(error) if idle(&error) => wait(&socket, POLLRDNORM, Duration::from_millis(50))?,
                 Err(error) => {
                     crate::signin_worker::trace(&format!("signaling: read failed: {error}"));
                     return Err(rejected());
