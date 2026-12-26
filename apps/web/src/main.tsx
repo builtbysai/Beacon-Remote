@@ -1576,7 +1576,7 @@ function App() {
                           </span>
                         )}
                         {machine.name}
-                        {(machine.group || machine.tags?.length) && (
+                        {(machine.group || (machine.tags?.length ?? 0) > 0) && (
                           <small className="device-group">
                             {[machine.group, ...(machine.tags ?? [])]
                               .filter(Boolean)

@@ -43,8 +43,9 @@ In the proposed order:
       printing, in the approval window and in the viewer, and a changed limit disconnected only that guest. Covers files,
       shared folder, clipboard, sound, recording, printing and screen structure. Not live. Camera and restart have no
       switch per person yet
-- [ ] Address book: notes, tags and favourites kept with the account. Today: search, a filter and groups, with favourites
-      kept in one browser only
+- [ ] Address book: notes, tags and favourites kept with the account, searched and filtered together with groups. Built and
+      tried in the lab website on December 26; only the owner sees them. Not live. Shared address books: people see the
+      computers shared with them, without the notes or tags
 - [ ] File transfer: both sides listed, folders, queue. Today: send, receive and resume one file, and a shared folder
 - [ ] End an unattended connection after a chosen idle time
 - [ ] Warnings in the activity log: repeated failed sign-ins and refused connections
