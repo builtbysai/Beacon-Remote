@@ -1,13 +1,23 @@
 # Deployment gates
 
-**Before the first release with [ADR 0081](decisions/0081-signed-removal.md):** the backend and the migration step do not
-start without `REMOVAL_SIGNING_KEY`. Add it to the root-only `/etc/beacon-remote/production.env` first (the value is the
-content of `remote/signing/removal-signing-key.hex` in the private folder; pipe it over ssh, never print it), check that
-the encrypted backup holds the file, and deploy the website before the installer. Computers accept no other key.
+The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal.md)) in the root-only
+`/etc/beacon-remote/production.env`; it is there since the fourth release below. Its source is
+`remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
+Computers accept no other key.
+
+December 26, fourth release (backend, web and Windows downloads): `61605455bc2706df585fe24368918d5d277deba7` (main after
+PRs #317 and #318: the causes of the flaky CI, and removal only on the server's signed order, ADR 0081) is the current
+Remote production release. All four checks passed on it. The key was added first, piped over ssh; backup success; rollback
+tags `rollback-6bffee0d`; no new migration, verify passed, about 23 seconds down, `/health` and `/ready` 200, no backend
+errors, ten health checks passed. `/api/removal-key` answers with the key that is built into the programs. Downloads last:
+`BeaconRemoteSetup-d88d1e0f.exe` (SHA-256 `e928c419…`) with its update zip, from the same source as the release; the files
+served by the site are byte-identical to the built ones. An older release starts with the extra setting in place, but then
+sends no signed orders, so newer computers would wait. The VM checks are in the description of PR #318. Not run: a
+removal through the live site, a physical computer, the self-update from an earlier version.
 
 December 26, third release (relay, backend, web and Windows downloads): `6bffee0dab33a30caca29f4d0ba668bf8195cb43` (main
-after PR #315: the relay is divided between the connections that use it, ADR 0079) is the current Remote production
-release, one connection on. Backup first (success). The relay went first: release folder of the same name under
+after PR #315: the relay is divided between the connections that use it, ADR 0079) was the Remote production
+release before, one connection on. Backup first (success). The relay went first: release folder of the same name under
 `/etc/beacon-remote/turn/releases`, its network made again as `br-remote-turn`, `beacon-remote-relay-limit.service`
 enabled and active (128 Mbit/s). Checked on the live relay: random bytes delivered between two allocations, private
 addresses and a wrong secret refused; View's relay kept running. Way back: `down` with the new compose file, `up -d` with
