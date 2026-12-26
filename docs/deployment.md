@@ -1,7 +1,20 @@
 # Deployment gates
 
+December 26 (backend, web and Windows downloads): `70507b88c7d0c53da2511c8f95c9110ab97b6f46` (main after PR #310: several
+people on one computer, ADR 0076; permissions per person, ADR 0077; address book, two-sided files, ending when unused,
+warnings, declined requests recorded) is the current Remote production release, one connection on. The owner approved the
+switch. An earlier try the same night, with `900a4900`, was rolled back, and `e74128fa` was prepared but never switched
+on. Backup first (success); rollback tags `rollback-117b7cc`; migrations 035 to 038, rehearsed before on a local
+database with production's schema; verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors,
+`current` and `DEPLOYED_RELEASE` repointed, nine health checks passed. Downloads, after the website:
+`BeaconRemoteSetup-2bc7d612.exe` (SHA-256 `301f291f…`) with its update zip; only server code and documents changed between
+it and the release. The files served by the site are byte-identical to the built ones. On the lab VM this installer passed
+with the owner and a guest connected, a limited guest, and control handed over. Not run: a session on the live site, the
+self-update, a physical computer, and a relayed connection. The Android host is still `BeaconRemoteHost-92610474.apk`.
+Previous manifest kept as `manifest.json.078c5ae7`.
+
 December 25, sixth release (web only): `117b7cc6e11464c9404dfc6677bb703150b927d1` (main after PR #302: public `/privacy`
-and `/terms`) is the current Remote production release. The backend keeps running on the unchanged `39a0c80` image,
+and `/terms`) was the Remote production release. The backend keeps running on the unchanged `39a0c80` image,
 re-tagged. Backup first (success); rollback tags `rollback-39a0c80`; both pages, `/ready`, `current` and
 `DEPLOYED_RELEASE` checked, nine health checks passed. The backend image was not rebuilt: the server's downloads from the npm
 registry were too slow twice.

@@ -302,7 +302,10 @@ In this order; each needs its own decision record first.
 - Clipboard writing in both directions; automatic for the owner's own trusted connection unless they chose Off.
 - A privileged SYSTEM service is approved subject to its own security review; USB and microphone redirection are
   approved, each with its own consent and revocation rules.
-- No server media storage, and no terminal or general privileged-command surface.
+- No server media storage.
+- A terminal without the desktop and a tunnel to a port are approved (owner, December 26, 2026; this replaces the earlier
+  "no terminal"), each with its own decision record, after the one-time approval of each new browser or phone.
+- Relay speed adapts to how many devices are connected through the relay (owner, December 26, 2026).
 
 ## Working boundaries
 

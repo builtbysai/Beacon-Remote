@@ -9,6 +9,8 @@ the note says how far it is.
 - [x] Passkey, emailed link, password of 8 characters with a leak check: live in `39a0c80d`
 - [ ] Google: the button is live; not ticked until a real sign-in has been completed
 
+Everything ticked in sections 2 and 3 went live on December 26 in `70507b88`, with the Windows installer `2bc7d612`.
+
 ## 2. Several people on one computer
 
 One desktop, seen by everyone connected. One person drives at a time. No separate desktop for each person.
@@ -19,16 +21,14 @@ VM run of December 25 (Windows build `f947dc0c`, server `bb6a6bd`; repeated with
 7 seconds of the driver leaving. A guest could not remove anyone; the owner could. All three viewers were browsers on one
 PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on average, with one capture per person.
 
-- [ ] Several sessions on one computer at once, each with its own identity check
+- [x] Several sessions on one computer at once, each with its own identity check
 - [ ] Roles set by the owner: view only, control, full access (files and administrator prompts)
-- [ ] Ask for control, hand it over, take it back: passed on the VM, not live yet
-- [ ] Who is connected, on the computer's sharing notice and in the viewer; the owner can remove anyone
+- [x] Ask for control, hand it over, take it back
+- [x] Who is connected, on the computer's sharing notice and in the viewer; the owner can remove anyone
 - [ ] Capture and encode once for all viewers
-- [ ] Every join, leave and change of driver in the activity log: built and tested on the server, not live yet
-- [ ] Relay limits sized for it. The settings allow 4 MB/s for each relay slot and 16 MB/s together, and coturn reserves the
-      full amount, so by the settings only four slots fit; each person who cannot connect directly needs at least one.
-      Proposed: 2 MB/s each with the same total, so eight fit and the shared server carries no more than now. Not tested;
-      changing the live relay needs the owner's yes
+- [x] Every join, leave and change of driver in the activity log
+- [ ] Relay speed that adapts to how many devices are connected through the relay (owner, December 26). Today each relay
+      slot reserves 4 MB/s of 16 MB/s, so by the settings only four fit. The total for the shared server stays as it is
 
 ## 3. The rest of the gap
 
@@ -44,28 +44,29 @@ In the proposed order:
       roles in section 2; RustDesk has 13 such switches). Built and passed on the VM on December 26 (`65c0d813`,
       [0077](decisions/0077-permissions-per-person.md)): of two guests, the one limited to printing was offered only
       printing, in the approval window and in the viewer, and a changed limit disconnected only that guest. Covers files,
-      shared folder, clipboard, sound, recording, printing and screen structure. Not live. Camera and restart have no
+      shared folder, clipboard, sound, recording, printing and screen structure, all live. Not ticked because camera and restart have no
       switch per person yet
-- [ ] Address book: notes, tags and favourites kept with the account, searched and filtered together with groups. Built and
-      tried in the lab website on December 26; only the owner sees them. Not live. Shared address books: people see the
+- [x] Address book: notes, tags and favourites kept with the account, searched and filtered together with groups. Built and
+      tried in the lab website on December 26; only the owner sees them. Shared address books: people see the
       computers shared with them, without the notes or tags
-- [ ] File transfer: both sides listed, folders, queue. Built and passed on the VM on December 26 (Windows build
+- [x] File transfer: both sides listed, folders, queue. Built and passed on the VM on December 26 (Windows build
       `cbe1fbcf`): the owner and a guest each sent a folder with subfolders and saved one back, every checksum equal; a
-      150 MB file was sent, and another cancelled without leaving a part behind. Not live. Empty files are not sent, losing
+      150 MB file was sent, and another cancelled without leaving a part behind. Empty files are not sent, losing
       the connection in the middle of a list is covered only by unit tests, and listing a folder of this
       device needs Chrome or Edge
-- [ ] End an unattended connection after a chosen idle time. Built and passed on the VM on December 26 (Windows build
+- [x] End an unattended connection after a chosen idle time. Built and passed on the VM on December 26 (Windows build
       `685424d8`): the owner picks 5, 15, 30 or 60 minutes, or never, for each computer; "Still there?" came a minute
       before, "Stay connected" kept it, and left alone it ended and did not reconnect. For the owner's own connection;
-      other unattended ones keep their fixed 30 minutes. Not live
-- [ ] Warnings in the activity log: repeated failed sign-ins and refused connections. Built and tried in the lab website on
+      other unattended ones keep their fixed 30 minutes
+- [x] Warnings in the activity log: repeated failed sign-ins and refused connections. Built and tried in the lab website on
       December 26: five wrong passwords within 15 minutes, or sign-in codes wrong until the account locks, are listed
-      once per six hours at most, and a Warnings filter finds them with declined connections in the whole history. Not
-      live. Nothing is sent by email
-- [ ] A terminal on the computer without the desktop. Not started: the [roadmap](roadmap.md) records a decision against any
-      terminal or general command surface, so it needs the owner's yes and its own decision record first
-- [ ] A tunnel to a port on the computer or its network. It widens what a stolen account can reach, so it needs its own
-      decision record and the owner's yes first
+      once per six hours at most, and a Warnings filter finds them with declined connections in the whole history.
+      Nothing is sent by email
+- [ ] One-time approval of each new browser or phone, so that the computer itself checks who connects
+      ([0061](decisions/0061-peer-authentication-above-signaling.md), step 4). The owner said yes on December 26. It comes
+      before the terminal and the tunnel, because both raise what a stolen account could reach
+- [ ] A terminal on the computer without the desktop. The owner said yes on December 26; needs its decision record
+- [ ] A tunnel to a port on the computer or its network. The owner said yes on December 26; needs its decision record
 - [ ] Newer video codecs (H.265, AV1). Today: H.264. Needs a physical computer with a graphics card: the test VM has none
 - [ ] Latency: 71 ms at the median on the test VM; the goal is 25 ms. About 38 ms of that is the VM's own screen
       ([0071](decisions/0071-latency-budget-and-direct-video.md)), so the next step is a physical computer
