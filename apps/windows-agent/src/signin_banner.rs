@@ -52,14 +52,24 @@ pub(crate) fn notice(controller: &str) -> String {
 
 /// The notice's two lines: what is happening (always whole), then who (a long name ends in an ellipsis) and what Stop
 /// does.
-pub(crate) fn lines(controller: &str, camera: bool, terminal: bool) -> (&'static str, String) {
+pub(crate) fn lines(controller: &str, [camera, terminal, tunnel]: [bool; 3]) -> (String, String) {
+    let title = match (camera, terminal, tunnel) {
+        (false, false, false) => "This computer is being controlled remotely".into(),
+        (true, false, false) => "Controlled remotely · Your viewer's camera is on".into(),
+        (false, true, false) => "Controlled remotely · A terminal is open".into(),
+        (false, false, true) => "Controlled remotely · A tunnel to a port is open".into(),
+        _ => {
+            let open = [
+                (camera, "camera"),
+                (terminal, "terminal"),
+                (tunnel, "tunnel"),
+            ];
+            let open: Vec<_> = open.iter().filter(|one| one.0).map(|one| one.1).collect();
+            format!("Controlled remotely · On: {}", open.join(", "))
+        }
+    };
     (
-        match (camera, terminal) {
-            (true, true) => "Controlled remotely · Camera and terminal are on",
-            (true, false) => "Controlled remotely · Your viewer's camera is on",
-            (false, true) => "Controlled remotely · A terminal is open",
-            (false, false) => "This computer is being controlled remotely",
-        },
+        title,
         format!("{} · Stop ends it now", controller_name(controller)),
     )
 }
@@ -232,13 +242,14 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
             return Err(std::io::Error::last_os_error().into());
         }
         let now = || {
-            (
+            [
                 crate::signin_media::camera_is_on(),
                 crate::signin_media::terminal_is_on(),
-            )
+                crate::signin_media::ports_are_on(),
+            ]
         };
         let mut shown = now();
-        let (title, detail) = lines(controller, shown.0, shown.1);
+        let (title, detail) = lines(controller, shown);
         let title_font = crate::native_ui::gdi_font(s(15), 600);
         let detail_font = crate::native_ui::gdi_font(s(12), 400);
         let button_font = crate::native_ui::gdi_font(s(14), 600);
@@ -263,7 +274,7 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
         let ellipsis: u32 = 0x4000; // SS_ENDELLIPSIS
         let title_window = child(
             "STATIC",
-            title,
+            &title,
             ellipsis,
             (s(16), s(11), text_width, s(22)),
             TITLE,
@@ -302,8 +313,8 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
                 DestroyWindow(window);
             } else if shown != now() {
                 shown = now();
-                let (title, _) = lines(controller, shown.0, shown.1);
-                SetWindowTextW(title_window, wide(title).as_ptr());
+                let (title, _) = lines(controller, shown);
+                SetWindowTextW(title_window, wide(&title).as_ptr());
             }
             while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
@@ -331,11 +342,21 @@ mod tests {
         );
         assert!(notice(&"x".repeat(500)).len() < 200);
         assert_eq!(
-            lines("ann@example.com\n", false, false).1,
+            lines("ann@example.com\n", [false; 3]).1,
             "ann@example.com · Stop ends it now"
         );
-        assert!(lines("ann", false, false).0.contains("controlled"));
-        assert!(lines("ann", true, false).0.contains("camera is on"));
-        assert!(lines("ann", false, true).0.contains("terminal is open"));
+        assert!(lines("ann", [false; 3]).0.contains("controlled"));
+        assert!(lines("ann", [true, false, false])
+            .0
+            .contains("camera is on"));
+        assert!(lines("ann", [false, true, false])
+            .0
+            .contains("terminal is open"));
+        assert!(lines("ann", [false, false, true])
+            .0
+            .contains("tunnel to a port is open"));
+        assert!(lines("ann", [false, true, true])
+            .0
+            .ends_with("On: terminal, tunnel"));
     }
 }

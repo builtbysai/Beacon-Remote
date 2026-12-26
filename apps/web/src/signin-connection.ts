@@ -141,6 +141,7 @@ export class SignInConnection {
   private folder: FolderShare | null = null;
   /** ADR 0080: the page asked for a terminal and takes its channel, once. */
   private terminal: ((client: TerminalClient) => void) | null = null;
+  private tunnelLane: ((channel: RTCDataChannel) => void) | null = null;
   /** Roadmap M6: this device's camera, turned on by the person on a click, and what sends it once the lane opens. */
   private camera: {
     stream: MediaStream;
@@ -454,6 +455,21 @@ export class SignInConnection {
           else channel.close();
           return;
         }
+        // ADR 0082: the tunnels to ports, in the same way.
+        if (
+          channel.label === "beacon-ports-v1" &&
+          this.live() &&
+          channel.ordered &&
+          channel.maxPacketLifeTime === null &&
+          channel.maxRetransmits === null &&
+          channel.protocol === ""
+        ) {
+          const take = this.tunnelLane;
+          this.tunnelLane = null;
+          if (take) take(channel);
+          else channel.close();
+          return;
+        }
         // ADR 0071: copies of small frames, only for this page's own decoder (unordered, no retransmits).
         if (
           channel.label === "beacon-frames-v1" &&
@@ -636,6 +652,10 @@ export class SignInConnection {
   /** The person opened a terminal, or closed it (null). */
   expectTerminal(take: ((client: TerminalClient) => void) | null) {
     this.terminal = take;
+  }
+  /** The person opened a tunnel, or closed the last one (null). */
+  expectPorts(take: ((channel: RTCDataChannel) => void) | null) {
+    this.tunnelLane = take;
   }
   /** The person turned this device's camera on, or off (null). `ended` says it went off without them. */
   expectCamera(stream: MediaStream | null, ended: () => void = () => {}) {

@@ -962,6 +962,10 @@ enum AttentionInput {
     Terminal {
         on: bool,
     },
+    /// ADR 0082: tunnels to ports (the worker opens their lane), or their end.
+    Ports {
+        on: bool,
+    },
     /// ADR 0080: whether the viewer shows the picture; hidden, one a second is enough.
     Picture {
         on: bool,
@@ -1193,6 +1197,11 @@ impl SignInInput {
                 SignInEvent::Attention(AttentionInput::Terminal { on }) => {
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_media::want_terminal(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Ports { on }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_ports(*on);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::Picture { on }) => {

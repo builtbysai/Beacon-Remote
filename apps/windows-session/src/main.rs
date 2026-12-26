@@ -43,6 +43,8 @@ mod media;
 #[cfg(windows)]
 mod pause;
 #[cfg(windows)]
+mod port_transport;
+#[cfg(windows)]
 mod print_transport;
 #[cfg(any(windows, test))]
 mod relay_host;

@@ -265,6 +265,7 @@ export function attachRemoteInput(
   // The computer sends its sound on request (roadmap M5).
   let canSound = false;
   let canTerminal = false;
+  let canPorts = false;
   // The computer shows a shared folder as a drive (roadmap M4).
   let canFolder = false;
   // The computer can show this device's camera as its own (roadmap M6).
@@ -1212,6 +1213,12 @@ export function attachRemoteInput(
           new CustomEvent("beacon-terminal-offered", { detail: canTerminal }),
         );
       }
+      if (canPorts !== (next.ports === true)) {
+        canPorts = next.ports === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-ports-offered", { detail: canPorts }),
+        );
+      }
       if (canSound !== (next.sound === true)) {
         canSound = next.sound === true;
         element.dispatchEvent(
@@ -1590,17 +1597,27 @@ export function attachRemoteInput(
   element.addEventListener("beacon-sound", sound);
   // ADR 0080: a terminal on or off, and the picture shown or hidden behind it. Nothing can be sent before the first
   // picture, and a terminal opened with the connection is asked for before that: kept until it has been sent.
-  const unsent = new Map<"terminal" | "picture", boolean>();
+  // ADR 0082: the tunnels' channel is asked for the same way.
+  const unsent = new Map<"terminal" | "picture" | "ports", boolean>();
   const tellAsked = () => {
-    if (!signIn || !canTerminal) return;
+    if (!signIn) return;
     for (const [type, on] of unsent)
-      if (send({ type, on }) !== undefined) unsent.delete(type);
+      if (
+        (type === "ports" ? canPorts : canTerminal) &&
+        send({ type, on }) !== undefined
+      )
+        unsent.delete(type);
   };
   const terminal = (event: Event) => {
     unsent.set("terminal", (event as CustomEvent).detail === true);
     tellAsked();
   };
   element.addEventListener("beacon-terminal", terminal);
+  const ports = (event: Event) => {
+    unsent.set("ports", (event as CustomEvent).detail === true);
+    tellAsked();
+  };
+  element.addEventListener("beacon-ports", ports);
   const picture = (event: Event) => {
     unsent.set("picture", (event as CustomEvent).detail === true);
     tellAsked();
@@ -1732,11 +1749,16 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-sound", sound);
     element.removeEventListener("beacon-camera", camera);
     element.removeEventListener("beacon-terminal", terminal);
+    element.removeEventListener("beacon-ports", ports);
     element.removeEventListener("beacon-picture", picture);
     // The next connection says so again, and a terminal that was open is asked for again then.
     if (canTerminal)
       element.dispatchEvent(
         new CustomEvent("beacon-terminal-offered", { detail: false }),
+      );
+    if (canPorts)
+      element.dispatchEvent(
+        new CustomEvent("beacon-ports-offered", { detail: false }),
       );
     // The next connection may be to a computer that has no camera to offer.
     if (canCamera)

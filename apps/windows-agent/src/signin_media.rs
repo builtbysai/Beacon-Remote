@@ -205,6 +205,10 @@ pub(crate) fn camera_is_on() -> bool {
 static TERMINAL_WANTED: AtomicBool = AtomicBool::new(false);
 static TERMINAL_CHANGED: AtomicBool = AtomicBool::new(false);
 static TERMINAL_ON: AtomicBool = AtomicBool::new(false);
+/// ADR 0082: the same three for the tunnels.
+static PORTS_WANTED: AtomicBool = AtomicBool::new(false);
+static PORTS_CHANGED: AtomicBool = AtomicBool::new(false);
+static PORTS_ON: AtomicBool = AtomicBool::new(false);
 static PICTURE_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// How often a hidden picture is still sent, so that it is there at once when it is shown again.
 const HIDDEN_INTERVAL: Duration = Duration::from_secs(1);
@@ -217,6 +221,16 @@ pub(crate) fn terminal_on(on: bool) {
 }
 pub(crate) fn terminal_is_on() -> bool {
     TERMINAL_ON.load(Ordering::Acquire)
+}
+pub(crate) fn want_ports(on: bool) {
+    PORTS_WANTED.store(on, Ordering::Release);
+    PORTS_CHANGED.store(true, Ordering::Release);
+}
+pub(crate) fn ports_on(on: bool) {
+    PORTS_ON.store(on, Ordering::Release);
+}
+pub(crate) fn ports_are_on() -> bool {
+    PORTS_ON.load(Ordering::Acquire)
 }
 pub(crate) fn show_picture(on: bool) {
     PICTURE_HIDDEN.store(!on, Ordering::Release);
@@ -1069,7 +1083,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
@@ -1079,7 +1093,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -1106,7 +1120,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                 checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -1132,7 +1146,7 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
             },
@@ -1385,6 +1399,7 @@ impl Features {
             (LateLane::Folder, &FOLDER_CHANGED, &FOLDER_WANTED),
             (LateLane::Camera, &CAMERA_CHANGED, &CAMERA_WANTED),
             (LateLane::Terminal, &TERMINAL_CHANGED, &TERMINAL_WANTED),
+            (LateLane::Ports, &PORTS_CHANGED, &PORTS_WANTED),
         ] {
             // The camera (roadmap M6) also only where the owner's side offers it.
             let offered = late != LateLane::Camera || CAMERA_OFFERED.load(Ordering::Acquire);
@@ -1900,6 +1915,8 @@ impl SignInMedia {
         want_fast_frames(false);
         want_terminal(false);
         terminal_on(false);
+        want_ports(false);
+        ports_on(false);
         show_picture(true);
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();

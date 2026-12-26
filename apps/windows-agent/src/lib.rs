@@ -86,6 +86,8 @@ mod signin_window;
 mod signin_worker;
 pub mod support;
 pub mod support_supervisor;
+#[cfg(windows)]
+pub mod tunnel_client;
 mod update;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -504,6 +506,18 @@ fn reconcile_access(
     if server_trusted && (!target.trusted || (server_control && !target.allow_control)) {
         let _ = post_access(client, identity, target);
     }
+}
+
+/// The site of the server this computer is paired with, if it is paired.
+#[cfg(windows)]
+pub(crate) fn paired_origin() -> Option<String> {
+    let server = load_identity().ok()?.server.clone();
+    Some(
+        validate_server(&server)
+            .ok()?
+            .origin()
+            .ascii_serialization(),
+    )
 }
 
 fn validate_server(server: &str) -> Result<reqwest::Url, HostError> {

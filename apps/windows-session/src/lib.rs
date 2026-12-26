@@ -17,6 +17,8 @@ pub mod folder_wire;
 pub mod peripheral_forward;
 pub mod peripheral_policy;
 pub mod pixels;
+#[cfg(windows)]
+pub mod port_wire;
 pub mod print_jobs;
 pub mod print_session;
 #[cfg(windows)]

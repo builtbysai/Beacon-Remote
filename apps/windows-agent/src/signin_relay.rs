@@ -29,13 +29,15 @@ pub(crate) const FEATURE_LABELS: [&str; 5] = [
 ];
 
 /// Lanes opened only when the viewer asks, after the feature lanes: the computer's sound (roadmap M5), the viewer's
-/// folder as a drive (roadmap M4, ADR 0072) the viewer's camera (roadmap M6, ADR 0073) and a terminal (ADR 0080).
+/// folder as a drive (roadmap M4, ADR 0072), the viewer's camera (roadmap M6, ADR 0073), a terminal (ADR 0080) and tunnels to ports
+/// (ADR 0082).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LateLane {
     Sound,
     Folder,
     Camera,
     Terminal,
+    Ports,
 }
 impl LateLane {
     pub(crate) fn label(self) -> &'static str {
@@ -44,6 +46,7 @@ impl LateLane {
             LateLane::Folder => "beacon-folder-v1",
             LateLane::Camera => "beacon-camera-v1",
             LateLane::Terminal => "beacon-terminal-v1",
+            LateLane::Ports => "beacon-ports-v1",
         }
     }
     pub(crate) fn number(self) -> u8 {
@@ -53,12 +56,13 @@ impl LateLane {
                 LateLane::Folder => 2,
                 LateLane::Camera => 3,
                 LateLane::Terminal => 4,
+                LateLane::Ports => 5,
             }
     }
 }
 
 /// Copies of small frames, sent by the worker itself (`signin_fast`), only when the viewer asks.
-pub(crate) const FAST_LANE: u8 = FEATURE_LABELS.len() as u8 + 5;
+pub(crate) const FAST_LANE: u8 = FEATURE_LABELS.len() as u8 + 6;
 
 /// Every data channel this connection may carry, by lane: its name and how it is delivered. The network broker opens
 /// only these, whatever the worker or a compromised broker says.
@@ -87,6 +91,7 @@ pub(crate) fn lane_channel(lane: u8) -> Option<(&'static str, RTCDataChannelInit
         LateLane::Folder,
         LateLane::Camera,
         LateLane::Terminal,
+        LateLane::Ports,
     ]
     .into_iter()
     .find(|late| late.number() == lane)?;
@@ -95,7 +100,7 @@ pub(crate) fn lane_channel(lane: u8) -> Option<(&'static str, RTCDataChannelInit
         match late {
             LateLane::Sound | LateLane::Camera => lossy,
             // Requests and answers must all arrive, in order.
-            LateLane::Folder | LateLane::Terminal => ordered,
+            LateLane::Folder | LateLane::Terminal | LateLane::Ports => ordered,
         },
     ))
 }
@@ -425,6 +430,7 @@ pub(crate) async fn run(
                 match lane {
                     LateLane::Camera => crate::signin_media::camera_on(channel.is_some()),
                     LateLane::Terminal => crate::signin_media::terminal_on(channel.is_some()),
+                    LateLane::Ports => crate::signin_media::ports_on(channel.is_some()),
                     _ => {}
                 }
                 if let Some(old) = current {
@@ -474,6 +480,7 @@ pub(crate) async fn run(
                                 match lane {
                                     LateLane::Camera => crate::signin_media::camera_on(false),
                                     LateLane::Terminal => crate::signin_media::terminal_on(false),
+                                    LateLane::Ports => crate::signin_media::ports_on(false),
                                     _ => {}
                                 }
                                 break;
@@ -512,6 +519,7 @@ pub(crate) async fn run(
     crate::signin_media::offer_camera(false);
     crate::signin_media::camera_on(false);
     crate::signin_media::terminal_on(false);
+    crate::signin_media::ports_on(false);
     crate::signin_worker::trace(&format!("relay: ended ({reason})"));
     Ok(())
 }
@@ -544,18 +552,19 @@ mod tests {
         let distinct: std::collections::HashSet<_> = labels.iter().collect();
         assert_eq!(distinct.len(), labels.len());
         assert!(lane_channel(crate::broker_wire::MAX_LANES).is_none());
-        // `relay_host.rs` in the session program: LANE_SOUND to LANE_TERMINAL. Small frames never go there.
+        // `relay_host.rs` in the session program: LANE_SOUND to LANE_PORTS. Small frames never go there.
         assert_eq!(
             [
                 LateLane::Sound,
                 LateLane::Folder,
                 LateLane::Camera,
-                LateLane::Terminal
+                LateLane::Terminal,
+                LateLane::Ports
             ]
             .map(LateLane::number),
-            [6, 7, 8, 9]
+            [6, 7, 8, 9, 10]
         );
-        assert_eq!(FAST_LANE, 10);
+        assert_eq!(FAST_LANE, 11);
         // What is typed and shown must arrive whole and in order.
         let (label, how) = lane_channel(9).unwrap();
         assert_eq!(

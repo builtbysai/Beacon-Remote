@@ -45,6 +45,8 @@ import {
 import { PrintClient, PrintRefused } from "./print-client.js";
 import { DriveClient } from "./drive-client.js";
 import type { TerminalClient } from "./terminal-client.js";
+import { PortTunnels, type Tunnel } from "./port-tunnels.js";
+import { TunnelPanel } from "./TunnelPanel.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import {
@@ -459,6 +461,49 @@ export function SignInView({
       setTerminalClient(null);
     };
   }, [terminalOffered, terminalOpen]);
+  // ADR 0082: tunnels to ports. They outlive a dropped connection: the next one is asked for the channel again.
+  const [portsOffered, setPortsOffered] = useState(false);
+  const [portsReady, setPortsReady] = useState(false);
+  const [tunnelsShown, setTunnelsShown] = useState(false);
+  const [tunnels, setTunnels] = useState<Tunnel[]>([]);
+  const [ports] = useState(() => new PortTunnels());
+  const tunnelsWanted = tunnels.some(({ state }) => state !== "ended");
+  useEffect(() => {
+    ports.changed = setTunnels;
+    const element = video.current;
+    const offered = (event: Event) =>
+      setPortsOffered((event as CustomEvent).detail === true);
+    element?.addEventListener("beacon-ports-offered", offered);
+    return () => {
+      element?.removeEventListener("beacon-ports-offered", offered);
+      ports.closeAll();
+    };
+  }, [ports]);
+  useEffect(() => {
+    if (ended) ports.closeAll();
+  }, [ended, ports]);
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !portsOffered || !tunnelsWanted) return;
+    const active = connection.current;
+    let opened: RTCDataChannel | null = null;
+    active?.expectPorts((channel) => {
+      opened = channel;
+      ports.attach(channel);
+      const ready = () => setPortsReady(channel.readyState === "open");
+      channel.addEventListener("open", ready);
+      channel.addEventListener("close", ready);
+      ready();
+    });
+    element.dispatchEvent(new CustomEvent("beacon-ports", { detail: true }));
+    return () => {
+      active?.expectPorts(null);
+      element.dispatchEvent(new CustomEvent("beacon-ports", { detail: false }));
+      ports.attach(null);
+      opened?.close();
+      setPortsReady(false);
+    };
+  }, [portsOffered, tunnelsWanted, ports]);
   // At the lock and sign-in screens the picture shows, so that the person can sign in.
   const terminalInFront = terminalOpen && terminalShown && showingDesktop;
   useEffect(() => {
@@ -1594,6 +1639,18 @@ export function SignInView({
                 <span>Terminal</span>
               </button>
             )}
+            {portsOffered && input && showingDesktop && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={tunnelsShown}
+                title="Use a port on this computer or its network from a program on your PC"
+                onClick={() => setTunnelsShown(!tunnelsShown)}
+              >
+                <ViewerIcon name="tunnel" />
+                <span>Tunnels</span>
+              </button>
+            )}
             {relativeMouse && input && (
               <button
                 type="button"
@@ -1680,6 +1737,15 @@ export function SignInView({
             >
               Show screen
             </button>
+          )}
+          {tunnelsShown && !ended && showingDesktop && (
+            <TunnelPanel
+              tunnels={tunnels}
+              ready={portsReady}
+              onOpen={(host, port) => ports.open(host, port)}
+              onCloseTunnel={(slot) => ports.close(slot)}
+              onHide={() => setTunnelsShown(false)}
+            />
           )}
           {terminalOpen && !ended && (
             <Suspense fallback={null}>

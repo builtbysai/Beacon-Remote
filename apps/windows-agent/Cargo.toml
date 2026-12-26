@@ -35,6 +35,9 @@ rtc = "=0.21.5"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }
 async-trait = "0.1"
 bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# The page on this PC talks to the tunnel through it (ADR 0082).
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 windows = { version = "=0.62.2", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
 windows-service = "0.8.1"
