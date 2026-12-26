@@ -1,5 +1,11 @@
 # Deployment gates
 
+December 25, sixth release (web only): `117b7cc6e11464c9404dfc6677bb703150b927d1` (main after PR #302: public `/privacy`
+and `/terms`) is the current Remote production release. The backend keeps running on the unchanged `39a0c80` image,
+re-tagged. Backup first (success); rollback tags `rollback-39a0c80`; both pages, `/ready`, `current` and
+`DEPLOYED_RELEASE` checked, nine health checks passed. The backend image was not rebuilt: the server's downloads from the npm
+registry were too slow twice.
+
 December 25, fifth release (backend and web only): `39a0c80dd2e9380f0b26654a6a6177f5fa548a86` (main after PR #300:
 passkeys, Google, emailed sign-in links and passwords, ADR 0075). Backup first (success); rollback tags
 `rollback-078c5ae`; migration 033, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors,
