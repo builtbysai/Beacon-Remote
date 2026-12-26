@@ -38,7 +38,11 @@ summary, and the macOS, Linux and web client pages were not read.
 In the proposed order:
 
 - [ ] Permissions per person, set by the owner: files, clipboard, sound, camera, printing, recording, restart (part of the
-      roles in section 2; RustDesk has 13 such switches)
+      roles in section 2; RustDesk has 13 such switches). Built and passed on the VM on December 26 (`65c0d813`,
+      [0077](decisions/0077-permissions-per-person.md)): of two guests, the one limited to printing was offered only
+      printing, in the approval window and in the viewer, and a changed limit disconnected only that guest. Covers files,
+      shared folder, clipboard, sound, recording, printing and screen structure. Not live. Camera and restart have no
+      switch per person yet
 - [ ] Address book: notes, tags and favourites kept with the account. Today: search, a filter and groups, with favourites
       kept in one browser only
 - [ ] File transfer: both sides listed, folders, queue. Today: send, receive and resume one file, and a shared folder

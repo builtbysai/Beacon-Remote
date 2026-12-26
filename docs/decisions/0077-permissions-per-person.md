@@ -9,7 +9,7 @@ For each person, on the team ([0037](0037-teams.md)) or on one computer ([0024](
 chooses which tools they may use: files, shared folder, clipboard, device sound, recording, printing and screen structure.
 Viewing or controlling stays the person's role.
 
-- **It is a ceiling, not a permission.** The person at the computer is still asked for each tool. What the owner withholds
+- **It is a ceiling, not a permission.** The computer still asks, or follows its own settings, for each tool. What the owner withholds
   is not offered to them and cannot be allowed there.
 - **The computer enforces it.** The limit travels with the connection. A withheld tool gets no channel, so settings on
   the computer that need no question, such as the automatic clipboard, do not open it either. An unknown name allows

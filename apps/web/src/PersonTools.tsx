@@ -50,8 +50,8 @@ export function PersonTools({
         </label>
       ))}
       <small>
-        The computer still asks before each one. What is off here cannot be
-        turned on there.
+        What is off here cannot be turned on at the computer. What is on still
+        follows that computer’s own settings.
       </small>
     </fieldset>
   );

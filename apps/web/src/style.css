@@ -2613,6 +2613,7 @@ code.hash {
   grid-column: 1 / -1;
 }
 .person-tools legend {
+  font-weight: 600;
   padding: 0;
   margin-bottom: 8px;
 }
@@ -2622,6 +2623,7 @@ code.hash {
   gap: 10px;
 }
 .support-form .person-tools input {
+  flex: none;
   width: auto;
   min-height: 0;
   margin: 0;
