@@ -90,7 +90,13 @@ public static class Dlg {
 '@
 
 function Out-Json($value) { $value | ConvertTo-Json -Compress -Depth 4 }
-function Beacon-Processes { Get-Process -Name 'beacon-remote-*', 'BeaconSupport-*' -ErrorAction SilentlyContinue }
+# Only the support program's own processes: an installed Beacon Remote and its services (session 0) are not part of
+# support, and must be neither counted as left behind nor stopped.
+function Beacon-Processes {
+    $installed = Join-Path $env:LOCALAPPDATA 'Programs\Beacon Remote\'
+    Get-Process -Name 'beacon-remote-*', 'BeaconSupport-*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -ne 0 -and -not ($_.Path -and $_.Path.StartsWith($installed, 'OrdinalIgnoreCase')) }
+}
 function Wait-Until([scriptblock]$condition, [int]$timeout) {
     $end = (Get-Date).AddSeconds($timeout)
     while ((Get-Date) -lt $end) { if (& $condition) { return $true }; Start-Sleep -Milliseconds 300 }
@@ -132,7 +138,7 @@ switch ($Action) {
     'WaitWindow' { Out-Json @{ found = (Wait-Until { if ($Button) { [Dlg]::Shows($Title, $Button) } else { [Dlg]::Exists($Title) } } $Seconds) } }
     'Crash' {
         if ($Mode -eq 'all') { Beacon-Processes | Stop-Process -Force }
-        else { Get-Process -Name 'beacon-remote-host' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Stop-Process -Force }
+        else { Beacon-Processes | Where-Object { $_.ProcessName -eq 'beacon-remote-host' -and $_.MainWindowTitle } | Stop-Process -Force }
         Out-Json @{ crashed = $Mode }
     }
     'Resume' {
