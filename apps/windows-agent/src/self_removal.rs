@@ -77,10 +77,10 @@ pub(crate) fn step_aside(folder: &Path) -> Result<(), HostError> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         unsafe { MoveFileExW(wide.as_ptr(), null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
     }
-    delete_after_exit(&moved, &aside)
+    delete_after_exit(std::process::id(), &moved, &aside)
 }
 
-fn delete_after_exit(exe: &Path, folder: &Path) -> Result<(), HostError> {
+fn delete_after_exit(pid: u32, exe: &Path, folder: &Path) -> Result<(), HostError> {
     use std::os::windows::process::CommandExt;
     // Asked from Windows, not from the environment, which the person's own settings can change.
     let mut buffer = [0u16; 300];
@@ -94,11 +94,12 @@ fn delete_after_exit(exe: &Path, folder: &Path) -> Result<(), HostError> {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            &script(std::process::id(), exe, folder),
+            &script(pid, exe, folder),
         ])
         .current_dir(system)
-        // CREATE_NO_WINDOW | DETACHED_PROCESS
-        .creation_flags(0x0800_0000 | 0x0000_0008)
+        // CREATE_NO_WINDOW, and not DETACHED_PROCESS with it: without any console PowerShell ends at once, having done
+        // nothing and reporting success.
+        .creation_flags(0x0800_0000)
         .spawn()?;
     Ok(())
 }
@@ -135,6 +136,30 @@ mod tests {
         assert!(!text.to_lowercase().contains("-recurse"));
         assert_eq!(text.matches("if (-not (Get-ChildItem").count(), 1);
         assert!(text.contains(r"'C:\Program Files\Beacon Remote Cleanup\a.exe'"));
+    }
+
+    #[test]
+    fn the_deletion_really_happens_once_the_process_has_ended() {
+        let folder = std::env::temp_dir().join(format!("beacon-aside-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&folder).unwrap();
+        let exe = folder.join("a.exe");
+        fs::write(&exe, "x").unwrap();
+        let mut running = std::process::Command::new("ping.exe")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        delete_after_exit(running.id(), &exe, &folder).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        let kept_while_running = exe.exists();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert!(kept_while_running);
+        let started = Instant::now();
+        while folder.exists() && started.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!folder.exists());
     }
 
     #[test]
