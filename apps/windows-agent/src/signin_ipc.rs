@@ -281,12 +281,14 @@ pub enum SignInMessage {
         pid: u32,
     },
 }
-/// The sign-in service's signature over this worker's key for one lease, for the worker to send beside its offer.
+/// What the service gives the worker for proving both ends of one lease: its signature over the worker's key, to send
+/// beside the offer, and the browsers whose answer the worker may accept (ADR 0078). Public values only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PeerDelegation {
     pub(crate) expires_at_ms: u64,
     pub(crate) signature: String,
+    pub(crate) viewers: Vec<String>,
 }
 impl PeerDelegation {
     fn valid(&self) -> bool {
@@ -296,6 +298,11 @@ impl PeerDelegation {
                 .signature
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+            && self.viewers.len() <= crate::signin_viewers::MAX_APPROVED
+            && self
+                .viewers
+                .iter()
+                .all(|key| crate::signin_viewers::key(key).is_some())
     }
 }
 impl SignInMessage {

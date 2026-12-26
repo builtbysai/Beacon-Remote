@@ -243,7 +243,7 @@ export function registerSigninAuthority(
           `INSERT INTO signin_endpoints(machine_id,public_key,enabled,binding_timestamp,binding_nonce,binding_signature)
           VALUES ($1,$2,true,$3,$4,$5)
           ON CONFLICT (machine_id) DO UPDATE SET public_key=$2,enabled=true,version=signin_endpoints.version+1,
-            binding_timestamp=$3,binding_nonce=$4,binding_signature=$5,
+            binding_timestamp=$3,binding_nonce=$4,binding_signature=$5,approved_viewers=NULL,
             instance_id=NULL,console_session_id=NULL,last_seen_at=NULL,state='unavailable',worker_ready=false,worker_public_key=NULL`,
           // The signature is kept for the viewer, which checks it itself (ADR 0061).
           [b.machineId, key, b.timestamp, b.nonce, b.signature],

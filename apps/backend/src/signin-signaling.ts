@@ -6,6 +6,7 @@ import type { WebSocket } from "ws";
 import { z } from "zod";
 import {
   hostProofWire,
+  viewerProofWire,
   signinWorkerConnectProof,
   signinWorkerConnectMessage,
 } from "../../../packages/protocol/src/index.js";
@@ -75,7 +76,12 @@ const signals = z.discriminatedUnion("type", [
     })
     .strict(),
   z
-    .object({ type: z.literal("answer"), sdp: z.string().min(1).max(32768) })
+    .object({
+      type: z.literal("answer"),
+      sdp: z.string().min(1).max(32768),
+      // Which browser answers, and its signature (ADR 0078), relayed unchanged; the computer checks it.
+      peer: viewerProofWire.optional(),
+    })
     .strict(),
   z
     .object({

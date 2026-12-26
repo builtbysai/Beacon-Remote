@@ -1,0 +1,9 @@
+{
+  "approverSeedHex": "0707070707070707070707070707070707070707070707070707070707070707",
+  "approverPublicHex": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+  "endpointPublicHex": "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a",
+  "viewerPublicHex": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+  "issuedAtMs": 1798300000000,
+  "approvalText": "beacon-viewer-approval-v1\ncomputer:{endpoint}\nkey:{viewer}\nissued:1798300000000",
+  "signature": "79d6NeLdwMbYsgXBQiQp3eV96qbDfl85YzOxA1hzbIiuT10os97bkWzNyTalBVLOlfsR0T-_bSInNONW5sAuCQ"
+}

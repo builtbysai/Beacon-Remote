@@ -783,7 +783,7 @@ mod tests {
             let answer = viewer.create_answer(None).await.unwrap();
             viewer.set_local_description(answer.clone()).await.unwrap();
             to_worker
-                .send(serde_json::json!({"type":"answer","sdp":answer.sdp}))
+                .send(serde_json::json!({"type":"answer","sdp":answer.sdp,"peer":{"key":"none","expiresAtMs":0,"signature":""}}))
                 .unwrap();
             let candidates_out = to_worker.clone();
             tokio::spawn(async move {

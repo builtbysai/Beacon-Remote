@@ -11,6 +11,16 @@ import {
 import { SignInLease } from "../src/signin-lease.js";
 import type { SignInInputScope } from "../src/signin-input.js";
 
+/** The one thing sent: the answer, with this browser's word for this lease, this offer's nonce and this answer. */
+const ANSWERED = (lease: string) => ({
+  type: "answer",
+  sdp: "synthetic-answer",
+  peer: {
+    key: `${lease} 22 synthetic-answer`,
+    expiresAtMs: 1,
+    signature: "fixture",
+  },
+});
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 class Socket {
   readyState = 1;
@@ -140,6 +150,11 @@ function fixture(connectable = true) {
       get: (id) => pins.get(id),
       set: (id, code) => void pins.set(id, code),
     },
+    prove: async (leaseId, nonce, sdp) => ({
+      key: `${leaseId} ${nonce.length} ${sdp}`,
+      expiresAtMs: 1,
+      signature: "fixture",
+    }),
   };
   const callbacks = {
     identityKey: base64url(raw(owner)) as string | undefined,
@@ -232,9 +247,7 @@ test("scoped negotiation answers the worker and admits only the connected dedica
   assert.equal(connection.canInput(), false);
   await pair(f);
   assert.equal(f.peers, 1);
-  assert.deepEqual(f.socket.sent, [
-    { type: "answer", sdp: "synthetic-answer" },
-  ]);
+  assert.deepEqual(f.socket.sent, [ANSWERED(f.id)]);
   f.peer.state("connected");
   const channel = inputChannel();
   f.peer.ondatachannel?.({ channel });
@@ -352,9 +365,7 @@ test("permission steps need the feature channels first, then pass both ways", as
     attempt: randomUUID(),
     scope: "clipboard",
   });
-  assert.deepEqual(f.socket.sent, [
-    { type: "answer", sdp: "synthetic-answer" },
-  ]);
+  assert.deepEqual(f.socket.sent, [ANSWERED(f.id)]);
   f.peer.ondatachannel?.({ channel: inputChannel("beacon-files-v1") });
   f.peer.ondatachannel?.({ channel: inputChannel("beacon-clipboard-v1") });
   assert.deepEqual(features, ["beacon-files-v1", "beacon-clipboard-v1"]);

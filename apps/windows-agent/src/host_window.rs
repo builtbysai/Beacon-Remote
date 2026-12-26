@@ -687,13 +687,14 @@ impl State {
             },
         );
         self.start_after_setup = Some(include_signin);
+        let window = self.window as isize;
         self.unattended_job = Some(thread::spawn(move || {
             beacon_remote_agent::set_access(true, true)?;
             if !set_autostart(true) {
                 return Err("Could not enable start at sign-in".into());
             }
             if include_signin {
-                beacon_remote_agent::signin_endpoint::setup()?;
+                beacon_remote_agent::signin_endpoint::setup(Some(window))?;
             }
             Ok(())
         }));
@@ -2151,6 +2152,14 @@ unsafe extern "system" fn procedure(
             }
             ShowWindow(window, SW_HIDE);
             return 0;
+        }
+        question::ASK if !state.is_null() && (*state).unattended_job.is_some() => {
+            let accepted = question::answer(window, (*state).scale);
+            // The window may have closed while it asked.
+            if IsWindow(window) != 0 {
+                (*state).controls();
+            }
+            return accepted;
         }
         beacon_remote_agent::signin_settings::BACK if !state.is_null() => {
             (*state).close_signin();

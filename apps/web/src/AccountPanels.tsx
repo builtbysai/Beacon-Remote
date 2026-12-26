@@ -1,4 +1,5 @@
 import { WARNING_ACTIONS } from "@beacon-remote/protocol";
+import { BrowserApprovals } from "./ApprovedBrowsers.js";
 import { useEffect, useState } from "react";
 import { Empty } from "./Characters.js";
 import { DataPanel } from "./DataPanel.js";
@@ -119,6 +120,12 @@ export function activityLabel(action: string) {
       return "Team member removed";
     case "account.exported":
       return "Account data downloaded";
+    case "browser.added":
+      return "New browser signed in";
+    case "browser.approved":
+      return "Browser approved for a computer";
+    case "browser.removed":
+      return "Browser removed";
     case "machine.disconnected":
       return "Computer disconnected";
     case "machine.restart.requested":
@@ -448,6 +455,7 @@ export function AccountPanels({
             <AccountIdentity />
             <SignInSettings />
             <div id="settings-security">
+              <BrowserApprovals />
               <MfaPanel />
               <div className="quiet-panel">
                 <div className="settings-section-heading">

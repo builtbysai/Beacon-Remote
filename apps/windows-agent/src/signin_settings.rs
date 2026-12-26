@@ -31,6 +31,7 @@ const LABEL: usize = 106;
 const DETAIL: usize = 107;
 const OUTCOME: usize = 108;
 const REPAIR: usize = 109;
+const APPROVE: usize = 110;
 /// Posted to the parent when the page is embedded in another window and the person chooses Back.
 pub const BACK: u32 = WM_APP + 7;
 
@@ -131,14 +132,17 @@ enum Action {
     Refresh,
     Setup,
     Repair,
+    Approve,
     Disable,
     Remove,
 }
 impl Action {
-    fn perform(self) -> Result<(), HostError> {
+    /// `window` is this page, where a question from the action appears.
+    fn perform(self, window: isize) -> Result<(), HostError> {
         match self {
             Self::Refresh => Ok(()),
-            Self::Setup => signin_endpoint::setup(),
+            Self::Setup => signin_endpoint::setup(Some(window)),
+            Self::Approve => signin_endpoint::approve_browser(window),
             Self::Repair => signin_endpoint::repair(),
             Self::Disable => signin_endpoint::disable(),
             Self::Remove => signin_endpoint::remove(),
@@ -150,6 +154,7 @@ impl Action {
             Self::Repair => {
                 "Repairing the service. Approve Windows administrator setup to continue…"
             }
+            Self::Approve => "Looking for new browsers in your account…",
             Self::Setup => {
                 "Preparing sign-in access. Approve the Windows administrator prompt to continue…"
             }
@@ -163,6 +168,7 @@ impl Action {
         match self {
             Self::Refresh => "",
             Self::Setup => "Setup completed. See the current readiness above.",
+            Self::Approve => "Browser approved. It can connect in a few seconds.",
             Self::Repair => "Service repaired. Existing access settings are preserved.",
             Self::Disable => "Sign-in access is disabled on this computer.",
             Self::Remove => "Sign-in service removed. Ordinary host pairing is preserved.",
@@ -271,7 +277,7 @@ impl Ui {
                     SW_HIDE
                 },
             );
-            for id in [REPAIR, DISABLE, REMOVE] {
+            for id in [APPROVE, REPAIR, DISABLE, REMOVE] {
                 ShowWindow(
                     GetDlgItem(window, id as i32),
                     if paired { SW_SHOW } else { SW_HIDE },
@@ -350,10 +356,11 @@ impl Ui {
                 },
             );
         }
+        let page = window as isize;
         self.job = Some((
             action,
             thread::spawn(move || {
-                let outcome = action.perform().map_err(|error| error.to_string());
+                let outcome = action.perform(page).map_err(|error| error.to_string());
                 (Snapshot::read(), outcome)
             }),
         ));
@@ -405,12 +412,13 @@ impl Ui {
             (LABEL, text_height(LABEL as i32, 24)),
             (DETAIL, text_height(DETAIL as i32, 24)),
             (SETUP, unit(44)),
+            (APPROVE, unit(44)),
             (REPAIR, unit(44)),
             (DISABLE, unit(44)),
             (REMOVE, unit(44)),
             (OUTCOME, text_height(OUTCOME as i32, 24)),
         ] {
-            if matches!(id, SETUP | REPAIR | DISABLE | REMOVE)
+            if matches!(id, SETUP | APPROVE | REPAIR | DISABLE | REMOVE)
                 && unsafe { IsWindowVisible(GetDlgItem(window, id as i32)) } == 0
             {
                 continue;
@@ -663,6 +671,9 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                         }
                     }
                 }
+                APPROVE => unsafe {
+                    state.start(window, Action::Approve);
+                },
                 DISABLE => unsafe {
                     state.start(window, Action::Disable);
                 },
@@ -690,6 +701,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 },
                 _ => (),
             }
+        }
+        question::ASK if state.job.is_some() => {
+            let scale = state.scale;
+            return unsafe { question::answer(window, scale) };
         }
         WM_TIMER => {
             if state.job.as_ref().is_some_and(|(_, job)| job.is_finished()) {
@@ -800,6 +815,7 @@ pub unsafe fn embed(parent: HWND, area: RECT, scale: f32) -> Result<HWND, HostEr
             (LABEL, "Checking installation…"),
             (DETAIL, ""),
             (SETUP, "Set up sign-in access…"),
+            (APPROVE, "Approve a browser…"),
             (REPAIR, "Repair service…"),
             (DISABLE, "Disable sign-in access"),
             (REMOVE, "Remove sign-in service…"),
@@ -807,7 +823,10 @@ pub unsafe fn embed(parent: HWND, area: RECT, scale: f32) -> Result<HWND, HostEr
             (REFRESH, "Refresh status"),
             (CLOSE, "Back"),
         ] {
-            let button = matches!(id, SETUP | REPAIR | DISABLE | REMOVE | REFRESH | CLOSE);
+            let button = matches!(
+                id,
+                SETUP | APPROVE | REPAIR | DISABLE | REMOVE | REFRESH | CLOSE
+            );
             let child = CreateWindowExW(
                 0,
                 wide(if button { "BUTTON" } else { "STATIC" }).as_ptr(),
@@ -964,7 +983,9 @@ mod tests {
             let page = embed(parent, area, 1.0).expect("embedded page");
             assert_eq!(GetParent(page), parent);
             // Every control exists, and Back is the control that closes the page.
-            for id in [SETUP, REPAIR, DISABLE, REMOVE, REFRESH, CLOSE, LABEL] {
+            for id in [
+                SETUP, APPROVE, REPAIR, DISABLE, REMOVE, REFRESH, CLOSE, LABEL,
+            ] {
                 assert!(!GetDlgItem(page, id as i32).is_null());
             }
             let mut text = [0u16; 16];

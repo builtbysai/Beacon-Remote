@@ -356,6 +356,37 @@ export async function verifyHostProof(input: {
 // chain has one more link: when sign-in access is set up the machine key signs the service's key (the same signature
 // that tells the server about it), the service delegates each lease to the worker's key, and the worker signs its offer.
 
+/** Whether the computer's own key vouches for this sign-in service, and the service's key if so. */
+export async function verifySignInBinding(
+  machineKey: Uint8Array,
+  machineId: string,
+  binding: SignInEndpointBinding,
+): Promise<
+  { ok: true; endpoint: Uint8Array } | { ok: false; problem: ChainProblem }
+> {
+  const plain = (text: string) =>
+    fromBase64url(
+      text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+    );
+  const endpoint = plain(binding.publicKey);
+  const signature = plain(binding.signature);
+  if (endpoint?.length !== 32 || signature?.length !== 64)
+    return { ok: false, problem: "malformed" };
+  const machine = await importVerifier(machineKey);
+  if (typeof machine === "string") return { ok: false, problem: machine };
+  const bound = await crypto.subtle.verify(
+    "Ed25519",
+    machine,
+    bytes(signature),
+    bytes(
+      new TextEncoder().encode(
+        signinBindingMessage({ version: 1, machineId, ...binding }),
+      ),
+    ),
+  );
+  return bound ? { ok: true, endpoint } : { ok: false, problem: "wrong-key" };
+}
+
 /**
  * Checks that a sign-in offer comes from the pinned computer: `binding` is the machine key's signature over the
  * sign-in service's key, and the proof hangs from that key as in `verifyHostProof` (a lease's generation is always 0).
@@ -369,38 +400,64 @@ export async function verifySignInProof(input: {
   proof: HostProof;
   nowMs: number;
 }): Promise<{ ok: true } | { ok: false; problem: ChainProblem }> {
-  const { binding } = input;
-  const plain = (text: string) =>
-    fromBase64url(
-      text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
-    );
-  const endpoint = plain(binding.publicKey);
-  const signature = plain(binding.signature);
-  if (endpoint?.length !== 32 || signature?.length !== 64)
-    return { ok: false, problem: "malformed" };
-  const machine = await importVerifier(input.machineKey);
-  if (typeof machine === "string") return { ok: false, problem: machine };
-  const bound = await crypto.subtle.verify(
-    "Ed25519",
-    machine,
-    bytes(signature),
-    bytes(
-      new TextEncoder().encode(
-        signinBindingMessage({
-          version: 1,
-          machineId: input.machineId,
-          ...binding,
-        }),
-      ),
-    ),
+  const bound = await verifySignInBinding(
+    input.machineKey,
+    input.machineId,
+    input.binding,
   );
-  if (!bound) return { ok: false, problem: "wrong-key" };
+  if (!bound.ok) return bound;
   return verifyHostProof({
-    machineKey: endpoint,
+    machineKey: bound.endpoint,
     sessionId: input.leaseId,
     generation: 0,
     sdp: input.sdp,
     proof: input.proof,
     nowMs: input.nowMs,
   });
+}
+
+// ---- Approved browsers (ADR 0078) ------------------------------------------------------------------------------
+// The computer keeps the list of browsers it lets in unattended. A browser on that list can add another by signing its
+// key for that one computer. The computer is named by its sign-in service's key, which is new after every fresh setup,
+// so approvals from before it count for nothing. The server only carries the approval; it holds no key that could make one.
+
+export type ViewerApproval = {
+  /** The public key of the computer's sign-in service, URL-safe base64. */
+  endpointKey: string;
+  /** The new browser's public key, URL-safe base64. */
+  viewerKey: string;
+  issuedAtMs: number;
+};
+
+export function approvalWellFormed(approval: ViewerApproval): boolean {
+  return (
+    SESSION_KEY.test(approval.endpointKey) &&
+    SESSION_KEY.test(approval.viewerKey) &&
+    Number.isSafeInteger(approval.issuedAtMs) &&
+    approval.issuedAtMs > 0
+  );
+}
+
+export function approvalBytes(approval: ViewerApproval): Uint8Array {
+  if (!approvalWellFormed(approval)) throw new Error("malformed");
+  return new TextEncoder().encode(
+    [
+      "beacon-viewer-approval-v1",
+      `computer:${approval.endpointKey}`,
+      `key:${approval.viewerKey}`,
+      `issued:${approval.issuedAtMs}`,
+    ].join("\n"),
+  );
+}
+
+export async function signApproval(
+  approverKey: CryptoKey,
+  approval: ViewerApproval,
+): Promise<string> {
+  const signature = await crypto.subtle.sign(
+    "Ed25519",
+    approverKey,
+    bytes(approvalBytes(approval)),
+  );
+  return base64url(new Uint8Array(signature));
 }

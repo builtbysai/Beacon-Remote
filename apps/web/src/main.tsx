@@ -20,6 +20,7 @@ import { Brand, ProductPage, pageFromHash } from "./Product.js";
 import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
+import { ApprovedBrowser } from "./ApprovedBrowsers.js";
 import { PairComputer } from "./PairComputer.js";
 import { ApproveComputer } from "./ApproveComputer.js";
 import { clearPairRequest, takePairRequest } from "./pair-request.js";
@@ -1800,71 +1801,82 @@ function App() {
             />
           )}
           {signInView && (
-            <SignInView
+            <ApprovedBrowser
               key={signInView.machineId}
               machineId={signInView.machineId}
               name={signInView.name}
-              identityKey={
-                machines?.find((item) => item.id === signInView.machineId)
-                  ?.identityKey
-              }
-              signal={signInView.abort.signal}
-              onClose={() => {
-                if (bridging.current && view) {
-                  void api(`sessions/${view.grant.id}/stop`, {}).catch(
-                    () => {},
-                  );
-                  forgetView();
-                  setView(null);
+              onClose={() => closeSignIn()}
+            >
+              <SignInView
+                machineId={signInView.machineId}
+                name={signInView.name}
+                identityKey={
+                  machines?.find((item) => item.id === signInView.machineId)
+                    ?.identityKey
                 }
-                closeSignIn();
-              }}
-              onDesktop={(grant, transfer) => {
-                if (
-                  signInContext.current !== signInView ||
-                  signInView.abort.signal.aborted ||
-                  page !== "computers" ||
-                  view !== null
-                )
-                  return false;
-                transfer();
-                setView({
-                  grant,
-                  name: signInView.name,
-                  machineId: signInView.machineId,
-                });
-                bridging.current = true;
-                bridgeTimer.current = setTimeout(desktopShown, 15_000);
-                return true;
-              }}
-              onSignedIn={() => {
-                const context = signInView;
-                void desktopAfterSignIn(context.machineId, context.abort.signal)
-                  .then((grant) => {
-                    if (
-                      signInContext.current !== context ||
-                      context.abort.signal.aborted
-                    ) {
-                      void api(`sessions/${grant.id}/stop`, {}).catch(() => {});
-                      return;
-                    }
-                    setView({
-                      grant,
-                      name: context.name,
-                      machineId: context.machineId,
-                    });
-                    bridging.current = true;
-                    bridgeTimer.current = setTimeout(desktopShown, 15_000);
-                  })
-                  .catch(() => {
-                    if (signInContext.current !== context) return;
-                    closeSignIn();
-                    setError(
-                      `${context.name} signed in, but its desktop did not come online. Try Connect again.`,
+                signal={signInView.abort.signal}
+                onClose={() => {
+                  if (bridging.current && view) {
+                    void api(`sessions/${view.grant.id}/stop`, {}).catch(
+                      () => {},
                     );
+                    forgetView();
+                    setView(null);
+                  }
+                  closeSignIn();
+                }}
+                onDesktop={(grant, transfer) => {
+                  if (
+                    signInContext.current !== signInView ||
+                    signInView.abort.signal.aborted ||
+                    page !== "computers" ||
+                    view !== null
+                  )
+                    return false;
+                  transfer();
+                  setView({
+                    grant,
+                    name: signInView.name,
+                    machineId: signInView.machineId,
                   });
-              }}
-            />
+                  bridging.current = true;
+                  bridgeTimer.current = setTimeout(desktopShown, 15_000);
+                  return true;
+                }}
+                onSignedIn={() => {
+                  const context = signInView;
+                  void desktopAfterSignIn(
+                    context.machineId,
+                    context.abort.signal,
+                  )
+                    .then((grant) => {
+                      if (
+                        signInContext.current !== context ||
+                        context.abort.signal.aborted
+                      ) {
+                        void api(`sessions/${grant.id}/stop`, {}).catch(
+                          () => {},
+                        );
+                        return;
+                      }
+                      setView({
+                        grant,
+                        name: context.name,
+                        machineId: context.machineId,
+                      });
+                      bridging.current = true;
+                      bridgeTimer.current = setTimeout(desktopShown, 15_000);
+                    })
+                    .catch(() => {
+                      if (signInContext.current !== context) return;
+                      closeSignIn();
+                      setError(
+                        `${context.name} signed in, but its desktop did not come online. Try Connect again.`,
+                      );
+                    });
+                }}
+              />
+            </ApprovedBrowser>
           )}
         </section>
       )}

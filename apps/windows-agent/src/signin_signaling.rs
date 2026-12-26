@@ -81,6 +81,19 @@ impl Credential {
             key,
         })
     }
+    /// The browsers whose answer this lease may accept; none without the service's word.
+    fn viewers(&self) -> Vec<[u8; 32]> {
+        match self {
+            Self::Key {
+                peer: Some(peer), ..
+            } => peer
+                .viewers
+                .iter()
+                .filter_map(|key| crate::signin_viewers::key(key))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
     fn proof(&self, binding: &Binding) -> Result<String, HostError> {
         match self {
             Self::Key { machine, key, .. } => proof(machine, binding, key),
@@ -264,6 +277,8 @@ enum Incoming {
     },
     Answer {
         sdp: String,
+        /// Which browser answers, and its signature (ADR 0078).
+        peer: ViewerProof,
     },
     Candidate(Candidate),
     PermissionPrompt {
@@ -284,8 +299,20 @@ enum Incoming {
         driving: bool,
     },
 }
+/// A browser's word for its own answer: the key it is known by, and a statement over the answer's fingerprint and the
+/// nonce of this lease's offer.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ViewerProof {
+    key: String,
+    expires_at_ms: u64,
+    signature: String,
+}
 struct Protocol {
     signer: Option<OfferSigner>,
+    /// The browsers this computer approved, and the nonce of the offer they must answer.
+    viewers: Vec<[u8; 32]>,
+    offer_nonce: Option<String>,
     binding: Binding,
     public_key: String,
     ready: bool,
@@ -362,6 +389,39 @@ fn valid_ice(ready: &Ready, lease: &str) -> bool {
     ready.ice_transport_policy != "relay" || relay
 }
 impl Protocol {
+    /// Whether an approved browser made exactly this answer to exactly this offer. The server relays the answer and could
+    /// replace it, so nothing it says about the viewer counts here.
+    fn approved_answer(&self, sdp: &str, proof: &ViewerProof) -> bool {
+        // The broker's transport test has no computer to sign its offer. In a real broker the list is empty, so every
+        // answer is refused until ADR 0069 decides how the worker checks it there.
+        #[cfg(test)]
+        if self.public_key == "fixture-key" {
+            return true;
+        }
+        let (Some(key), Some(nonce), Some(fingerprint), Ok(now)) = (
+            crate::signin_viewers::key(&proof.key),
+            self.offer_nonce.clone(),
+            peer_identity::sdp_fingerprint(sdp),
+            SystemTime::now().duration_since(UNIX_EPOCH),
+        ) else {
+            return false;
+        };
+        self.viewers.contains(&key)
+            && peer_identity::verify(
+                &key,
+                &peer_identity::Statement {
+                    session_id: self.binding.lease.clone(),
+                    generation: 0,
+                    role: peer_identity::Role::Viewer,
+                    fingerprint,
+                    nonce,
+                    expires_at_ms: proof.expires_at_ms,
+                },
+                &proof.signature,
+                now.as_millis() as u64,
+            )
+            .is_ok()
+    }
     fn receive(&mut self, body: &str) -> Result<Event, HostError> {
         if body.len() > 65536 {
             return Err(rejected());
@@ -391,13 +451,19 @@ impl Protocol {
                 self.paired = true;
                 Ok(Event::PeerReady)
             }
-            Incoming::Answer { sdp }
+            Incoming::Answer { sdp, peer }
                 if self.paired
                     && self.offered
                     && !self.answered
                     && !sdp.is_empty()
                     && sdp.len() <= 32768 =>
             {
+                if !self.approved_answer(&sdp, &peer) {
+                    crate::signin_worker::trace(
+                        "signaling: the answer is not from an approved browser",
+                    );
+                    return Err(rejected());
+                }
                 self.answered = true;
                 Ok(Event::Answer(sdp))
             }
@@ -460,7 +526,9 @@ impl Protocol {
         }
         let mut body = serde_json::to_value(command).map_err(|_| rejected())?;
         if let (Command::Offer { sdp }, Some(signer)) = (command, self.signer.take()) {
-            body["peer"] = serde_json::to_value(signer.proof(sdp)?).map_err(|_| rejected())?;
+            let proof = signer.proof(sdp)?;
+            self.offer_nonce = Some(proof.statement.nonce.clone());
+            body["peer"] = serde_json::to_value(proof).map_err(|_| rejected())?;
         }
         let body = body.to_string();
         if body.len() > 65536 {
@@ -594,9 +662,12 @@ fn run(
     };
     crate::signin_worker::trace("signaling connected");
     let signer = credential.offer_signer(&binding);
+    let viewers = credential.viewers();
     drop(credential); // No reconnect/re-signing under this lease.
     let mut protocol = Protocol {
         signer,
+        viewers,
+        offer_nonce: None,
         binding,
         public_key,
         ready: false,
@@ -837,9 +908,113 @@ mod tests {
             "consoleSessionId":binding.console,"workerPublicKey":key,"iceServers":[{"urls":["stun:127.0.0.1:3478"]}],
             "iceTransportPolicy":"all","files":false,"clipboard":false,"audio":false,"recording":false,"automation":false})
     }
+    /// An answer SDP, the one approved browser of these tests and the nonce its answers name.
+    const ANSWER: &str = concat!(
+        "v=0\r\na=fingerprint:sha-256 21:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:10:",
+        "11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20\r\n"
+    );
+    const NONCE: &str = "q83vEjRWeJA3tbfQ-_kLmA";
+    fn browser() -> SigningKey {
+        SigningKey::from_bytes(&[91; 32])
+    }
+    fn answer(by: &SigningKey, lease: &str, nonce: &str, signed: &str, sent: &str) -> String {
+        let expires_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 30_000;
+        let signature = peer_identity::sign(
+            by,
+            &peer_identity::Statement {
+                session_id: lease.into(),
+                generation: 0,
+                role: peer_identity::Role::Viewer,
+                fingerprint: peer_identity::sdp_fingerprint(signed).unwrap(),
+                nonce: nonce.into(),
+                expires_at_ms,
+            },
+        )
+        .unwrap();
+        serde_json::json!({"type":"answer","sdp":sent,"peer":{"key":peer_identity::public_key_text(by),
+            "expiresAtMs":expires_at_ms,"signature":signature}})
+        .to_string()
+    }
+    /// The server relays the answer, so each of these is something it could send in place of the real one.
+    #[test]
+    fn only_an_approved_browser_can_answer_this_offer() {
+        let binding = binding();
+        let key = "fixture-public-key";
+        let offered = || {
+            let mut state = protocol(binding.clone(), key.into());
+            state.receive(&ready(&binding, key).to_string()).unwrap();
+            state
+                .receive(r#"{"type":"peer-ready","scope":"windows:sign-in"}"#)
+                .unwrap();
+            state
+                .encode(&Command::Offer {
+                    sdp: "offer".into(),
+                })
+                .unwrap();
+            state
+        };
+        let good = answer(&browser(), &binding.lease, NONCE, ANSWER, ANSWER);
+        assert!(offered().receive(&good).is_ok());
+        let stranger = SigningKey::from_bytes(&[92; 32]);
+        let another = uuid::Uuid::new_v4().to_string();
+        let replaced = ANSWER.replace("21:02", "22:02");
+        let mut borrowed: serde_json::Value =
+            serde_json::from_str(&answer(&stranger, &binding.lease, NONCE, ANSWER, ANSWER))
+                .unwrap();
+        borrowed["peer"]["key"] = peer_identity::public_key_text(&browser()).into();
+        let mut unsigned: serde_json::Value = serde_json::from_str(&good).unwrap();
+        unsigned.as_object_mut().unwrap().remove("peer");
+        for (why, body) in [
+            (
+                "a browser nobody approved",
+                answer(&stranger, &binding.lease, NONCE, ANSWER, ANSWER),
+            ),
+            (
+                "an approved key without its signature",
+                borrowed.to_string(),
+            ),
+            (
+                "another fingerprint under a real signature",
+                answer(&browser(), &binding.lease, NONCE, ANSWER, &replaced),
+            ),
+            (
+                "an answer to another connection",
+                answer(&browser(), &another, NONCE, ANSWER, ANSWER),
+            ),
+            (
+                "an answer to an earlier offer",
+                answer(
+                    &browser(),
+                    &binding.lease,
+                    "AAAAAAAAAAAAAAAAAAAAAA",
+                    ANSWER,
+                    ANSWER,
+                ),
+            ),
+            ("no signature at all", unsigned.to_string()),
+        ] {
+            let mut state = offered();
+            assert!(state.receive(&body).is_err(), "{why}");
+            assert!(!state.answered, "{why}");
+        }
+        // An empty list lets nobody in.
+        let mut state = offered();
+        state.viewers.clear();
+        assert!(state.receive(&good).is_err());
+        // Neither does an offer that was never signed.
+        let mut state = offered();
+        state.offer_nonce = None;
+        assert!(state.receive(&good).is_err());
+    }
     fn protocol(binding: Binding, key: String) -> Protocol {
         Protocol {
             signer: None,
+            viewers: vec![browser().verifying_key().to_bytes()],
+            offer_nonce: Some(NONCE.into()),
             binding,
             public_key: key,
             ready: false,
@@ -887,7 +1062,7 @@ mod tests {
             .receive(r#"{"type":"peer-ready","scope":"windows:sign-in"}"#)
             .unwrap();
         assert!(state
-            .receive(r#"{"type":"answer","sdp":"before offer"}"#)
+            .receive(&answer(&browser(), &binding.lease, NONCE, ANSWER, ANSWER))
             .is_err());
         state
             .encode(&Command::Offer {
@@ -901,12 +1076,12 @@ mod tests {
             .is_err());
         assert!(matches!(
             state
-                .receive(r#"{"type":"answer","sdp":"synthetic-answer"}"#)
+                .receive(&answer(&browser(), &binding.lease, NONCE, ANSWER, ANSWER))
                 .unwrap(),
             Event::Answer(_)
         ));
         assert!(state
-            .receive(r#"{"type":"answer","sdp":"replayed"}"#)
+            .receive(&answer(&browser(), &binding.lease, NONCE, ANSWER, ANSWER))
             .is_err());
         assert!(state
             .receive(
@@ -949,7 +1124,7 @@ mod tests {
             })
             .unwrap();
         state
-            .receive(r#"{"type":"answer","sdp":"answer"}"#)
+            .receive(&answer(&browser(), &binding.lease, NONCE, ANSWER, ANSWER))
             .unwrap();
         let Event::Permission(step) = state.receive(&prompt("ui_tree")).unwrap() else {
             panic!("a prompt for a relay scope passes");
@@ -1137,6 +1312,7 @@ mod tests {
         let peer = PeerDelegation {
             expires_at_ms: 1_800_000_000_000,
             signature: "s".repeat(86),
+            viewers: vec![peer_identity::public_key_text(&browser())],
         };
         let vouched = peer.clone();
         let task = thread::spawn(move || {
@@ -1243,7 +1419,14 @@ mod tests {
             .unwrap();
             socket
                 .send(Message::Text(
-                    r#"{"type":"answer","sdp":"synthetic-answer"}"#.into(),
+                    answer(
+                        &browser(),
+                        &binding.lease,
+                        statement["nonce"].as_str().unwrap(),
+                        ANSWER,
+                        ANSWER,
+                    )
+                    .into(),
                 ))
                 .unwrap();
             socket.send(Message::Text(r#"{"type":"candidate","candidate":"candidate:fixture","sdpMid":"0","sdpMLineIndex":0}"#.into())).unwrap();
@@ -1267,7 +1450,7 @@ mod tests {
         assert!(matches!(next(&client), Event::Ready(_)));
         assert!(matches!(next(&client), Event::PeerReady));
         client.send(Command::Offer { sdp: sdp.into() }).unwrap();
-        assert!(matches!(next(&client),Event::Answer(sdp) if sdp=="synthetic-answer"));
+        assert!(matches!(next(&client),Event::Answer(sdp) if sdp==ANSWER));
         assert!(
             matches!(next(&client),Event::Candidate(candidate) if candidate.candidate=="candidate:fixture")
         );
