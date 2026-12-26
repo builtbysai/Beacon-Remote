@@ -5,7 +5,7 @@ use crate::{
     signin_fast::FastFrames,
     signin_input::SignInInput,
     signin_lane::{Direct, Lane},
-    signin_rate::{relay_address, RelayRate},
+    signin_rate::{relay_address, Budget, RelayRate},
     signin_scope::SignInScope,
     signin_signaling::{Candidate, Command, Event, Ready, SignInSignaling},
     HostError,
@@ -698,6 +698,7 @@ fn frames(
     let mut keyframes_asked = 0u32;
     let mut pacer = Pacer::default();
     let mut relay_rate = RELAY_RATE.load(Ordering::Acquire);
+    let mut budget = Budget::default();
     loop {
         scope.authorize()?;
         // The relay's share changed: the same encoder goes on at the new rate if it can, without a large keyframe.
@@ -744,6 +745,11 @@ fn frames(
                     ));
                 }
             }
+        }
+        // Through the relay, a picture that weighed more than its time is paid for before the next one is taken.
+        if relay_rate > 0 && budget.spent(Instant::now()) {
+            thread::sleep(Duration::from_millis(5));
+            continue;
         }
         let interval = tier(smooth).2;
         // The sender still has queued frames: skip this capture rather than encode a frame that cannot be sent. A
@@ -931,6 +937,10 @@ fn frames(
                 }
             ));
             encode_ms.clear();
+        }
+        if relay_rate > 0 {
+            let bytes = encoded.iter().map(|frame| frame.bytes.len()).sum();
+            budget.sent(bytes, relay_rate, Instant::now());
         }
         // Own every packet in zeroizing memory before rechecking authority.
         let encoded = encoded

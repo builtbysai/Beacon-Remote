@@ -74,6 +74,26 @@ impl RelayRate {
         }
     }
 }
+/// Holds the picture to its rate whatever is on screen: even at its lowest quality an encoder can need several times the
+/// rate it was given (measured: 10 Mbit/s of random noise when asked for 1). The next picture then waits its turn.
+#[derive(Default)]
+pub(crate) struct Budget {
+    /// When everything sent so far would have been through at exactly the rate.
+    paid: Option<Instant>,
+}
+impl Budget {
+    /// A quiet moment saves up this much, so that a keyframe or a new window goes out at once.
+    const SAVED: Duration = Duration::from_millis(500);
+    pub(crate) fn sent(&mut self, bytes: usize, rate: u32, now: Instant) {
+        let cost = Duration::from_secs_f64(bytes as f64 * 8.0 / f64::from(rate.max(1)));
+        // A clock that has just started has nothing before it to save from.
+        let start = now.checked_sub(Self::SAVED).unwrap_or(now);
+        self.paid = Some(self.paid.map_or(start, |paid| paid.max(start)) + cost);
+    }
+    pub(crate) fn spent(&self, now: Instant) -> bool {
+        self.paid.is_some_and(|paid| paid > now)
+    }
+}
 /// The address and port of a relayed candidate, from its line.
 pub(crate) fn relay_address(candidate: &str) -> Option<(String, u16)> {
     let parts = candidate.split_whitespace().collect::<Vec<_>>();
@@ -121,6 +141,31 @@ mod tests {
             rate.observe(1.0, 0.05, after(start, second));
         }
         assert_eq!(rate.rate(), FLOOR);
+    }
+    #[test]
+    fn the_budget_holds_whatever_the_pictures_weigh() {
+        let start = Instant::now() + Duration::from_secs(10);
+        let mut budget = Budget::default();
+        let (mut sent, mut pictures) = (0usize, 0);
+        // Ten seconds of pictures of 50 KB, tried 100 times a second, at 2 Mbit/s.
+        for step in 0..1000u64 {
+            let now = start + Duration::from_millis(step * 10);
+            if !budget.spent(now) {
+                budget.sent(50_000, 2_000_000, now);
+                sent += 50_000;
+                pictures += 1;
+            }
+        }
+        // Ten seconds, the half second saved up, and the picture that crosses the line.
+        assert!(sent * 8 <= 2_000_000 * 21 / 2 + 50_000 * 8, "{sent} bytes");
+        assert!(pictures > 45, "{pictures} pictures");
+        // Small pictures never wait.
+        let mut budget = Budget::default();
+        for step in 0..600u64 {
+            let now = start + Duration::from_millis(step * 16);
+            assert!(!budget.spent(now));
+            budget.sent(2_000, 2_000_000, now);
+        }
     }
     #[test]
     fn finds_relayed_candidates_only() {
