@@ -31,6 +31,9 @@ enum Control {
         // The viewer could not use a kept partial copy and wants the file started again.
         #[serde(default)]
         fresh: bool,
+        // Where the file sits in the folder being sent, for example ["Photos", "2026"]. Empty for a single file.
+        #[serde(default)]
+        folder: Vec<String>,
     },
     End {
         id: u32,
@@ -94,6 +97,8 @@ pub(crate) struct Receiver {
     folder: std::path::PathBuf,
     current: Option<(u32, Incoming)>,
     total: u64,
+    // The last subfolder checked for old leftovers, so a folder of many files is not searched for each one.
+    swept: std::path::PathBuf,
 }
 
 #[derive(Debug)]
@@ -113,6 +118,7 @@ impl Receiver {
             folder,
             current: None,
             total: 0,
+            swept: std::path::PathBuf::new(),
         }
     }
     pub(crate) fn active(&self) -> bool {
@@ -143,6 +149,7 @@ impl Receiver {
                 name,
                 size,
                 fresh,
+                folder,
             } => {
                 if paused {
                     return Ok(Reply::Reject(id, "paused"));
@@ -156,15 +163,22 @@ impl Receiver {
                 if self.total + size > MAX_SESSION {
                     return Ok(Reply::Reject(id, Refusal::SessionFull.code()));
                 }
+                let Some(destination) = files::subfolder(&self.folder, &folder) else {
+                    return Ok(Reply::Reject(id, Refusal::Name.code()));
+                };
+                if !folder.is_empty() && self.swept != destination {
+                    files::sweep_stale(&destination);
+                    self.swept.clone_from(&destination);
+                }
                 if fresh {
-                    files::discard_matching(&self.folder, &name, size);
-                } else if let Some(incoming) = Incoming::resume(&self.folder, &name, size) {
+                    files::discard_matching(&destination, &name, size);
+                } else if let Some(incoming) = Incoming::resume(&destination, &name, size) {
                     let (offset, sha256) = incoming.resume_point();
                     files::set_status(&format!("Resuming {}", incoming.final_name()));
                     self.current = Some((id, incoming));
                     return Ok(Reply::Resume(id, offset, sha256));
                 }
-                match Incoming::begin(&self.folder, &name, size) {
+                match Incoming::begin(&destination, &name, size) {
                     Ok(incoming) => {
                         files::set_status(&format!("Receiving {}", incoming.final_name()));
                         self.current = Some((id, incoming));
@@ -623,7 +637,7 @@ async fn run(
                 if opened && authority.live() && reported != Some(permissions) {
                     let first = reported.is_none();
                     reported = Some(permissions);
-                    send(&channel, serde_json::json!({"t":"ready","maxFile":MAX_FILE,"chunk":MAX_CHUNK,"files":permissions.files,"recording":permissions.recording,"downloadTransferId":if outbound.idle(){None}else{Some(&outbound.token)}})).await?;
+                    send(&channel, serde_json::json!({"t":"ready","maxFile":MAX_FILE,"chunk":MAX_CHUNK,"folders":true,"files":permissions.files,"recording":permissions.recording,"downloadTransferId":if outbound.idle(){None}else{Some(&outbound.token)}})).await?;
                     if first {
                         if let Some(frame) = outbound.reoffer() { send_download(&channel, frame, &mut outbound, downloads, authority).await?; }
                     }
@@ -733,6 +747,61 @@ async fn run(
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn a_sent_folder_keeps_its_shape_and_never_leaves_the_receiving_folder() {
+        let root = std::env::temp_dir().join(format!("beacon-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut receiver = Receiver::new(root.clone());
+        let hash = Sha256::digest(b"hello")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let mut give = |id: u32, folder: serde_json::Value| {
+            let offer =
+                serde_json::json!({"t":"offer","id":id,"name":"a.txt","size":5,"folder":folder});
+            let reply = receiver
+                .control(offer.to_string().as_bytes(), false)
+                .unwrap();
+            if !matches!(reply, Reply::Accept(_)) {
+                return reply;
+            }
+            let mut chunk = id.to_be_bytes().to_vec();
+            chunk.extend_from_slice(b"hello");
+            receiver.chunk(&chunk).unwrap();
+            let end = serde_json::json!({"t":"end","id":id,"sha256":hash});
+            receiver.control(end.to_string().as_bytes(), false).unwrap()
+        };
+        assert!(matches!(
+            give(1, json(&["Photos", "2026"])),
+            Reply::Done(1, _)
+        ));
+        assert_eq!(
+            std::fs::read(root.join("Photos").join("2026").join("a.txt")).unwrap(),
+            b"hello"
+        );
+        // The same folder again never overwrites.
+        assert!(
+            matches!(give(3, json(&["Photos", "2026"])), Reply::Done(3, name) if name == "a (1).txt")
+        );
+        for (id, bad) in [
+            (5, vec![".."]),
+            (7, vec!["Photos", ".."]),
+            (9, vec!["C:"]),
+            (11, vec!["a\\b"]),
+            (13, vec!["NUL"]),
+            (15, vec!["x"; 33]),
+        ] {
+            assert!(
+                matches!(give(id, json(&bad)), Reply::Reject(_, "name")),
+                "{bad:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+    fn json(parts: &[&str]) -> serde_json::Value {
+        serde_json::json!(parts)
+    }
 
     #[test]
     fn shared_permission_flags_round_trip_each_scope_independently() {

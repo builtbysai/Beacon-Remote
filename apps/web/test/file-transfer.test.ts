@@ -485,3 +485,33 @@ test("host readiness discards a partial copy that no longer belongs to its pendi
   assert.equal(cache.has(offer), false);
   cache.dispose();
 });
+
+test("an upload reports how much has gone while it is sending", async () => {
+  const { channel, raw, sent } = fakeChannel();
+  const sender = new FileSender(
+    channel,
+    () => {},
+    () => {},
+  );
+  sender.ready = true;
+  const size = 200_000;
+  const seen: number[] = [];
+  const result = sender.send(
+    new File([new Uint8Array(size)], "big.bin"),
+    [],
+    (transfer) => {
+      if (transfer.status === "sending") seen.push(transfer.sent);
+    },
+  );
+  const deliver = (data: object) =>
+    raw.onmessage!({ data: JSON.stringify(data) });
+  deliver({ t: "accept", id: 1 });
+  const ended = () =>
+    sent.some((data) => typeof data === "string" && data.includes('"end"'));
+  for (let attempt = 0; attempt < 50 && !ended(); attempt++)
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  deliver({ t: "done", id: 1, name: "big.bin" });
+  assert.equal(await result, "done");
+  assert.ok(seen.some((bytes) => bytes > 0 && bytes < size));
+  assert.equal(seen.at(-1), size);
+});

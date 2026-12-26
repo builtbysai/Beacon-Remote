@@ -1054,3 +1054,155 @@
   display: block;
   color: var(--v-muted);
 }
+
+/* Files: this device and the computer's shared folder, and what is being copied. Beside the picture, like Details. */
+.live-view .files-panel {
+  grid-column: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(420px, 44vw);
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+  border-left: 1px solid var(--v-line);
+  background: var(--v-panel);
+}
+.live-view .files-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.live-view .files-panel h2,
+.live-view .files-panel h3,
+.live-view .files-panel p {
+  margin: 0;
+  color: inherit;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.live-view .files-panel h2 {
+  font-size: 16px;
+}
+.live-view .files-panel p {
+  color: var(--v-muted);
+}
+.live-view .files-panel [role="alert"] {
+  color: var(--v-amber);
+}
+.live-view .files-panel button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--v-accent-wash);
+  color: var(--v-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.live-view .files-panel button.secondary {
+  background: var(--v-raise);
+}
+.live-view .files-panel button:hover:not(:disabled) {
+  background: var(--v-hover);
+}
+.live-view .files-panel button:disabled {
+  opacity: 0.5;
+}
+.live-view .files-sides,
+.live-view .files-sides > div,
+.live-view .files-jobs {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.live-view .files-sides {
+  gap: 18px;
+}
+.live-view .files-sides > div + div,
+.live-view .files-jobs {
+  padding-top: 14px;
+  border-top: 1px solid var(--v-line);
+}
+.live-view .files-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.live-view .files-panel form {
+  display: grid;
+  gap: 8px;
+}
+.live-view .files-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.live-view .files-panel .files-path button {
+  min-height: 28px;
+  padding: 0 4px;
+  background: none;
+  opacity: 1;
+}
+.live-view .files-path button + button::before {
+  content: "›";
+  margin-right: 6px;
+  color: var(--v-faint);
+}
+.live-view .files-panel ul {
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.live-view .files-panel li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+.live-view .files-jobs li {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.live-view .files-panel li span,
+.live-view .files-panel .files-open {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-view .files-panel .files-open {
+  display: block;
+  padding: 0;
+  background: none;
+}
+.live-view .files-panel li small {
+  color: var(--v-muted);
+  font-size: 12px;
+}
+.live-view .files-panel li input {
+  width: 16px;
+  min-height: 0;
+  height: 16px;
+  margin: 0;
+}
+.live-view .files-panel li progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 4px;
+  accent-color: var(--v-accent);
+}
+@media (max-width: 800px) {
+  .live-view .files-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    width: auto;
+    border: 0;
+  }
+  .live-view .files-panel button {
+    min-height: 44px;
+  }
+}

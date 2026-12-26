@@ -4,7 +4,7 @@
 //! so the folder boundary, link refusal, read-only rights and expiry all apply to every message.
 
 use crate::channel::Channel;
-use crate::drive_exec::execute;
+use crate::drive_exec::{self, execute};
 use crate::drive_map::{Grant, Rights};
 use crate::drive_wire;
 use serde_json::{json, Value};
@@ -42,7 +42,21 @@ pub fn answer(message: &[u8], flags: &AtomicU8, grant: Option<&Grant>, now: Inst
         return json!({"type": "refused", "reason": "no-folder"});
     };
     match drive_wire::parse(message) {
-        Some(command) => drive_wire::encode(&execute(grant, &command, now)),
+        Some(command) => {
+            let result = execute(grant, &command, now);
+            let (drive_exec::Command::List { from, .. }, Ok(drive_exec::Reply::Entries(entries))) =
+                (&command, &result)
+            else {
+                return drive_wire::encode(&result);
+            };
+            let (mut reply, count) = drive_wire::encode_list(entries);
+            // Said with each list, so the viewer offers changes only where they are allowed.
+            reply["write"] = grant.may_change().into();
+            if count < entries.len() {
+                reply["next"] = (from + count).into();
+            }
+            reply
+        }
         None => json!({"type": "refused", "reason": "invalid"}),
     }
 }
@@ -96,10 +110,26 @@ async fn run(
                     let none = AtomicU8::new(0);
                     let flags = if authority.live() { flags } else { &none };
                     let reply = answer(&message.data[..], flags, grant.as_ref(), Instant::now());
-                    tokio::time::timeout(Duration::from_millis(500), channel.send_text(&reply.to_string()))
-                        .await
-                        .map_err(|_| ())?
-                        .map_err(|_| ())?;
+                    let text = reply.to_string();
+                    let mut sending = std::pin::pin!(channel.send_text(&text));
+                    let since = Instant::now();
+                    // A slow network takes its time; the end of the session does not wait for it.
+                    loop {
+                        tokio::select! {
+                            sent = &mut sending => {
+                                sent.map_err(|_| ())?;
+                                break;
+                            }
+                            _ = tick.tick() => {
+                                if authority.ended() {
+                                    return Ok(());
+                                }
+                                if since.elapsed() > Duration::from_secs(30) {
+                                    return Err(());
+                                }
+                            }
+                        }
+                    }
                 }
                 Some(DataChannelEvent::OnClose | DataChannelEvent::OnError) | None => return Ok(()),
                 Some(DataChannelEvent::OnOpen) => opened = true,
@@ -127,6 +157,47 @@ mod tests {
         assert_eq!(reply["type"], "refused");
         assert!(!root.join("new").exists());
         assert!(grant_for_chosen_folder(root.join("missing"), now).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_long_list_and_a_large_read_come_in_answers_every_connection_can_carry() {
+        // The smallest message limit of the connections this travels over.
+        const LIMIT: usize = 65_536;
+        let root = std::env::temp_dir().join(format!("beacon-drive-long-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for n in 0..900 {
+            std::fs::write(root.join(format!("{n:04}-{}", "é".repeat(60))), b"").unwrap();
+        }
+        std::fs::write(root.join("big"), vec![7u8; 300_000]).unwrap();
+        let now = Instant::now();
+        let grant = Grant::new(root.clone(), Rights::Write, MAX_LIFETIME, now).unwrap();
+        let flags = AtomicU8::new(DRIVE_BIT);
+        let ask = |command: Value| {
+            let reply = answer(command.to_string().as_bytes(), &flags, Some(&grant), now);
+            assert!(reply.to_string().len() <= LIMIT);
+            reply
+        };
+        let (mut names, mut from, mut parts) = (std::collections::BTreeSet::new(), 0, 0);
+        loop {
+            let reply = ask(json!({"op": "list", "path": [], "from": from}));
+            assert_eq!(reply["write"], true);
+            for entry in reply["entries"].as_array().unwrap() {
+                assert!(names.insert(entry["name"].as_str().unwrap().to_owned()));
+            }
+            parts += 1;
+            match reply["next"].as_u64() {
+                Some(next) => from = next,
+                None => break,
+            }
+        }
+        assert_eq!(names.len(), 901);
+        assert!(parts > 1);
+        // Asked for the most the protocol allows, as an older viewer does.
+        let read = ask(json!({"op": "read", "path": ["big"], "offset": 0, "length": 1024 * 1024}));
+        let bytes = drive_wire::decode_base64(read["data"].as_str().unwrap()).unwrap();
+        assert_eq!(bytes.len(), drive_exec::MAX_ANSWER);
         let _ = std::fs::remove_dir_all(&root);
     }
 

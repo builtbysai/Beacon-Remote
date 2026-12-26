@@ -42,7 +42,7 @@ pub fn safe_name(proposed: &str) -> Option<String> {
     let last = proposed.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = last
         .chars()
-        .filter(|c| !c.is_control() && !crate::drive_map::is_invisible_format(*c))
+        .filter(|c| !c.is_control() && !beacon_remote_session::drive_map::is_invisible_format(*c))
         .map(|c| if "<>:\"|?*".contains(c) { '_' } else { c })
         .collect();
     let cleaned = cleaned
@@ -61,7 +61,7 @@ pub fn safe_name(proposed: &str) -> Option<String> {
     if stem.is_empty() {
         return None;
     }
-    let reserved = crate::drive_map::is_reserved_device(&stem);
+    let reserved = beacon_remote_session::drive_map::is_reserved_device(&stem);
     Some(if reserved {
         format!("_{stem}{extension}")
     } else {
@@ -149,6 +149,27 @@ pub fn discard_matching(folder: &Path, proposed: &str, size: u64) {
             !same
         });
     }
+}
+
+/// The folder under `root` that a file of a sent folder belongs in. `None` if any part is not a plain folder name, the
+/// path is too deep, or something on the way is a link that could lead elsewhere.
+pub fn subfolder(root: &Path, parts: &[String]) -> Option<PathBuf> {
+    if parts.len() > 32 {
+        return None;
+    }
+    let mut path = root.to_path_buf();
+    for part in parts {
+        if !beacon_remote_session::drive_map::safe_segment(part) {
+            return None;
+        }
+        path.push(part);
+        if fs::symlink_metadata(&path)
+            .is_ok_and(|meta| beacon_remote_session::drive_map::is_reparse(&meta) || !meta.is_dir())
+        {
+            return None;
+        }
+    }
+    Some(path)
 }
 
 /// Removes `.beaconpart` files older than a day, left behind if a session ended abnormally.
@@ -328,7 +349,7 @@ impl Incoming {
         drop(file);
         fs::rename(&self.part, &self.target)?;
         self.done = true;
-        mark_from_internet(&self.target);
+        beacon_remote_session::drive_exec::mark_from_internet(&self.target);
         note_received(&self.target);
         Ok(self.final_name())
     }
@@ -345,13 +366,6 @@ impl Drop for Incoming {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// The Mark of the Web: Windows (SmartScreen, Office, the shell) treats the file as downloaded.
-fn mark_from_internet(path: &Path) {
-    let mut stream = path.as_os_str().to_owned();
-    stream.push(":Zone.Identifier");
-    let _ = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
 }
 
 /// Files received in the last while (roadmap M2): pasted files go on the clipboard from here, so a viewer can only
