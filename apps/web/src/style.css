@@ -1986,6 +1986,11 @@ code.hash {
   font-size: 17px;
   white-space: nowrap;
 }
+/* Terminal: a second way in, below the two main ones. */
+.inspector-command button:nth-child(3) {
+  grid-column: 1 / -1;
+  min-height: 44px;
+}
 .inspector-command button.secondary {
   background: var(--surface);
 }

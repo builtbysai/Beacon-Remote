@@ -264,6 +264,7 @@ export function attachRemoteInput(
   let canWindows = false;
   // The computer sends its sound on request (roadmap M5).
   let canSound = false;
+  let canTerminal = false;
   // The computer shows a shared folder as a drive (roadmap M4).
   let canFolder = false;
   // The computer can show this device's camera as its own (roadmap M6).
@@ -1205,6 +1206,12 @@ export function attachRemoteInput(
           }),
         );
       }
+      if (canTerminal !== (next.terminal === true)) {
+        canTerminal = next.terminal === true;
+        element.dispatchEvent(
+          new CustomEvent("beacon-terminal-offered", { detail: canTerminal }),
+        );
+      }
       if (canSound !== (next.sound === true)) {
         canSound = next.sound === true;
         element.dispatchEvent(
@@ -1581,6 +1588,17 @@ export function attachRemoteInput(
       send({ type: "sound", on: (event as CustomEvent).detail === true });
   };
   element.addEventListener("beacon-sound", sound);
+  // ADR 0080: a terminal on or off, and the picture shown or hidden behind it.
+  const terminal = (event: Event) => {
+    if (signIn && canTerminal)
+      send({ type: "terminal", on: (event as CustomEvent).detail === true });
+  };
+  element.addEventListener("beacon-terminal", terminal);
+  const picture = (event: Event) => {
+    if (signIn && canTerminal)
+      send({ type: "picture", on: (event as CustomEvent).detail === true });
+  };
+  element.addEventListener("beacon-picture", picture);
   // Roadmap M6: this device's camera on or off.
   const camera = (event: Event) => {
     if (signIn && canCamera)
@@ -1705,6 +1723,13 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-still-here", stillHere);
     element.removeEventListener("beacon-sound", sound);
     element.removeEventListener("beacon-camera", camera);
+    element.removeEventListener("beacon-terminal", terminal);
+    element.removeEventListener("beacon-picture", picture);
+    // The next connection says so again, and a terminal that was open is asked for again then.
+    if (canTerminal)
+      element.dispatchEvent(
+        new CustomEvent("beacon-terminal-offered", { detail: false }),
+      );
     // The next connection may be to a computer that has no camera to offer.
     if (canCamera)
       element.dispatchEvent(

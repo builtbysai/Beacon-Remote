@@ -29,6 +29,10 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sound"), on: z.boolean() }).strict(),
   // Roadmap M6: the viewer's camera on or off (only when the display message has `camera`, ADR 0073).
   z.object({ type: z.literal("camera"), on: z.boolean() }).strict(),
+  // ADR 0080: a terminal on or off, and whether this page shows the picture (only when the display message has
+  // `terminal`).
+  z.object({ type: z.literal("terminal"), on: z.boolean() }).strict(),
+  z.object({ type: z.literal("picture"), on: z.boolean() }).strict(),
   // Roadmap M4: share a folder of this device as a drive on the computer (only when the display message has
   // `shareFolder`).
   z.object({ type: z.literal("share_folder"), on: z.boolean() }).strict(),
@@ -399,6 +403,8 @@ export const signinDisplay = z
     appWindows: z.literal(true).optional(),
     // This computer sends its sound on request (`sound`), on the `beacon-sound-v1` channel.
     sound: z.literal(true).optional(),
+    // This computer opens a terminal on request (`terminal`), on the `beacon-terminal-v1` channel (ADR 0080).
+    terminal: z.literal(true).optional(),
     // This computer shows a folder the viewer shares as a drive (`share_folder`, ADR 0072).
     shareFolder: z.literal(true).optional(),
     // This computer can show the viewer's camera as its own (`camera`), on the `beacon-camera-v1` channel (ADR 0073).

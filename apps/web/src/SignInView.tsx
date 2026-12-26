@@ -4,7 +4,7 @@ import {
   readLocalClipboard,
   writeLocalClipboard,
 } from "./clipboard-formats.js";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
 import {
@@ -44,6 +44,7 @@ import {
 } from "./permission-requests.js";
 import { PrintClient, PrintRefused } from "./print-client.js";
 import { DriveClient } from "./drive-client.js";
+import type { TerminalClient } from "./terminal-client.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import {
@@ -53,6 +54,13 @@ import {
 } from "./monitor-choice.js";
 import "./signin-view.css";
 
+// Loaded with the first terminal: most connections never open one.
+const TerminalPanel = lazy(() =>
+  import("./TerminalPanel.js").then((module) => ({
+    default: module.TerminalPanel,
+  })),
+);
+
 export function SignInView({
   machineId,
   name,
@@ -61,6 +69,7 @@ export function SignInView({
   onClose,
   onDesktop,
   onSignedIn,
+  startWithTerminal = false,
 }: {
   machineId: string;
   name: string;
@@ -72,6 +81,8 @@ export function SignInView({
   // Windows signed in but the sign-in service could not hand its connection over: open the desktop the ordinary
   // way (this view stays on screen with its last picture until the desktop shows).
   onSignedIn?: () => void;
+  /** Open a terminal instead of the picture once Windows is signed in (ADR 0080). */
+  startWithTerminal?: boolean;
 }) {
   const signedInHandler = useRef(onSignedIn);
   signedInHandler.current = onSignedIn;
@@ -412,6 +423,56 @@ export function SignInView({
     element.addEventListener("beacon-sound-offered", offered);
     return () => element.removeEventListener("beacon-sound-offered", offered);
   }, []);
+  // ADR 0080: a terminal over the picture. It stays open while the picture is shown, and is asked for again on a new
+  // connection.
+  const [terminalOffered, setTerminalOffered] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(startWithTerminal);
+  const [terminalShown, setTerminalShown] = useState(true);
+  const [terminalClient, setTerminalClient] = useState<TerminalClient | null>(
+    null,
+  );
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setTerminalOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-terminal-offered", offered);
+    return () =>
+      element.removeEventListener("beacon-terminal-offered", offered);
+  }, []);
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !terminalOffered || !terminalOpen) return;
+    const active = connection.current;
+    let opened: TerminalClient | null = null;
+    active?.expectTerminal((client) => {
+      opened = client;
+      setTerminalClient(client);
+    });
+    element.dispatchEvent(new CustomEvent("beacon-terminal", { detail: true }));
+    return () => {
+      active?.expectTerminal(null);
+      element.dispatchEvent(
+        new CustomEvent("beacon-terminal", { detail: false }),
+      );
+      opened?.close();
+      setTerminalClient(null);
+    };
+  }, [terminalOffered, terminalOpen]);
+  // At the lock and sign-in screens the picture shows, so that the person can sign in.
+  const terminalInFront = terminalOpen && terminalShown && showingDesktop;
+  useEffect(() => {
+    if (!terminalOffered || !terminalInFront) return;
+    const element = video.current;
+    element?.dispatchEvent(
+      new CustomEvent("beacon-picture", { detail: false }),
+    );
+    return () => {
+      element?.dispatchEvent(
+        new CustomEvent("beacon-picture", { detail: true }),
+      );
+    };
+  }, [terminalOffered, terminalInFront]);
   // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
   const [cameraOffered, setCameraOffered] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -1499,6 +1560,21 @@ export function SignInView({
                 <span>{soundOn ? "Sound on" : "Sound off"}</span>
               </button>
             )}
+            {terminalOffered && input && showingDesktop && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-pressed={terminalInFront}
+                title="A PowerShell terminal on this computer, without the picture"
+                onClick={() => {
+                  setTerminalShown(!terminalInFront);
+                  setTerminalOpen(true);
+                }}
+              >
+                <ViewerIcon name="terminal" />
+                <span>Terminal</span>
+              </button>
+            )}
             {relativeMouse && input && (
               <button
                 type="button"
@@ -1584,6 +1660,22 @@ export function SignInView({
             >
               Show screen
             </button>
+          )}
+          {terminalOpen && !ended && (
+            <Suspense fallback={null}>
+              <TerminalPanel
+                client={terminalClient}
+                hidden={!terminalInFront}
+                onShowDesktop={() => {
+                  setTerminalShown(false);
+                  video.current?.focus({ preventScroll: true });
+                }}
+                onClose={() => {
+                  setTerminalOpen(false);
+                  video.current?.focus({ preventScroll: true });
+                }}
+              />
+            </Suspense>
           )}
         </div>
         {filesOpen && !ended && (

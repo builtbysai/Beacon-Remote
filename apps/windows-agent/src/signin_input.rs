@@ -958,6 +958,14 @@ enum AttentionInput {
     Camera {
         on: bool,
     },
+    /// ADR 0080: a terminal (the worker opens its lane), or its end.
+    Terminal {
+        on: bool,
+    },
+    /// ADR 0080: whether the viewer shows the picture; hidden, one a second is enough.
+    Picture {
+        on: bool,
+    },
     /// Roadmap M7: the owner's application windows, to pick one.
     ListWindows {},
     /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
@@ -975,6 +983,7 @@ impl SignInEvent {
                     AttentionInput::LatencyPing { .. }
                         | AttentionInput::LocalCursor { .. }
                         | AttentionInput::FastFrames {}
+                        | AttentionInput::Picture { .. }
                 )
         )
     }
@@ -1179,6 +1188,17 @@ impl SignInInput {
                     // Only where the sound goes changes; nothing is injected.
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_media::want_sound(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Terminal { on }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_terminal(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Picture { on }) => {
+                    // Nothing stays held on a screen nobody sees.
+                    state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
+                    crate::signin_media::show_picture(*on);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::ListWindows {}) => {

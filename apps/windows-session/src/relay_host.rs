@@ -39,7 +39,9 @@ pub const LANE_FOLDER: usize = 7;
 /// The viewer's camera (roadmap M6, ADR 0073): opened by the worker only when the viewer turns it on, and only where
 /// this side said it can show one.
 pub const LANE_CAMERA: usize = 8;
-pub const LANES: u8 = 9;
+/// A terminal (ADR 0080): opened by the worker only when the viewer asks.
+pub const LANE_TERMINAL: usize = 9;
+pub const LANES: u8 = 10;
 
 /// The owner's standing local choices for files and recording, as a trusted desktop session starts with. Who is
 /// connected and the session id arrive in the worker's first control message (`start`).
@@ -196,6 +198,7 @@ where
     // Sound is not one of the permission-gated tools: it is the owner's own connection and starts only on request.
     let sound = crate::sound_transport::start(lanes[LANE_SOUND].clone(), authority());
     let folder = crate::folder_transport::start(lanes[LANE_FOLDER].clone(), authority());
+    let terminal = crate::terminal_transport::start(lanes[LANE_TERMINAL].clone(), authority());
     let screen = crate::camera_transport::screen();
     let camera = screen.clone().map(|screen| {
         crate::camera_transport::start(lanes[LANE_CAMERA].clone(), authority(), screen)
@@ -315,6 +318,7 @@ where
     }
     let _ = tokio::time::timeout(Duration::from_secs(2), sound).await;
     let _ = tokio::time::timeout(Duration::from_secs(5), folder).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), terminal).await;
     if let Some(camera) = camera {
         let _ = tokio::time::timeout(Duration::from_secs(3), camera).await;
     }
@@ -323,7 +327,7 @@ where
 
 /// One line in `%LOCALAPPDATA%\Beacon Remote\feature-relay.log` (decisions and errors only, never content); the file
 /// is started afresh once it passes 64 KiB.
-fn note(text: &str) {
+pub(crate) fn note(text: &str) {
     use std::io::Write;
     let Some(base) = std::env::var_os("LOCALAPPDATA") else {
         return;

@@ -50,6 +50,8 @@ mod renewal;
 #[cfg(windows)]
 mod sound_transport;
 #[cfg(windows)]
+mod terminal_transport;
+#[cfg(windows)]
 mod ui_bridge;
 mod ui_tree_transport;
 

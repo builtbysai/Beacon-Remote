@@ -1,0 +1,211 @@
+import { useEffect, useRef, useState } from "react";
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import type { TerminalClient, TerminalState } from "./terminal-client.js";
+
+/**
+ * xterm.js writes its colours and sizes into <style> elements, which the site's content policy rightly ignores. The same
+ * text is given to the browser as a constructed style sheet, which the policy allows, so the policy stays strict.
+ */
+function adoptStyles(root: HTMLElement) {
+  const sheet = new CSSStyleSheet();
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const copy = () =>
+    sheet.replaceSync(
+      [...root.querySelectorAll("style")]
+        .map((style) => style.textContent)
+        .join("\n"),
+    );
+  let last = "";
+  const observer = new MutationObserver((changes) => {
+    if (
+      !changes.some(
+        ({ target, addedNodes }) =>
+          target instanceof HTMLStyleElement ||
+          [...addedNodes].some((node) => node instanceof HTMLStyleElement),
+      )
+    )
+      return;
+    const text = [...root.querySelectorAll("style")]
+      .map((style) => style.textContent)
+      .join();
+    if (text === last) return;
+    last = text;
+    copy();
+  });
+  observer.observe(root, { childList: true, subtree: true });
+  copy();
+  return () => {
+    observer.disconnect();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+      (adopted) => adopted !== sheet,
+    );
+  };
+}
+
+// Keys a phone's keyboard does not have.
+const KEYS: [string, string, string][] = [
+  ["Esc", "\x1b", "Escape"],
+  ["Tab", "\t", "Tab"],
+  ["Ctrl+C", "\x03", "Control C, stop the running command"],
+  ["↑", "\x1b[A", "Up"],
+  ["↓", "\x1b[B", "Down"],
+  ["←", "\x1b[D", "Left"],
+  ["→", "\x1b[C", "Right"],
+];
+
+export function TerminalPanel({
+  client,
+  hidden,
+  onShowDesktop,
+  onClose,
+}: {
+  /** The open channel, or null while it is on its way (also after a reconnection). */
+  client: TerminalClient | null;
+  hidden: boolean;
+  onShowDesktop: () => void;
+  onClose: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const terminal = useRef<Terminal | null>(null);
+  const current = useRef(client);
+  current.current = client;
+  const [state, setState] = useState<TerminalState | "opening">("opening");
+  useEffect(() => {
+    const element = host.current!;
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily:
+        '"Cascadia Mono", Consolas, "SF Mono", Menlo, "Roboto Mono", monospace',
+      fontSize: 14,
+      scrollback: 5000,
+      theme: { background: "#0c0e11", foreground: "#e9ecf0" },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(element);
+    const release = adoptStyles(element);
+    terminal.current = term;
+    term.onData((text) => current.current?.type(text));
+    term.onBinary((text) =>
+      current.current?.typeBytes(
+        Uint8Array.from(text, (character) => character.charCodeAt(0)),
+      ),
+    );
+    term.onResize(({ cols, rows }) => current.current?.resize(cols, rows));
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown" || !(event.ctrlKey || event.metaKey))
+        return true;
+      const key = event.key.toLowerCase();
+      // The browser pastes and copies; Ctrl+C with nothing selected still stops the running command.
+      if (key === "v") return false;
+      if (key === "c" && term.hasSelection()) {
+        void navigator.clipboard?.writeText(term.getSelection()).then(
+          () => term.clearSelection(),
+          () => {},
+        );
+        event.preventDefault();
+        return false;
+      }
+      return true;
+    });
+    const resized = new ResizeObserver(() => {
+      if (element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
+    });
+    resized.observe(element);
+    return () => {
+      resized.disconnect();
+      release();
+      term.dispose();
+      terminal.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    const term = terminal.current;
+    if (!term || !client) {
+      setState("opening");
+      return;
+    }
+    client.output = (bytes, shown) => term.write(bytes, shown);
+    client.state = setState;
+    // A new channel is a new shell: what the last one showed stays above it.
+    if (term.buffer.active.length > 1 && term.buffer.active.cursorY > 0)
+      term.write("\r\n");
+    client.start(term.cols, term.rows);
+    return () => {
+      client.output = (_, shown) => shown();
+      client.state = () => {};
+    };
+  }, [client]);
+  useEffect(() => {
+    if (!hidden) terminal.current?.focus();
+  }, [hidden, client]);
+  const ended =
+    typeof state === "object" || state === "failed" || state === "closed";
+  return (
+    <section
+      className="terminal-panel"
+      aria-label="Terminal"
+      hidden={hidden}
+      // Escape and Tab belong to the shell here. Shift+Escape still stops control.
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <header>
+        <strong>Terminal</strong>
+        <span role="status">
+          {state === "opening"
+            ? "Opening…"
+            : state === "waiting"
+              ? "Waiting until the computer is unlocked"
+              : state === "started"
+                ? "PowerShell"
+                : state === "failed"
+                  ? "The terminal could not start."
+                  : state === "closed"
+                    ? "The terminal is closed."
+                    : `The shell ended (${state.exited}).`}
+        </span>
+        <button type="button" className="secondary" onClick={onShowDesktop}>
+          Show desktop
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Close terminal
+        </button>
+      </header>
+      <div className="terminal-screen" ref={host} />
+      <div className="terminal-keys" role="toolbar" aria-label="Terminal keys">
+        {ended && state !== "closed" ? (
+          <button
+            type="button"
+            onClick={() => {
+              const term = terminal.current;
+              if (!term) return;
+              setState("opening");
+              client?.start(term.cols, term.rows);
+              term.focus();
+            }}
+          >
+            Start again
+          </button>
+        ) : (
+          KEYS.map(([label, keys, name]) => (
+            <button
+              key={label}
+              type="button"
+              aria-label={name}
+              // The keyboard stays up on a phone.
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                client?.type(keys);
+                terminal.current?.focus();
+              }}
+            >
+              {label}
+            </button>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}

@@ -200,6 +200,27 @@ pub(crate) fn camera_on(on: bool) {
 pub(crate) fn camera_is_on() -> bool {
     CAMERA_ON.load(Ordering::Acquire)
 }
+/// ADR 0080: the viewer asked for a terminal (on) or closed it, `TERMINAL_CHANGED` as for sound, `TERMINAL_ON` that its
+/// lane is open (the notice says so), and `PICTURE_HIDDEN` that the viewer shows it instead of the picture.
+static TERMINAL_WANTED: AtomicBool = AtomicBool::new(false);
+static TERMINAL_CHANGED: AtomicBool = AtomicBool::new(false);
+static TERMINAL_ON: AtomicBool = AtomicBool::new(false);
+static PICTURE_HIDDEN: AtomicBool = AtomicBool::new(false);
+/// How often a hidden picture is still sent, so that it is there at once when it is shown again.
+const HIDDEN_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) fn want_terminal(on: bool) {
+    TERMINAL_WANTED.store(on, Ordering::Release);
+    TERMINAL_CHANGED.store(true, Ordering::Release);
+}
+pub(crate) fn terminal_on(on: bool) {
+    TERMINAL_ON.store(on, Ordering::Release);
+}
+pub(crate) fn terminal_is_on() -> bool {
+    TERMINAL_ON.load(Ordering::Acquire)
+}
+pub(crate) fn show_picture(on: bool) {
+    PICTURE_HIDDEN.store(!on, Ordering::Release);
+}
 /// The display message, with `camera` only where the computer can show one (viewers refuse fields they do not know).
 fn with_camera(mut display: serde_json::Value, offered: bool) -> serde_json::Value {
     if offered {
@@ -751,6 +772,13 @@ fn frames(
             thread::sleep(Duration::from_millis(5));
             continue;
         }
+        if PICTURE_HIDDEN.load(Ordering::Acquire)
+            && index > 0
+            && last_encoded.elapsed() < HIDDEN_INTERVAL
+        {
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         let interval = tier(smooth).2;
         // The sender still has queued frames: skip this capture rather than encode a frame that cannot be sent. A
         // slow moment lowers the frame rate instead of ending the sign-in view; only a sender stuck for 5 s ends it.
@@ -1041,7 +1069,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
@@ -1051,7 +1079,7 @@ async fn input(
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -1078,7 +1106,7 @@ async fn input(
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                 let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                 checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -1104,7 +1132,7 @@ async fn input(
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
                     let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
             },
@@ -1356,6 +1384,7 @@ impl Features {
             (LateLane::Sound, &SOUND_CHANGED, &SOUND_WANTED),
             (LateLane::Folder, &FOLDER_CHANGED, &FOLDER_WANTED),
             (LateLane::Camera, &CAMERA_CHANGED, &CAMERA_WANTED),
+            (LateLane::Terminal, &TERMINAL_CHANGED, &TERMINAL_WANTED),
         ] {
             if self.started && changed.swap(false, Ordering::AcqRel) {
                 // The camera (roadmap M6) also only where the owner's side offers it.
@@ -1866,6 +1895,9 @@ impl SignInMedia {
         crate::signin_capture::set_local_cursor(false);
         INPUT_ANNOUNCED.store(false, Ordering::Release);
         want_fast_frames(false);
+        want_terminal(false);
+        terminal_on(false);
+        show_picture(true);
         let Some(thread) = self.thread.take() else {
             return self.joined && self.cleanup.complete();
         };
