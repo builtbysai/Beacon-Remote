@@ -55,8 +55,12 @@ In the proposed order:
       `685424d8`): the owner picks 5, 15, 30 or 60 minutes, or never, for each computer; "Still there?" came a minute
       before, "Stay connected" kept it, and left alone it ended and did not reconnect. For the owner's own connection;
       other unattended ones keep their fixed 30 minutes. Not live
-- [ ] Warnings in the activity log: repeated failed sign-ins and refused connections
-- [ ] A terminal on the computer without the desktop
+- [ ] Warnings in the activity log: repeated failed sign-ins and refused connections. Built and tried in the lab website on
+      December 26: five wrong passwords within 15 minutes, or sign-in codes wrong until the account locks, are listed
+      once per six hours at most, and a Warnings filter finds them with declined connections in the whole history. Not
+      live. Nothing is sent by email
+- [ ] A terminal on the computer without the desktop. Not started: the [roadmap](roadmap.md) records a decision against any
+      terminal or general command surface, so it needs the owner's yes and its own decision record first
 - [ ] A tunnel to a port on the computer or its network. It widens what a stolen account can reach, so it needs its own
       decision record and the owner's yes first
 - [ ] Newer video codecs (H.265, AV1). Today: H.264

@@ -225,6 +225,14 @@ export function accessMessage(
   return `beacon-remote:access:v1\n${machineId}\n${timestamp}\n${nonce}\n${mode}\n${allowControl}`;
 }
 
+/** Activity an owner should look at: someone tried and was not let in. */
+export const WARNING_ACTIONS: readonly string[] = [
+  "account.signin.password-failed",
+  "account.signin.code-failed",
+  "desktop.view.denied",
+  "desktop.control.denied",
+];
+
 export const IDLE_MINUTES = [5, 15, 30, 60] as const;
 export type IdleMinutes = (typeof IDLE_MINUTES)[number];
 

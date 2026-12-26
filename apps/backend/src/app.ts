@@ -24,6 +24,7 @@ import {
   helpersMessage,
   helpersRequest,
   IDLE_MINUTES,
+  WARNING_ACTIONS,
   SUPPORT_CODE_ALPHABET,
   supportMessage,
   supportRequest,
@@ -38,6 +39,7 @@ import { purgeStale } from "./retention.js";
 import { registerDeviceRemoval } from "./device-removal.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
 import { registerMfa } from "./mfa.js";
+import { countWrongPassword } from "./sign-in-warnings.js";
 import { createMailer, type Mailer } from "./mail.js";
 import { registerSessionPeople } from "./session-people.js";
 import { registerSignup } from "./signup.js";
@@ -472,8 +474,14 @@ export async function createApp(
         account?.password_hash,
         parsed.data.password,
       );
-      if (!valid || !account)
+      if (!valid || !account) {
+        // Not waited for: a slower answer would tell that the account exists.
+        if (account)
+          void countWrongPassword(pool, account.id).catch((error: unknown) =>
+            request.log.error({ err: error }, "Could not count a failed login"),
+          );
         return reply.code(401).send({ error: "Invalid login" });
+      }
       // Only after the right password is it said that the address still needs confirming.
       if (!account.email_verified)
         return reply
@@ -634,7 +642,11 @@ export async function createApp(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const query = z
-      .object({ machineId: z.uuid().optional() })
+      .object({
+        machineId: z.uuid().optional(),
+        // Only warnings, looked for in the whole history: ordinary activity must not push them out of the list.
+        warnings: z.literal("1").optional(),
+      })
       .strict()
       .safeParse(request.query);
     if (!query.success)
@@ -645,8 +657,13 @@ export async function createApp(
        FROM audit_events a LEFT JOIN machines m ON m.id=a.machine_id AND m.account_id=a.account_id
        LEFT JOIN accounts ac ON ac.id=a.actor_account_id
        WHERE a.account_id=$1 AND ($2::uuid IS NULL OR a.machine_id=$2)
+         AND ($3::text[] IS NULL OR a.action=ANY($3))
        ORDER BY a.occurred_at DESC,a.id DESC LIMIT 100`,
-      [account, query.data.machineId ?? null],
+      [
+        account,
+        query.data.machineId ?? null,
+        query.data.warnings ? WARNING_ACTIONS : null,
+      ],
     );
     return { events: result.rows };
   });

@@ -184,13 +184,21 @@ export function registerMfa(
           [account, step],
         );
       } else {
-        await client.query(
+        const failed = await client.query<{ locked: boolean }>(
           `UPDATE account_mfa SET
              locked_until=CASE WHEN failures+1>=${MAX_FAILURES} THEN now()+interval '${LOCK_MINUTES} minutes' ELSE locked_until END,
              failures=CASE WHEN failures+1>=${MAX_FAILURES} THEN 0 ELSE failures+1 END
-           WHERE account_id=$1`,
+           WHERE account_id=$1 RETURNING COALESCE(locked_until>now(),false) AS locked`,
           [account],
         );
+        // Whoever gets this far already had the password (or a link or Google sign-in), so the owner should know.
+        if (row.enabled_at && failed.rows[0]!.locked)
+          await client.query(
+            `INSERT INTO audit_events(account_id,action) SELECT $1,'account.signin.code-failed'
+             WHERE NOT EXISTS (SELECT 1 FROM audit_events WHERE account_id=$1
+               AND action='account.signin.code-failed' AND occurred_at>now()-interval '6 hours')`,
+            [account],
+          );
       }
       await client.query("COMMIT");
       return ok;
