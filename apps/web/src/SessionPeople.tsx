@@ -14,10 +14,13 @@ export function SessionPeople({
   machineId,
   connection,
   own = false,
+  onDriving,
 }: {
   machineId?: string;
   connection?: string;
   own?: boolean;
+  /** Whether this page's mouse and keyboard count now. */
+  onDriving?: (driving: boolean) => void;
 }) {
   const [view, setView] = useState<People | null>(null);
   const [open, setOpen] = useState(false);
@@ -35,17 +38,27 @@ export function SessionPeople({
   }, [machineId]);
   useEffect(() => {
     live.current = true;
-    void load();
-    const timer = setInterval(() => {
-      if (!document.hidden) void load();
-    }, 3000);
     return () => {
       live.current = false;
-      clearInterval(timer);
     };
-  }, [load]);
-  if (!view || view.people.length < 2) return null;
-  const mine = own ? ownConnection(view) : ownConnection(view, connection);
+  }, []);
+  // Often enough for a request to be noticed while there is company, seldom while there is none.
+  const company = (view?.people.length ?? 0) > 1;
+  useEffect(() => {
+    void load();
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) void load();
+      },
+      company ? 3000 : 10_000,
+    );
+    return () => clearInterval(timer);
+  }, [load, company]);
+  const mine =
+    view && (own ? ownConnection(view) : ownConnection(view, connection));
+  const driving = mine?.driving ?? true;
+  useEffect(() => onDriving?.(driving), [driving, onDriving]);
+  if (!view || !company) return null;
   const asking = view.people.find(
     (person) =>
       person.asking &&
@@ -72,7 +85,7 @@ export function SessionPeople({
         type="button"
         className="viewer-menu"
         aria-expanded={open}
-        title={driverLine(view.people, mine)}
+        title={driverLine(view.people, mine ?? undefined)}
         onClick={() => setOpen((value) => !value)}
       >
         {view.people.length} people
@@ -98,7 +111,7 @@ export function SessionPeople({
           role="region"
           aria-label="People connected"
         >
-          <p role="status">{driverLine(view.people, mine)}</p>
+          <p role="status">{driverLine(view.people, mine ?? undefined)}</p>
           <ul>
             {view.people.map((person) => (
               <li key={person.id}>
@@ -121,7 +134,7 @@ export function SessionPeople({
                       .join(" · ")}
                   </small>
                 </span>
-                {steps(view, person, mine).map((step) => (
+                {steps(view, person, mine ?? undefined).map((step) => (
                   <button
                     type="button"
                     key={step.path}

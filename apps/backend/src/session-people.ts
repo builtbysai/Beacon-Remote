@@ -2,6 +2,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { viewerPolling } from "./machine-polling.js";
 
 // A request for control is shown this long.
 const ASK_SECONDS = 60;
@@ -58,7 +59,7 @@ export function registerSessionPeople(
 ) {
   const limit = { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
 
-  app.get("/api/machines/:id/people", async (request, reply) => {
+  app.get("/api/machines/:id/people", viewerPolling, async (request, reply) => {
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const path = machineParams.safeParse(request.params);

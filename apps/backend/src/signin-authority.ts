@@ -27,7 +27,7 @@ import {
 } from "./signin-shared.js";
 import { registerSigninSignaling } from "./signin-signaling.js";
 import { registerSigninHandoff } from "./signin-handoff.js";
-import { machinePolling } from "./machine-polling.js";
+import { machinePolling, viewerPolling } from "./machine-polling.js";
 
 const pathSchema = z.object({ id: z.uuid() });
 // Locked and reporting, but without a worker on the password prompt (the lock-screen
@@ -718,64 +718,72 @@ export function registerSigninAuthority(
     }
   });
 
-  app.post("/api/signin/leases/:id/renew", async (request, reply) => {
-    if (request.headers.origin !== config.WEB_ORIGIN)
-      return reply.code(403).send({ error: "Origin rejected" });
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    if (!mediaEnabled)
-      return reply.code(503).send({ error: "Sign-in authority disabled" });
-    const parsed = pathSchema.safeParse(request.params);
-    if (
-      !parsed.success ||
-      !z
-        .object({})
-        .strict()
-        .safeParse(request.body ?? {}).success
-    )
-      return reply.code(400).send({ error: "Invalid sign-in lease" });
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      // Lock the machine before any lease/policy/browser row, matching worker
-      // upgrade and transport teardown even when those race this renewal.
-      await client.query(
-        "SELECT m.id FROM machines m JOIN signin_leases s ON s.machine_id=m.id WHERE s.id=$1 FOR UPDATE OF m",
-        [parsed.data.id],
-      );
-      const current = await client.query(
-        `SELECT s.id ${leaseJoins} WHERE s.id=$1 AND s.account_id=$2 AND s.browser_token_hash=$3 AND ${liveLease} FOR UPDATE OF m,e,s,b,p`,
-        [parsed.data.id, account, digest(request.cookies.remote_session ?? "")],
-      );
-      if (!current.rowCount) {
-        await client.query("ROLLBACK");
-        return reply.code(404).send({ error: "Sign-in lease unavailable" });
-      }
-      const renewed = await client.query(
-        `UPDATE signin_leases s SET expires_at=LEAST(now()+interval '15 seconds',s.deadline,b.expires_at)
+  app.post(
+    "/api/signin/leases/:id/renew",
+    viewerPolling,
+    async (request, reply) => {
+      if (request.headers.origin !== config.WEB_ORIGIN)
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      if (!mediaEnabled)
+        return reply.code(503).send({ error: "Sign-in authority disabled" });
+      const parsed = pathSchema.safeParse(request.params);
+      if (
+        !parsed.success ||
+        !z
+          .object({})
+          .strict()
+          .safeParse(request.body ?? {}).success
+      )
+        return reply.code(400).send({ error: "Invalid sign-in lease" });
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // Lock the machine before any lease/policy/browser row, matching worker
+        // upgrade and transport teardown even when those race this renewal.
+        await client.query(
+          "SELECT m.id FROM machines m JOIN signin_leases s ON s.machine_id=m.id WHERE s.id=$1 FOR UPDATE OF m",
+          [parsed.data.id],
+        );
+        const current = await client.query(
+          `SELECT s.id ${leaseJoins} WHERE s.id=$1 AND s.account_id=$2 AND s.browser_token_hash=$3 AND ${liveLease} FOR UPDATE OF m,e,s,b,p`,
+          [
+            parsed.data.id,
+            account,
+            digest(request.cookies.remote_session ?? ""),
+          ],
+        );
+        if (!current.rowCount) {
+          await client.query("ROLLBACK");
+          return reply.code(404).send({ error: "Sign-in lease unavailable" });
+        }
+        const renewed = await client.query(
+          `UPDATE signin_leases s SET expires_at=LEAST(now()+interval '15 seconds',s.deadline,b.expires_at)
         FROM browser_sessions b WHERE s.id=$1 AND b.token_hash=s.browser_token_hash RETURNING s.expires_at`,
-        [parsed.data.id],
-      );
-      // Someone control was handed to may have left since: then this connection drives again (ADR 0076). Told while the
-      // computer's row is locked, so it cannot cross a hand-over.
-      const others = await client.query<{ driven: boolean }>(
-        `SELECT EXISTS (SELECT 1 FROM view_sessions v JOIN signin_leases s ON s.machine_id=v.machine_id
+          [parsed.data.id],
+        );
+        // Someone control was handed to may have left since: then this connection drives again (ADR 0076). Told while the
+        // computer's row is locked, so it cannot cross a hand-over.
+        const others = await client.query<{ driven: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM view_sessions v JOIN signin_leases s ON s.machine_id=v.machine_id
            WHERE s.id=$1 AND v.driving AND v.status IN ('requested','connecting','active')) AS driven`,
-        [parsed.data.id],
-      );
-      signaling.tellDriver(parsed.data.id, !others.rows[0]!.driven);
-      await client.query("COMMIT");
-      return {
-        scope: "windows:sign-in",
-        expiresAtMillis: renewed.rows[0].expires_at.getTime(),
-      };
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
-  });
+          [parsed.data.id],
+        );
+        signaling.tellDriver(parsed.data.id, !others.rows[0]!.driven);
+        await client.query("COMMIT");
+        return {
+          scope: "windows:sign-in",
+          expiresAtMillis: renewed.rows[0].expires_at.getTime(),
+        };
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  );
 
   app.post("/api/signin/leases/:id/stop", async (request, reply) => {
     if (request.headers.origin !== config.WEB_ORIGIN)

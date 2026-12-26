@@ -170,6 +170,22 @@ test(
       );
       assert.equal((await give("stranger", ids.helper)).statusCode, 404);
 
+      // Several viewers behind one address look every few seconds: that must not spend the address's shared budget, or
+      // their own connections could no longer be renewed.
+      const one = "198.18.4.1";
+      const from = (url: string) =>
+        app.inject({
+          url,
+          headers: { cookie: `remote_session=${people.owner.token}` },
+          remoteAddress: one,
+        });
+      for (let look = 0; look < 130; look++)
+        assert.equal(
+          (await from(`/api/machines/${machine}/people`)).statusCode,
+          200,
+        );
+      assert.equal((await from("/api/machines")).statusCode, 200);
+
       // Asking changes nothing by itself, and cannot be done for someone else or by someone who may only watch.
       assert.equal((await give("helper", ids.helper)).statusCode, 403);
       const ask = (who: Name, person: string) =>

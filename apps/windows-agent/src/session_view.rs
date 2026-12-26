@@ -446,8 +446,9 @@ unsafe fn paint(window: HWND, page: &Page) {
                 "Waiting for the viewer to connect"
             } else if session.control && session.driving {
                 "Mouse and keyboard control"
-            } else if view.people.len() > 1 {
-                "Nobody has the mouse and keyboard"
+            } else if session.control {
+                // Someone else has the mouse and keyboard, perhaps the owner through their own connection.
+                "Watching only"
             } else {
                 "View only"
             };
