@@ -1714,6 +1714,10 @@ function App() {
               key={signInView.machineId}
               machineId={signInView.machineId}
               name={signInView.name}
+              identityKey={
+                machines?.find((item) => item.id === signInView.machineId)
+                  ?.identityKey
+              }
               signal={signInView.abort.signal}
               onClose={() => {
                 if (bridging.current && view) {

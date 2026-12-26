@@ -5,6 +5,7 @@ import type { Pool, PoolClient } from "pg";
 import type { WebSocket } from "ws";
 import { z } from "zod";
 import {
+  hostProofWire,
   signinWorkerConnectProof,
   signinWorkerConnectMessage,
 } from "../../../packages/protocol/src/index.js";
@@ -28,6 +29,10 @@ type Context = {
   instance_id: string;
   console_session_id: string;
   worker_public_key: Buffer;
+  public_key: Buffer;
+  binding_timestamp: string | null;
+  binding_nonce: string | null;
+  binding_signature: string | null;
   remaining: number;
   relay_deadline: Date;
 };
@@ -56,12 +61,18 @@ type Entry = {
   permissions?: SessionPermissionRequests;
 };
 const queryContext = `SELECT s.id,s.account_id,s.machine_id,s.browser_token_hash,s.instance_id,s.console_session_id,e.worker_public_key,
+  e.public_key,e.binding_timestamp,e.binding_nonce,e.binding_signature,
   GREATEST(0,FLOOR(EXTRACT(epoch FROM (LEAST(s.expires_at,s.deadline,b.expires_at,e.last_seen_at+interval '15 seconds')-now()))*1000))::int AS remaining,
   LEAST(s.deadline,b.expires_at) AS relay_deadline
   ${signinLeaseJoins} WHERE s.id=$1 AND ${signinLiveLease} AND e.worker_public_key IS NOT NULL`;
 const signals = z.discriminatedUnion("type", [
   z
-    .object({ type: z.literal("offer"), sdp: z.string().min(1).max(32768) })
+    .object({
+      type: z.literal("offer"),
+      sdp: z.string().min(1).max(32768),
+      // The worker's proof of who made the offer (ADR 0061), relayed unchanged; the viewer checks it.
+      peer: hostProofWire.optional(),
+    })
     .strict(),
   z
     .object({ type: z.literal("answer"), sdp: z.string().min(1).max(32768) })
@@ -214,6 +225,19 @@ export function registerSigninSignaling(
   }
   function ready(entry: Entry, socket: WebSocket) {
     const context = entry.context;
+    // Only the viewer checks the service's binding; the worker refuses fields it does not know.
+    const binding =
+      socket === entry.viewer &&
+      context.binding_timestamp !== null &&
+      context.binding_nonce !== null &&
+      context.binding_signature !== null
+        ? {
+            publicKey: context.public_key.toString("base64"),
+            timestamp: Number(context.binding_timestamp),
+            nonce: context.binding_nonce,
+            signature: context.binding_signature,
+          }
+        : undefined;
     const iceServers: {
       urls: string[];
       username?: string;
@@ -238,6 +262,7 @@ export function registerSigninSignaling(
       instanceId: context.instance_id,
       consoleSessionId: Number(context.console_session_id),
       workerPublicKey: context.worker_public_key.toString("base64"),
+      ...(binding ? { binding } : {}),
       iceServers,
       iceTransportPolicy: config.ICE_TRANSPORT_POLICY ?? "all",
       files: false,

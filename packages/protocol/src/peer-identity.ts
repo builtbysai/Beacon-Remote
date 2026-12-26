@@ -3,8 +3,9 @@
 // it pinned for that computer. The server relays all of this and cannot forge it. The Rust twin is
 // crates/remote-core/src/peer_identity.rs; both are tested against packages/protocol/test-vectors/peer-statement-v1.json.
 //
-// Nothing here enforces anything yet: the hosts do not sign and the viewer does not verify until ADR 0061's later
-// steps land. These are the rules both sides will share.
+// The viewers enforce this (apps/web/src/peer-trust.ts); these are the rules both sides share.
+
+import { signinBindingMessage, type SignInEndpointBinding } from "./signin.js";
 
 export type PeerRole = "host" | "viewer";
 
@@ -21,7 +22,12 @@ export type PeerStatement = {
 };
 
 export type PeerStatementProblem =
-  "malformed" | "expired" | "wrong-signature" | "wrong-key";
+  | "malformed"
+  | "expired"
+  | "wrong-signature"
+  | "wrong-key"
+  /** This browser cannot check Ed25519 signatures at all. */
+  | "unsupported";
 
 const SESSION =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -95,6 +101,25 @@ const bytes = (data: Uint8Array): ArrayBuffer =>
     data.byteOffset + data.byteLength,
   ) as ArrayBuffer;
 
+/** The key to check signatures with, or why there is none. */
+async function importVerifier(
+  publicKey: Uint8Array,
+): Promise<CryptoKey | "wrong-key" | "unsupported"> {
+  try {
+    return await crypto.subtle.importKey(
+      "raw",
+      bytes(publicKey),
+      "Ed25519",
+      false,
+      ["verify"],
+    );
+  } catch (error) {
+    return (error as { name?: string } | null)?.name === "NotSupportedError"
+      ? "unsupported"
+      : "wrong-key";
+  }
+}
+
 export async function signStatement(
   key: CryptoKey,
   statement: PeerStatement,
@@ -127,18 +152,8 @@ export async function verifyStatement(
     return { ok: false, problem: "expired" };
   const raw = fromBase64url(signature);
   if (!raw || raw.length !== 64) return { ok: false, problem: "malformed" };
-  let key: CryptoKey;
-  try {
-    key = await crypto.subtle.importKey(
-      "raw",
-      bytes(publicKey),
-      "Ed25519",
-      false,
-      ["verify"],
-    );
-  } catch {
-    return { ok: false, problem: "wrong-key" };
-  }
+  const key = await importVerifier(publicKey);
+  if (typeof key === "string") return { ok: false, problem: key };
   const good = await crypto.subtle.verify(
     "Ed25519",
     key,
@@ -310,18 +325,8 @@ export async function verifyHostProof(input: {
     sessionKey.length !== 32
   )
     return { ok: false, problem: "malformed" };
-  let machine: CryptoKey;
-  try {
-    machine = await crypto.subtle.importKey(
-      "raw",
-      bytes(input.machineKey),
-      "Ed25519",
-      false,
-      ["verify"],
-    );
-  } catch {
-    return { ok: false, problem: "wrong-key" };
-  }
+  const machine = await importVerifier(input.machineKey);
+  if (typeof machine === "string") return { ok: false, problem: machine };
   const delegated = await crypto.subtle.verify(
     "Ed25519",
     machine,
@@ -344,4 +349,58 @@ export async function verifyHostProof(input: {
     statement.signature,
     input.nowMs,
   );
+}
+
+// ---- The sign-in connection ------------------------------------------------------------------------------------
+// Unattended connections are carried by a worker of the Windows sign-in service, which never holds the machine key. The
+// chain has one more link: when sign-in access is set up the machine key signs the service's key (the same signature
+// that tells the server about it), the service delegates each lease to the worker's key, and the worker signs its offer.
+
+/**
+ * Checks that a sign-in offer comes from the pinned computer: `binding` is the machine key's signature over the
+ * sign-in service's key, and the proof hangs from that key as in `verifyHostProof` (a lease's generation is always 0).
+ */
+export async function verifySignInProof(input: {
+  machineKey: Uint8Array;
+  machineId: string;
+  binding: SignInEndpointBinding;
+  leaseId: string;
+  sdp: string;
+  proof: HostProof;
+  nowMs: number;
+}): Promise<{ ok: true } | { ok: false; problem: ChainProblem }> {
+  const { binding } = input;
+  const plain = (text: string) =>
+    fromBase64url(
+      text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+    );
+  const endpoint = plain(binding.publicKey);
+  const signature = plain(binding.signature);
+  if (endpoint?.length !== 32 || signature?.length !== 64)
+    return { ok: false, problem: "malformed" };
+  const machine = await importVerifier(input.machineKey);
+  if (typeof machine === "string") return { ok: false, problem: machine };
+  const bound = await crypto.subtle.verify(
+    "Ed25519",
+    machine,
+    bytes(signature),
+    bytes(
+      new TextEncoder().encode(
+        signinBindingMessage({
+          version: 1,
+          machineId: input.machineId,
+          ...binding,
+        }),
+      ),
+    ),
+  );
+  if (!bound) return { ok: false, problem: "wrong-key" };
+  return verifyHostProof({
+    machineKey: endpoint,
+    sessionId: input.leaseId,
+    generation: 0,
+    sdp: input.sdp,
+    proof: input.proof,
+    nowMs: input.nowMs,
+  });
 }

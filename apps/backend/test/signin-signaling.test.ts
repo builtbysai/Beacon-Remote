@@ -356,6 +356,7 @@ test(
       const hostReady = await next(host, "ready");
       assert.equal(hostReady.scope, "windows:sign-in");
       assert.equal(hostReady.workerPublicKey, raw(worker));
+      assert.equal("binding" in hostReady, false, "the worker refuses it");
       for (const capability of [
         "files",
         "clipboard",
@@ -378,12 +379,36 @@ test(
       assert.equal(await refused(id, "worker", upgrade), 409);
       assert.equal(await refused(id, "worker", proof(id)), 409);
       const viewer = await connect(id, "viewer", headers);
+      // The viewer gets the computer's own word for its sign-in service's key, exactly as the computer signed it.
+      const { binding: vouched } = (await next(viewer, "ready")) as {
+        binding?: Record<string, unknown>;
+      };
+      assert.deepEqual(vouched, {
+        publicKey: raw(endpoint),
+        timestamp: binding.timestamp,
+        nonce: binding.nonce,
+        signature: binding.signature,
+      });
       await next(host, "peer-ready");
       await next(viewer, "peer-ready");
       assert.equal(await refused(id, "viewer", headers), 409);
       const offer = {
         type: "offer",
         sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n",
+        // Relayed unchanged: the server neither checks nor alters it.
+        peer: {
+          delegation: {
+            sessionId: id,
+            sessionKey: "k".repeat(43),
+            expiresAtMs: Date.now() + 1000,
+            signature: "s".repeat(86),
+          },
+          statement: {
+            nonce: "n".repeat(22),
+            expiresAtMs: Date.now() + 1000,
+            signature: "t".repeat(86),
+          },
+        },
       };
       host.send(JSON.stringify(offer));
       assert.deepEqual(await next(viewer, "offer"), offer);

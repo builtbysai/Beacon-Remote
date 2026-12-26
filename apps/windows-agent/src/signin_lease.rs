@@ -1,6 +1,13 @@
 //! Supervisor-only discovery/authorization. No private identity crosses worker IPC.
-use crate::{signin_ipc::SignInMessage, signin_scope, HostError};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use crate::{
+    signin_ipc::{PeerDelegation, SignInMessage},
+    signin_scope, HostError,
+};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
+use beacon_remote_core::peer_identity;
 use ed25519_dalek::{Signer, SigningKey};
 use serde::Deserialize;
 use std::{
@@ -15,7 +22,11 @@ pub(crate) struct LeaseClient<'a> {
     pub machine: &'a str,
     pub instance: &'a str,
     pub console: u32,
+    /// The key the worker answers with on this lease (standard base64), which `authorize` vouches for.
+    pub worker_key: &'a str,
 }
+/// How long the service vouches for a worker's key: longer than a lease takes to connect, which is when it is checked.
+const DELEGATION_MS: u64 = 5 * 60 * 1000;
 fn rejected() -> HostError {
     "Sign-in lease exchange rejected".into()
 }
@@ -91,13 +102,31 @@ impl LeaseClient<'_> {
     pub fn authorize(&self, lease: &str) -> Result<SignInMessage, HostError> {
         let started = signin_scope::tick();
         let body = self.exchange(Some(lease))?;
-        Ok(SignInMessage::authorization_reply(
-            &body,
-            lease,
-            self.instance,
-            self.console,
-            started,
-        )?)
+        let mut message =
+            SignInMessage::authorization_reply(&body, lease, self.instance, self.console, started)?;
+        if let SignInMessage::Authorization { peer, .. } = &mut message {
+            *peer = Some(self.delegate(lease)?);
+        }
+        Ok(message)
+    }
+    /// ADR 0061: the viewer trusts the worker's offer because this service's key, which the computer's own key signed at
+    /// setup, names the worker's key for exactly this lease.
+    fn delegate(&self, lease: &str) -> Result<PeerDelegation, HostError> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+        let expires_at_ms = now + DELEGATION_MS;
+        let signature = peer_identity::sign_delegation(
+            self.key,
+            &peer_identity::Delegation {
+                session_id: lease.to_owned(),
+                session_key: URL_SAFE_NO_PAD.encode(STANDARD.decode(self.worker_key)?),
+                expires_at_ms,
+            },
+        )
+        .map_err(|_| rejected())?;
+        Ok(PeerDelegation {
+            expires_at_ms,
+            signature,
+        })
     }
 }
 
@@ -182,6 +211,8 @@ mod tests {
             .build()
             .unwrap();
         let key = SigningKey::from_bytes(&[84; 32]);
+        let worker = SigningKey::from_bytes(&[85; 32]);
+        let worker_key = STANDARD.encode(worker.verifying_key().as_bytes());
         let machine = uuid::Uuid::new_v4().to_string();
         let instance = uuid::Uuid::new_v4().to_string();
         let lease = uuid::Uuid::new_v4().to_string();
@@ -211,6 +242,7 @@ mod tests {
                 machine: &machine,
                 instance: &instance,
                 console: 3,
+                worker_key: &worker_key,
             };
             assert_eq!(client.discover().is_ok(), success);
             let (path, proof) = task.join().unwrap();
@@ -245,17 +277,36 @@ mod tests {
             machine: &machine,
             instance: &instance,
             console: 3,
+            worker_key: &worker_key,
         };
         let SignInMessage::Authorization {
             lease_id,
             instance_id,
             console_session_id,
             expires_at_tick,
+            peer,
             ..
         } = client.authorize(&lease).unwrap()
         else {
             panic!("wrong message");
         };
+        // The service vouches for exactly this lease and this worker's key.
+        let peer = peer.unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let delegation = |lease: &str| peer_identity::Delegation {
+            session_id: lease.to_owned(),
+            session_key: peer_identity::public_key_text(&worker),
+            expires_at_ms: peer.expires_at_ms,
+        };
+        let endpoint = key.verifying_key().to_bytes();
+        let check = |lease: &str| {
+            peer_identity::verify_delegation(&endpoint, &delegation(lease), &peer.signature, now)
+        };
+        assert_eq!(check(&lease), Ok(()));
+        assert!(check(&uuid::Uuid::new_v4().to_string()).is_err());
         assert_eq!(
             (lease_id, instance_id, console_session_id),
             (lease.clone(), instance.clone(), 3)
@@ -316,6 +367,7 @@ mod tests {
             machine: "machine",
             instance: "instance",
             console: 7,
+            worker_key: "",
         };
         let pending = client.proof(None).unwrap();
         let lease = uuid::Uuid::new_v4().to_string();

@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import {
+  generateKeyPairSync,
+  type KeyObject,
+  randomBytes,
+  randomUUID,
+  sign,
+} from "node:crypto";
 import { test } from "node:test";
+import {
+  base64url,
+  delegationBytes,
+  signinBindingMessage,
+  statementBytes,
+} from "@beacon-remote/protocol";
+import type { IdentityVerdict } from "../src/peer-trust.js";
 import {
   SignInConnection,
   type SignInConnectionPorts,
@@ -9,6 +22,13 @@ import { SignInLease } from "../src/signin-lease.js";
 import type { SignInInputScope } from "../src/signin-input.js";
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+type KeyPair = { publicKey: KeyObject; privateKey: KeyObject };
+/** The computer's own key, which this browser has not seen before. */
+const owner = generateKeyPairSync("ed25519");
+const raw = (key: KeyPair) =>
+  new Uint8Array(
+    key.publicKey.export({ format: "der", type: "spki" }).subarray(-32),
+  );
 class Socket {
   readyState = 1;
   bufferedAmount = 0;
@@ -76,6 +96,9 @@ function fixture(connectable = true) {
   let tick = () => {};
   let wall = Date.now(),
     mono = performance.now();
+  const machine = randomUUID(),
+    judged: string[] = [],
+    pins = new Map<string, string>();
   const ready = {
     type: "ready",
     scope: "windows:sign-in",
@@ -130,8 +153,14 @@ function fixture(connectable = true) {
       };
     },
     origin: "https://remote.example",
+    pins: {
+      get: (id) => pins.get(id),
+      set: (id, code) => void pins.set(id, code),
+    },
   };
   const callbacks = {
+    identityKey: base64url(raw(owner)) as string | undefined,
+    identity: (verdict: IdentityVerdict) => void judged.push(verdict.state),
     status: () => {},
     stream: () => {},
     input: (_channel: RTCDataChannel, context: SignInInputScope) => {
@@ -144,6 +173,9 @@ function fixture(connectable = true) {
   };
   return {
     id,
+    machine,
+    judged,
+    pins,
     ready,
     socket,
     peer,
@@ -168,10 +200,79 @@ function fixture(connectable = true) {
     },
   };
 }
-async function pair(f: ReturnType<typeof fixture>) {
-  f.socket.receive(f.ready);
+const FINGERPRINT = Array(32).fill("AB").join(":");
+const sdp = (fingerprint = FINGERPRINT) =>
+  `v=0\r\na=fingerprint:sha-256 ${fingerprint}\r\n`;
+/** What an honest computer sends: its key vouches for the service's, the service's for the worker's, and that signs. */
+function honest(f: ReturnType<typeof fixture>, machineKey = owner) {
+  const service = generateKeyPairSync("ed25519"),
+    worker = generateKeyPairSync("ed25519");
+  const text = (key: KeyPair, bytes: Uint8Array) =>
+    sign(null, bytes, key.privateKey);
+  const bound = {
+    publicKey: Buffer.from(raw(service)).toString("base64"),
+    timestamp: Date.now() - 86_400_000,
+    nonce: randomUUID(),
+  };
+  const binding = {
+    ...bound,
+    signature: text(
+      machineKey,
+      Buffer.from(
+        signinBindingMessage({
+          version: 1,
+          machineId: f.machine,
+          ...bound,
+          signature: "",
+        }),
+      ),
+    ).toString("base64"),
+  };
+  const delegation = {
+    sessionId: f.id,
+    sessionKey: base64url(raw(worker)),
+    expiresAtMs: Date.now() + 300_000,
+  };
+  const statement = {
+    nonce: base64url(randomBytes(16)),
+    expiresAtMs: Date.now() + 30_000,
+  };
+  const peer = {
+    delegation: {
+      ...delegation,
+      signature: base64url(text(service, delegationBytes(delegation))),
+    },
+    statement: {
+      ...statement,
+      signature: base64url(
+        text(
+          worker,
+          statementBytes({
+            sessionId: f.id,
+            generation: 0,
+            role: "host",
+            fingerprint: `sha-256 ${FINGERPRINT}`,
+            ...statement,
+          }),
+        ),
+      ),
+    },
+  };
+  return {
+    ready: { ...f.ready, binding },
+    offer: { type: "offer", sdp: sdp(), peer },
+  };
+}
+async function pair(
+  f: ReturnType<typeof fixture>,
+  { ready, offer }: { ready: object; offer: object } = honest(f),
+) {
+  f.socket.receive(ready);
   f.socket.receive({ type: "peer-ready", scope: "windows:sign-in" });
-  f.socket.receive({ type: "offer", sdp: "synthetic-offer" });
+  f.socket.receive(offer);
+  // The signatures are checked off the main thread, so wait for the verdict rather than a number of turns.
+  for (let n = 0; n < 2000 && !f.judged.length; n++) await flush();
+  await flush();
   await flush();
 }
 function inputChannel(label = "beacon-signin-input-v1") {
@@ -191,7 +292,7 @@ function inputChannel(label = "beacon-signin-input-v1") {
 test("scoped negotiation answers the worker and admits only the connected dedicated input lane", async () => {
   const f = fixture();
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     f.callbacks,
     new AbortController().signal,
     f.ports,
@@ -236,7 +337,7 @@ test("unavailable reservations never open a socket or peer", async () => {
   const f = fixture(false);
   await assert.rejects(
     SignInConnection.start(
-      randomUUID(),
+      f.machine,
       f.callbacks,
       new AbortController().signal,
       f.ports,
@@ -253,7 +354,7 @@ test("wrong lease, widened capabilities, duplicate readiness and unrelated chann
   for (const invalid of ["lease", "capability", "duplicate", "channel"]) {
     const f = fixture();
     const connection = await SignInConnection.start(
-      randomUUID(),
+      f.machine,
       f.callbacks,
       new AbortController().signal,
       f.ports,
@@ -284,7 +385,7 @@ test("permission steps need the feature channels first, then pass both ways", as
   // Before the connection carries the feature tools, a permission message ends it.
   const early = fixture();
   const first = await SignInConnection.start(
-    randomUUID(),
+    early.machine,
     { ...early.callbacks, feature: () => {}, permission: () => {} },
     new AbortController().signal,
     early.ports,
@@ -304,7 +405,7 @@ test("permission steps need the feature channels first, then pass both ways", as
   const steps: unknown[] = [],
     features: string[] = [];
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     {
       ...f.callbacks,
       feature: (channel) => features.push(channel.label),
@@ -368,7 +469,7 @@ test("permission steps need the feature channels first, then pass both ways", as
 test("the picture is shown as it arrives, with no added playout delay", async () => {
   const f = fixture();
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     f.callbacks,
     new AbortController().signal,
     f.ports,
@@ -388,7 +489,7 @@ test("Stop cancels a blocked SDP operation and its late success cannot emit an a
     release = resolve;
   });
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     f.callbacks,
     new AbortController().signal,
     f.ports,
@@ -407,7 +508,7 @@ test("Stop cancels a blocked SDP operation and its late success cannot emit an a
 test("the short lifecycle timer ends expired access independently of incoming signaling", async () => {
   const f = fixture();
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     f.callbacks,
     new AbortController().signal,
     f.ports,
@@ -429,7 +530,7 @@ test("a stalled SDP handler cannot accumulate an unbounded signaling queue", asy
     release = resolve;
   });
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     f.callbacks,
     new AbortController().signal,
     f.ports,
@@ -459,7 +560,7 @@ test("a throwing input disposer or UI observer cannot strand peer or signaling r
     throw new Error("synthetic observer failure");
   };
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     f.callbacks,
     new AbortController().signal,
     f.ports,
@@ -478,7 +579,7 @@ test("a throwing input disposer or UI observer cannot strand peer or signaling r
 test("the viewer's camera never outlives its connection, and is not opened by the computer", async () => {
   const f = fixture();
   const connection = await SignInConnection.start(
-    randomUUID(),
+    f.machine,
     f.callbacks,
     new AbortController().signal,
     f.ports,
@@ -517,4 +618,83 @@ test("the viewer's camera never outlives its connection, and is not opened by th
   connection.expectCamera(late.stream, () => told++);
   await flush();
   assert.deepEqual([late.track.stopped > 0, told], [true, 2]);
+});
+
+test("a server cannot put another computer, or itself, in place of the one this browser knows", async () => {
+  const impostor = generateKeyPairSync("ed25519");
+  const start = async (f: ReturnType<typeof fixture>) =>
+    SignInConnection.start(
+      f.machine,
+      f.callbacks,
+      new AbortController().signal,
+      f.ports,
+    );
+  // The honest computer is answered, and its key is remembered from its first proof on.
+  const known = fixture();
+  const connection = await start(known);
+  await pair(known);
+  assert.deepEqual(known.judged, ["verified"]);
+  assert.equal(known.peer.answerCalls, 1);
+  const pin = known.pins.get(known.machine)!;
+  connection.stop();
+  type Sent = ReturnType<typeof honest>;
+  const attacks: [string, string, (f: ReturnType<typeof fixture>) => Sent][] = [
+    [
+      "its own connection under the real proof",
+      "failed",
+      (f) => {
+        const sent = honest(f);
+        sent.offer.sdp = sdp(Array(32).fill("CD").join(":"));
+        return sent;
+      },
+    ],
+    [
+      "a proof made for another connection",
+      "failed",
+      (f) => ({ ...honest(f), offer: honest(fixture()).offer }),
+    ],
+    [
+      "a service the computer never vouched for",
+      "failed",
+      (f) => honest(f, impostor),
+    ],
+    [
+      "a new key it lists as the computer's",
+      "changed",
+      (f) => {
+        f.callbacks.identityKey = base64url(raw(impostor));
+        return honest(f, impostor);
+      },
+    ],
+    [
+      "no proof",
+      "unproven",
+      (f) => {
+        const { ready, offer } = honest(f);
+        return { ready, offer: { ...offer, peer: undefined as never } };
+      },
+    ],
+    [
+      "no word for the service",
+      "unproven",
+      (f) => ({ ...honest(f), ready: { ...f.ready } as Sent["ready"] }),
+    ],
+  ];
+  for (const [what, verdict, attack] of attacks) {
+    const f = fixture();
+    f.pins.set(f.machine, pin);
+    await start(f);
+    await pair(f, attack(f));
+    assert.deepEqual(f.judged, [verdict], what);
+    assert.equal(f.peer.remoteDescription, null, what);
+    assert.equal(f.socket.sent.length, 0, what);
+    assert.deepEqual(f.ended, ["identity"], what);
+    assert.equal(f.pins.get(f.machine), pin, what);
+  }
+  // Unlike an approved connection, a first one is refused without a proof too, whatever the strict setting says.
+  const first = fixture();
+  await start(first);
+  const { ready, offer } = honest(first);
+  await pair(first, { ready, offer: { ...offer, peer: undefined } });
+  assert.deepEqual([first.judged, first.ended], [["unsigned"], ["identity"]]);
 });
