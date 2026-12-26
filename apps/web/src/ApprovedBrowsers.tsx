@@ -155,8 +155,7 @@ export function ApprovedBrowser({
             )}
             <li>
               {others ? "Or on" : "On"} {name} itself, open Beacon Remote, then{" "}
-              <strong>Unattended</strong>,{" "}
-              <strong>Windows sign-in access</strong> and{" "}
+              <strong>Unattended</strong>, <strong>Sign-in access</strong> and{" "}
               <strong>Approve a browser</strong>.
             </li>
           </ul>
