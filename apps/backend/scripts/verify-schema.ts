@@ -71,6 +71,7 @@ try {
       "expires_at",
       "claimed_at",
     ],
+    sign_in_failures: ["account_id", "failures", "since", "warned_at"],
     account_mfa: [
       "account_id",
       "secret",

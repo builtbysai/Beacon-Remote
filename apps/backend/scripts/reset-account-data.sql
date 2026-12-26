@@ -12,7 +12,7 @@ DECLARE
   known text[] := ARRAY[
     'accounts','browser_sessions','enrollments','machines','heartbeat_nonces',
     'audit_events','account_invitations','view_sessions','machine_access',
-    'support_invitations','support_relationships','account_mfa','account_recoveries',
+    'support_invitations','support_relationships','account_mfa','sign_in_failures','account_recoveries',
     'email_verifications','session_quality','team_members','support_links',
     'support_messages','wake_requests','machine_restarts','boot_agents',
     'signin_endpoints','signin_leases','passkeys','signin_links'

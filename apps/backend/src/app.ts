@@ -38,6 +38,7 @@ import { purgeStale } from "./retention.js";
 import { registerDeviceRemoval } from "./device-removal.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
 import { registerMfa } from "./mfa.js";
+import { countWrongPassword } from "./sign-in-warnings.js";
 import { createMailer, type Mailer } from "./mail.js";
 import { registerSessionPeople } from "./session-people.js";
 import { registerSignup } from "./signup.js";
@@ -472,8 +473,14 @@ export async function createApp(
         account?.password_hash,
         parsed.data.password,
       );
-      if (!valid || !account)
+      if (!valid || !account) {
+        // Not waited for: a slower answer would tell that the account exists.
+        if (account)
+          void countWrongPassword(pool, account.id).catch((error: unknown) =>
+            request.log.error({ err: error }, "Could not count a failed login"),
+          );
         return reply.code(401).send({ error: "Invalid login" });
+      }
       // Only after the right password is it said that the address still needs confirming.
       if (!account.email_verified)
         return reply

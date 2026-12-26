@@ -5,6 +5,7 @@ import { hash } from "@node-rs/argon2";
 import { Pool } from "pg";
 import { createApp } from "../src/app.js";
 import { totp } from "../src/mfa.js";
+import { countWrongPassword } from "../src/sign-in-warnings.js";
 import { applyMigrations } from "../src/migrations.js";
 
 const decode = (text: string) => {
@@ -190,10 +191,54 @@ test(
           .statusCode,
         401,
       );
+      // The owner is told, once however often it happens.
+      const unlock = () =>
+        pool.query(
+          "UPDATE account_mfa SET locked_until=NULL WHERE account_id=$1",
+          [id],
+        );
+      const warnings = async (action: string) =>
+        (
+          await pool.query(
+            "SELECT 1 FROM audit_events WHERE account_id=$1 AND action=$2",
+            [id, action],
+          )
+        ).rowCount;
+      assert.equal(await warnings("account.signin.code-failed"), 1);
+      await unlock();
       await pool.query(
-        "UPDATE account_mfa SET locked_until=NULL WHERE account_id=$1",
+        "UPDATE account_mfa SET failures=4 WHERE account_id=$1",
         [id],
       );
+      await post("/api/login/mfa", { challenge: token, code: "654321" });
+      assert.equal(await warnings("account.signin.code-failed"), 1);
+      await unlock();
+
+      // Wrong passwords: nothing for a few, one line for many, and a new count after a quiet quarter of an hour.
+      const refused = await post("/api/login", { email, password: "wrong" });
+      assert.equal(refused.statusCode, 401);
+      const counted = async () =>
+        (
+          await pool.query(
+            "SELECT failures FROM sign_in_failures WHERE account_id=$1",
+            [id],
+          )
+        ).rows[0]?.failures;
+      // The answer does not wait for the count.
+      for (let wait = 0; wait < 100 && !(await counted()); wait++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(await counted(), 1);
+      for (let attempt = 0; attempt < 3; attempt++)
+        await countWrongPassword(pool, id);
+      await pool.query(
+        "UPDATE sign_in_failures SET since=now()-interval '16 minutes' WHERE account_id=$1",
+        [id],
+      );
+      await countWrongPassword(pool, id);
+      assert.equal(await warnings("account.signin.password-failed"), 0);
+      for (let attempt = 0; attempt < 9; attempt++)
+        await countWrongPassword(pool, id);
+      assert.equal(await warnings("account.signin.password-failed"), 1);
 
       // Turning it off needs the password and a code.
       const wrongPassword = await post(
