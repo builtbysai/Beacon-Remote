@@ -245,6 +245,10 @@ export interface Machine {
   temporary?: boolean;
   // The owner asked to uninstall this computer (ADR 0039): pending until it confirms, then uninstalledAt is set.
   // Offline, but another of the owner's computers on the same network can send it a wake signal (ADR 0042).
+  /** The owner's own labels, note and star; shown to the owner only. */
+  tags?: string[];
+  note?: string | null;
+  favourite?: boolean;
   canWake?: boolean;
   uninstallPending?: boolean;
   uninstalledAt?: string | null;

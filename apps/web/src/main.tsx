@@ -7,9 +7,10 @@ import { startingLabel } from "./computer-status.js";
 import { desktopAfterSignIn } from "./signin-handoff.js";
 import {
   favouritesFirst,
-  readFavourites,
-  toggleFavourite,
-} from "./favourites.js";
+  inChoice,
+  matchesSearch,
+  tagsInUse,
+} from "./address-book.js";
 import "./style.css";
 import "./viewer.css";
 import { LiveView, displayName, type ViewGrant } from "./LiveView.js";
@@ -140,7 +141,6 @@ function App() {
   const [theme, setTheme] = useState(readTheme);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
-  const [favourites, setFavourites] = useState<Set<string>>(readFavourites);
   const [groupFilter, setGroupFilter] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -939,10 +939,8 @@ function App() {
       (machine) =>
         // Temporary support computers live in Assist, not in the everyday list.
         !machine.temporary &&
-        (machine.name + " " + (machine.group ?? ""))
-          .toLowerCase()
-          .includes(search.trim().toLowerCase()) &&
-        (groupFilter === "" || machine.group === groupFilter) &&
+        matchesSearch(machine, search.trim()) &&
+        inChoice(machine, groupFilter) &&
         // Revoked computers stay out of the everyday list; they have their own filter.
         (filter === "all"
           ? !machine.revokedAt
@@ -952,7 +950,11 @@ function App() {
                 ? "online"
                 : "offline") === filter),
     ),
-    favourites,
+  );
+  const tags = tagsInUse(
+    (machines ?? []).filter(
+      (machine) => !machine.revokedAt && !machine.temporary,
+    ),
   );
   const groups = [
     ...new Set(
@@ -1453,21 +1455,40 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  {groups.length > 0 && (
+                  {groups.length + tags.length > 0 && (
                     <select
-                      aria-label="Computer group"
+                      aria-label="Group or tag"
                       value={groupFilter}
                       onChange={(event) => {
                         setGroupFilter(event.target.value);
                         setSelected(null);
                       }}
                     >
-                      <option value="">All groups</option>
-                      {groups.map((group) => (
-                        <option key={group} value={group}>
-                          {group}
-                        </option>
-                      ))}
+                      <option value="">
+                        {tags.length === 0
+                          ? "All groups"
+                          : groups.length === 0
+                            ? "All tags"
+                            : "All groups and tags"}
+                      </option>
+                      {groups.length > 0 && (
+                        <optgroup label="Groups">
+                          {groups.map((group) => (
+                            <option key={group} value={`group:${group}`}>
+                              {group}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {tags.length > 0 && (
+                        <optgroup label="Tags">
+                          {tags.map((tag) => (
+                            <option key={tag} value={`tag:${tag}`}>
+                              {tag}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   )}
                 </div>
@@ -1549,15 +1570,17 @@ function App() {
                         }
                         aria-expanded={selected === machine.id}
                       >
-                        {favourites.has(machine.id) && (
+                        {machine.favourite && (
                           <span className="device-favourite" title="Favourite">
                             ★{" "}
                           </span>
                         )}
                         {machine.name}
-                        {machine.group && (
+                        {(machine.group || machine.tags?.length) && (
                           <small className="device-group">
-                            {machine.group}
+                            {[machine.group, ...(machine.tags ?? [])]
+                              .filter(Boolean)
+                              .join(" · ")}
                           </small>
                         )}
                       </button>
@@ -1675,10 +1698,6 @@ function App() {
                     machine={machines.find(
                       (machine) => machine.id === selected,
                     )!}
-                    favourite={favourites.has(selected)}
-                    onToggleFavourite={() =>
-                      setFavourites(toggleFavourite(selected))
-                    }
                     replacesRemoved={replacesRemoved(
                       machines.find((machine) => machine.id === selected)!,
                       machines,

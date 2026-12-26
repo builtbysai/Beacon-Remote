@@ -502,7 +502,7 @@ export async function createApp(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const result = await pool.query(
-      `SELECT m.id,m.name,m.group_name AS "group",m.last_seen_at AS "lastSeenAt",m.revoked_at AS "revokedAt",m.host_instance_id AS "hostInstanceId",
+      `SELECT m.id,m.name,m.group_name AS "group",m.tags,m.note,m.favourite,m.last_seen_at AS "lastSeenAt",m.revoked_at AS "revokedAt",m.host_instance_id AS "hostInstanceId",
        m.host_console_session_id::double precision AS "hostConsoleSessionId",
        translate(encode(m.public_key,'base64'),'+/=','-_') AS "identityKey",
        ${interactiveReadySql} AS online,
@@ -535,6 +535,27 @@ export async function createApp(
     return { sessions: result.rows };
   });
 
+  app.post("/api/machines/:id/favourite", async (request, reply) => {
+    if (!sameOrigin(request))
+      return reply.code(403).send({ error: "Origin rejected" });
+    const account = await owner(request);
+    if (!account) return reply.code(401).send({ error: "Sign in required" });
+    const path = z.object({ id: z.uuid() }).safeParse(request.params);
+    const body = z
+      .object({ favourite: z.boolean() })
+      .strict()
+      .safeParse(request.body);
+    if (!path.success || !body.success)
+      return reply.code(400).send({ error: "Invalid favourite" });
+    const result = await pool.query(
+      "UPDATE machines SET favourite=$3 WHERE id=$1 AND account_id=$2",
+      [path.data.id, account, body.data.favourite],
+    );
+    if (result.rowCount !== 1)
+      return reply.code(404).send({ error: "Computer unavailable" });
+    return { ok: true };
+  });
+
   app.post("/api/machines/:id/name", async (request, reply) => {
     if (!sameOrigin(request))
       return reply.code(403).send({ error: "Origin rejected" });
@@ -546,6 +567,24 @@ export async function createApp(
         name: z.string().trim().min(1).max(80),
         // Omitted leaves the group alone; null or an empty string clears it.
         group: z.string().trim().max(40).nullable().optional(),
+        // The owner's own labels and notes; left out, they stay as they are.
+        tags: z
+          .array(
+            z
+              .string()
+              .trim()
+              .min(1)
+              .max(30)
+              .refine((tag) => !tag.includes(",")),
+          )
+          .max(10)
+          .refine(
+            (tags) =>
+              new Set(tags.map((tag) => tag.toLowerCase())).size ===
+              tags.length,
+          )
+          .optional(),
+        note: z.string().trim().max(1000).nullable().optional(),
       })
       .strict()
       .safeParse(request.body);
@@ -553,7 +592,8 @@ export async function createApp(
       return reply.code(400).send({ error: "Invalid computer name" });
     const setGroup = body.data.group !== undefined;
     const result = await pool.query(
-      `WITH renamed AS (UPDATE machines SET name=$3,group_name=CASE WHEN $4 THEN NULLIF($5,'') ELSE group_name END
+      `WITH renamed AS (UPDATE machines SET name=$3,group_name=CASE WHEN $4 THEN NULLIF($5,'') ELSE group_name END,
+         tags=COALESCE($6::text[],tags),note=CASE WHEN $7 THEN NULLIF($8,'') ELSE note END
          WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL RETURNING id)
        INSERT INTO audit_events(account_id,machine_id,action) SELECT $2,id,'machine.renamed' FROM renamed RETURNING machine_id`,
       [
@@ -562,6 +602,9 @@ export async function createApp(
         body.data.name,
         setGroup,
         body.data.group ?? null,
+        body.data.tags ?? null,
+        body.data.note !== undefined,
+        body.data.note ?? null,
       ],
     );
     if (result.rowCount !== 1)

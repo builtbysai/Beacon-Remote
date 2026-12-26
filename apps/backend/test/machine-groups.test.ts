@@ -69,6 +69,68 @@ test(
         (await rename({ name: "Desk", group: "x".repeat(41) })).statusCode,
         400,
       );
+
+      // Tags and a note stay when left out, and clear with an empty value.
+      const entry = async () => {
+        const { tags, note, favourite } = (
+          await app.inject({ method: "GET", url: "/api/machines", headers })
+        ).json().machines[0];
+        return { tags, note, favourite };
+      };
+      assert.deepEqual(await entry(), {
+        tags: [],
+        note: null,
+        favourite: false,
+      });
+      await rename({ name: "Desk", tags: ["Till", " Front "], note: " Ana " });
+      await rename({ name: "Desk" });
+      assert.deepEqual(await entry(), {
+        tags: ["Till", "Front"],
+        note: "Ana",
+        favourite: false,
+      });
+      for (const bad of [
+        { tags: ["till", "Till"] },
+        { tags: ["a,b"] },
+        { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) },
+        { note: "x".repeat(1001) },
+      ])
+        assert.equal((await rename({ name: "Desk", ...bad })).statusCode, 400);
+      await rename({ name: "Desk", tags: [], note: "" });
+      const star = (
+        favourite: unknown,
+        as: { origin: string; cookie?: string } = headers,
+      ) =>
+        app.inject({
+          method: "POST",
+          url: `/api/machines/${machine}/favourite`,
+          headers: as,
+          payload: { favourite },
+        });
+      assert.equal((await star(true)).statusCode, 200);
+      assert.deepEqual(await entry(), {
+        tags: [],
+        note: null,
+        favourite: true,
+      });
+      assert.equal((await star("yes")).statusCode, 400);
+      assert.equal((await star(true, { origin })).statusCode, 401);
+
+      // Another account can neither read nor change any of it.
+      const other = randomUUID();
+      const otherToken = randomBytes(32).toString("base64url");
+      await pool.query(
+        "INSERT INTO accounts(id,email,password_hash) VALUES ($1,$2,'fixture')",
+        [other, `${other}@example.test`],
+      );
+      await pool.query(
+        "INSERT INTO browser_sessions VALUES ($1,$2,now()+interval '1 hour')",
+        [createHash("sha256").update(otherToken).digest("hex"), other],
+      );
+      const stranger = { origin, cookie: `remote_session=${otherToken}` };
+      assert.equal((await star(false, stranger)).statusCode, 404);
+      assert.equal((await entry()).favourite, true);
+      await pool.query("DELETE FROM accounts WHERE id=$1", [other]);
     } finally {
       await app.close();
       await pool.query("DELETE FROM accounts WHERE id=$1", [account]);
