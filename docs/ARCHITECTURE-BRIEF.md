@@ -24,9 +24,9 @@ differ; some older pages still describe finished work as planned.
 
 **Accounts**
 
-Email and password only: at least 12 characters at sign-up, 16 with an operator's invitation. Email links verify the
-address and reset passwords; they do not sign you in later. Two-step sign-in with an authenticator app is optional. There
-is no Google sign-in and there are no passkeys. A computer is added by approving its short code on the website.
+A passkey, Google or an emailed link; a password of at least 8 characters is the fallback
+([0075](decisions/0075-ways-to-sign-in.md), after `078c5ae7`). Two-step sign-in with an authenticator app is optional.
+A computer is added by approving its short code on the website.
 
 **Unattended access**
 

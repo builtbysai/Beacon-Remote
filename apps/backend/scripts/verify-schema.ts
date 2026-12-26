@@ -4,6 +4,8 @@ if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL required");
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const expected: Record<string, string[]> = {
+    passkeys: ["id", "account_id", "public_key", "counter", "name"],
+    signin_links: ["token_hash", "email", "expires_at"],
     boot_agents: ["machine_id", "public_key", "last_seen_at", "state"],
     signin_endpoints: [
       "machine_id",
