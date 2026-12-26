@@ -132,23 +132,63 @@ pub fn pick() -> windows::core::Result<Option<PathBuf>> {
     }
 }
 
-/// Asks the person for a folder through a short-lived copy of this program (`--pick-folder`), so the dialog runs in
-/// its own process. `None` means they cancelled or the dialog could not open.
+/// A picker running in a short-lived copy of this program. Dropping it closes the picker, so none is left on the
+/// screen when the connection it was for ends.
 #[cfg(windows)]
-pub fn pick_in_child() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let output = std::process::Command::new(exe)
-        .arg("--pick-folder")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
+struct PickerChild(std::process::Child);
+#[cfg(windows)]
+impl Drop for PickerChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Runs `program argument` (a picker) and returns the line it printed. `None` means the person cancelled, the dialog
+/// could not open, or the connection it was for ended first: `connection` is anything that lives as long as that
+/// connection, and the picker closes with it.
+#[cfg(windows)]
+async fn ask_child<T: ?Sized>(
+    program: &Path,
+    argument: &str,
+    connection: std::sync::Weak<T>,
+) -> Option<String> {
+    use std::{io::Read, process::Stdio, time::Duration};
+    let mut child = PickerChild(
+        std::process::Command::new(program)
+            .arg(argument)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?,
+    );
+    let status = loop {
+        if let Some(status) = child.0.try_wait().ok()? {
+            break status;
+        }
+        if connection.strong_count() == 0 {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    if !status.success() || connection.strong_count() == 0 {
         return None;
     }
-    let text = String::from_utf8(output.stdout).ok()?;
+    // One short line, already complete now that the picker has exited.
+    let mut text = String::new();
+    child.0.stdout.take()?.read_to_string(&mut text).ok()?;
     let line = text.lines().next()?.trim();
-    (!line.is_empty()).then(|| PathBuf::from(line))
+    (!line.is_empty()).then(|| line.to_string())
+}
+
+/// Asks the person for a folder through a short-lived copy of this program (`--pick-folder`), so the dialog runs in
+/// its own process and closes when `connection` ends.
+#[cfg(windows)]
+pub async fn pick_in_child<T: ?Sized>(connection: std::sync::Weak<T>) -> Option<PathBuf> {
+    ask_child(&std::env::current_exe().ok()?, "--pick-folder", connection)
+        .await
+        .map(PathBuf::from)
 }
 
 /// Shows the standard Windows print dialog and returns the printer the person picked, if any.
@@ -193,20 +233,8 @@ pub fn pick_printer() -> Option<String> {
 
 /// Asks which printer to use through a short-lived copy of this program (`--pick-printer`), like the folder pick.
 #[cfg(windows)]
-pub fn pick_printer_in_child() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    let output = std::process::Command::new(exe)
-        .arg("--pick-printer")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let line = text.lines().next()?.trim();
-    (!line.is_empty()).then(|| line.to_string())
+pub async fn pick_printer_in_child<T: ?Sized>(connection: std::sync::Weak<T>) -> Option<String> {
+    ask_child(&std::env::current_exe().ok()?, "--pick-printer", connection).await
 }
 
 /// The command-line entry: `beacon-remote-session --choose-drive-folder [--write]`.
@@ -234,6 +262,30 @@ mod tests {
     fn a_missing_folder_is_never_stored() {
         let missing = std::env::temp_dir().join("beacon-picker-definitely-missing");
         assert!(store(&missing, false).is_err());
+    }
+
+    // Stand-ins from Windows itself: one that prints a line and exits, one that keeps running for seconds.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_picker_answers_its_connection_and_closes_with_it() {
+        let connection = std::sync::Arc::new(());
+        let chosen = ask_child(
+            Path::new("where.exe"),
+            "cmd.exe",
+            std::sync::Arc::downgrade(&connection),
+        )
+        .await;
+        assert!(chosen.is_some_and(|line| line.to_lowercase().ends_with("cmd.exe")));
+
+        let started = std::time::Instant::now();
+        let weak = std::sync::Arc::downgrade(&connection);
+        let ends = async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            drop(connection);
+        };
+        let (left, ()) = tokio::join!(ask_child(Path::new("ping.exe"), "127.0.0.1", weak), ends);
+        assert_eq!(left, None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }
 
