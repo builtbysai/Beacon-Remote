@@ -391,7 +391,8 @@ async fn run(
                                 mode,
                                 flags,
                                 paused: crate::pause::is_paused() || !authority.live(),
-                                control: control.load(Ordering::Acquire),
+                                // Someone watching must not replace what the driver copied.
+                                control: control.load(Ordering::Acquire) && crate::driver::is_driving(),
                                 now: Instant::now(),
                             },
                             &mut incoming,
@@ -419,7 +420,8 @@ async fn run(
                             mode,
                             flags,
                             paused: crate::pause::is_paused() || !authority.live(),
-                            control: control.load(Ordering::Acquire),
+                            // Someone watching must not replace what the driver copied.
+                                control: control.load(Ordering::Acquire) && crate::driver::is_driving(),
                             now: Instant::now(),
                         },
                         &mut limiter,

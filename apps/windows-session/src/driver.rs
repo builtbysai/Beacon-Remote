@@ -8,6 +8,10 @@ static DRIVING: AtomicBool = AtomicBool::new(false);
 pub fn is_driving() -> bool {
     DRIVING.load(Ordering::Acquire)
 }
+/// For a process that serves the owner's own connection, whose input is judged elsewhere.
+pub fn assume() {
+    DRIVING.store(true, Ordering::Release);
+}
 /// Takes the server's word from a signaling message; any other message changes nothing. True when it was only that.
 pub fn hear(body: &serde_json::Value) -> bool {
     let word = body["driving"].as_bool();

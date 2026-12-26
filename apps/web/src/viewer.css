@@ -1012,3 +1012,45 @@
   padding: 8px 10px;
   color: var(--v-muted);
 }
+
+/* ---- People on this computer (ADR 0076) --------------------------------------------------------------------- */
+.live-view .session-people {
+  position: relative;
+}
+.live-view .session-people-list {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(340px, calc(100vw - 24px));
+  padding: 12px;
+  border: 1px solid var(--v-line);
+  border-radius: 12px;
+  background: var(--v-raise);
+  color: var(--v-text);
+  font-size: 13px;
+}
+.live-view .session-people-list p {
+  margin: 0 0 8px;
+}
+.live-view .session-people-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.live-view .session-people-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--v-line);
+}
+.live-view .session-people-list li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-view .session-people-list small {
+  display: block;
+  color: var(--v-muted);
+}

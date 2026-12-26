@@ -756,6 +756,14 @@ export function registerSigninAuthority(
         FROM browser_sessions b WHERE s.id=$1 AND b.token_hash=s.browser_token_hash RETURNING s.expires_at`,
         [parsed.data.id],
       );
+      // Someone control was handed to may have left since: then this connection drives again (ADR 0076). Told while the
+      // computer's row is locked, so it cannot cross a hand-over.
+      const others = await client.query<{ driven: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM view_sessions v JOIN signin_leases s ON s.machine_id=v.machine_id
+           WHERE s.id=$1 AND v.driving AND v.status IN ('requested','connecting','active')) AS driven`,
+        [parsed.data.id],
+      );
+      signaling.tellDriver(parsed.data.id, !others.rows[0]!.driven);
       await client.query("COMMIT");
       return {
         scope: "windows:sign-in",

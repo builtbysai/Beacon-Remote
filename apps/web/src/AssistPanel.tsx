@@ -62,7 +62,7 @@ export function AssistPanel({
     } catch (failure) {
       setError(
         failure instanceof ApiError && failure.status === 409
-          ? "That computer is already sharing with someone."
+          ? "That computer already has as many people connected as it can take."
           : "Could not connect. The computer may be offline or access may have ended.",
       );
     } finally {
@@ -89,7 +89,7 @@ export function AssistPanel({
         failure instanceof ApiError && failure.status === 404
           ? "That code didn’t work. Check it or ask for a new one."
           : failure instanceof ApiError && failure.status === 409
-            ? "That computer is already sharing with someone."
+            ? "That computer already has as many people connected as it can take."
             : failure instanceof ApiError
               ? failure.message
               : "Could not connect. Try again.",

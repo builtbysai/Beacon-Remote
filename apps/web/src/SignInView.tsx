@@ -22,6 +22,7 @@ import {
   signedIn,
 } from "./signin-handoff.js";
 import { transferLine, type ViewGrant } from "./LiveView.js";
+import { SessionPeople } from "./SessionPeople.js";
 import {
   DownloadResume,
   FileSender,
@@ -1146,6 +1147,7 @@ export function SignInView({
           </div>
         </div>
         <div className="viewer-spacer" />
+        {!ended && picture && <SessionPeople machineId={machineId} own />}
         <button className="viewer-stop" ref={stopButton} onClick={close}>
           {ended ? "Close" : "Stop control"}
         </button>

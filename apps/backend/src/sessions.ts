@@ -756,6 +756,7 @@ export async function registerSessions(
         wake(session.machine_id);
         return {
           id: session.id,
+          machineId: session.machine_id,
           source: session.source,
           capability: session.capability,
           expiresAtMillis: expiryMillis(),
@@ -857,6 +858,7 @@ export async function registerSessions(
         wake(opened.session.machine_id);
         return {
           id: opened.session.id,
+          machineId: opened.session.machine_id,
           source: opened.session.source,
           capability: opened.session.capability,
           expiresAtMillis: expiryMillis(),
@@ -1102,6 +1104,7 @@ export async function registerSessions(
         wake(opened.session.machine_id);
         return {
           id: opened.session.id,
+          machineId: opened.session.machine_id,
           source: opened.session.source,
           capability: opened.session.capability,
           expiresAtMillis: expiryMillis(),
@@ -1186,6 +1189,7 @@ export async function registerSessions(
       return reply.code(403).send({ error: "Session unavailable" });
     return {
       id: session.id,
+      machineId: session.machine_id,
       source: session.source,
       capability: session.capability,
       expiresAtMillis: expiryMillis(),

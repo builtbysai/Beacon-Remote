@@ -63,6 +63,7 @@ import {
   MAX_WRITE_CHARS,
   type ClipboardMode,
 } from "./clipboard-client.js";
+import { SessionPeople } from "./SessionPeople.js";
 import { approvedInput, approvedInputPrefix } from "./approved-input.js";
 import {
   permissionNames,
@@ -72,6 +73,7 @@ import {
 
 export type ViewGrant = {
   id: string;
+  machineId?: string;
   source: "synthetic" | "desktop";
   capability?: "desktop:view" | "desktop:control";
   expiresAtMillis: number;
@@ -1683,6 +1685,12 @@ export function LiveView({
           </div>
         </div>
         <div className="viewer-spacer" />
+        {!ended && grant.source === "desktop" && (
+          <SessionPeople
+            machineId={machineId ?? grant.machineId}
+            connection={grant.id}
+          />
+        )}
         <button
           className="viewer-menu"
           aria-expanded={menuOpen}
