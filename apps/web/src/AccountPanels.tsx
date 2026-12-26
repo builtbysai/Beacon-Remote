@@ -404,8 +404,8 @@ export function AccountPanels({
             hidden={section !== "account"}
           >
             <AccountIdentity />
+            <SignInSettings />
             <div id="settings-security">
-              <SignInSettings />
               <MfaPanel />
               <div className="quiet-panel">
                 <div className="settings-section-heading">
