@@ -74,3 +74,26 @@ test("a computer that is still starting is waited for, whatever it last reported
     true,
   );
 });
+
+test("a computer that was revoked or removed ends the wait at once; a passing server fault does not", async () => {
+  const answers = (...statuses: number[]) => {
+    const seen = { reads: 0 };
+    globalThis.fetch = (async () => {
+      const status = statuses[Math.min(seen.reads, statuses.length - 1)]!;
+      seen.reads += 1;
+      return new Response(JSON.stringify(signIn), { status });
+    }) as typeof fetch;
+    return seen;
+  };
+  for (const status of [404, 401]) {
+    const seen = answers(status);
+    assert.equal(
+      await wakeSignIn("m", new AbortController().signal, 10_000, 8000),
+      false,
+    );
+    assert.equal(seen.reads, 1);
+  }
+  const seen = answers(503, 200);
+  assert.equal(await wakeSignIn("m", new AbortController().signal), true);
+  assert.equal(seen.reads, 2);
+});
