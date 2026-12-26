@@ -8,6 +8,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// Largest single file, and the most one session may receive.
@@ -125,6 +126,27 @@ struct Parked {
 }
 static PARKED: std::sync::Mutex<Vec<Parked>> = std::sync::Mutex::new(Vec::new());
 const MAX_PARKED: usize = 4;
+
+/// Runs `change` until Windows allows it, for at most `limit`. A virus scanner or the search index often holds a file
+/// for a moment right after it is closed; that must not cost someone a complete upload.
+fn when_free(limit: Duration, mut change: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+    const HELD: [i32; 3] = [5, 32, 33];
+    let started = Instant::now();
+    loop {
+        match change() {
+            Err(error)
+                if error
+                    .raw_os_error()
+                    .is_some_and(|code| HELD.contains(&code))
+                    && started.elapsed() < limit =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+}
 
 /// Deletes every interrupted file kept for resuming.
 pub fn discard_parked() {
@@ -347,7 +369,9 @@ impl Incoming {
         file.flush()?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&self.part, &self.target)?;
+        when_free(Duration::from_secs(3), || {
+            fs::rename(&self.part, &self.target)
+        })?;
         self.done = true;
         beacon_remote_session::drive_exec::mark_from_internet(&self.target);
         note_received(&self.target);
@@ -359,7 +383,7 @@ impl Drop for Incoming {
     fn drop(&mut self) {
         if !self.done && !self.parked {
             self.file.take();
-            let _ = fs::remove_file(&self.part);
+            let _ = when_free(Duration::from_millis(500), || fs::remove_file(&self.part));
         }
     }
 }
@@ -591,6 +615,36 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         )
+    }
+
+    #[test]
+    fn a_file_another_program_holds_for_a_moment_is_still_completed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = temp();
+        let mut incoming = Incoming::begin(&folder, "held.bin", 4).unwrap();
+        incoming.write(b"data").unwrap();
+        // As a virus scanner does: read it, and let nobody rename or delete it meanwhile.
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&incoming.part)
+            .unwrap();
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let sha = hex(&Sha256::digest(b"data"));
+        assert_eq!(incoming.finish(&sha).unwrap(), "held.bin");
+        assert_eq!(fs::read(folder.join("held.bin")).unwrap(), b"data");
+        scanner.join().unwrap();
+        // One that is never let go still ends, and says why.
+        let start = Instant::now();
+        let refused = when_free(Duration::from_millis(100), || {
+            Err(io::Error::from_raw_os_error(32))
+        });
+        assert_eq!(refused.unwrap_err().raw_os_error(), Some(32));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
