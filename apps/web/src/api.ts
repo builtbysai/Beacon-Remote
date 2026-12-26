@@ -5,7 +5,9 @@ export class ApiError extends Error {
         ? "Please sign in."
         : status === 429
           ? "Too many requests. Wait a moment and try again."
-          : "Request failed. Please try again.",
+          : status === 422
+            ? "That password has appeared in a data leak. Choose another one."
+            : "Request failed. Please try again.",
     );
   }
 }

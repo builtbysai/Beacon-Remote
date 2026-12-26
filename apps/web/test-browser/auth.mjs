@@ -96,6 +96,13 @@ const vite = await createServer({
               guestExpiresAt: null,
             },
             "/api/account/sessions": { sessions: [] },
+            "/api/auth/methods": {
+              password: true,
+              google: false,
+              googleAvailable: false,
+              recent: true,
+              passkeys: [],
+            },
             "/api/mfa": { available: false, enabled: false },
             "/api/team": { members: [] },
           }[req.url];
@@ -155,7 +162,8 @@ try {
     );
   }
   await browser.goto(`${origin}/#settings`);
-  await wait("document.querySelector('.login input[name=email]')");
+  await wait("document.querySelector('.login .use-password')");
+  await click(".login .use-password");
   await password();
   await click(".login button[type=button].password-toggle");
   assert.equal(
@@ -193,6 +201,8 @@ try {
   );
   signedIn = false;
   await browser.goto(`${origin}/?fresh#signin`);
+  await wait("document.querySelector('.login .use-password')");
+  await click(".login .use-password");
   await wait("document.querySelector('.login input[name=password]')");
   mode = "hold";
   await password();
@@ -205,6 +215,8 @@ try {
   );
   signedIn = false;
   await browser.goto(`${origin}/?late#signin`);
+  await wait("document.querySelector('.login .use-password')");
+  await click(".login .use-password");
   await wait("document.querySelector('.login input[name=password]')");
   await password();
   await click(".login form > button:last-child");
@@ -216,6 +228,8 @@ try {
   signedIn = false;
   mode = "rate";
   await browser.goto(`${origin}/?rate#signin`);
+  await wait("document.querySelector('.login .use-password')");
+  await click(".login .use-password");
   await wait("document.querySelector('.login input[name=password]')");
   await password();
   await click(".login form > button:last-child");

@@ -33,7 +33,7 @@ cd Beacon-Remote/deploy/self-hosted
 the DNS and firewall steps. `up` builds and starts everything; the website answers once the certificate has been issued,
 usually within a minute.
 
-`first-admin` prints a one-use link that expires in 30 minutes. Open it, choose a password of at least 16 characters, and
+`first-admin` prints a one-use link that expires in 30 minutes. Open it, choose a password of at least 8 characters, and
 that account is yours. Sign-up is closed afterwards: more people join only by invitation (`./beaconctl first-admin` prints a
 new link) or, if you configure email, by public sign-up (below).
 

@@ -1,14 +1,15 @@
 // Read-only account identity, plus export and deletion of an account's own data.
 // Export/deletion need the password again (and the second step when it
-// is on), so a stolen browser session alone cannot take the data or erase the account.
-import { verify } from "@node-rs/argon2";
+// is on), so a stolen browser session alone cannot take the data or erase the account. An account without a password
+// must have signed in within the last minutes instead.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
+import { NO_PASSWORD, passwordMatches } from "./passwords.js";
 
 const confirm = z
   .object({
-    password: z.string().min(1).max(512),
+    password: z.string().min(1).max(512).optional(),
     code: z.string().min(6).max(16).optional(),
   })
   .strict();
@@ -24,6 +25,7 @@ export function registerAccountData(
     check: (account: string, code: string) => Promise<boolean>;
   },
   clearSession: (reply: FastifyReply) => void,
+  fresh: (request: FastifyRequest) => Promise<boolean>,
 ) {
   const limit = { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } };
 
@@ -56,9 +58,14 @@ export function registerAccountData(
       "SELECT password_hash FROM accounts WHERE id=$1",
       [account],
     );
+    const stored = row.rows[0]?.password_hash;
+    if (stored === NO_PASSWORD && !(await fresh(request))) {
+      void reply.code(403).send({ error: "Sign in again first" });
+      return null;
+    }
     const passwordOk =
-      row.rowCount === 1 &&
-      (await verify(row.rows[0]!.password_hash, body.password));
+      stored === NO_PASSWORD ||
+      (await passwordMatches(stored, body.password ?? ""));
     const needsCode = await mfa.enabled(account);
     const codeOk =
       !needsCode || (!!body.code && (await mfa.check(account, body.code)));
@@ -86,6 +93,13 @@ export function registerAccountData(
         )
       )[0],
       twoStepSignIn: await mfa.enabled(account),
+      googleSignIn: Boolean(
+        (await one("SELECT google_subject FROM accounts WHERE id=$1"))[0]
+          ?.google_subject,
+      ),
+      passkeys: await one(
+        `SELECT name,created_at AS "createdAt",last_used_at AS "lastUsedAt" FROM passkeys WHERE account_id=$1 ORDER BY created_at`,
+      ),
       computers: await one(
         `SELECT id,name,created_at AS "createdAt",last_seen_at AS "lastSeenAt",revoked_at AS "revokedAt"
          FROM machines WHERE account_id=$1 ORDER BY created_at`,

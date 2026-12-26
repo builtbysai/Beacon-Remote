@@ -1,5 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js";
+
+/** An account without a password proves itself by having just signed in. */
+const signInAgain = (failure: unknown) =>
+  failure instanceof ApiError && failure.status === 403
+    ? "For your safety, sign out and in again first, then do this within ten minutes."
+    : null;
 
 // Export and deletion of the account's own data. Both ask for the password again, and the authenticator
 // code when two-step sign-in is on, so a borrowed browser session cannot take or erase the account.
@@ -14,7 +20,7 @@ export function DataPanel() {
     const data = new FormData(form);
     const code = String(data.get("code") ?? "").trim();
     return {
-      password: String(data.get("password") ?? ""),
+      password: String(data.get("password") ?? "") || undefined,
       ...(code ? { code } : {}),
       word: String(data.get("confirm") ?? ""),
     };
@@ -40,8 +46,8 @@ export function DataPanel() {
       URL.revokeObjectURL(url);
       setNotice("Your export is ready.");
       form.reset();
-    } catch {
-      setError("The password or code did not work.");
+    } catch (failure) {
+      setError(signInAgain(failure) ?? "The password or code did not work.");
     } finally {
       setBusy(false);
     }
@@ -57,8 +63,11 @@ export function DataPanel() {
       await api("account/delete", { password, code, confirm: word });
       window.location.hash = "#home";
       window.location.reload();
-    } catch {
-      setError("The password, code or confirmation did not work.");
+    } catch (failure) {
+      setError(
+        signInAgain(failure) ??
+          "The password, code or confirmation did not work.",
+      );
       setBusy(false);
     }
   }
@@ -69,12 +78,11 @@ export function DataPanel() {
       <p>Computers, session history and activity. No passwords or keys.</p>
       <form onSubmit={download} className="mfa-form">
         <label>
-          Password
+          Password, if you have one
           <input
             name="password"
             type="password"
             autoComplete="current-password"
-            required
           />
         </label>
         <label>
@@ -106,12 +114,11 @@ export function DataPanel() {
               It can’t be undone. The computers can be paired to a new account.
             </p>
             <label>
-              Password
+              Password, if you have one
               <input
                 name="password"
                 type="password"
                 autoComplete="current-password"
-                required
               />
             </label>
             <label>

@@ -34,6 +34,8 @@ STUN_URL=
 RESEND_API_KEY=
 MAIL_FROM=
 PUBLIC_SIGNUP=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
 EOF
     mkdir -p secrets downloads backups
     cat > secrets/turnserver.conf <<EOF

@@ -11,6 +11,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import type { Config } from "./config.js";
 import type { Mailer } from "./mail.js";
+import { newPassword, type LeakCheck } from "./passwords.js";
 import { accountMail } from "./account-mail.js";
 
 const digest = (value: string) =>
@@ -31,6 +32,8 @@ export function registerSignup(
   sameOrigin: (request: FastifyRequest) => boolean,
   startSession: (accountId: string) => Promise<string>,
   setSessionCookie: (reply: FastifyReply, token: string) => void,
+  leaked: LeakCheck,
+  google: boolean,
 ) {
   const open = Boolean(mailer) && config.PUBLIC_SIGNUP === "true";
   const dailyCap = config.SIGNUPS_PER_DAY ?? 100;
@@ -38,9 +41,7 @@ export function registerSignup(
   const limit = (max: number) => ({
     config: { rateLimit: { max, timeWindow: "1 hour" } },
   });
-  const body = z
-    .object({ email, password: z.string().min(12).max(512) })
-    .strict();
+  const body = z.object({ email, password: newPassword }).strict();
 
   async function sendVerification(accountId: string, to: string) {
     const raw = randomBytes(32).toString("base64url");
@@ -57,10 +58,20 @@ export function registerSignup(
     });
   }
 
+  const room = async () =>
+    Number(
+      (
+        await pool.query<{ count: string }>(
+          "SELECT count(*) FROM accounts WHERE created_at>now()-interval '1 day' AND guest_expires_at IS NULL",
+        )
+      ).rows[0]!.count,
+    ) < dailyCap;
+
   // Whether sign-up is open, so the page can show or hide the form.
   app.get("/api/signup/config", async () => ({
     open,
     emailRecovery: Boolean(mailer),
+    google,
   }));
 
   app.post("/api/signup", limit(5), async (request, reply) => {
@@ -70,10 +81,9 @@ export function registerSignup(
     const parsed = body.safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: "Invalid sign-up" });
-    const recent = await pool.query<{ count: string }>(
-      "SELECT count(*) FROM accounts WHERE created_at>now()-interval '1 day' AND guest_expires_at IS NULL",
-    );
-    if (Number(recent.rows[0]!.count) >= dailyCap)
+    if (await leaked(parsed.data.password))
+      return reply.code(422).send({ error: "That password is in a data leak" });
+    if (!(await room()))
       return reply
         .code(503)
         .send({ error: "Sign-ups are busy. Try again tomorrow." });
@@ -218,5 +228,5 @@ export function registerSignup(
   const timer = setInterval(purge, 10 * 60 * 1000);
   timer.unref();
   app.addHook("onClose", async () => clearInterval(timer));
-  return { open };
+  return { open, room };
 }

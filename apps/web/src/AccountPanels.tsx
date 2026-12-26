@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Empty } from "./Characters.js";
 import { DataPanel } from "./DataPanel.js";
 import { MfaPanel } from "./MfaPanel.js";
+import { SignInSettings } from "./SignInMethods.js";
 import { TeamPanel } from "./TeamPanel.js";
 import { api } from "./api.js";
 import { AccountIdentity } from "./AccountIdentity.js";
@@ -403,6 +404,7 @@ export function AccountPanels({
             hidden={section !== "account"}
           >
             <AccountIdentity />
+            <SignInSettings />
             <div id="settings-security">
               <MfaPanel />
               <div className="quiet-panel">

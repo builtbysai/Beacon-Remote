@@ -1,0 +1,40 @@
+# 0075: Passkeys, Google and emailed links; the password as a fallback
+
+Status: accepted by the owner on December 25, 2026. Built and tested; not deployed when this was written.
+
+## Decision
+
+- **Passkey.** Signs in alone, with no authenticator code: the device and its PIN, fingerprint or face are two steps. The
+  browser must have checked the person. The site is `remote.builtbysai.com` only, not shared with Beacon View.
+- **Google.** Authorization code with PKCE, asking only for the address. The identity is Google's subject, never the
+  address. Accounts are not joined by address alone, as in Beacon View (its ADR 0027): the owner signs in and connects
+  Google in Settings.
+- **Emailed link.** Works once, for 15 minutes, one a minute for each address, and waits for a press because mail scanners
+  open links. The answer never says whether an address has an account.
+- **Password.** Optional. At least 8 characters, no composition rules, and refused when Have I Been Pwned knows it from a
+  leak. Only five characters of its SHA-1 leave the server; if the service cannot be reached the password is accepted.
+- A new address that Google or a link proves makes an account, within the same daily limit as sign-up.
+- Two-step sign-in still asks for its code after a password, a link or Google.
+
+## Safeguards
+
+- An address someone typed first but never confirmed loses that password and those sessions when its owner proves it.
+- Adding or removing a method needs a sign-in within the last ten minutes. So do export and deletion when the account has
+  no password. A new method is announced by email.
+- The last way to sign in cannot be removed.
+- What a browser has started is held in memory for ten minutes, once, behind a cookie only it holds. A restart costs a
+  second try. The callback from Google is not logged, because its address carries a one-use code.
+
+## Settings
+
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, together; without them the button is hidden. The redirect address is
+`<WEB_ORIGIN>/api/auth/google/callback`. Emailed links use the existing `RESEND_API_KEY` and `MAIL_FROM`.
+
+Remote uses **its own Google Cloud project**, not only its own client in Beacon View's. The name, logo and publishing
+status on Google's consent page belong to the project, and View's project also asks for Drive access. Remote already has its
+own sending address on the shared mail domain.
+
+## Not covered
+
+Existing sessions are not ended when a method is removed ("End other browser sessions" does that). Tested with Chrome's virtual authenticator and a stand-in for Google, not
+yet with a real phone or Google itself.

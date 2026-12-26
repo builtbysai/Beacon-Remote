@@ -1,5 +1,6 @@
 // Shared account mail: no remote images/fonts, tracking or raw HTML inputs.
-export type AccountMailKind = "verify" | "recover" | "existing";
+export type AccountMailKind =
+  "verify" | "recover" | "existing" | "signin" | "method";
 const escape = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -44,18 +45,44 @@ export function accountMail(
             footer:
               "If you didn’t request this, ignore this email. Your password has not changed.",
           }
-        : {
-            subject: "Beacon Remote sign-up",
-            title: "You already have an account",
-            action: "Open Beacon Remote",
-            intro:
-              "Someone tried to sign up with this email address, which already has a Beacon Remote account.",
-            expiry:
-              "If this was you, sign in or choose Forgot password on the sign-in page.",
-            footer:
-              "If this wasn’t you, ignore this email. Your account has not changed.",
-          };
-  if (kind !== "existing" && (!expires || expires.length > 40))
+        : kind === "signin"
+          ? {
+              subject: "Your Beacon Remote sign-in link",
+              title: "Sign in to Beacon Remote",
+              action: "Sign in",
+              intro:
+                "Use this link to sign in. If you don’t have an account yet, it makes one for you.",
+              expiry: `This link works once and expires in ${expires}.`,
+              footer:
+                "If you didn’t ask for this, ignore this email. Nobody can sign in without the link; don’t forward it.",
+            }
+          : kind === "method"
+            ? {
+                subject: "New way to sign in to Beacon Remote",
+                title: "A sign-in method was added",
+                action: "Open Beacon Remote",
+                intro:
+                  "A passkey or Google account can now sign in to your Beacon Remote account.",
+                expiry: "You can see and remove it in Settings, under Account.",
+                footer:
+                  "If this wasn’t you, sign in, remove it, end the other browser sessions and reset your password.",
+              }
+            : {
+                subject: "Beacon Remote sign-up",
+                title: "You already have an account",
+                action: "Open Beacon Remote",
+                intro:
+                  "Someone tried to sign up with this email address, which already has a Beacon Remote account.",
+                expiry:
+                  "If this was you, sign in or choose Forgot password on the sign-in page.",
+                footer:
+                  "If this wasn’t you, ignore this email. Your account has not changed.",
+              };
+  if (
+    kind !== "existing" &&
+    kind !== "method" &&
+    (!expires || expires.length > 40)
+  )
     throw new Error("Missing account mail expiry");
   const href = escape(actionUrl.href);
   const text = `Beacon Remote\n\n${content.title}\n\n${content.intro}\n\n${content.action}:\n${actionUrl.href}\n\n${content.expiry}\n\n${content.footer}\n`;
