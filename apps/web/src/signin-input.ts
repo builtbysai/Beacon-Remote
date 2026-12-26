@@ -6,6 +6,7 @@ import {
   signinAttentionResult,
   signinCursor,
   signinEnded,
+  signinIdle,
   signinWindows,
   type SignInContext,
 } from "@beacon-remote/protocol";
@@ -77,6 +78,21 @@ export function signInEnded(raw: string, scope: SignInContext) {
       parsed.data.instanceId === scope.instanceId &&
       parsed.data.consoleSessionId === scope.consoleSessionId
       ? parsed.data.reason
+      : null;
+  } catch {
+    return null;
+  }
+}
+/** In how many seconds the computer ends this unused connection (0: no longer), or null when it is not for this scope. */
+export function signInIdle(raw: string, scope: SignInContext) {
+  try {
+    if (raw.length > 1024 || !raw.includes('"type":"idle"')) return null;
+    const parsed = signinIdle.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    return parsed.data.leaseId === scope.leaseId &&
+      parsed.data.instanceId === scope.instanceId &&
+      parsed.data.consoleSessionId === scope.consoleSessionId
+      ? parsed.data.seconds
       : null;
   } catch {
     return null;

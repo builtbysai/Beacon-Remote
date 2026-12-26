@@ -167,6 +167,9 @@ shrinking the screen into Full HD.
 - **Visible:** a sharing indicator with Stop is on whichever desktop is shown, including the owner's desktop (the
   worker draws it there itself; it does not rely on the user host being started).
 - **Short authority:** the lease still expires every 15 seconds unless renewed; a lost viewer ends media and input.
+  Renewals go on for five minutes at most on the Windows password screen and, once the computer reports its owner's
+  desktop, for as long as any session (`SESSION_MAX_HOURS`, 12). Until December 26, 2026 the five minutes applied to
+  the desktop too, so the connection dropped and came back every five minutes (found on the VM).
 - **Input released** on every desktop switch and on end, as the sign-in input does now.
 - **Logs** keep session ids, decisions and counts only; never pixels, keys or tokens.
 - **UAC:** reaching UAC prompts is a deliberate consequence of following the input desktop for the owner's own

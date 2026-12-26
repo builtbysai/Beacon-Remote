@@ -881,6 +881,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             "displays": local_displays(),
             "viewers": sessions::VIEWERS,
             "personTools": true,
+            "idleEnd": cfg!(feature = "signin-media"),
             "network": network_report(),
         })).send();
         match response {

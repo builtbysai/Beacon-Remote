@@ -34,6 +34,12 @@ pub struct SignInScope {
     state: Mutex<State>,
     local_stop: Arc<AtomicBool>,
     pub(crate) attention: crate::signin_attention::Mailbox,
+    idle: Mutex<Idle>,
+}
+/// The owner's choice to end a connection nobody uses, and when this one was last used.
+struct Idle {
+    minutes: Option<u32>,
+    used: u64,
 }
 pub(crate) struct ScopeOwner(pub Option<Arc<SignInScope>>);
 impl Drop for ScopeOwner {
@@ -82,6 +88,10 @@ impl SignInScope {
             }),
             local_stop,
             attention: crate::signin_attention::Mailbox::default(),
+            idle: Mutex::new(Idle {
+                minutes: None,
+                used: now,
+            }),
         }))
     }
     pub(crate) fn renew(
@@ -119,6 +129,36 @@ impl SignInScope {
         }
         state.deadline = deadline;
         Ok(())
+    }
+    /// The person did something: input, a file, a print job. Keep-alives and pings are not use.
+    pub(crate) fn used(&self) {
+        if let Ok(mut idle) = self.idle.lock() {
+            idle.used = tick();
+        }
+    }
+    /// The owner's choice, repeated with every renewal. A change starts the time anew, so choosing a short time while
+    /// nothing was done for longer still leaves room for the warning.
+    pub(crate) fn end_when_idle(&self, minutes: Option<u32>) {
+        self.end_when_idle_at(minutes, tick());
+    }
+    fn end_when_idle_at(&self, minutes: Option<u32>, now: u64) {
+        if let Ok(mut idle) = self.idle.lock() {
+            if idle.minutes != minutes {
+                *idle = Idle { minutes, used: now };
+            }
+        }
+    }
+    /// How long until this connection ends for lack of use, or None when it stays open.
+    pub(crate) fn idle_left(&self) -> Option<std::time::Duration> {
+        self.idle_left_at(tick())
+    }
+    fn idle_left_at(&self, now: u64) -> Option<std::time::Duration> {
+        let idle = self.idle.lock().ok()?;
+        let allowed = u64::from(idle.minutes?) * 60_000;
+        let quiet = now.saturating_sub(idle.used) / TICKS_PER_MILLISECOND;
+        Some(std::time::Duration::from_millis(
+            allowed.saturating_sub(quiet),
+        ))
     }
     pub fn stop(&self) {
         if let Ok(mut state) = self.state.lock() {
@@ -256,6 +296,25 @@ mod tests {
             1000,
         )
         .unwrap()
+    }
+    #[test]
+    fn an_unused_connection_ends_only_when_the_owner_chose_a_time() {
+        const MINUTE: u64 = 60_000 * TICKS_PER_MILLISECOND;
+        let left = |scope: &SignInScope, now| scope.idle_left_at(now).map(|left| left.as_secs());
+        let scope = fixture(1000 + 15_000 * TICKS_PER_MILLISECOND);
+        assert_eq!(left(&scope, 1000 + 900 * MINUTE), None);
+        // Chosen after a long quiet time: the full time starts now.
+        let chosen = 1000 + 900 * MINUTE;
+        scope.end_when_idle_at(Some(5), chosen);
+        assert_eq!(left(&scope, chosen), Some(300));
+        // Every renewal repeats the choice; that is not use.
+        scope.end_when_idle_at(Some(5), chosen + 4 * MINUTE);
+        assert_eq!(left(&scope, chosen + 4 * MINUTE), Some(60));
+        assert_eq!(left(&scope, chosen + 6 * MINUTE), Some(0));
+        scope.idle.lock().unwrap().used = chosen + 6 * MINUTE;
+        assert_eq!(left(&scope, chosen + 6 * MINUTE), Some(300));
+        scope.end_when_idle_at(None, chosen + 7 * MINUTE);
+        assert_eq!(left(&scope, chosen + 90 * MINUTE), None);
     }
     #[test]
     fn delayed_ipc_cannot_extend_expiry_or_revive_an_ended_scope() {

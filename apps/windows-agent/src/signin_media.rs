@@ -233,6 +233,8 @@ const RECEIVE_BUFFER: u32 = 1024 * 1024;
 const SEND_BUFFER: usize = 1024 * 1024;
 /// Hidden viewer addresses looked up per connection (a browser sends one or two).
 pub(crate) const MAX_LOOKUPS: usize = 4;
+/// How long before an unused connection ends the viewer is asked whether someone is still there.
+const IDLE_WARNING: Duration = Duration::from_secs(60);
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
 /// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
@@ -957,6 +959,7 @@ async fn input(
     let mut sent_size = encoded_size();
     let mut sent_camera = false;
     let mut drove = true;
+    let mut warned = false;
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{
             // Another account signed in on this console: say so before ending, so the viewer does not wait for a
@@ -968,6 +971,23 @@ async fn input(
             }
             scope.authorize_signaling()?;if adapter.is_some(){
             scope.authorize()?;
+            // The owner chose to end a connection nobody uses: ask first, a minute before.
+            let left=scope.idle_left();
+            let ending=left.is_some_and(|left| left<=IDLE_WARNING);
+            if left==Some(Duration::ZERO) {
+                crate::signin_worker::trace("input: not used for the time the owner chose, ending");
+                let ended=serde_json::json!({"type":"ended","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"reason":"idle"});
+                let _=tokio::time::timeout(Duration::from_millis(500),channel.send_text(&ended.to_string())).await;
+                // Time for the viewer to get it before the connection closes.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                return Err(rejected());
+            }
+            if ending!=warned {
+                warned=ending;
+                let seconds=left.filter(|_| ending).map_or(0,|left| left.as_secs().max(1));
+                let idle=serde_json::json!({"type":"idle","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"seconds":seconds});
+                checked(&scope,true,channel.send_text(&idle.to_string())).await?;
+            }
             // Control moved to someone else (ADR 0076): nothing may stay pressed on their desktop.
             let drives=crate::signin_input::driving();
             if drove && !drives {adapter.as_ref().ok_or_else(rejected)?.let_go()?;}

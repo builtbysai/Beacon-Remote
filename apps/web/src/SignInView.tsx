@@ -98,6 +98,16 @@ export function SignInView({
     element.addEventListener("beacon-ended", said);
     return () => element.removeEventListener("beacon-ended", said);
   }, []);
+  // Nobody used the connection for the time the owner chose: the computer asks a minute before it ends it.
+  const [idleWarning, setIdleWarning] = useState(false);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const said = (event: Event) =>
+      setIdleWarning(((event as CustomEvent).detail as number) > 0);
+    element.addEventListener("beacon-idle", said);
+    return () => element.removeEventListener("beacon-idle", said);
+  }, []);
   // Privacy mode on the owner's desktop: the computer's own monitor is blanked while you work. Windows ends it on any
   // screen change (Ctrl+Alt+Del, the lock screen), so leaving the desktop resets it here too.
   const [privacy, setPrivacy] = useState(false);
@@ -705,7 +715,12 @@ export function SignInView({
       setStatus("Sign-in connection ended. Return to Computers to reconnect.");
     };
     const rewake = () => {
-      if (disposed || endedReason.current === "another-user") return;
+      if (
+        disposed ||
+        endedReason.current === "another-user" ||
+        endedReason.current === "idle"
+      )
+        return;
       if (reconnects.current >= 5) {
         endForGood();
         return;
@@ -916,6 +931,16 @@ export function SignInView({
           if (!disposed) {
             setInput(false);
             setPicture(false);
+            setIdleWarning(false);
+            // Ended for lack of use: connecting again by itself would undo it.
+            if (endedReason.current === "idle") {
+              connection.current?.stop();
+              setEnded(true);
+              setStatus(
+                "Disconnected because nobody used this connection. Return to Computers to connect again.",
+              );
+              return;
+            }
             // The computer said another account signed in: nothing to hand over to, so say so and stop here.
             if (endedReason.current === "another-user") {
               connection.current?.stop();
@@ -1154,6 +1179,20 @@ export function SignInView({
               onClick={() => setIdentity(null)}
             >
               OK
+            </button>
+          </p>
+        )}
+        {idleWarning && !ended && (
+          <p className="viewer-status" role="alert">
+            Still there? This connection ends in a minute because nobody has
+            used it.{" "}
+            <button
+              type="button"
+              onClick={() =>
+                video.current?.dispatchEvent(new Event("beacon-still-here"))
+              }
+            >
+              Stay connected
             </button>
           </p>
         )}

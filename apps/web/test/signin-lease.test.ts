@@ -65,12 +65,13 @@ test("HTTP delay and wall-clock rollback do not extend or revive a sign-in lease
   );
 });
 
-test("renewals retain the original absolute limit and cannot substitute an unlimited deadline", () => {
+test("renewals carry a whole session, 15 seconds at a time, and never more than a day", () => {
   const f = fixture();
   const clock = new SignInLeaseClock(f.io.wall() + 15_000, f.anchor(), f.io);
-  for (let ms = 5000; ms < 300_000; ms += 5000) {
+  for (let ms = 5000; ms < 24 * 3_600_000; ms += 5000) {
     f.advance(5000);
-    assert.equal(clock.accept(f.io.wall() + 15_000, f.anchor()), true);
+    // Whatever a renewal claims, it is worth 15 seconds.
+    assert.equal(clock.accept(f.io.wall() + 3_600_000, f.anchor()), true);
   }
   f.advance(5000);
   assert.equal(clock.live(), false);

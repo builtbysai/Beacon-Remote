@@ -758,6 +758,14 @@ export function registerSigninAuthority(
           await client.query("ROLLBACK");
           return reply.code(404).send({ error: "Sign-in lease unavailable" });
         }
+        // Five minutes is the most for the Windows password screen. Once the computer reports its owner's own desktop,
+        // this is their whole session (ADR 0068), so it may last as long as any other: it used to drop and reconnect
+        // every five minutes. The 15 seconds between renewals stay.
+        await client.query(
+          `UPDATE signin_leases s SET deadline=GREATEST(s.deadline,s.created_at+make_interval(hours=>$2))
+           FROM signin_endpoints e WHERE s.id=$1 AND e.machine_id=s.machine_id AND e.state='owner-desktop'`,
+          [parsed.data.id, config.SESSION_MAX_HOURS ?? 12],
+        );
         const renewed = await client.query(
           `UPDATE signin_leases s SET expires_at=LEAST(now()+interval '15 seconds',s.deadline,b.expires_at)
         FROM browser_sessions b WHERE s.id=$1 AND b.token_hash=s.browser_token_hash RETURNING s.expires_at`,
@@ -928,10 +936,16 @@ export function registerSigninAuthority(
         return reply.code(409).send({ error: "Authorization rejected" });
       }
       const lease = (
-        await client.query<{ remaining: number; controller: string }>(
+        await client.query<{
+          remaining: number;
+          controller: string;
+          idle_end: boolean;
+          idle_minutes: number | null;
+        }>(
           `SELECT
         GREATEST(0,FLOOR(EXTRACT(epoch FROM (LEAST(s.expires_at,s.deadline,b.expires_at,e.last_seen_at+interval '15 seconds')-now()))*1000))::int AS remaining,
-        (SELECT email FROM accounts WHERE id=s.account_id) AS controller
+        (SELECT email FROM accounts WHERE id=s.account_id) AS controller,
+        m.idle_end,m.idle_minutes
         ${leaseJoins} WHERE s.id=$1 AND s.machine_id=$2 AND s.instance_id=$3 AND s.console_session_id=$4 AND ${liveLease}`,
           [
             proof.leaseId,
@@ -952,6 +966,8 @@ export function registerSigninAuthority(
         consoleSessionId: proof.consoleSessionId,
         remainingMillis: lease.remaining,
         controller: lease.controller,
+        // Only for a computer that knows the field: an older one refuses a reply with anything new in it.
+        ...(lease.idle_end ? { idleMinutes: lease.idle_minutes } : {}),
         files: false,
         clipboard: false,
         audio: false,

@@ -1979,6 +1979,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                     expires_at_tick,
                     controller,
                     peer,
+                    idle_minutes,
                 } => {
                     if !cfg!(feature = "signin-media") {
                         return Err("Sign-in media is not enabled in this build".into());
@@ -2002,6 +2003,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                     STAGE.store(21, std::sync::atomic::Ordering::Relaxed);
                     if let Some(active) = &scope.0 {
                         active.renew(&lease_id, instance, console, expires_at_tick)?;
+                        active.end_when_idle(idle_minutes);
                     } else {
                         scope.0 = Some(crate::signin_scope::SignInScope::new(
                             lease_id,
@@ -2013,6 +2015,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                         note(machine, "scope created");
                         STAGE.store(22, std::sync::atomic::Ordering::Relaxed);
                         let active = scope.0.as_ref().ok_or("Missing sign-in scope")?.clone();
+                        active.end_when_idle(idle_minutes);
                         let key = worker_key
                             .take()
                             .ok_or("The worker signer was already consumed")?;

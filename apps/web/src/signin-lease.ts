@@ -33,7 +33,10 @@ function stopRemote(io: SignInLeaseIO, id: string) {
 
 // Local expiry never replaces server/native authorization. Anchor before HTTP,
 // so request latency consumes the same lease; wall-clock rollback cannot extend
-// it and no renewal can revive an ended lease or exceed its original five minutes.
+// it and no renewal can revive an ended lease. Each renewal gives at most 15 seconds; how long they go on is the
+// server's to say (five minutes on the Windows password screen, a whole session on the owner's desktop), and never
+// more than a day.
+const MAX_LIFETIME = 24 * 3_600_000;
 export class SignInLeaseClock {
   private ended = false;
   private deadline = 0;
@@ -46,8 +49,8 @@ export class SignInLeaseClock {
     private readonly io: Pick<SignInLeaseIO, "wall" | "monotonic">,
   ) {
     this.issued = { ...issued };
-    this.absolute = issued.monotonic + 300_000;
-    this.absoluteWall = issued.wall + 300_000;
+    this.absolute = issued.monotonic + MAX_LIFETIME;
+    this.absoluteWall = issued.wall + MAX_LIFETIME;
     this.accept(expires, issued);
   }
   accept(expires: number, anchor: Anchor): boolean {

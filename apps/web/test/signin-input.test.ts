@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   signInCursor,
   signInEnded,
+  signInIdle,
   signInDisplay,
   signInInput,
   signInAttentionReply,
@@ -213,5 +214,12 @@ test("the computer's reason for ending is read only for this connection and only
   assert.equal(signInEnded(ended(), scope), "another-user");
   assert.equal(signInEnded(ended({ leaseId: randomUUID() }), scope), null);
   assert.equal(signInEnded(ended({ reason: "anything" }), scope), null);
+  assert.equal(signInEnded(ended({ reason: "idle" }), scope), "idle");
+  const idle = (extra: object = {}) =>
+    ended({ type: "idle", reason: undefined, seconds: 60, ...extra });
+  assert.equal(signInIdle(idle(), scope), 60);
+  assert.equal(signInIdle(idle({ seconds: 0 }), scope), 0);
+  assert.equal(signInIdle(idle({ leaseId: randomUUID() }), scope), null);
+  assert.equal(signInIdle(idle({ seconds: 61 }), scope), null);
   assert.equal(signInEnded(ended({ extra: true }), scope), null);
 });

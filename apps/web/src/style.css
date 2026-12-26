@@ -3918,3 +3918,6 @@ code.hash {
   width: 100%;
   min-height: 44px;
 }
+.idle-end {
+  margin-block: 12px;
+}

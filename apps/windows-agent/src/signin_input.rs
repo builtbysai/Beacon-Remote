@@ -924,6 +924,8 @@ enum SignInEvent {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum AttentionInput {
     SecureAttention {},
+    /// The person answered "Still there?".
+    StillHere {},
     /// Privacy mode on the owner's desktop (ADR 0068): blank the local monitor while the viewer works.
     LocalPrivacy {
         blank: bool,
@@ -962,6 +964,20 @@ enum AttentionInput {
     SelectWindow {
         id: i64,
     },
+}
+impl SignInEvent {
+    /// Whether a person did this. The viewer's page sends the others on its own, also with nobody in front of it.
+    fn is_use(&self) -> bool {
+        !matches!(
+            self,
+            Self::Input(Input::KeepAlive | Input::ReleaseAll)
+                | Self::Attention(
+                    AttentionInput::LatencyPing { .. }
+                        | AttentionInput::LocalCursor { .. }
+                        | AttentionInput::FastFrames {}
+                )
+        )
+    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1088,6 +1104,9 @@ impl SignInInput {
                 &command.instance_id,
                 command.console_session_id,
             )?;
+            if command.input.is_use() {
+                self.scope.used();
+            }
             let mut state = self.state.lock().map_err(|_| rejected())?;
             // Someone else drives (ADR 0076): this connection watches. Its messages still count as a sign of life.
             if !driving() {
@@ -1096,6 +1115,9 @@ impl SignInInput {
             match &command.input {
                 SignInEvent::Input(input) => {
                     state.process(command.sequence, input, signin_scope::tick())
+                }
+                SignInEvent::Attention(AttentionInput::StillHere {}) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())
                 }
                 SignInEvent::Attention(AttentionInput::SecureAttention {}) => {
                     // Shares the input lane's replay sequence. Release all owned
@@ -1334,6 +1356,30 @@ mod tests {
             layout_keys: false,
         };
         (Tracked::new(sink, gate.clone(), 1000).unwrap(), gate)
+    }
+    #[test]
+    fn only_what_a_person_does_counts_as_use() {
+        let is_use = |event: serde_json::Value| {
+            serde_json::from_value::<SignInEvent>(event)
+                .unwrap()
+                .is_use()
+        };
+        for sent_by_the_page in [
+            serde_json::json!({"type":"keep_alive"}),
+            serde_json::json!({"type":"release_all"}),
+            serde_json::json!({"type":"latency_ping","id":1}),
+            serde_json::json!({"type":"local_cursor","on":true}),
+            serde_json::json!({"type":"fast_frames"}),
+        ] {
+            assert!(!is_use(sent_by_the_page));
+        }
+        for done_by_a_person in [
+            serde_json::json!({"type":"still_here"}),
+            serde_json::json!({"type":"type_text","text":"a"}),
+            serde_json::json!({"type":"select_monitor","index":0}),
+        ] {
+            assert!(is_use(done_by_a_person));
+        }
     }
     #[test]
     fn text_the_layout_has_is_typed_as_keys_and_the_rest_as_unicode() {
