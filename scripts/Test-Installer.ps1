@@ -160,10 +160,13 @@ try {
     for ($i = 0; $i -lt 60 -and (Test-Path "$key\Uninstall"); $i++) { Start-Sleep -Milliseconds 500 }
     Start-Sleep 2
     Check (-not $last.HasExited) 'the uninstaller still shows its last message'
+    Check (-not (Get-ChildItem $install -Filter '*Beacon*')) 'nothing waits in the program folder for that message to be closed'
     Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
     Start-Sleep 5
     Check (Test-Path "$install\Uninstall Beacon Remote.exe") 'installing again keeps its own uninstaller'
-    Check (-not (Get-ChildItem $install -Filter 'Uninstall Beacon Remote.*.old')) 'the finished uninstaller is gone'
+    if (-not $last.HasExited) { $last | Stop-Process -Force }
+    Start-Sleep 5
+    Check (-not (Test-Path (Join-Path $env:TEMP "Uninstall Beacon Remote.$($last.Id).old"))) 'the finished uninstaller is gone once its message is closed'
     Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--silent' -WindowStyle Hidden -Wait
     Start-Sleep 5
 

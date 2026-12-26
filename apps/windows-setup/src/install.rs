@@ -487,16 +487,18 @@ fn remove_own_program(context: &Context) {
     match env::current_exe() {
         Ok(exe) if exe.starts_with(&context.install) => {
             // Out of the way first (Windows lets a running program be renamed, not deleted): if Beacon Remote is installed
-            // again while the last message is still open, only this copy goes.
-            let aside = context
-                .install
-                .join(format!("{ASIDE}{}.old", std::process::id()));
-            let exe = match fs::rename(&exe, &aside) {
-                Ok(()) => aside,
-                Err(_) => exe,
-            };
+            // again while the last message is still open, only this copy goes. To the temporary folder if possible, so that
+            // nothing is left in place even if nobody ever closes that message.
+            let name = format!("{ASIDE}{}.old", std::process::id());
+            let exe = [env::temp_dir(), context.install.clone()]
+                .into_iter()
+                .map(|folder| folder.join(&name))
+                .find(|aside| fs::rename(&exe, aside).is_ok())
+                .unwrap_or(exe);
+            // Unknown files are left in place; this only removes an empty folder.
+            let _ = fs::remove_dir(&context.install);
             // The running uninstaller cannot delete itself. A detached command waits until this process has really
-            // exited (its last questions can stay open for a while), then deletes it and the folder if it is empty.
+            // exited (its last message can stay open for days), then deletes it and the folder if it is empty.
             let _ = Command::new("powershell")
                 .args([
                     "-NoProfile",
@@ -514,12 +516,12 @@ fn remove_own_program(context: &Context) {
     }
 }
 
-/// Waits up to ten minutes for the uninstaller (`pid`) to exit, then removes it and its folder; the folder goes only
+/// Waits for the uninstaller (`pid`) to exit, then removes it and its folder; the folder goes only
 /// when empty, so anything else left there stays.
 fn self_delete_script(pid: u32, exe: &Path, folder: &Path) -> String {
     let quote = |path: &Path| path.display().to_string().replace('\'', "''");
     format!(
-        "Wait-Process -Id {pid} -Timeout 600 -ErrorAction SilentlyContinue; \
+        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath '{exe}'); $i++) {{ \
          Remove-Item -LiteralPath '{exe}' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }}; \
          if (-not (Get-ChildItem -LiteralPath '{folder}' -Force -ErrorAction SilentlyContinue)) {{ \
