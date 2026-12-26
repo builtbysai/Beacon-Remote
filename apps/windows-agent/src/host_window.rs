@@ -573,8 +573,7 @@ impl State {
             &if configured && self.signin_setup_incomplete {
                 "On, but not yet at the Windows sign-in screen.".to_owned()
             } else if configured && self.signin_enabled && self.boot_on == Some(true) {
-                "On · your account can connect at any time, also at the Windows sign-in screen."
-                    .to_owned()
+                "On · your account can connect at any time.".to_owned()
             } else if configured {
                 "On · your account can connect after you sign in to Windows.".to_owned()
             } else if self.access.trusted {

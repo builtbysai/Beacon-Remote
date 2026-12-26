@@ -34,6 +34,7 @@ import { api } from "./api.js";
 import { SharedFolder } from "./SharedFolder.js";
 import {
   DriveClient,
+  DriveRefused,
   driveOps,
   readFile,
   type DriveEntry,
@@ -2265,7 +2266,15 @@ export function LiveView({
                   .then((entries) => setDriveEntries(entries))
                   .catch((error: Error) => {
                     setDriveEntries(null);
-                    setDriveError(error.message);
+                    // Not shared yet: ask the person there, who then picks the folder.
+                    if (
+                      error instanceof DriveRefused &&
+                      (error.reason === "not-permitted" ||
+                        error.reason === "no-folder") &&
+                      permissionView.options.includes("drive")
+                    )
+                      permissions.current?.request("drive");
+                    else setDriveError(error.message);
                   });
               }}
             >
