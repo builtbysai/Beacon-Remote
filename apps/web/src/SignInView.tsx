@@ -14,7 +14,7 @@ import {
   trustChangedKey,
   type IdentityVerdict,
 } from "./peer-trust.js";
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js";
 import { signinAuthorityState } from "@beacon-remote/protocol";
 import {
   handoffDesktop,
@@ -802,14 +802,25 @@ export function SignInView({
           setAttempt((value) => value + 1);
           return;
         }
+        let gone = false;
         const now = await api<unknown>(
           `machines/${machineId}/signin-authority`,
           undefined,
           AbortSignal.timeout(3000),
         )
           .then((raw) => signinAuthorityState.safeParse(raw))
-          .catch(() => null);
+          .catch((error: unknown) => {
+            gone = error instanceof ApiError && error.status === 404;
+            return null;
+          });
         if (disposed) return;
+        if (gone) {
+          setEnded(true);
+          setStatus(
+            "Access to this computer was removed, so the connection ended.",
+          );
+          return;
+        }
         if (now?.success && now.data.state === "other-user") {
           endedReason.current = "another-user";
           setEnded(true);
