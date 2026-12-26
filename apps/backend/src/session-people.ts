@@ -49,7 +49,10 @@ export function registerSessionPeople(
   hooks: {
     controlEnabled: boolean;
     // Tells the computer whether this connection's input counts. False when the computer cannot be told.
-    tellDriver(person: { id: string; lease: boolean }, driving: boolean): boolean;
+    tellDriver(
+      person: { id: string; lease: boolean },
+      driving: boolean,
+    ): boolean;
     remove(person: { id: string; lease: boolean }): Promise<void>;
   },
 ) {
@@ -187,7 +190,12 @@ export function registerSessionPeople(
             "UPDATE view_sessions SET driving=true,control_asked_at=NULL WHERE id=$1",
             [person.id],
           );
-        await note(client, machine, "desktop.driver.changed", person.account_id);
+        await note(
+          client,
+          machine,
+          "desktop.driver.changed",
+          person.account_id,
+        );
         return { after: () => hooks.tellDriver(person, true) };
       },
     ),

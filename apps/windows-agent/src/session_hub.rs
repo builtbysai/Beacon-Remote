@@ -42,9 +42,7 @@ struct Helper {
 /// reach the person it was given for. The feature relay's stay below the first of these.
 const QUESTIONS: u32 = 4096;
 fn shown_id(helper: u32, id: u32) -> u32 {
-    helper
-        .wrapping_mul(QUESTIONS)
-        .wrapping_add(id % QUESTIONS)
+    helper.wrapping_mul(QUESTIONS).wrapping_add(id % QUESTIONS)
 }
 
 #[derive(Default)]
