@@ -836,7 +836,7 @@ mod tests {
                 opened(&lane).await;
                 lanes.push((lane, next_channel(&mut channel_list, label).await));
             }
-            assert_eq!(lanes.len(), 9);
+            assert_eq!(lanes.len(), MAX_LANES as usize - 1);
             assert!(link.ended().is_none(), "{:?}", link.ended());
 
             // A lane nobody reads fills only its own window; input still goes through.
