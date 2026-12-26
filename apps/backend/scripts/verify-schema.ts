@@ -182,10 +182,10 @@ try {
   for (const name of requiredConstraints)
     if (!names.has(name)) throw new Error(`Missing schema constraint ${name}`);
   const sessionIndex = await pool.query(
-    "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE c.relname='view_sessions_one_live_machine' AND i.indisunique AND i.indisvalid AND i.indpred IS NOT NULL",
+    "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE c.relname='view_sessions_one_driver' AND i.indisunique AND i.indisvalid AND i.indpred IS NOT NULL",
   );
   if (!sessionIndex.rowCount)
-    throw new Error("Missing active-session uniqueness index");
+    throw new Error("Missing single-driver uniqueness index");
   const signinIndex = await pool.query(
     "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE c.relnamespace='public'::regnamespace AND c.relname='signin_one_controller' AND i.indisunique AND i.indisvalid AND i.indpred IS NOT NULL",
   );
