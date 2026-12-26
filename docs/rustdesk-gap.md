@@ -69,7 +69,11 @@ In the proposed order:
       the VM on December 26: PowerShell as the signed-in owner without administrator rights, Ctrl+C within 35 ms of an
       endless output, Unicode, paste, resize, phone width, exit and start again; one picture a second while hidden; it
       waits while the computer is locked; after eight dropped connections in a row it was back within 9 seconds
-- [ ] A tunnel to a port on the computer or its network. The owner said yes on December 26; needs its decision record
+- [x] A tunnel to a port on the computer or its network ([0082](decisions/0082-a-tunnel-to-a-port.md)). On the VM on
+      December 26: 40 MB each way and 20 connections at once came back identical, 6 ms round trip, the picture kept 21
+      frames a second meanwhile; it came back after a dropped connection; a connection held through a 20-second lock
+      lost nothing and new ones were refused; a page of another site was turned away. The browser's own question before
+      it opens the app was not part of the test
 - [ ] Newer video codecs (H.265, AV1). Today: H.264. Needs a physical computer with a graphics card: the test VM has none
 - [ ] Latency: 71 ms at the median on the test VM; the goal is 25 ms. About 38 ms of that is the VM's own screen
       ([0071](decisions/0071-latency-budget-and-direct-video.md)), so the next step is a physical computer

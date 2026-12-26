@@ -134,6 +134,7 @@
 .tunnel-panel label {
   display: grid;
   gap: 4px;
+  color: var(--v-muted);
   font-size: 14px;
 }
 .tunnel-panel label:first-child {

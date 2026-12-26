@@ -724,6 +724,11 @@ pub fn pair_in_browser(
             }
         }
     }
+    // The code ends with it: approved later, it would add a computer that nobody has the key of.
+    let _ = client
+        .post(server.join("/api/device-pairing/cancel")?)
+        .json(&serde_json::json!({ "pollToken": &*token }))
+        .send();
     Err("Cancelled".into())
 }
 

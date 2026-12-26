@@ -122,6 +122,27 @@ export function registerDevicePairing(
     return { status: "expired" };
   });
 
+  // The device stopped waiting, so nothing would ever collect the approval: the code ends at once. An approval that was
+  // just given is taken back, or the workspace would list a computer that cannot come online.
+  const takeBack = (id: string) =>
+    pool.query(
+      `WITH revoked AS (UPDATE machines SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL AND last_seen_at IS NULL RETURNING id,account_id)
+       INSERT INTO audit_events(account_id,machine_id,action) SELECT account_id,id,'machine.revoked' FROM revoked`,
+      [id],
+    );
+  app.post("/api/device-pairing/cancel", limit(10), async (request, reply) => {
+    const parsed = poll.safeParse(request.body);
+    if (!parsed.success)
+      return reply.code(400).send({ error: "Invalid pairing request" });
+    const pollHash = digest(parsed.data.pollToken);
+    for (const [key, entry] of pending) {
+      if (entry.pollHash !== pollHash) continue;
+      pending.delete(key);
+      if (entry.machineId) await takeBack(entry.machineId);
+    }
+    return { status: "cancelled" };
+  });
+
   // What the signed-in person is about to approve.
   app.post("/api/device-pairing/lookup", limit(20), async (request, reply) => {
     if (!sameOrigin(request))
@@ -179,6 +200,11 @@ export function registerDevicePairing(
       await syncTeam(client, account);
       await client.query("COMMIT");
       entry.machineId = id;
+      // Cancelled while this was being written.
+      if (pending.get(key) !== entry) {
+        await takeBack(id);
+        return reply.code(404).send({ error: "That code was not found" });
+      }
       return { version: 1, machineId: id, name: entry.name };
     } catch {
       await client.query("ROLLBACK");

@@ -16,7 +16,10 @@ function fixture(signedIn: boolean) {
     },
     release: () => undefined,
   };
-  const pool = { connect: async () => client } as unknown as Pool;
+  const pool = {
+    connect: async () => client,
+    query: client.query,
+  } as unknown as Pool;
   const app = Fastify();
   registerDevicePairing(
     app,
@@ -68,6 +71,34 @@ test("a phone asks, a signed-in person approves, and the phone collects its mach
     userCode: typed,
   });
   assert.equal(twice.statusCode, 404);
+});
+
+test("a device that cancels ends its code, and an approval it did not collect is taken back", async () => {
+  const { app, queries } = fixture(true);
+  const ask = async () =>
+    (
+      await post(app, "/api/device-pairing/start", {
+        version: 1,
+        name: "PC",
+        publicKey,
+      })
+    ).json() as { userCode: string; pollToken: string };
+  const early = await ask();
+  const other = await ask();
+  await post(app, "/api/device-pairing/cancel", { pollToken: early.pollToken });
+  const late = await post(app, "/api/device-pairing/approve", {
+    userCode: early.userCode,
+  });
+  assert.equal(late.statusCode, 404);
+  assert.ok(!queries.some((q) => q.startsWith("INSERT INTO machines")));
+
+  await post(app, "/api/device-pairing/approve", { userCode: other.userCode });
+  await post(app, "/api/device-pairing/cancel", { pollToken: other.pollToken });
+  assert.ok(queries.some((q) => q.startsWith("WITH revoked AS")));
+  const gone = await post(app, "/api/device-pairing/poll", {
+    pollToken: other.pollToken,
+  });
+  assert.equal(gone.json().status, "expired");
 });
 
 test("only a signed-in account can look up or approve a code, and bad input is refused", async () => {
