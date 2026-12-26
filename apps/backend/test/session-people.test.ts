@@ -228,6 +228,19 @@ test(
         [people.owner.id],
       );
       assert.equal(activity.rowCount, 5);
+      // Leaving is in the owner's activity with who left, and in that person's own.
+      const left = await pool.query(
+        "SELECT account_id,actor_account_id FROM audit_events WHERE machine_id=$1 AND action='desktop.left' ORDER BY id",
+        [machine],
+      );
+      assert.deepEqual(
+        left.rows.map((row) => [row.account_id, row.actor_account_id]),
+        [
+          [people.watcher.id, null],
+          [people.owner.id, people.watcher.id],
+          [people.owner.id, null],
+        ],
+      );
     } finally {
       for (const socket of sockets) socket.terminate();
       await pool.query("DELETE FROM accounts WHERE id=ANY($1::uuid[])", [

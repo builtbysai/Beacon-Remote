@@ -38,6 +38,12 @@ export function activityLabel(action: string) {
       return "Access revoked";
     case "machine.renamed":
       return "Computer renamed";
+    case "desktop.left":
+      return "Left the computer";
+    case "desktop.driver.changed":
+      return "Took the mouse and keyboard";
+    case "desktop.person.removed":
+      return "Removed from the computer";
     case "desktop.view.accepted":
       return "Viewing approved";
     case "desktop.control.accepted":
@@ -255,7 +261,7 @@ export function AccountPanels({
     (event) =>
       eventFilter === "all" ||
       (eventFilter === "sessions"
-        ? event.action.startsWith("desktop.view.")
+        ? event.action.startsWith("desktop.")
         : event.action.startsWith("machine.")),
   );
   function exportEvents() {
@@ -357,9 +363,7 @@ export function AccountPanels({
                 <li
                   key={event.id}
                   data-kind={
-                    event.action.startsWith("desktop.view.")
-                      ? "session"
-                      : "device"
+                    event.action.startsWith("desktop.") ? "session" : "device"
                   }
                 >
                   <strong>{activityLabel(event.action)}</strong>

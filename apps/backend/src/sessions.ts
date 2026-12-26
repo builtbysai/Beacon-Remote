@@ -419,7 +419,18 @@ export async function registerSessions(
     }
     try {
       await pool.query(
-        "UPDATE view_sessions SET status=$2 WHERE id=$1 AND status IN ('requested','connecting','active')",
+        // Someone who was connected has left: the activity of that person and of the computer's owner says so.
+        `WITH was AS (
+          SELECT id,status FROM view_sessions WHERE id=$1 AND status IN ('requested','connecting','active') FOR UPDATE
+        ), ended AS (
+          UPDATE view_sessions s SET status=$2 FROM was WHERE s.id=was.id
+          RETURNING s.account_id,s.machine_id,was.status AS before
+        )
+        INSERT INTO audit_events(account_id,machine_id,action,actor_account_id)
+        SELECT account_id,machine_id,'desktop.left',NULL::uuid FROM ended WHERE before='active'
+        UNION ALL
+        SELECT m.account_id,m.id,'desktop.left',e.account_id FROM ended e JOIN machines m ON m.id=e.machine_id
+        WHERE e.before='active' AND m.account_id<>e.account_id`,
         [id, status],
       );
     } finally {

@@ -23,7 +23,7 @@ PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on ave
 - [ ] Ask for control, hand it over, take it back: passed on the VM, not live yet
 - [ ] Who is connected, on the computer's sharing notice and in the viewer; the owner can remove anyone
 - [ ] Capture and encode once for all viewers
-- [ ] Every join, leave and change of driver in the activity log
+- [ ] Every join, leave and change of driver in the activity log: built and tested on the server, not live yet
 - [ ] Relay limits sized for it
 
 ## 3. The rest of the gap
