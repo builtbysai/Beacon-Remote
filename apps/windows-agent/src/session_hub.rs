@@ -20,8 +20,10 @@ use std::{
 pub struct View {
     /// A request waiting for an answer, and when it was received.
     pub prompt: Option<(Prompt, Instant)>,
-    /// A session in progress.
+    /// A session in progress: the one that drives, or the first.
     pub session: Option<SessionState>,
+    /// Everyone connected (ADR 0076), in the order they came, `session` among them.
+    pub people: Vec<SessionState>,
 }
 impl View {
     pub fn active(&self) -> bool {
@@ -29,11 +31,26 @@ impl View {
     }
 }
 
+/// One connected person's helper process.
+struct Helper {
+    number: u32,
+    prompt: Option<(Prompt, Instant)>,
+    session: Option<SessionState>,
+    pipe: Weak<Mutex<ChildStdin>>,
+}
+/// Every helper counts its own questions from one. On screen each gets a number of its own, so an answer can only
+/// reach the person it was given for. The feature relay's stay below the first of these.
+const QUESTIONS: u32 = 4096;
+fn shown_id(helper: u32, id: u32) -> u32 {
+    helper.wrapping_mul(QUESTIONS).wrapping_add(id % QUESTIONS)
+}
+
 #[derive(Default)]
 struct Hub {
-    view: View,
-    pipe: Option<Weak<Mutex<ChildStdin>>>,
-    generation: u64,
+    helpers: Vec<Helper>,
+    helper_number: u32,
+    #[cfg(test)]
+    seeded: Option<View>,
     /// ADR 0068 stage 2: the owner's feature relay, a second, long-lived helper that only ever asks live permission
     /// questions for the one console connection. Kept apart so a desktop session never replaces it.
     relay: Option<Weak<Mutex<ChildStdin>>>,
@@ -41,12 +58,10 @@ struct Hub {
     relay_generation: u64,
 }
 static HUB: Mutex<Hub> = Mutex::new(Hub {
-    view: View {
-        prompt: None,
-        session: None,
-    },
-    pipe: None,
-    generation: 0,
+    helpers: Vec::new(),
+    helper_number: 0,
+    #[cfg(test)]
+    seeded: None,
     relay: None,
     relay_prompt: None,
     relay_generation: 0,
@@ -107,14 +122,20 @@ pub fn attach_relay(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
     });
 }
 
-/// Starts reading a new helper's reports. Only one desktop-session helper runs at a time.
+/// Starts reading a new helper's reports, beside those already running.
 pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
-    let generation = {
+    let number = {
         let mut hub = hub();
-        hub.generation += 1;
-        hub.view = View::default();
-        hub.pipe = Some(Arc::downgrade(pipe));
-        hub.generation
+        // Never zero: those numbers are the feature relay's.
+        hub.helper_number = hub.helper_number % (u32::MAX / QUESTIONS) + 1;
+        let number = hub.helper_number;
+        hub.helpers.push(Helper {
+            number,
+            prompt: None,
+            session: None,
+            pipe: Arc::downgrade(pipe),
+        });
+        number
     };
     let writer = Arc::downgrade(pipe);
     thread::spawn(move || {
@@ -136,26 +157,25 @@ pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
                 continue;
             };
             let mut hub = hub();
-            if hub.generation != generation {
+            let Some(helper) = hub.helpers.iter_mut().find(|h| h.number == number) else {
                 return;
-            }
+            };
             match message {
-                ToHost::Prompt(prompt) => hub.view.prompt = Some((prompt, Instant::now())),
+                ToHost::Prompt(prompt) => helper.prompt = Some((prompt, Instant::now())),
                 ToHost::Withdraw { id } => {
-                    if hub.view.prompt.as_ref().is_some_and(|(p, _)| p.id == id) {
-                        hub.view.prompt = None;
+                    if helper.prompt.as_ref().is_some_and(|(p, _)| p.id == id) {
+                        helper.prompt = None;
                     }
                 }
-                ToHost::State(state) => hub.view.session = Some(state),
-                ToHost::Ended => hub.view = View::default(),
+                ToHost::State(state) => helper.session = Some(state),
+                ToHost::Ended => {
+                    helper.prompt = None;
+                    helper.session = None;
+                }
             }
         }
-        let mut hub = hub();
-        if hub.generation == generation {
-            // The helper is gone: nothing is being asked and nothing is being shared.
-            hub.view = View::default();
-            hub.pipe = None;
-        }
+        // The helper is gone: it asks nothing and shares nothing.
+        hub().helpers.retain(|helper| helper.number != number);
     });
 }
 
@@ -167,27 +187,50 @@ fn write(pipe: &Mutex<ChildStdin>, message: &ToHelper) {
     }
 }
 
-fn current_pipe() -> Option<Arc<Mutex<ChildStdin>>> {
-    hub().pipe.as_ref().and_then(Weak::upgrade)
+fn helper_pipes() -> Vec<Arc<Mutex<ChildStdin>>> {
+    hub()
+        .helpers
+        .iter()
+        .filter_map(|helper| helper.pipe.upgrade())
+        .collect()
 }
 
 fn relay_pipe() -> Option<Arc<Mutex<ChildStdin>>> {
     hub().relay.as_ref().and_then(Weak::upgrade)
 }
 
-/// The latest reports: the desktop session's question first, otherwise the relay's.
+/// The latest reports: one question at a time, a person's before the relay's, and everyone connected.
 pub fn view() -> View {
     let hub = hub();
-    let mut view = hub.view.clone();
-    if view.prompt.is_none() {
-        view.prompt = hub.relay_prompt.clone();
+    #[cfg(test)]
+    if let Some(view) = &hub.seeded {
+        return view.clone();
     }
-    view
+    let prompt = hub.helpers.iter().find_map(|helper| {
+        helper.prompt.clone().map(|(mut prompt, at)| {
+            prompt.id = shown_id(helper.number, prompt.id);
+            (prompt, at)
+        })
+    });
+    let people: Vec<_> = hub
+        .helpers
+        .iter()
+        .filter_map(|helper| helper.session.clone())
+        .collect();
+    View {
+        prompt: prompt.or_else(|| hub.relay_prompt.clone()),
+        session: people
+            .iter()
+            .find(|person| person.driving)
+            .or(people.first())
+            .cloned(),
+        people,
+    }
 }
 
-/// A message for the desktop-session helper, if one is running.
+/// A message for every desktop-session helper: Stop, Pause and the rest mean everyone who is connected.
 pub fn send(message: &ToHelper) {
-    if let Some(pipe) = current_pipe() {
+    for pipe in helper_pipes() {
         write(&pipe, message);
     }
 }
@@ -211,11 +254,7 @@ pub fn alive() {
 
 /// The person's answer to the pending request. Decline is `allow: false`.
 pub fn answer(id: u32, allow: bool, control: bool, files: bool, recording: bool, audio: bool) {
-    // The question on screen is the desktop session's when it has one (see `view`); otherwise the relay's.
-    let for_relay = {
-        let hub = hub();
-        hub.view.prompt.is_none() && hub.relay_prompt.as_ref().is_some_and(|(p, _)| p.id == id)
-    };
+    let for_relay = hub().relay_prompt.as_ref().is_some_and(|(p, _)| p.id == id);
     if for_relay {
         if let Some(pipe) = relay_pipe() {
             // The relay asks only about a feature scope; it never grants control, recording or sound.
@@ -237,7 +276,15 @@ pub fn answer(id: u32, allow: bool, control: bool, files: bool, recording: bool,
         }
         return;
     }
-    if let Some(pipe) = current_pipe() {
+    // Only the helper that asked exactly this. The request is closed on this side now; a second click cannot answer
+    // it again.
+    let asked = hub().helpers.iter_mut().find_map(|helper| {
+        let (prompt, _) = helper
+            .prompt
+            .take_if(|(prompt, _)| shown_id(helper.number, prompt.id) == id)?;
+        Some((prompt.id, helper.pipe.upgrade()?))
+    });
+    if let Some((id, pipe)) = asked {
         write(
             &pipe,
             &ToHelper::Answer {
@@ -250,17 +297,12 @@ pub fn answer(id: u32, allow: bool, control: bool, files: bool, recording: bool,
             },
         );
     }
-    // The request is closed on this side now; a second click cannot answer it again.
-    let mut hub = hub();
-    if hub.view.prompt.as_ref().is_some_and(|(p, _)| p.id == id) {
-        hub.view.prompt = None;
-    }
 }
 
 /// Shows a made-up state, for the preview test.
 #[cfg(test)]
 pub(crate) fn seed(view: View) {
-    hub().view = view;
+    hub().seeded = Some(view);
 }
 
 /// How long is left to answer a prompt, from when it arrived.
@@ -271,6 +313,14 @@ pub fn time_left(prompt: &(Prompt, Instant)) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_question_on_screen_has_a_number_of_its_own() {
+        // Two helpers both asking their first question, and the relay's first.
+        assert_ne!(shown_id(1, 1), shown_id(2, 1));
+        assert!(shown_id(1, 0) >= QUESTIONS);
+        assert_eq!(shown_id(3, 7), shown_id(3, 7));
+    }
 
     #[test]
     fn time_left_counts_down_from_when_the_request_arrived() {

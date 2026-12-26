@@ -316,6 +316,10 @@ where
                 match message {
                     Some(Ok(Message::Text(text))) if text.len() <= 65536 => {
                         let body: Value = serde_json::from_str(&text)?;
+                        // Control may move while the person here is still deciding (ADR 0076).
+                        if crate::driver::hear(&body) {
+                            continue;
+                        }
                         match body["type"].as_str() {
                             Some("joined") if !joined && body["role"] == "machine" && body["source"] == "desktop" && (!control || body["capability"] == "desktop:control") => joined = true,
                             Some("ended") => return Ok(false),
@@ -1153,6 +1157,7 @@ impl SignalSocket {
                                         }
                                         continue;
                                     }
+                                    if crate::driver::hear(&body) {continue;}
                                     if body["type"] == "ended" {break;}
                                     if body["type"] == "viewer-detached" {
                                         viewer.store(u64::MAX, Ordering::Release);

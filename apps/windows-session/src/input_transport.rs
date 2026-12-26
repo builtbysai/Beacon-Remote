@@ -109,6 +109,7 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
     // A viewer that goes quiet (a network blip, a phone stalling during a full-screen change) has its
     // held keys and buttons released at once, but its control continues if it comes back soon.
     let mut quiet = false;
+    let mut drove = false;
     loop {
         tokio::select! {
             _ = tick.tick() => {
@@ -119,6 +120,11 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
                     desktop.release_held();
                     quiet = true;
                 }
+                // Control moved to someone else: nothing may stay pressed on their desktop.
+                if drove && !crate::driver::is_driving() {
+                    desktop.release_held();
+                }
+                drove = crate::driver::is_driving();
                 if opened {
                     let lifetime = remaining(authority.lease.load(Ordering::Acquire), authority.epoch.elapsed().as_millis() as u64).ok_or(())?;
                     desktop.renew(&authority.session, &authority.session, lifetime, Instant::now()).map_err(|_| ())?;
@@ -146,6 +152,10 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
                     // While sharing is paused nothing is injected and nothing stays pressed.
                     if crate::pause::is_paused() {
                         desktop.release_held();
+                        continue;
+                    }
+                    // Someone else drives (ADR 0076): only the sign of life counts.
+                    if !crate::driver::is_driving() {
                         continue;
                     }
                     desktop.input(&body.session_id, &body.lease_id, &body.input, Instant::now()).map_err(|_| ())?;

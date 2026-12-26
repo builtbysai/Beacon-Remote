@@ -163,6 +163,7 @@ where
         #[cfg(windows)]
         crate::clipboard::OWNER_AUTOMATIC.store(true, Ordering::Release);
     }
+    crate::driver::assume();
     let indicator_control = Arc::new(AtomicBool::new(true));
     let workers = [
         crate::files_transport::start(

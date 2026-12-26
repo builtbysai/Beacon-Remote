@@ -27,7 +27,7 @@ import {
 } from "./signin-shared.js";
 import { registerSigninSignaling } from "./signin-signaling.js";
 import { registerSigninHandoff } from "./signin-handoff.js";
-import { machinePolling } from "./machine-polling.js";
+import { machinePolling, viewerPolling } from "./machine-polling.js";
 
 const pathSchema = z.object({ id: z.uuid() });
 // Locked and reporting, but without a worker on the password prompt (the lock-screen
@@ -86,6 +86,8 @@ export function registerSigninAuthority(
   config: Config,
   owner: (request: FastifyRequest) => Promise<string | null>,
   stopDesktop: (id: string) => Promise<void>,
+  // Tells an ordinary connection whether its input counts; false when the computer cannot be told.
+  tellDriver: (id: string, driving: boolean) => boolean,
 ) {
   const enabled =
     config.SIGNIN_AUTHORITY_ENABLED === "true" &&
@@ -141,7 +143,7 @@ export function registerSigninAuthority(
   // Local Disable must still lower backend authority when rollout is off or
   // the worker has already exited. Only the separately registered service key
   // can sign this purpose; no request here can enable access or launch a worker.
-  app.post("/api/signin/disable", async (request, reply) => {
+  app.post("/api/signin/disable", machinePolling, async (request, reply) => {
     const parsed = signinDisableProof.safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: "Invalid Disable proof" });
@@ -651,17 +653,25 @@ export function registerSigninAuthority(
         "UPDATE signin_leases SET ended_at=now(),ended_reason='expired' WHERE machine_id=$1 AND ended_at IS NULL AND expires_at<=now()",
         [parsed.data.id],
       );
-      const busy = await client.query(
-        `SELECT 1 FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL
-        UNION ALL SELECT 1 FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active') AND expires_at>now()`,
+      // Others may stay connected if the computer can serve one more (ADR 0076), but the owner drives.
+      const busy = await client.query<{ full: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL)
+          OR (SELECT count(*) FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active') AND expires_at>now())
+             >= CASE WHEN viewer_limit>1 THEN viewer_limit ELSE 1 END AS full FROM machines WHERE id=$1`,
         [parsed.data.id],
       );
-      if (busy.rowCount) {
+      if (busy.rows[0]!.full) {
         await client.query("ROLLBACK");
         return reply
           .code(409)
           .send({ error: "A controller is already active" });
       }
+      const drivers = await client.query<{ id: string }>(
+        "UPDATE view_sessions SET driving=false WHERE machine_id=$1 AND driving AND status IN ('requested','connecting','active') RETURNING id",
+        [parsed.data.id],
+      );
+      // A driver whose computer cannot be told to drop its input is disconnected instead.
+      const untold = drivers.rows.filter((row) => !tellDriver(row.id, false));
       // Bind authority to the exact live browser login, endpoint generation and console.
       // Logging out, rebinding, console switch, or signed-in state cannot inherit it.
       const created = await client.query(
@@ -688,6 +698,7 @@ export function registerSigninAuthority(
         [account, parsed.data.id],
       );
       await client.query("COMMIT");
+      for (const row of untold) await stopDesktop(row.id);
       return {
         id: created.rows[0].id,
         scope: "windows:sign-in",
@@ -707,105 +718,125 @@ export function registerSigninAuthority(
     }
   });
 
-  app.post("/api/signin/leases/:id/renew", async (request, reply) => {
-    if (request.headers.origin !== config.WEB_ORIGIN)
-      return reply.code(403).send({ error: "Origin rejected" });
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    if (!mediaEnabled)
-      return reply.code(503).send({ error: "Sign-in authority disabled" });
-    const parsed = pathSchema.safeParse(request.params);
-    if (
-      !parsed.success ||
-      !z
-        .object({})
-        .strict()
-        .safeParse(request.body ?? {}).success
-    )
-      return reply.code(400).send({ error: "Invalid sign-in lease" });
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      // Lock the machine before any lease/policy/browser row, matching worker
-      // upgrade and transport teardown even when those race this renewal.
-      await client.query(
-        "SELECT m.id FROM machines m JOIN signin_leases s ON s.machine_id=m.id WHERE s.id=$1 FOR UPDATE OF m",
-        [parsed.data.id],
-      );
-      const current = await client.query(
-        `SELECT s.id ${leaseJoins} WHERE s.id=$1 AND s.account_id=$2 AND s.browser_token_hash=$3 AND ${liveLease} FOR UPDATE OF m,e,s,b,p`,
-        [parsed.data.id, account, digest(request.cookies.remote_session ?? "")],
-      );
-      if (!current.rowCount) {
-        await client.query("ROLLBACK");
-        return reply.code(404).send({ error: "Sign-in lease unavailable" });
-      }
-      const renewed = await client.query(
-        `UPDATE signin_leases s SET expires_at=LEAST(now()+interval '15 seconds',s.deadline,b.expires_at)
+  app.post(
+    "/api/signin/leases/:id/renew",
+    viewerPolling,
+    async (request, reply) => {
+      if (request.headers.origin !== config.WEB_ORIGIN)
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      if (!mediaEnabled)
+        return reply.code(503).send({ error: "Sign-in authority disabled" });
+      const parsed = pathSchema.safeParse(request.params);
+      if (
+        !parsed.success ||
+        !z
+          .object({})
+          .strict()
+          .safeParse(request.body ?? {}).success
+      )
+        return reply.code(400).send({ error: "Invalid sign-in lease" });
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // Lock the machine before any lease/policy/browser row, matching worker
+        // upgrade and transport teardown even when those race this renewal.
+        await client.query(
+          "SELECT m.id FROM machines m JOIN signin_leases s ON s.machine_id=m.id WHERE s.id=$1 FOR UPDATE OF m",
+          [parsed.data.id],
+        );
+        const current = await client.query(
+          `SELECT s.id ${leaseJoins} WHERE s.id=$1 AND s.account_id=$2 AND s.browser_token_hash=$3 AND ${liveLease} FOR UPDATE OF m,e,s,b,p`,
+          [
+            parsed.data.id,
+            account,
+            digest(request.cookies.remote_session ?? ""),
+          ],
+        );
+        if (!current.rowCount) {
+          await client.query("ROLLBACK");
+          return reply.code(404).send({ error: "Sign-in lease unavailable" });
+        }
+        const renewed = await client.query(
+          `UPDATE signin_leases s SET expires_at=LEAST(now()+interval '15 seconds',s.deadline,b.expires_at)
         FROM browser_sessions b WHERE s.id=$1 AND b.token_hash=s.browser_token_hash RETURNING s.expires_at`,
-        [parsed.data.id],
-      );
-      await client.query("COMMIT");
-      return {
-        scope: "windows:sign-in",
-        expiresAtMillis: renewed.rows[0].expires_at.getTime(),
-      };
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
-  });
+          [parsed.data.id],
+        );
+        // Someone control was handed to may have left since: then this connection drives again (ADR 0076). Told while the
+        // computer's row is locked, so it cannot cross a hand-over.
+        const others = await client.query<{ driven: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM view_sessions v JOIN signin_leases s ON s.machine_id=v.machine_id
+           WHERE s.id=$1 AND v.driving AND v.status IN ('requested','connecting','active')) AS driven`,
+          [parsed.data.id],
+        );
+        signaling.tellDriver(parsed.data.id, !others.rows[0]!.driven);
+        await client.query("COMMIT");
+        return {
+          scope: "windows:sign-in",
+          expiresAtMillis: renewed.rows[0].expires_at.getTime(),
+        };
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  );
 
-  app.post("/api/signin/leases/:id/stop", async (request, reply) => {
-    if (request.headers.origin !== config.WEB_ORIGIN)
-      return reply.code(403).send({ error: "Origin rejected" });
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    const parsed = pathSchema.safeParse(request.params);
-    if (!parsed.success)
-      return reply.code(400).send({ error: "Invalid sign-in lease" });
-    const client = await pool.connect();
-    let changed: boolean;
-    let desktop: string | undefined;
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "SELECT m.id FROM machines m JOIN signin_leases s ON s.machine_id=m.id WHERE s.id=$1 AND s.account_id=$2 FOR NO KEY UPDATE OF m",
-        [parsed.data.id, account],
-      );
-      const stopped = await client.query(
-        `WITH stopped AS (
+  app.post(
+    "/api/signin/leases/:id/stop",
+    viewerPolling,
+    async (request, reply) => {
+      if (request.headers.origin !== config.WEB_ORIGIN)
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const parsed = pathSchema.safeParse(request.params);
+      if (!parsed.success)
+        return reply.code(400).send({ error: "Invalid sign-in lease" });
+      const client = await pool.connect();
+      let changed: boolean;
+      let desktop: string | undefined;
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          "SELECT m.id FROM machines m JOIN signin_leases s ON s.machine_id=m.id WHERE s.id=$1 AND s.account_id=$2 FOR NO KEY UPDATE OF m",
+          [parsed.data.id, account],
+        );
+        const stopped = await client.query(
+          `WITH stopped AS (
       UPDATE signin_leases SET ended_at=COALESCE(ended_at,now()),ended_reason='stopped',handoff_expires_at=NULL
         WHERE id=$1 AND account_id=$2 AND ended_reason IS DISTINCT FROM 'stopped' RETURNING machine_id)
       INSERT INTO audit_events(account_id,machine_id,action) SELECT $2,machine_id,'signin.lease.stopped' FROM stopped RETURNING machine_id`,
-        [parsed.data.id, account],
-      );
-      changed = Boolean(stopped.rowCount);
-      desktop =
-        (
-          await client.query(
-            "SELECT handoff_session_id FROM signin_leases WHERE id=$1 AND account_id=$2",
-            [parsed.data.id, account],
-          )
-        ).rows[0]?.handoff_session_id ?? undefined;
-      if (desktop)
-        await client.query(
-          "UPDATE view_sessions SET status='ended' WHERE id=$1 AND status IN ('requested','connecting','active')",
-          [desktop],
+          [parsed.data.id, account],
         );
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
-    if (changed) await signaling.stopLease(parsed.data.id);
-    if (desktop) await stopDesktop(desktop);
-    return { ok: true, changed };
-  });
+        changed = Boolean(stopped.rowCount);
+        desktop =
+          (
+            await client.query(
+              "SELECT handoff_session_id FROM signin_leases WHERE id=$1 AND account_id=$2",
+              [parsed.data.id, account],
+            )
+          ).rows[0]?.handoff_session_id ?? undefined;
+        if (desktop)
+          await client.query(
+            "UPDATE view_sessions SET status='ended' WHERE id=$1 AND status IN ('requested','connecting','active')",
+            [desktop],
+          );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      if (changed) await signaling.stopLease(parsed.data.id);
+      if (desktop) await stopDesktop(desktop);
+      return { ok: true, changed };
+    },
+  );
 
   // Discovery conveys no media grant. The endpoint must separately authorize
   // the returned ID, with a fresh proof and nonce, before worker delivery.
@@ -862,7 +893,7 @@ export function registerSigninAuthority(
       client.release();
     }
   });
-  app.post("/api/signin/authorize", async (request, reply) => {
+  app.post("/api/signin/authorize", machinePolling, async (request, reply) => {
     if (!mediaEnabled)
       return reply.code(503).send({ error: "Sign-in authority disabled" });
     const parsed = signinLeaseProof.safeParse(request.body);
@@ -934,4 +965,5 @@ export function registerSigninAuthority(
       client.release();
     }
   });
+  return signaling;
 }

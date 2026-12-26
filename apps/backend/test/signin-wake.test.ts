@@ -309,6 +309,34 @@ test(
         url: "/api/signup/config",
       });
       assert.notEqual(page.statusCode, 429);
+      // And the other way round: a house full of open pages uses up the shared budget, and the connections there must
+      // still be confirmed, renewed and stopped. On the lab VM a refused confirmation ended them once a minute.
+      let refused = false;
+      for (let look = 0; look < 130; look++)
+        refused ||=
+          (await app.inject({ url: "/api/signup/config" })).statusCode === 429;
+      assert.equal(refused, true);
+      const id = randomUUID();
+      for (const route of [
+        "agent/heartbeat",
+        "signin/authorize",
+        "signin/disable",
+        `signin/leases/${id}/renew`,
+        `signin/leases/${id}/stop`,
+        `sessions/${id}/stop`,
+        `sessions/${id}/resume`,
+      ])
+        assert.notEqual(
+          (
+            await app.inject({
+              method: "POST",
+              url: `/api/${route}`,
+              payload: {},
+            })
+          ).statusCode,
+          429,
+          route,
+        );
     } finally {
       await app?.close();
       await pool.end();

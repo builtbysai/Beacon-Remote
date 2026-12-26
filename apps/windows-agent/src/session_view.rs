@@ -76,6 +76,26 @@ struct Page {
     prompt_id: u32,
 }
 
+/// Everyone connected, the one with the mouse and keyboard first and marked when there are several.
+fn who(people: &[beacon_remote_session::ui_protocol::SessionState], only: &str) -> String {
+    if people.len() < 2 {
+        return only.to_owned();
+    }
+    let mut names: Vec<_> = people.iter().collect();
+    names.sort_by_key(|person| !person.driving);
+    let names: Vec<_> = names
+        .iter()
+        .map(|person| {
+            if person.driving {
+                format!("{} (in control)", person.controller)
+            } else {
+                person.controller.clone()
+            }
+        })
+        .collect();
+    format!("{} people: {}", people.len(), names.join(", "))
+}
+
 /// The window height the current view needs, in device-independent pixels.
 pub fn height(view: &View) -> i32 {
     match &view.prompt {
@@ -410,7 +430,7 @@ unsafe fn paint(window: HWND, page: &Page) {
                 true,
             );
             canvas.text(
-                &session.controller,
+                &who(&view.people, &session.controller),
                 (86.0, 42.0, 406.0, 22.0),
                 13.0,
                 400,
@@ -424,8 +444,11 @@ unsafe fn paint(window: HWND, page: &Page) {
                 "Screen and input are off"
             } else if !session.connected {
                 "Waiting for the viewer to connect"
-            } else if session.control {
+            } else if session.control && session.driving {
                 "Mouse and keyboard control"
+            } else if session.control {
+                // Someone else has the mouse and keyboard, perhaps the owner through their own connection.
+                "Watching only"
             } else {
                 "View only"
             };
@@ -727,6 +750,19 @@ mod preview {
             deadline_ms: 120_000,
         }
     }
+    #[test]
+    fn everyone_connected_is_named_with_the_driver_first() {
+        let person = |name: &str, driving| SessionState {
+            controller: name.into(),
+            driving,
+            ..Default::default()
+        };
+        assert_eq!(who(&[person("a@x", false)], "a@x"), "a@x");
+        assert_eq!(
+            who(&[person("a@x", false), person("b@x", true)], "b@x"),
+            "2 people: b@x (in control), a@x"
+        );
+    }
     fn state() -> SessionState {
         SessionState {
             controller: "helper@example.test".into(),
@@ -819,6 +855,7 @@ mod preview {
                 View {
                     prompt: Some((prompt(PromptKind::First), Instant::now())),
                     session: None,
+                    people: Vec::new(),
                 },
             );
             shot(
@@ -826,6 +863,7 @@ mod preview {
                 View {
                     prompt: None,
                     session: Some(state()),
+                    people: Vec::new(),
                 },
             );
             shot(
@@ -833,6 +871,7 @@ mod preview {
                 View {
                     prompt: Some((prompt(PromptKind::More), Instant::now())),
                     session: Some(state()),
+                    people: Vec::new(),
                 },
             );
         }

@@ -47,6 +47,9 @@ pub struct SessionState {
     pub desktop: bool,
     pub connected: bool,
     pub control: bool,
+    /// Keyboard and mouse from this session count now; false while someone else drives (ADR 0076).
+    #[serde(default)]
+    pub driving: bool,
     pub files: bool,
     pub recording: bool,
     pub audio: bool,

@@ -323,6 +323,7 @@ impl Link {
             desktop: shared.desktop,
             connected: shared.connected.load(Ordering::Acquire),
             control: shared.control.load(Ordering::Acquire),
+            driving: crate::driver::is_driving(),
             files: extras.files,
             recording: extras.recording,
             audio: shared.audio.load(Ordering::Acquire),

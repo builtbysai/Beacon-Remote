@@ -227,6 +227,15 @@ fn axis(pixel: i64, size: i32) -> Result<i32, HostError> {
     Ok(((2 * pixel + 1) * 65536 / (2 * size as i64)).min(65535) as i32)
 }
 
+/// Whether this connection's input counts; false while someone else connected drives (ADR 0076).
+static DRIVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub(crate) fn driving() -> bool {
+    DRIVING.load(std::sync::atomic::Ordering::Acquire)
+}
+pub(crate) fn set_driving(on: bool) {
+    DRIVING.store(on, std::sync::atomic::Ordering::Release);
+}
+
 /// When the first key or button press since the last captured frame reached Windows; the video thread takes it to time
 /// input to the next changed frame.
 pub(crate) static LAST_INPUT: std::sync::Mutex<Option<std::time::Instant>> =
@@ -1065,6 +1074,11 @@ impl SignInInput {
         }
         Ok(state.layout.display())
     }
+    /// Releases everything this connection holds.
+    pub(crate) fn let_go(&self) -> Result<(), HostError> {
+        self.state.lock().map_err(|_| rejected())?.release();
+        Ok(())
+    }
     pub fn receive(&mut self, bytes: Vec<u8>) -> Result<(), HostError> {
         let bytes = Zeroizing::new(bytes);
         let result = (|| {
@@ -1075,6 +1089,10 @@ impl SignInInput {
                 command.console_session_id,
             )?;
             let mut state = self.state.lock().map_err(|_| rejected())?;
+            // Someone else drives (ADR 0076): this connection watches. Its messages still count as a sign of life.
+            if !driving() {
+                return state.process(command.sequence, &Input::KeepAlive, signin_scope::tick());
+            }
             match &command.input {
                 SignInEvent::Input(input) => {
                     state.process(command.sequence, input, signin_scope::tick())

@@ -581,6 +581,14 @@ export function registerSigninSignaling(
     },
   });
   return {
+    // Whether this connection's input counts (ADR 0076); the worker drops it otherwise.
+    tellDriver(id: string, driving: boolean) {
+      const live = entries.get(id);
+      if (!live || live.closed || live.stage !== "answered") return false;
+      if (live.worker?.readyState !== 1) return false;
+      send(id, live.worker, { type: "driver", driving });
+      return true;
+    },
     stopLease: finish,
     stopLeases: async (ids: string[]) => {
       // Target the leases ended by that committed transaction, so a delayed

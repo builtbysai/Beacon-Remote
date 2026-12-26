@@ -63,6 +63,7 @@ import {
   MAX_WRITE_CHARS,
   type ClipboardMode,
 } from "./clipboard-client.js";
+import { SessionPeople } from "./SessionPeople.js";
 import { approvedInput, approvedInputPrefix } from "./approved-input.js";
 import {
   permissionNames,
@@ -72,6 +73,7 @@ import {
 
 export type ViewGrant = {
   id: string;
+  machineId?: string;
   source: "synthetic" | "desktop";
   capability?: "desktop:view" | "desktop:control";
   expiresAtMillis: number;
@@ -295,6 +297,8 @@ export function LiveView({
   }, [frames]);
   const [ended, setEnded] = useState(false);
   const [controlReady, setControlReady] = useState(false);
+  // Someone else may have the mouse and keyboard (ADR 0076); alone, this page has them.
+  const [driving, setDriving] = useState(true);
   inputLive.current = controlReady;
   // Control is ready: the keyboard goes to the computer at once, without a first click on the picture.
   useEffect(() => {
@@ -1675,7 +1679,9 @@ export function LiveView({
               {" · "}
               {grant.source === "desktop"
                 ? controlling || controlReady
-                  ? "Mouse and keyboard"
+                  ? driving
+                    ? "Mouse and keyboard"
+                    : "Watching"
                   : "View only"
                 : "Video test"}
               {grant.expiresAtMillis === 0 ? " · Until stopped" : ""}
@@ -1683,6 +1689,13 @@ export function LiveView({
           </div>
         </div>
         <div className="viewer-spacer" />
+        {!ended && grant.source === "desktop" && (
+          <SessionPeople
+            machineId={machineId ?? grant.machineId}
+            connection={grant.id}
+            onDriving={setDriving}
+          />
+        )}
         <button
           className="viewer-menu"
           aria-expanded={menuOpen}
@@ -1711,7 +1724,9 @@ export function LiveView({
       </header>
       <div className="viewer-status" hidden={!hasNotice}>
         <span role="status" data-decoded-frames={frames}>
-          {status}
+          {!driving && status.startsWith("Connected — you have control")
+            ? "Connected — watching. Take or ask for control under the people button."
+            : status}
         </span>
         {ended && onOpenWindowsSignIn && (
           <>
