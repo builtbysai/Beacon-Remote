@@ -86,6 +86,8 @@ mod signin_window;
 mod signin_worker;
 pub mod support;
 pub mod support_supervisor;
+#[cfg(windows)]
+pub mod tunnel_client;
 mod update;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -506,6 +508,18 @@ fn reconcile_access(
     }
 }
 
+/// The site of the server this computer is paired with, if it is paired.
+#[cfg(windows)]
+pub(crate) fn paired_origin() -> Option<String> {
+    let server = load_identity().ok()?.server.clone();
+    Some(
+        validate_server(&server)
+            .ok()?
+            .origin()
+            .ascii_serialization(),
+    )
+}
+
 fn validate_server(server: &str) -> Result<reqwest::Url, HostError> {
     let url = reqwest::Url::parse(server)?;
     let local = matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"));
@@ -710,6 +724,11 @@ pub fn pair_in_browser(
             }
         }
     }
+    // The code ends with it: approved later, it would add a computer that nobody has the key of.
+    let _ = client
+        .post(server.join("/api/device-pairing/cancel")?)
+        .json(&serde_json::json!({ "pollToken": &*token }))
+        .send();
     Err("Cancelled".into())
 }
 

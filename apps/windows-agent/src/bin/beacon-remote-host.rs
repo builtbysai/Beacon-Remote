@@ -78,6 +78,14 @@ fn main() {
     if beacon_remote_agent::resume_removal() {
         return;
     }
+    // A tunnel asked for by the page (ADR 0082) runs by itself, without the window.
+    #[cfg(windows)]
+    if let Some(link) =
+        std::env::args().find(|argument| beacon_remote_agent::tunnel_client::is_link(argument))
+    {
+        beacon_remote_agent::tunnel_client::run(&link);
+        return;
+    }
     #[cfg(windows)]
     // Opened from a `beaconremote://pair?…` link (the per-user protocol the installer registers).
     let link = std::env::args().find(|argument| argument.starts_with("beaconremote:"));
