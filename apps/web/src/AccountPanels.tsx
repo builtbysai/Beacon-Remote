@@ -1,3 +1,4 @@
+import { WARNING_ACTIONS } from "@beacon-remote/protocol";
 import { useEffect, useState } from "react";
 import { Empty } from "./Characters.js";
 import { DataPanel } from "./DataPanel.js";
@@ -26,8 +27,18 @@ export type Activity = {
   actor?: string | null;
 };
 
+export const isWarning = (action: string) => WARNING_ACTIONS.includes(action);
+/** What a row is about when it is not a computer. */
+const subject = (event: Activity) =>
+  event.machineName ??
+  (event.action.startsWith("account.") ? "Your account" : "Computer");
+
 export function activityLabel(action: string) {
   switch (action) {
+    case "account.signin.password-failed":
+      return "Repeated wrong passwords for your account";
+    case "account.signin.code-failed":
+      return "Repeated wrong sign-in codes. If this was not you, change your password";
     case "machine.enrolled":
       return "Computer paired";
     case "machine.boot.enabled":
@@ -204,6 +215,7 @@ export function AccountPanels({
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [eventFilter, setEventFilter] = useState("all");
+  const warningsOnly = eventFilter === "warnings";
   const [section, setSection] = useState<string>("account");
   useEffect(() => {
     let disposed = false;
@@ -213,7 +225,9 @@ export function AccountPanels({
     setEvents(null);
     setLoading(true);
     if (activity)
-      void api<{ events: Activity[] }>("activity")
+      void api<{ events: Activity[] }>(
+        warningsOnly ? "activity?warnings=1" : "activity",
+      )
         .then((data) => {
           if (!disposed) setEvents(data.events);
         })
@@ -247,7 +261,7 @@ export function AccountPanels({
     return () => {
       disposed = true;
     };
-  }, [activity, refresh]);
+  }, [activity, refresh, warningsOnly]);
   async function endOthers() {
     setBusy(true);
     setError("");
@@ -270,6 +284,7 @@ export function AccountPanels({
   const visibleEvents = (events ?? []).filter(
     (event) =>
       eventFilter === "all" ||
+      eventFilter === "warnings" ||
       (eventFilter === "sessions"
         ? event.action.startsWith("desktop.")
         : event.action.startsWith("machine.")),
@@ -284,7 +299,7 @@ export function AccountPanels({
       ...visibleEvents.map((event) => [
         activityLabel(event.action),
         event.action,
-        event.machineName ?? "Computer",
+        subject(event),
         event.actor ?? "",
         event.occurredAt,
       ]),
@@ -337,6 +352,7 @@ export function AccountPanels({
                   ["all", "All"],
                   ["sessions", "Sessions"],
                   ["devices", "Computers"],
+                  ["warnings", "Warnings"],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -360,12 +376,20 @@ export function AccountPanels({
             <p className="workspace-panel-empty">Unable to load activity.</p>
           ) : visibleEvents.length === 0 ? (
             <Empty
-              title={events?.length ? "Nothing matches" : "No activity yet"}
+              title={
+                warningsOnly
+                  ? "No warnings"
+                  : events?.length
+                    ? "Nothing matches"
+                    : "No activity yet"
+              }
               tone="mint"
             >
-              {events?.length
-                ? "Try a different filter."
-                : "Pairing, approvals and sessions are listed here."}
+              {warningsOnly
+                ? "Repeated failed sign-ins and declined connections are listed here."
+                : events?.length
+                  ? "Try a different filter."
+                  : "Pairing, approvals and sessions are listed here."}
             </Empty>
           ) : (
             <ol className="activity-rows">
@@ -373,12 +397,16 @@ export function AccountPanels({
                 <li
                   key={event.id}
                   data-kind={
-                    event.action.startsWith("desktop.") ? "session" : "device"
+                    isWarning(event.action)
+                      ? "warning"
+                      : event.action.startsWith("desktop.")
+                        ? "session"
+                        : "device"
                   }
                 >
                   <strong>{activityLabel(event.action)}</strong>
                   <span>
-                    {event.machineName ?? "Computer"}
+                    {subject(event)}
                     {event.actor ? ` · by ${event.actor}` : ""}
                   </span>
                   <time dateTime={event.occurredAt}>

@@ -169,6 +169,22 @@ test(
         ).json().events.length,
         0,
       );
+      // Warnings are looked for in the whole history, for this account only.
+      const warnings = async () =>
+        (await app.inject({ url: "/api/activity?warnings=1", headers }))
+          .json()
+          .events.map((event: { action: string }) => event.action);
+      assert.deepEqual(await warnings(), []);
+      await pool.query(
+        "INSERT INTO audit_events(account_id,machine_id,action,occurred_at) SELECT account_id,id,'desktop.view.denied',now()-interval '30 days' FROM machines WHERE id=ANY($1)",
+        [[ownMachine, alienMachine]],
+      );
+      assert.deepEqual(await warnings(), ["desktop.view.denied"]);
+      assert.equal(
+        (await app.inject({ url: "/api/activity?warnings=0", headers }))
+          .statusCode,
+        400,
+      );
       assert.equal(
         (await app.inject({ url: "/api/activity?machineId=bad", headers }))
           .statusCode,

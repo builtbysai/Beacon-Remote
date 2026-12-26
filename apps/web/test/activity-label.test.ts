@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activityLabel, readableAction } from "../src/AccountPanels.js";
+import { WARNING_ACTIONS } from "@beacon-remote/protocol";
+import {
+  activityLabel,
+  isWarning,
+  readableAction,
+} from "../src/AccountPanels.js";
 
 test("current backend events read as plain words, never as internal names", () => {
   for (const action of [
@@ -20,6 +25,14 @@ test("current backend events read as plain words, never as internal names", () =
     activityLabel("signin.wake.requested"),
     "Password prompt brought up",
   );
+});
+
+test("every warning has its own words, and ordinary activity is not a warning", () => {
+  for (const action of WARNING_ACTIONS) {
+    assert.equal(isWarning(action), true);
+    assert.notEqual(activityLabel(action), readableAction(action), action);
+  }
+  assert.equal(isWarning("desktop.view.requested"), false);
 });
 
 test("an event the page does not know yet still reads as words", () => {

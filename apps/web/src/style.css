@@ -3527,6 +3527,9 @@ code.hash {
 .activity-page .activity-rows li[data-kind="session"]::before {
   background: var(--green);
 }
+.activity-page .activity-rows li[data-kind="warning"]::before {
+  background: var(--red);
+}
 .activity-page .activity-rows li > strong {
   grid-area: title;
 }
