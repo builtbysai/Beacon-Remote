@@ -112,6 +112,15 @@ try {
     ...(process.env.LAB_CONTINUITY === "off"
       ? {}
       : { CONSOLE_CONTINUITY_ENABLED: "true" as const }),
+    // LAB_TURN_URL and LAB_TURN_SECRET send every connection through a relay (ADR 0079); LAB_RELAY_BPS is its total.
+    ...(process.env.LAB_TURN_URL
+      ? {
+          TURN_URLS: [process.env.LAB_TURN_URL],
+          TURN_SECRET: process.env.LAB_TURN_SECRET,
+          ICE_TRANSPORT_POLICY: "relay" as const,
+          RELAY_PICTURE_BPS: Number(process.env.LAB_RELAY_BPS ?? 64_000_000),
+        }
+      : {}),
   });
   await app.listen({ host: "127.0.0.1", port: api });
   process.env.REMOTE_API_ORIGIN = `http://127.0.0.1:${api}`;

@@ -12,7 +12,7 @@ import {
 } from "../../../packages/protocol/src/index.js";
 import { sessionPermissionSignal } from "../../../packages/protocol/src/session-permissions.js";
 import type { Config } from "./config.js";
-import { relayCredentials } from "./relay.js";
+import { relayCredentials, relayShare } from "./relay.js";
 import { SessionPermissionRequests } from "./session-permissions.js";
 import {
   signinLiveLease,
@@ -58,6 +58,10 @@ type Entry = {
   lastPong: Partial<Record<Role, number>>;
   announced: Partial<Record<Role, boolean>>;
   paired: boolean;
+  /** Goes through the relay, by the worker's word: it gets a share of it (ADR 0079). */
+  relayed: boolean;
+  /** The share the worker was last told, in bits per second. */
+  share?: number;
   /** ADR 0068 stage 2: live permission requests on a continuing lease (created on first use). */
   permissions?: SessionPermissionRequests;
 };
@@ -92,6 +96,8 @@ const signals = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("stop") }).strict(),
+  // Whether the connection goes through the relay (ADR 0079); from the worker, for the server only.
+  z.object({ type: z.literal("route"), relayed: z.boolean() }).strict(),
   // ADR 0068 stage 2: live permission requests for the features the console connection carries on the owner's
   // desktop, arbitrated exactly as for a desktop session. Accepted only where console continuity is on.
   ...sessionPermissionSignal.options,
@@ -142,6 +148,7 @@ export function registerSigninSignaling(
     if (entry.closed) return Promise.resolve();
     entry.closed = true;
     clearInterval(entry.timer);
+    if (entry.relayed) divideRelay();
     closeSocket(entry.viewer);
     closeSocket(entry.worker);
     entry.ending = (async () => {
@@ -202,6 +209,21 @@ export function registerSigninSignaling(
     socket.send(text, (error) => {
       if (error) void finish(id);
     });
+  }
+  /** Tells every relayed connection its part of the relay when the number of them changes (ADR 0079). */
+  function divideRelay() {
+    const relayed = [...entries.values()].filter(
+      (entry) => entry.relayed && !entry.closed,
+    );
+    const share = relayShare(config.RELAY_PICTURE_BPS, relayed.length);
+    for (const entry of relayed) {
+      if (entry.share === share) continue;
+      entry.share = share;
+      send(entry.context.id, entry.worker, {
+        type: "bandwidth",
+        bitsPerSecond: share,
+      });
+    }
   }
   async function refresh(entry: Entry) {
     const started = performance.now();
@@ -430,6 +452,7 @@ export function registerSigninSignaling(
           lastPong: {},
           announced: {},
           paired: false,
+          relayed: false,
         };
         entries.set(auth.context.id, entry);
         const live = entry;
@@ -514,6 +537,16 @@ export function registerSigninSignaling(
             const signal = parsed.data;
             if (signal.type === "stop") {
               await finish(live.context.id);
+              return;
+            }
+            if (signal.type === "route") {
+              if (auth.role !== "worker" || live.stage !== "answered") {
+                await finish(live.context.id);
+                return;
+              }
+              live.relayed = signal.relayed;
+              live.share = undefined;
+              divideRelay();
               return;
             }
             if (PERMISSION_SIGNALS.has(signal.type)) {

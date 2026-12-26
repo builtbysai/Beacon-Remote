@@ -5,6 +5,14 @@ import { Pool } from "pg";
 import { createApp } from "../src/app.js";
 import { parseConfig } from "../src/config.js";
 import { applyMigrations } from "../src/migrations.js";
+import { relayShare } from "../src/relay.js";
+
+test("each relayed connection gets an equal, usable part of the relay", () => {
+  assert.equal(relayShare(64_000_000, 1), 16_000_000);
+  assert.equal(relayShare(64_000_000, 4), 16_000_000);
+  assert.equal(relayShare(64_000_000, 6), 10_666_666);
+  assert.equal(relayShare(64_000_000, 200), 1_000_000);
+});
 
 test("relay configuration rejects partial credentials and unsafe URL formats", () => {
   const env = {

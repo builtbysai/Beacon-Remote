@@ -45,6 +45,7 @@ backup_ok() {
   exited=$(systemctl show beacon-remote-backup.service -p ExecMainExitTimestamp --value)
   [ "$result" = "success" ] && [ -n "$exited" ] && [ $(($(date +%s) - $(date -d "$exited" +%s))) -lt $((BACKUP_HOURS * 3600)) ]
 }
+relay_limit_ok() { tc qdisc show dev br-remote-turn 2>/dev/null | grep -q " tbf "; }
 relay_ok() { ! docker logs --since 6m beacon-remote-turn-coturn-1 2>&1 | grep -qi "quota reached"; }
 
 check site "The site is not answering ready on https://$SITE/ready" curl -fsS -m 10 --resolve "$SITE:443:127.0.0.1" "https://$SITE/ready"
@@ -52,6 +53,7 @@ check backend "The backend container is not running and healthy" container_ok be
 check web "The web container is not running" container_ok beacon-remote-web-1
 check database "The database container is not running and healthy" container_ok beacon-remote-postgres-1
 check relay-container "The relay (coturn) container is not running" container_ok beacon-remote-turn-coturn-1
+check relay-limit "The relay's bandwidth limit is not in place" relay_limit_ok
 check relay-quota "The relay is refusing connections because its quota is full" relay_ok
 check disk "The disk is at least ${DISK_LIMIT}% full" disk_ok
 check certificate "The TLS certificate for $SITE expires within $CERT_DAYS days or cannot be read" cert_ok

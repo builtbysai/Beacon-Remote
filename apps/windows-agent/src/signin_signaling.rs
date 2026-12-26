@@ -218,6 +218,8 @@ pub enum Event {
     Permission(serde_json::Value),
     /// Whether this connection's input counts; someone else connected may drive (ADR 0076).
     Driver(bool),
+    /// This relayed connection's share of the relay, in bits per second (ADR 0079).
+    Bandwidth(u32),
 }
 /// The live permission scopes the owner's feature relay serves (control and recording stay with this worker).
 pub(crate) const RELAY_SCOPES: [&str; 5] = ["files", "drive", "print", "clipboard", "ui_tree"];
@@ -242,6 +244,10 @@ pub enum Command {
         generation: u16,
         id: String,
         approved: bool,
+    },
+    /// Whether the connection goes through the relay, so the server can divide the relay (ADR 0079).
+    Route {
+        relayed: bool,
     },
 }
 impl Command {
@@ -297,6 +303,9 @@ enum Incoming {
     },
     Driver {
         driving: bool,
+    },
+    Bandwidth {
+        bits_per_second: u32,
     },
 }
 /// A browser's word for its own answer: the key it is known by, and a statement over the answer's fingerprint and the
@@ -501,6 +510,9 @@ impl Protocol {
                 ))
             }
             Incoming::Driver { driving } if self.answered => Ok(Event::Driver(driving)),
+            Incoming::Bandwidth { bits_per_second } if self.answered => {
+                Ok(Event::Bandwidth(bits_per_second))
+            }
             _ => Err(rejected()),
         }
     }
@@ -513,6 +525,7 @@ impl Protocol {
                 self.offered = true
             }
             Command::Candidate(candidate) if candidate.valid() => {}
+            Command::Route { .. } if self.answered => {}
             Command::PermissionOptions { generation, scopes }
                 if self.answered
                     && *generation == PERMISSION_GENERATION
@@ -1126,6 +1139,15 @@ mod tests {
         state
             .receive(&answer(&browser(), &binding.lease, NONCE, ANSWER, ANSWER))
             .unwrap();
+        // ADR 0079: the route goes out and the relay's share comes in on the same answered connection.
+        assert_eq!(
+            state.encode(&Command::Route { relayed: true }).unwrap(),
+            r#"{"relayed":true,"type":"route"}"#
+        );
+        assert!(matches!(
+            state.receive(r#"{"type":"bandwidth","bitsPerSecond":8000000}"#),
+            Ok(Event::Bandwidth(8_000_000))
+        ));
         let Event::Permission(step) = state.receive(&prompt("ui_tree")).unwrap() else {
             panic!("a prompt for a relay scope passes");
         };
