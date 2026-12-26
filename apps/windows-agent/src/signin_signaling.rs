@@ -203,6 +203,8 @@ pub enum Event {
     /// ADR 0068 stage 2: a live permission step for the owner's feature relay, already checked and in the relay's
     /// own control format.
     Permission(serde_json::Value),
+    /// Whether this connection's input counts; someone else connected may drive (ADR 0076).
+    Driver(bool),
 }
 /// The live permission scopes the owner's feature relay serves (control and recording stay with this worker).
 pub(crate) const RELAY_SCOPES: [&str; 5] = ["files", "drive", "print", "clipboard", "ui_tree"];
@@ -277,6 +279,9 @@ enum Incoming {
     PermissionCommit {
         generation: u16,
         id: String,
+    },
+    Driver {
+        driving: bool,
     },
 }
 struct Protocol {
@@ -429,6 +434,7 @@ impl Protocol {
                     serde_json::json!({"type":"permission-commit","id":id}),
                 ))
             }
+            Incoming::Driver { driving } if self.answered => Ok(Event::Driver(driving)),
             _ => Err(rejected()),
         }
     }

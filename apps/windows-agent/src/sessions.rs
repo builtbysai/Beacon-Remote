@@ -14,6 +14,9 @@ use std::{
 /// The helper's stop message (ADR 0059): one JSON line.
 const STOP_LINE: &str = "{\"t\":\"stop\"}\n";
 
+/// How many people this computer serves at once (ADR 0076). Each has a helper process that captures and encodes.
+pub const VIEWERS: usize = 4;
+
 type HelperEntry = (Option<u64>, Child, Arc<Mutex<ChildStdin>>);
 
 fn helper_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -221,9 +224,6 @@ impl Helpers {
         let Some(grants) = body.get("sessions").and_then(Value::as_array) else {
             return Ok(());
         };
-        if grants.len() > 1 {
-            return Err("Unexpected session response".into());
-        }
         for grant in grants {
             let id = grant["id"].as_str().ok_or("Invalid session ID")?;
             uuid::Uuid::parse_str(id)?;
@@ -241,7 +241,7 @@ impl Helpers {
             if approval <= now || approval - now > 120_000 || self.handled.contains_key(id) {
                 continue;
             }
-            if self.handled.len() >= 8 || !self.children.is_empty() {
+            if self.handled.len() >= 16 || self.children.len() >= VIEWERS {
                 continue;
             }
             if !matches!(grant["source"].as_str(), Some("synthetic" | "desktop")) {

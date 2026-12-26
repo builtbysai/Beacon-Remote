@@ -879,6 +879,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             "nonce": nonce, "instanceId": instance, "signature": STANDARD.encode(key.sign(message.as_bytes()).to_bytes()),
             "consoleSessionId":console,
             "displays": local_displays(),
+            "viewers": sessions::VIEWERS,
             "network": network_report(),
         })).send();
         match response {

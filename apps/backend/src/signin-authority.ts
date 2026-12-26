@@ -86,6 +86,8 @@ export function registerSigninAuthority(
   config: Config,
   owner: (request: FastifyRequest) => Promise<string | null>,
   stopDesktop: (id: string) => Promise<void>,
+  // Tells an ordinary connection whether its input counts; false when the computer cannot be told.
+  tellDriver: (id: string, driving: boolean) => boolean,
 ) {
   const enabled =
     config.SIGNIN_AUTHORITY_ENABLED === "true" &&
@@ -651,17 +653,25 @@ export function registerSigninAuthority(
         "UPDATE signin_leases SET ended_at=now(),ended_reason='expired' WHERE machine_id=$1 AND ended_at IS NULL AND expires_at<=now()",
         [parsed.data.id],
       );
-      const busy = await client.query(
-        `SELECT 1 FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL
-        UNION ALL SELECT 1 FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active') AND expires_at>now()`,
+      // Others may stay connected if the computer can serve one more (ADR 0076), but the owner drives.
+      const busy = await client.query<{ full: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL)
+          OR (SELECT count(*) FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active') AND expires_at>now())
+             >= CASE WHEN viewer_limit>1 THEN viewer_limit ELSE 1 END AS full FROM machines WHERE id=$1`,
         [parsed.data.id],
       );
-      if (busy.rowCount) {
+      if (busy.rows[0]!.full) {
         await client.query("ROLLBACK");
         return reply
           .code(409)
           .send({ error: "A controller is already active" });
       }
+      const drivers = await client.query<{ id: string }>(
+        "UPDATE view_sessions SET driving=false WHERE machine_id=$1 AND driving AND status IN ('requested','connecting','active') RETURNING id",
+        [parsed.data.id],
+      );
+      // A driver whose computer cannot be told to drop its input is disconnected instead.
+      const untold = drivers.rows.filter((row) => !tellDriver(row.id, false));
       // Bind authority to the exact live browser login, endpoint generation and console.
       // Logging out, rebinding, console switch, or signed-in state cannot inherit it.
       const created = await client.query(
@@ -688,6 +698,7 @@ export function registerSigninAuthority(
         [account, parsed.data.id],
       );
       await client.query("COMMIT");
+      for (const row of untold) await stopDesktop(row.id);
       return {
         id: created.rows[0].id,
         scope: "windows:sign-in",
@@ -934,4 +945,5 @@ export function registerSigninAuthority(
       client.release();
     }
   });
+  return signaling;
 }

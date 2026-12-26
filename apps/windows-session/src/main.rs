@@ -24,6 +24,8 @@ use beacon_remote_session::{
 };
 #[cfg(windows)]
 mod drive_transport;
+#[cfg(any(windows, test))]
+mod driver;
 #[cfg(windows)]
 mod files;
 #[cfg(windows)]

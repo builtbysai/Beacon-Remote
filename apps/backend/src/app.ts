@@ -37,6 +37,7 @@ import { registerDeviceRemoval } from "./device-removal.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
 import { registerMfa } from "./mfa.js";
 import { createMailer, type Mailer } from "./mail.js";
+import { registerSessionPeople } from "./session-people.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
 import { createGoogle, type Google } from "./google.js";
@@ -275,13 +276,25 @@ export async function createApp(
   );
 
   registerBootAvailability(app, pool, signedByMachine);
-  registerSigninAuthority(
+  const signin = registerSigninAuthority(
     app,
     pool,
     config,
     owner,
     sessionRequests.stopSession,
+    sessionRequests.tellDriver,
   );
+  registerSessionPeople(app, pool, accountOrGuest, sameOrigin, {
+    controlEnabled: sessionRequests.controlEnabled,
+    tellDriver: (person, driving) =>
+      person.lease
+        ? signin.tellDriver(person.id, driving)
+        : sessionRequests.tellDriver(person.id, driving),
+    remove: (person) =>
+      person.lease
+        ? signin.stopLease(person.id)
+        : sessionRequests.stopSession(person.id),
+  });
   registerDevicePairing(app, pool, owner, sameOrigin);
   registerTeam(
     app,
@@ -818,7 +831,7 @@ export async function createApp(
       }
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
-           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7
+           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8
          WHERE id=$1`,
         [
           body.machineId,
@@ -828,6 +841,7 @@ export async function createApp(
           body.network ? digest(request.ip) : null,
           body.instanceId ?? null,
           body.consoleSessionId ?? null,
+          body.viewers ?? 1,
         ],
       );
       // A host/context change permanently ends pinned grants. Returning to a

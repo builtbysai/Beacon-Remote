@@ -110,6 +110,8 @@ export const heartbeat = z
       .optional(),
     signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/),
     displays: z.array(displayInfo).max(8).optional(),
+    // How many people this computer can serve at once (ADR 0076); left out means one.
+    viewers: z.number().int().min(1).max(8).optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
     network: z
       .object({

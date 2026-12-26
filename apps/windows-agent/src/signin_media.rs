@@ -956,6 +956,7 @@ async fn input(
     // The encoded size the viewer was last told: it checks every picture against it.
     let mut sent_size = encoded_size();
     let mut sent_camera = false;
+    let mut drove = true;
     let result=async {loop {tokio::select! {biased;
         _=tick.tick()=>{
             // Another account signed in on this console: say so before ending, so the viewer does not wait for a
@@ -967,6 +968,10 @@ async fn input(
             }
             scope.authorize_signaling()?;if adapter.is_some(){
             scope.authorize()?;
+            // Control moved to someone else (ADR 0076): nothing may stay pressed on their desktop.
+            let drives=crate::signin_input::driving();
+            if drove && !drives {adapter.as_ref().ok_or_else(rejected)?.let_go()?;}
+            drove=drives;
             // Reaching the owner's desktop: tell the viewer at once (its title says Desktop without waiting for the
             // server's view of the console) along with the monitors it can switch between. Again after a relock.
             if desktop_checked.elapsed()>=Duration::from_millis(100) && crate::signin_worker::continuing() {
@@ -1380,6 +1385,8 @@ async fn peer(
         let sender=checked(&scope,false,pc.add_track(track.clone() as Arc<dyn TrackLocal>)).await?;
         // The viewer's keyframe requests (a lost keyframe): the video loop answers them.
         KEYFRAME_WANTED.store(false,Ordering::Release);
+        // The owner drives when they connect; the server says when that changes.
+        crate::signin_input::set_driving(true);
         let requests=track.clone();
         let keyframe_task=tokio::spawn(async move {
             while let Some(event)=requests.poll().await {
@@ -1467,6 +1474,7 @@ async fn peer(
                         Event::Permission(step)=>{
                             features.permission(step);
                         },
+                        Event::Driver(driving)=>crate::signin_input::set_driving(driving),
                         other=>{crate::signin_worker::trace(&format!("peer loop: unexpected signaling event ({})",match other {Event::Ready(_)=>"ready",Event::PeerReady=>"peer-ready",_=>"other"}));return Err(rejected());},
                     }}
                 },
@@ -1522,6 +1530,7 @@ async fn brokered(
     let _end = EndScope(scope.clone());
     scope.authorize_signaling()?;
     KEYFRAME_WANTED.store(false, Ordering::Release);
+    crate::signin_input::set_driving(true);
     let gate = scope.clone();
     let (mut link, lane) =
         crate::broker_link::Link::start(pipe, start, move || gate.connect_peer().is_ok())?;

@@ -32,6 +32,7 @@ type Session = {
   host_instance_id: string | null;
   host_console_session_id: number | string | null;
   handoff_browser_token_hash: string | null;
+  driving: boolean;
 };
 type Role = "viewer" | "machine";
 type Authorization = { session: Session; role: Role; request: FastifyRequest };
@@ -470,28 +471,46 @@ export async function registerSessions(
       `UPDATE view_sessions s SET status='ended' WHERE machine_id=$1 AND NOT ${liveDuration("s")} AND status IN ('requested','connecting','active')`,
       [input.machineId],
     );
-    const live = await client.query<{ id: string; account_id: string }>(
-      "SELECT id,account_id FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active')",
+    const live = await client.query<{
+      id: string;
+      account_id: string;
+      driving: boolean;
+    }>(
+      "SELECT id,account_id,driving FROM view_sessions WHERE machine_id=$1 AND status IN ('requested','connecting','active')",
       [input.machineId],
     );
     // A session whose viewer has gone keeps its place for the reconnect window. The account that
     // owns it may already stop it, so its own fresh request ends it instead of waiting. A viewer
     // that is still attached, or anyone else's session, is never displaced.
-    if (
-      live.rows.some(
+    const replaced = live.rows
+      .filter(
         (row) =>
-          row.account_id !== input.account ||
-          input.handoffBrowser !== undefined ||
-          !abandoned(row.id),
+          row.account_id === input.account &&
+          input.handoffBrowser === undefined &&
+          abandoned(row.id),
       )
-    )
-      return "busy";
+      .map((row) => row.id);
+    const others = live.rows.filter((row) => !replaced.includes(row.id));
     const signin = await client.query(
       "SELECT 1 FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL AND expires_at>now()",
       [input.machineId],
     );
-    if (signin.rowCount) return "busy";
-    const replaced = live.rows.map((row) => row.id);
+    const leased = Boolean(signin.rowCount);
+    // Several people may be connected if the computer can serve them (ADR 0076). The caller holds the computer's
+    // row lock, so two requests cannot both take the last place or both become the driver.
+    const limit = (
+      await client.query<{ viewer_limit: number }>(
+        "SELECT viewer_limit FROM machines WHERE id=$1",
+        [input.machineId],
+      )
+    ).rows[0]!.viewer_limit;
+    const present = others.length + (leased ? 1 : 0);
+    if (present && (present >= limit || input.handoffBrowser !== undefined))
+      return "busy";
+    const driving =
+      input.capability === "desktop:control" &&
+      !leased &&
+      !others.some((row) => row.driving);
     if (replaced.length)
       await client.query(
         "UPDATE view_sessions SET status='ended' WHERE id=ANY($1::uuid[])",
@@ -538,9 +557,10 @@ export async function registerSessions(
       host_instance_id: input.hostContext?.instanceId ?? null,
       host_console_session_id: input.hostContext?.consoleSessionId ?? null,
       handoff_browser_token_hash: input.handoffBrowser ?? null,
+      driving,
     };
     await client.query(
-      "INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,approval,policy_version,display_id,relationship_id,host_instance_id,host_console_session_id,handoff_browser_token_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+      "INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,approval,policy_version,display_id,relationship_id,host_instance_id,host_console_session_id,handoff_browser_token_hash,driving) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
       [
         session.id,
         input.account,
@@ -557,6 +577,7 @@ export async function registerSessions(
         session.host_instance_id,
         session.host_console_session_id,
         session.handoff_browser_token_hash,
+        session.driving,
       ],
     );
     const action = `${session.capability === "desktop:control" ? "desktop.control" : "desktop.view"}.requested:${session.source}`;
@@ -1298,6 +1319,8 @@ export async function registerSessions(
         return;
       }
       const { session, role } = auth;
+      // As read when this socket was authorized; a later change is sent to the computer as it happens.
+      const { driving } = session;
       let entry = entries.get(session.id);
       if (!entry) {
         const permissions = new SessionPermissionRequests((target, message) =>
@@ -1714,6 +1737,7 @@ export async function registerSessions(
         capability: session.capability,
         generation: live.generation,
         permissionsVersion: 1,
+        driving,
         // A re-attached host gets its own relay user; its old allocation may still be held.
         ...(hostResuming
           ? { iceServers: sessionIce(session, randomBytes(4).toString("hex")) }
@@ -1801,9 +1825,18 @@ export async function registerSessions(
     );
     for (const row of live.rows) await finish(row.id);
   }
+  // Whether this connection's input counts (ADR 0076). The computer drops input from anyone who is not driving.
+  function tellDriver(id: string, driving: boolean) {
+    const machine = entries.get(id)?.machine;
+    if (machine?.readyState !== 1) return false;
+    send(machine, { type: "driver", driving });
+    return true;
+  }
   return {
     pending,
     wake,
+    tellDriver,
+    controlEnabled,
     enabled,
     endRelationshipSessions,
     endMachineSessions,
