@@ -1386,13 +1386,16 @@ impl Features {
             (LateLane::Camera, &CAMERA_CHANGED, &CAMERA_WANTED),
             (LateLane::Terminal, &TERMINAL_CHANGED, &TERMINAL_WANTED),
         ] {
+            // The camera (roadmap M6) also only where the owner's side offers it.
+            let offered = late != LateLane::Camera || CAMERA_OFFERED.load(Ordering::Acquire);
+            let available = crate::signin_relay::late_available();
+            // Asked for while the owner's side is still starting (a terminal opened with the connection): not lost, only
+            // early.
+            if !available && offered && wanted.load(Ordering::Acquire) {
+                continue;
+            }
             if self.started && changed.swap(false, Ordering::AcqRel) {
-                // The camera (roadmap M6) also only where the owner's side offers it.
-                let offered = late != LateLane::Camera || CAMERA_OFFERED.load(Ordering::Acquire);
-                if wanted.load(Ordering::Acquire)
-                    && offered
-                    && crate::signin_relay::late_available()
-                {
+                if wanted.load(Ordering::Acquire) && offered && available {
                     let channel = lanes.open(late.number()).await?;
                     if !crate::signin_relay::attach_late(late, channel.clone()) {
                         let _ = channel.close().await;
