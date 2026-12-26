@@ -47,6 +47,9 @@ on at every start, without the network. The uninstaller does the same at the nex
 computer is uninstalled only after its services are gone. What installations share (the certificate, the camera, the
 Ctrl+Alt+Del policy) goes with the last one, whichever Windows user it belongs to.
 
+Uninstall also deletes the started part of a file whose sending was cut off; whole received files stay. The uninstaller
+moves itself out of the program folder before its last message, so nothing waits there for someone to close it.
+
 ## Limits
 
 - Whoever controls the server or its key can remove computers. That gives no access to them (ADR 0061, 0078).
@@ -55,6 +58,8 @@ Ctrl+Alt+Del policy) goes with the last one, whichever Windows user it belongs t
 - Between deleting the service and its last files there is a moment in which a power cut leaves files without a service.
   The key is gone by then, and the next local uninstall by that Windows user finds the rest.
 - Losing the signing key means computers must be uninstalled at the computer. It belongs in the encrypted backup.
+- Windows' own firewall adds block rules for the session program when it first listens. They are Windows' records, do
+  nothing without the program, and stay.
 - If a computer is set up again while an earlier removal was unfinished, the old entry stays "Removal requested".
 
 Related permission checks fixed in the same review: a pasted image is stopped when the permission is withdrawn while it

@@ -115,8 +115,12 @@ try {
     Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
     Check (Test-Path "$install\Uninstall Beacon Remote.exe") 'a second install puts the uninstaller back'
     $running = Start-StandIn
+    $received = "$profileRoot\Local\Downloads\Beacon Remote"
+    New-Item -ItemType Directory -Force $received | Out-Null
+    foreach ($name in 'whole.txt', 'cut off.bin.beaconpart') { Set-Content "$received\$name" 'received' }
     Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--removed-by-owner', '--silent' -WindowStyle Hidden -Wait
     $running.Refresh()
+    Check ((Get-ChildItem $received).Name -eq 'whole.txt') 'removal by the owner deletes a half-received file and keeps whole ones'
     Check $running.HasExited 'removal by the owner stops the host that was running'
     Start-Sleep 5
     Check (-not (Test-Path "$profileRoot\Local\BeaconRemote")) 'removal by the owner removes the saved sign-in'

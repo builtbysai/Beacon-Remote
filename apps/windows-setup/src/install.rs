@@ -74,16 +74,26 @@ struct Context {
     install: PathBuf,
     credentials: PathBuf,
     shortcut: PathBuf,
+    /// Where files sent to this computer arrive.
+    received: Option<PathBuf>,
 }
 
 impl Context {
     fn new(silent: bool) -> Result<Self, Error> {
         let local = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?);
         let appdata = PathBuf::from(env::var_os("APPDATA").ok_or("APPDATA is not set")?);
+        let sandbox = env::var("BEACON_SETUP_SANDBOX").is_ok_and(|value| value == "1");
+        // The same folder as the session program's `received_folder`.
+        let profile = if sandbox {
+            Some(local.clone())
+        } else {
+            env::var_os("USERPROFILE").map(PathBuf::from)
+        };
         Ok(Self {
             silent,
             window: OnceCell::new(),
-            sandbox: env::var("BEACON_SETUP_SANDBOX").is_ok_and(|value| value == "1"),
+            sandbox,
+            received: profile.map(|folder| folder.join("Downloads").join("Beacon Remote")),
             install: local.join("Programs").join("Beacon Remote"),
             credentials: local.join("BeaconRemote"),
             shortcut: appdata
@@ -430,6 +440,19 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
         let marker = context.credentials.join(REMOVAL_ORDERED);
         check(&marker, remove_file(&marker));
         let _ = fs::remove_dir(&context.credentials);
+        // The started part of a file whose sending was cut off, which nothing can finish any more. Whole files stay.
+        for entry in context
+            .received
+            .iter()
+            .flat_map(fs::read_dir)
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            if path.extension().is_some_and(|name| name == "beaconpart") && path.is_file() {
+                check(&path, remove_file(&path));
+            }
+        }
         // The relay's log, in a folder the person may keep other things in.
         if let Some(local) = context.credentials.parent() {
             let logs = local.join("Beacon Remote");
