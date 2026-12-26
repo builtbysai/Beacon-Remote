@@ -700,7 +700,11 @@ mod tests {
     }
 
     async fn opened(lane: &Arc<dyn Lane>) {
-        assert!(matches!(lane.poll().await, Some(DataChannelEvent::OnOpen)));
+        let event = lane.poll().await;
+        assert!(
+            matches!(event, Some(DataChannelEvent::OnOpen)),
+            "{event:?}"
+        );
     }
     async fn said(lane: &Arc<dyn Lane>) -> Vec<u8> {
         match lane.poll().await {
