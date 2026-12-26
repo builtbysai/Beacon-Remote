@@ -15,7 +15,7 @@ DECLARE
     'support_invitations','support_relationships','account_mfa','account_recoveries',
     'email_verifications','session_quality','team_members','support_links',
     'support_messages','wake_requests','machine_restarts','boot_agents',
-    'signin_endpoints','signin_leases'
+    'signin_endpoints','signin_leases','passkeys','signin_links'
   ];
   present text[];
   item text;
@@ -64,6 +64,10 @@ BEGIN
     RAISE EXCEPTION 'Reset refused: cross-scope dependencies or custom triggers need review';
   END IF;
   DELETE FROM public.account_invitations;
+  -- Emailed sign-in links are kept by address, not by account (migration 033); an older schema has none.
+  IF 'signin_links' = ANY(present) THEN
+    EXECUTE 'DELETE FROM public.signin_links';
+  END IF;
   DELETE FROM public.accounts;
   GET DIAGNOSTICS removed = ROW_COUNT;
   -- Every known account-data store must be empty, including orphan rows that
