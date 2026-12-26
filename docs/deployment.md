@@ -1,7 +1,21 @@
 # Deployment gates
 
+December 25, third release (backend, web and Windows downloads): `b690be083e56616ff3ade5339dcaf120e8a9750d` (main after
+PR #293: setup in one go, ADR 0074; a compressed installer; no skipped video frames) is the current Remote production
+release, one connection on. Backup first (success); rollback tags `rollback-cc956fc`; no new migration, verify passed,
+about 22 seconds down, `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine
+health checks passed, restore drill passed. The website went out before the installer, which it must: only this website
+handles the `#pair=` address the new host opens. Downloads: `BeaconRemoteSetup-b690be08.exe` (12.6 MB, SHA-256
+`f21a32c8…`) with its update zip. On the lab VM this exact build, installed over `cadf462e`, passed locked and unlocked
+Connect, a declined UAC prompt, sound, folder, camera and latency (70 ms median, p90 102 ms, software encoder). A
+first-time setup ran there on `cadf462e` with the lab's address built in: 2 min 43 s from opening the installer to the
+unattended button, about a minute of it Edge's own first-use screens, then 6 s for the administrator half. Not run: an
+accepted administrator prompt (the VM's user is no administrator; that half ran through its administrator login),
+sign-up on the live site, the self-update, and any physical computer. The Android host is still
+`BeaconRemoteHost-92610474.apk`. Previous manifest kept as `manifest.json.cc956fcd`.
+
 December 25, second release (backend, web and Windows downloads): `cc956fcd5a486e53832786de3c4d2092a6915a07` (main after
-PR #290: small frames are also sent on a data channel, ahead of Chrome's 64 Hz clock) is the current Remote production
+PR #290: small frames are also sent on a data channel, ahead of Chrome's 64 Hz clock) was the Remote production
 release, one connection on. Backup first (success); rollback tags `rollback-7a5bd97`; no new migration, verify passed,
 about 22 seconds down, `/health` and `/ready` 200, no backend errors, `current` and `DEPLOYED_RELEASE` repointed, nine
 health checks passed. The website went out before the installer, which it must: an older page ends the connection when a
