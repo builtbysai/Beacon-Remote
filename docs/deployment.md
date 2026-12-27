@@ -5,9 +5,18 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 27, sixth release (website, Windows and Android together): `3984e2cb18030f287014311ccfd6e862208de624` (main after
+PR #338: a session survives a restart of the phone's app, ADR 0086) is the current Remote production release. All four
+checks passed. Nobody was connected and no pairing code was waiting. Backup success, rollback tags `rollback-ba646a11`, no
+new migration, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors, ten health checks
+passed. Downloads last, all from `78d53785`, whose content is the release's: `BeaconRemoteSetup-78d53785.exe` (SHA-256
+`fa81bdb4…`), its update zip and `BeaconRemoteHost-78d53785.apk` (SHA-256 `ac3dfd27…`). The files served by the site are
+byte-identical to the built ones. Previous manifest kept as `manifest.json.b6abf3bf`. The owner's PC runs the new app; its
+two services are still `b6abf3bf` until its administrator prompt is accepted. Not run: a physical phone.
+
 December 27, fifth release (website, Windows and Android together): `ba646a115c1412628c4ab2b33eff8ad49011542b` (main after
-PR #336: short network drops no longer end a session, the Windows window closes to the tray, shorter texts) is the
-current Remote production release. All four checks passed on its content. Nobody was connected and no pairing code was
+PR #336: short network drops no longer end a session, the Windows window closes to the tray, shorter texts)
+came before it. All four checks passed on its content. Nobody was connected and no pairing code was
 waiting. Backup success, rollback tags `rollback-dcf59ea5`, no new migration, verify passed, about 22 seconds down,
 `/health` and `/ready` 200, no backend errors, ten health checks passed. Downloads last, all from `b6abf3bf`, whose app
 code is the release's: `BeaconRemoteSetup-b6abf3bf.exe` (SHA-256 `5046fcf9…`), its update zip and
