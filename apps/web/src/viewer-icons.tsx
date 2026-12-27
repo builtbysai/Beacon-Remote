@@ -39,6 +39,7 @@ const paths: Record<string, string> = {
     "M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7zM16.5 11.5h.01",
   device:
     "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2",
+  restart: "M19 12a7 7 0 1 1-2.2-5.1M17.5 3.5v4h-4",
   end: "M6 6l12 12M18 6L6 18",
   panel:
     "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM15 5v14",

@@ -5,8 +5,18 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 26, sixth release (backend, web and Windows downloads): `c6c186202da70c62e4c85b9932731c7b8be4426f` (main after
+PRs #321, #322 and #323: a terminal and tunnels on the owner's connection, ADR 0080 and 0082; Cancel ends a pairing code;
+the site moves smoothly, installs as an app and starts offline) is the current Remote production release. All four checks
+passed on its content. Nobody was connected and no pairing code was waiting. Backup success, rollback tags
+`rollback-625dd62c`, no new migration, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend
+errors, ten health checks passed. Downloads last: `BeaconRemoteSetup-8ec0770f.exe` (SHA-256 `2e53fb5a…`) with its update
+zip; no Windows code changed between it and the release. The files served by the site are byte-identical to the built
+ones. Previous manifest kept as `manifest.json.d88d1e0f`. The Android app stays `92610474`. Not run on the live site: a
+terminal, a tunnel, installing the site on a real phone.
+
 December 26, fifth release (website only in effect): `625dd62c892d7be34987e621ab2151b6691d0ea2` (main after PR #320: after
-Revoke or Uninstall the browser says at once that access was removed) is the current Remote production release. Backup
+Revoke or Uninstall the browser says at once that access was removed) was the Remote production release before. Backup
 success, rollback tags `rollback-61605455`, no new migration, verify passed, about 22 seconds down, ten health checks
 passed. The Windows downloads stay those of the fourth release.
 

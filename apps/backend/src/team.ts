@@ -18,6 +18,7 @@ const memberBody = z
     role,
     group: z.string().trim().min(1).max(40).nullable().optional(),
     tools: z.array(personTool).max(7).nullable().optional(),
+    mayRestart: z.boolean().default(false),
   })
   .strict();
 const memberParams = z.object({ id: z.uuid() });
@@ -41,14 +42,15 @@ export async function syncTeam(
          WHERE t.id=r.team_member_id AND t.removed_at IS NULL AND m.revoked_at IS NULL
            AND (t.group_name IS NULL OR m.group_name=t.group_name)
            AND r.tools IS NOT DISTINCT FROM t.tools
+           AND r.may_restart = t.may_restart
            AND r.capability = CASE t.role WHEN 'technician' THEN 'desktop:control' ELSE 'desktop:view' END)
      RETURNING r.id`,
     [owner],
   );
   await client.query(
-    `INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,team_member_id,tools)
+    `INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,team_member_id,tools,may_restart)
      SELECT gen_random_uuid(), m.id, t.member_account_id,
-            CASE t.role WHEN 'technician' THEN 'desktop:control' ELSE 'desktop:view' END, $2::timestamptz, t.id, t.tools
+            CASE t.role WHEN 'technician' THEN 'desktop:control' ELSE 'desktop:view' END, $2::timestamptz, t.id, t.tools, t.may_restart
      FROM team_members t
      JOIN machines m ON m.account_id=t.owner_account_id AND m.revoked_at IS NULL AND m.support_link_id IS NULL
           AND (t.group_name IS NULL OR m.group_name=t.group_name)
@@ -73,7 +75,7 @@ export function registerTeam(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const result = await pool.query(
-      `SELECT t.id,a.email,t.role,t.tools,t.group_name AS "group",
+      `SELECT t.id,a.email,t.role,t.tools,t.may_restart AS "mayRestart",t.group_name AS "group",
               (extract(epoch FROM t.created_at)*1000)::bigint AS "addedAtMillis",
               (SELECT count(*)::int FROM support_relationships r
                 WHERE r.team_member_id=t.id AND r.revoked_at IS NULL) AS computers
@@ -115,14 +117,17 @@ export function registerTeam(
       }
       const group = body.data.group ?? null;
       const tools = personTools(body.data.tools);
+      // Only someone who may control the computer can be allowed to restart it.
+      const mayRestart =
+        body.data.mayRestart && body.data.role === "technician";
       const existing = await client.query<{ id: string }>(
         "SELECT id FROM team_members WHERE owner_account_id=$1 AND member_account_id=$2 AND removed_at IS NULL",
         [account, person.rows[0]!.id],
       );
       if (existing.rowCount) {
         await client.query(
-          "UPDATE team_members SET role=$2,group_name=$3,tools=$4 WHERE id=$1",
-          [existing.rows[0]!.id, body.data.role, group, tools],
+          "UPDATE team_members SET role=$2,group_name=$3,tools=$4,may_restart=$5 WHERE id=$1",
+          [existing.rows[0]!.id, body.data.role, group, tools, mayRestart],
         );
       } else {
         const count = await client.query(
@@ -134,8 +139,15 @@ export function registerTeam(
           return reply.code(409).send({ error: "Too many team members" });
         }
         await client.query(
-          "INSERT INTO team_members(id,owner_account_id,member_account_id,role,group_name,tools) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5)",
-          [account, person.rows[0]!.id, body.data.role, group, tools],
+          "INSERT INTO team_members(id,owner_account_id,member_account_id,role,group_name,tools,may_restart) VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6)",
+          [
+            account,
+            person.rows[0]!.id,
+            body.data.role,
+            group,
+            tools,
+            mayRestart,
+          ],
         );
       }
       const revoked = await syncTeam(client, account);

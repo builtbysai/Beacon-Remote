@@ -1,6 +1,6 @@
 # 0043: Restarting a computer remotely
 
-Status: accepted, 2026-10-14
+Status: accepted, 2026-10-14. [0083](0083-restart-by-a-person-you-allow.md) lets the owner allow it to other people.
 
 ## Context
 

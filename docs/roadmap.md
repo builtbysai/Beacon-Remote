@@ -200,7 +200,8 @@ images first, so older versions never see them. Sent files (December 8): files s
 the files channel), in both directions, under the existing modes and local approval (ADR 0060); the browser side
 through the async clipboard API and paste events.
 
-**M3. Input fidelity.** Built December 8 (unit-tested, needs a touch-screen device run): real touch. With direct
+**M3. Input fidelity.** Built December 8: real touch (on December 26 a tap from Chrome on an Android emulator opened Start on
+the test VM; several fingers and a physical phone are not tested). With direct
 touch on a computer that offers it (`touch` in its display message), each finger on the viewer is a finger on the
 computer, through Windows' synthetic touch device (up to 10, every finger in every frame, lifted on release and
 across a desktop switch). Already in place: physical keys by scan code (so AltGr and dead keys follow the

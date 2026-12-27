@@ -990,10 +990,10 @@ export async function createApp(
         [body.machineId],
       );
       // A restart the owner asked for (ADR 0043), delivered once and only while it is fresh.
-      const restart = await pool.query<{ id: string }>(
+      const restart = await pool.query<{ id: string; byHelper: boolean }>(
         `UPDATE machine_restarts SET delivered_at=now()
          WHERE machine_id=$1 AND delivered_at IS NULL AND created_at>now()-interval '2 minutes'
-         RETURNING id`,
+         RETURNING id,by_helper AS "byHelper"`,
         [body.machineId],
       );
       return {

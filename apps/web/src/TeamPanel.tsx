@@ -11,6 +11,7 @@ type Member = {
   computers: number;
   // Null means no limit.
   tools: PersonTool[] | null;
+  mayRestart?: boolean;
 };
 
 // The people who may help with this account's computers (ADR 0037): all of them or one group, as a viewer or a
@@ -23,6 +24,7 @@ export function TeamPanel() {
   const [role, setRole] = useState<Member["role"]>("viewer");
   const [group, setGroup] = useState("");
   const [tools, setTools] = useState<readonly PersonTool[]>(allTools);
+  const [mayRestart, setMayRestart] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState(false);
@@ -68,9 +70,11 @@ export function TeamPanel() {
         role,
         group: group || null,
         tools,
+        mayRestart: mayRestart && role === "technician",
       });
       setEmail("");
       setTools(allTools);
+      setMayRestart(false);
       await load();
       setNotice("Team access saved.");
     } catch (caught) {
@@ -134,6 +138,7 @@ export function TeamPanel() {
                   {member.computers === 1 ? "computer" : "computers"}
                   {withheldText(member.tools) &&
                     ` · ${withheldText(member.tools)}`}
+                  {member.mayRestart && " · may restart"}
                 </small>
               </span>
               <button
@@ -192,7 +197,16 @@ export function TeamPanel() {
             </select>
           </label>
         </div>
-        <PersonTools chosen={tools} onChange={setTools} disabled={busy} />
+        <PersonTools
+          chosen={tools}
+          onChange={setTools}
+          restart={
+            role === "technician"
+              ? { allowed: mayRestart, onChange: setMayRestart }
+              : undefined
+          }
+          disabled={busy}
+        />
         {error && (
           <p className="error" role="alert">
             {error}

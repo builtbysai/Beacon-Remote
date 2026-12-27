@@ -943,12 +943,12 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
                     pause(&cancel, Duration::from_secs(60));
                     continue;
                 }
-                // A restart the owner asked for (ADR 0043): only where this computer itself trusts the owner with
+                // A restart the owner, or a person they allow (ADR 0083), asked for (ADR 0043): only where this computer itself trusts the owner with
                 // control, and with a countdown on screen that its user can cancel.
                 if body["restart"]["id"].is_string() {
                     let local = local_access();
                     if local.trusted && local.allow_control {
-                        restart_this_computer();
+                        restart_this_computer(body["restart"]["byHelper"] == true);
                     }
                 }
                 // Asked by the server to wake a neighbour of this account on this network (ADR 0042).
@@ -1237,7 +1237,7 @@ fn finish_removal() -> Result<(), HostError> {
 }
 
 /// Restarts Windows after 30 seconds. Windows shows the countdown, and `shutdown /a` cancels it.
-fn restart_this_computer() {
+fn restart_this_computer(by_helper: bool) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1248,7 +1248,11 @@ fn restart_this_computer() {
                 "/t",
                 "30",
                 "/c",
-                "Beacon Remote: your account owner asked this computer to restart. To cancel, run: shutdown /a",
+                if by_helper {
+                    "Beacon Remote: a person this computer is shared with asked it to restart. To cancel, run: shutdown /a"
+                } else {
+                    "Beacon Remote: your account owner asked this computer to restart. To cancel, run: shutdown /a"
+                },
             ])
             .creation_flags(0x0800_0000)
             .spawn();
