@@ -750,7 +750,7 @@ class MainActivity : Activity() {
         root.addView(HostUi.divider(this))
         val (accessRow, accessSwitch) = HostUi.switchRow(
             this, "Connect without asking",
-            "$UNATTENDED_SUMMARY Smooth video is included. Turn it off to approve each request on this phone instead.",
+            UNATTENDED_SUMMARY,
             "access-toggle", identity.unattended,
         )
         accessSwitch.setOnClickListener {
@@ -758,7 +758,7 @@ class MainActivity : Activity() {
             accessSwitch.isChecked = identity.unattended
             changeAccess()
         }
-        accessRow.addView(HostUi.text(this, "Needs Android 11. Open Beacon once after each restart for smooth video. Your passcode is never stored.", 13f, false, true).apply { setPadding(0, dp(10), dp(24), 0) })
+        accessRow.addView(HostUi.text(this, (if (Build.VERSION.SDK_INT < 30) "Needs Android 11. " else "") + "Open Beacon once after each restart for smooth video. Your passcode is never stored.", 13f, false, true).apply { setPadding(0, dp(10), dp(24), 0) })
         accessRow.addView(HostUi.text(this, "", 14f).apply {
             tag = "access-notice"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -810,7 +810,7 @@ class MainActivity : Activity() {
         val kind = identity.lastLockKind
         val secure = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
         val text = when {
-            !secure -> "No screen lock."
+            !secure -> "This phone has no screen lock."
             kind.isEmpty() -> "Lock type: not seen yet"
             else -> "Lock type: " + when (kind) { "pin" -> "PIN"; "pattern" -> "Pattern"; else -> "Password" } +
                 " (last seen " + android.text.format.DateUtils.getRelativeTimeSpanString(identity.lastLockKindAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS) + ")"
@@ -921,7 +921,7 @@ class MainActivity : Activity() {
         }
         root.addView(talkRow)
         root.addView(HostUi.divider(this))
-        root.addView(HostUi.text(this, "Saved to Downloads/Beacon Remote.", 14f, false, true).apply { setPadding(0, dp(14), dp(24), 0) })
+        root.addView(HostUi.text(this, "Received files go to Downloads/Beacon Remote.", 14f, false, true).apply { setPadding(0, dp(14), dp(24), 0) })
     }
 
     /** What the phone plays (not the microphone): sent with the screen where Android allows it. */
@@ -1175,9 +1175,9 @@ class MainActivity : Activity() {
             }
             if (AccessIntents.fence.current(ticket, identity.accessBinding())) {
                 AccessIntents.notice = binding to if (result.getOrDefault(false)) {
-                    if (identity.unattended) "On" else "Unattended access is off."
+                    if (identity.unattended) "" else "Unattended access is off."
                 } else if (enable) "Could not turn it on. Check the network and permissions."
-                else "Off"
+                else ""
             }
             AccessIntents.fence.finish(ticket)
             handler.post {
