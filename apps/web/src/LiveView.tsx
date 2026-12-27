@@ -28,6 +28,7 @@ import { peerLifetime } from "./peer-lifetime.js";
 import { recoverTransport } from "./recover-transport.js";
 import { networkNudge, reconnectUntil } from "./reconnect.js";
 import { attachRemoteInput } from "./remote-input.js";
+import { nextDisplay } from "./monitor-choice.js";
 import { BarsHandle, usePictureZoom, useViewerBars } from "./viewer-bars.js";
 import type { TouchMode } from "./touch-input.js";
 import {
@@ -151,6 +152,8 @@ const shortLabels: Record<string, string> = {
   "Restart computer": "Restart",
   "Take control": "Control",
   "Zoom in": "Zoom",
+  "All displays": "Displays",
+  "One display": "Displays",
   "Whole screen": "Zoom",
   "Full screen": "Full screen",
   "Exit full screen": "Full screen",
@@ -1650,6 +1653,7 @@ export function LiveView({
     Boolean(restartError);
   const [again, setAgain] = useState(false);
   const zoom = usePictureZoom(stage, video);
+  const upNext = displays.length > 1 ? nextDisplay(displays, displayId) : "";
   const bars = useViewerBars(
     frames > 0,
     ended ||
@@ -1988,6 +1992,13 @@ export function LiveView({
                 label={zoom.zoomed ? "Whole screen" : "Zoom in"}
                 pressed={zoom.zoomed}
                 onClick={zoom.toggle}
+              />
+            )}
+            {displays.length > 1 && onSwitchDisplay && (
+              <RailButton
+                icon="displays"
+                label={upNext === ALL_DISPLAYS ? "All displays" : "One display"}
+                onClick={() => onSwitchDisplay(upNext)}
               />
             )}
             {(fileReady || driveReady) && (

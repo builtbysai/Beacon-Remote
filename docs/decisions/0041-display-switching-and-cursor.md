@@ -41,6 +41,10 @@ the Display menu, for a computer that reports where each display is placed (`x` 
   its main display. The one-connection viewer ([0068](0068-one-continuous-console-connection.md)) follows the same rule.
 - Adding, removing or moving a display ends the connection, as before; the viewer connects again with the new layout.
 
+Checked on the test VM with the signed build `91c942ec`: "all" with its one real display (a second one was only
+pretended to the website), the pointer landing where it was tapped, main and back to all in about a second, and all again
+after a page reload. Two real displays in one picture are covered by unit tests only so far.
+
 The server must know this before a computer reports positions: an older server refuses the whole heartbeat. Going back to
 an older server therefore needs the older Windows version too.
 
