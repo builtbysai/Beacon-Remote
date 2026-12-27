@@ -44,8 +44,9 @@ In the proposed order:
       roles in section 2; RustDesk has 13 such switches). Built and passed on the VM on December 26 (`65c0d813`,
       [0077](decisions/0077-permissions-per-person.md)): of two guests, the one limited to printing was offered only
       printing, in the approval window and in the viewer, and a changed limit disconnected only that guest. Covers files,
-      shared folder, clipboard, sound, recording, printing and screen structure, all live. Not ticked because camera and restart have no
-      switch per person yet
+      shared folder, clipboard, sound, recording, printing and screen structure, all live. Restart has its own switch, off unless
+      chosen ([0083](decisions/0083-restart-by-a-person-you-allow.md)); tested on the server, not yet live or on the VM. The
+      camera needs none: only the owner can bring one
 - [x] Address book: notes, tags and favourites kept with the account, searched and filtered together with groups. Built and
       tried in the lab website on December 26; only the owner sees them. Shared address books: people see the
       computers shared with them, without the notes or tags
