@@ -458,6 +458,7 @@ export function attachRemoteInput(
     synthetic.clear();
     touchPad?.release();
     realTouch.clear();
+    onScreen.clear();
     penTracker.clear();
     fingers.clear();
     pending = null;
@@ -1546,6 +1547,11 @@ export function attachRemoteInput(
   const longPress = setInterval(() => {
     if (touchPad && fingers.size) apply(touchPad.pending(performance.now()));
   }, 100);
+  const heldTouch = setInterval(() => {
+    const contacts = asTouch && display ? realTouch.held() : null;
+    if (contacts && display)
+      send({ type: "touch", displayId: display.id, contacts });
+  }, 50);
   element.addEventListener("pointermove", pointerMove);
   element.addEventListener("pointerdown", pointerDown);
   element.addEventListener("pointerup", pointerUp);
@@ -1769,6 +1775,7 @@ export function attachRemoteInput(
     signIn?.attentionState?.(false);
     clearInterval(heartbeat);
     clearInterval(longPress);
+    clearInterval(heldTouch);
     clearInterval(pasteTimer);
     (
       navigator as Navigator & { keyboard?: { unlock?: () => void } }

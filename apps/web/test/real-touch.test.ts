@@ -37,6 +37,15 @@ test("each change sends every finger, with stable ids", () => {
   );
 });
 
+test("a finger held still can be sent again", () => {
+  const touch = new RealTouch();
+  assert.equal(touch.held(), null);
+  touch.handle("down", 41, { x: 10, y: 20 }, { x: 0, y: 0 });
+  assert.deepEqual(touch.held(), [{ id: 0, x: 10, y: 20, phase: "move" }]);
+  touch.handle("up", 41, null, { x: 0, y: 0 });
+  assert.equal(touch.held(), null);
+});
+
 test("an eleventh finger is ignored", () => {
   const touch = new RealTouch();
   for (let finger = 0; finger < 10; finger++)

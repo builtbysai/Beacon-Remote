@@ -69,6 +69,14 @@ export class RealTouch {
     return frame;
   }
 
+  /**
+   * The fingers as they are, or null without any. A finger held still sends nothing by itself, and Windows takes a
+   * finger it hears nothing of for gone: holding, its right-click, would never happen.
+   */
+  held(): TouchContact[] | null {
+    return this.fingers.size ? this.frame(NaN, "move") : null;
+  }
+
   /** Fingers are lifted on the computer by its own release; forget them here too. */
   clear(): void {
     this.fingers.clear();
