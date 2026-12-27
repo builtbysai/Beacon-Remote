@@ -3,6 +3,9 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 const PHONE = "(max-width: 700px), (max-height: 500px) and (pointer: coarse)";
 // Long enough to see where the controls are, then the picture has the screen.
 const SHOWN_FOR = 2500;
+const SAID_FOR = 5000;
+
+export type ViewerState = "connecting" | "viewing" | "ended";
 
 /** On a phone the bars lie over the picture and slide away once it is there. Everywhere else they stay. */
 export function useViewerBars(
@@ -31,6 +34,28 @@ export function useViewerBars(
     return () => clearTimeout(timer);
   }, [phone, picture, keep]);
   return { phone, away: phone && away, toggle: () => setAway((now) => !now) };
+}
+
+/**
+ * What the viewer has to say while the picture is there: shown for a moment, then gone. What was said before the picture
+ * came ("Connecting…") is not repeated over it.
+ */
+export function useBrief(message: string, live: boolean) {
+  const [said, setSaid] = useState("");
+  const before = useRef(message);
+  useEffect(() => {
+    if (!live) {
+      before.current = message;
+      setSaid("");
+      return;
+    }
+    if (message === before.current) return;
+    before.current = message;
+    setSaid(message);
+    const timer = setTimeout(() => setSaid(""), SAID_FOR);
+    return () => clearTimeout(timer);
+  }, [message, live]);
+  return said;
 }
 
 /** The one thing that stays when the bars are away. */

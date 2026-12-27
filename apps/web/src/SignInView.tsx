@@ -31,7 +31,13 @@ import {
   type Transfer,
 } from "./file-transfer.js";
 import { attachRemoteInput } from "./remote-input.js";
-import { BarsHandle, usePictureZoom, useViewerBars } from "./viewer-bars.js";
+import {
+  BarsHandle,
+  useBrief,
+  usePictureZoom,
+  useViewerBars,
+  type ViewerState,
+} from "./viewer-bars.js";
 import type { TouchMode } from "./touch-input.js";
 import {
   readViewPreferences,
@@ -85,6 +91,9 @@ export function SignInView({
   onDesktop,
   onSignedIn,
   startWithTerminal = false,
+  minimized = false,
+  onMinimize,
+  onState,
 }: {
   machineId: string;
   name: string;
@@ -98,6 +107,10 @@ export function SignInView({
   onSignedIn?: () => void;
   /** Open a terminal instead of the picture once Windows is signed in (ADR 0080). */
   startWithTerminal?: boolean;
+  /** Out of sight while the person does something else; the connection goes on. */
+  minimized?: boolean;
+  onMinimize?: () => void;
+  onState?: (state: ViewerState) => void;
 }) {
   const signedInHandler = useRef(onSignedIn);
   signedInHandler.current = onSignedIn;
@@ -543,8 +556,9 @@ export function SignInView({
   }, [portsOffered, tunnelsWanted, ports]);
   // At the lock and sign-in screens the picture shows, so that the person can sign in.
   const terminalInFront = terminalOpen && terminalShown && showingDesktop;
+  const pictureBehind = terminalInFront || minimized;
   useEffect(() => {
-    if (!terminalOffered || !terminalInFront) return;
+    if (!terminalOffered || !pictureBehind) return;
     const element = video.current;
     element?.dispatchEvent(
       new CustomEvent("beacon-picture", { detail: false }),
@@ -554,7 +568,7 @@ export function SignInView({
         new CustomEvent("beacon-picture", { detail: true }),
       );
     };
-  }, [terminalOffered, terminalInFront]);
+  }, [terminalOffered, pictureBehind]);
   // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
   const [cameraOffered, setCameraOffered] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -754,6 +768,8 @@ export function SignInView({
       );
   }, [picture, monitors, attempt, machineId]);
   // The last picture of this computer, shown while a stream is being replaced instead of a black screen.
+  // Whether the computer's screen is on this page now, with or without control yet.
+  const [shown, setShown] = useState(false);
   const [still, setStill] = useState<string | undefined>(() =>
     lastFrame(machineId),
   );
@@ -820,18 +836,9 @@ export function SignInView({
       clearInterval(timer);
     };
   }, [ended, machineId]);
-  const reconnects = useRef(0);
-  /** When this connection's picture came, 0 before that. */
-  const held = useRef(0);
-  const listedKey = useRef(identityKey);
-  listedKey.current = identityKey;
-  const identityVerdict = useRef<IdentityVerdict | null>(null);
-  // Who the computer proved to be: a first key (to compare) or a changed one (to accept) stays on screen.
-  const [identity, setIdentity] = useState<IdentityVerdict | null>(null);
+  // The viewer covers the page: nothing behind it can be reached. While it is minimized the page is there again.
   useEffect(() => {
-    const abort = new AbortController();
-    let disposed = false;
-    let handingOff = false;
+    if (minimized) return;
     const previous = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -849,7 +856,26 @@ export function SignInView({
       }
       if (branch.parentElement === document.body) break;
     }
-    stopButton.current?.focus();
+    stopButton.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      for (const { element, inert } of background) element.inert = inert;
+      if (previous instanceof HTMLElement && previous.isConnected)
+        previous.focus();
+    };
+  }, [minimized]);
+  const reconnects = useRef(0);
+  /** When this connection's picture came, 0 before that. */
+  const held = useRef(0);
+  const listedKey = useRef(identityKey);
+  listedKey.current = identityKey;
+  const identityVerdict = useRef<IdentityVerdict | null>(null);
+  // Who the computer proved to be: a first key (to compare) or a changed one (to accept) stays on screen.
+  const [identity, setIdentity] = useState<IdentityVerdict | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    let disposed = false;
+    let handingOff = false;
     const clear = () => {
       const element = video.current;
       if (element) {
@@ -869,7 +895,7 @@ export function SignInView({
     };
     const endForGood = () => {
       setEnded(true);
-      setStatus("The connection ended.");
+      setStatus("Connection lost.");
     };
     const rewake = () => {
       if (
@@ -889,14 +915,18 @@ export function SignInView({
       }
       reconnects.current += 1;
       setEnded(false);
-      setStatus("Reopening Windows sign-in…");
+      setStatus("Reconnecting…");
+      // A computer that lost its network looks for a while like one that has nothing to connect to. With one connection
+      // throughout there is no other way in to turn to, so keep trying until it is back; End stops it.
+      const patience: [number, number] = oneConnection.current
+        ? [120_000, 120_000]
+        : [20_000, 8000];
       // The screen this connection showed went away (locked, Switch user, signed out): follow to the sign-in screen
       // that replaces it, allowing a few seconds for the computer's report to catch up.
       void wakeSignIn(
         machineId,
         AbortSignal.any([signal, abort.signal]),
-        20_000,
-        8000,
+        ...patience,
       ).then(async (ready) => {
         if (disposed) return;
         if (ready) {
@@ -956,6 +986,7 @@ export function SignInView({
             if (latest.current && !disposed) setStill(latest.current);
             clear();
             if (!disposed) {
+              setShown(false);
               setPicture(false);
               setInput(false);
             }
@@ -1264,10 +1295,6 @@ export function SignInView({
       clear();
       window.removeEventListener("pagehide", pagehide);
       document.removeEventListener("fullscreenchange", fullscreenChange);
-      document.body.style.overflow = previousOverflow;
-      for (const { element, inert } of background) element.inert = inert;
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus();
     };
   }, [machineId, signal, attempt]);
   const close = () => {
@@ -1290,6 +1317,7 @@ export function SignInView({
       setStatus("The computer did not answer. Try again in a moment.");
     });
   };
+  const said = useBrief(status, shown);
   const stage = useRef<HTMLDivElement>(null);
   const zoom = usePictureZoom(stage, video);
   const bars = useViewerBars(
@@ -1302,12 +1330,17 @@ export function SignInView({
       Boolean(offer) ||
       permissionView.canCancel,
   );
+  const state = ended ? "ended" : shown ? "viewing" : "connecting";
+  const tellState = useRef(onState);
+  tellState.current = onState;
+  useEffect(() => tellState.current?.(state), [state]);
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${minimized ? " minimized" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
-      data-state={ended ? "ended" : picture ? "viewing" : "connecting"}
+      data-state={state}
+      aria-hidden={minimized}
       role="dialog"
       aria-modal="true"
       aria-label={`${name} ${showingDesktop ? "desktop" : "Windows sign-in"}`}
@@ -1342,6 +1375,18 @@ export function SignInView({
       }}
     >
       <header className="viewer-toolbar">
+        {onMinimize && !ended && (
+          <button
+            type="button"
+            className="viewer-back"
+            title="Back to Beacon. The session stays connected."
+            aria-label="Minimize"
+            onClick={onMinimize}
+          >
+            <ViewerIcon name="back" />
+            <span>Minimize</span>
+          </button>
+        )}
         <div className="viewer-identity">
           <div className="viewer-identity-text">
             <strong>{name}</strong>
@@ -1363,12 +1408,8 @@ export function SignInView({
       </header>
       {/* The viewer layout has one notice row; every notice stacks inside it. */}
       <div className="signin-notices">
-        <p
-          className="viewer-status"
-          role="status"
-          hidden={!picture || ended || status === "Windows sign-in"}
-        >
-          {status}
+        <p className="viewer-status" role="status" hidden={ended || !said}>
+          {said}
         </p>
         {identity?.state === "changed" && ended && (
           <p className="viewer-status">
@@ -1832,11 +1873,15 @@ export function SignInView({
             aria-label={`${showingDesktop ? "Desktop" : "Windows sign-in screen"}. Shift+Escape stops control.`}
             onLoadedData={() => {
               held.current ||= performance.now();
+              setShown(true);
               if (connection.current?.canInput()) setPicture(true);
             }}
           />
-          {(!picture || ended) && (
-            <div className="viewer-placeholder" role="status">
+          {(!shown || ended) && (
+            <div
+              className={`viewer-placeholder${still ? " over-picture" : ""}`}
+              role="status"
+            >
               <span>{status}</span>
               {ended && identity?.state !== "changed" && !signal.aborted && (
                 <button type="button" onClick={again}>
