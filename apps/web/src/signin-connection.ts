@@ -144,6 +144,8 @@ export class SignInConnection {
   private readonly encoded = directVideoSupported();
   private direct: DirectVideo | null = null;
   private directStream: MediaStream | null = null;
+  /** What the page shows now: this page's own stream, or the ordinary track. */
+  private published: MediaStream | MediaStreamTrack | null = null;
   private copies?: RTCDataChannel;
   /** Roadmap M5: the page asked for the computer's sound, with the AudioContext made on that click, and its player. */
   private soundContext: AudioContext | null = null;
@@ -354,6 +356,8 @@ export class SignInConnection {
           if (this.awaySince !== null) {
             this.awaySince = null;
             this.callbacks.status("Connected again.");
+            // What shows the picture may have changed meanwhile (the frames that waited arrive all at once).
+            this.publish();
             return;
           }
           this.publish();
@@ -667,10 +671,13 @@ export class SignInConnection {
   }
   private publish() {
     if (!this.canInput() || !this.track) return;
+    const shown = (this.direct && this.directStream) || this.track;
+    if (shown === this.published) return;
+    this.published = shown;
     this.callbacks.stream(
-      this.direct && this.directStream
-        ? this.directStream
-        : new MediaStream([this.track]),
+      shown === this.track
+        ? new MediaStream([this.track])
+        : (shown as MediaStream),
     );
   }
   /** The person shared a folder (picked on that click) or stopped sharing it. */
