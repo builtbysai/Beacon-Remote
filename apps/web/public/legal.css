@@ -1,4 +1,5 @@
-/* The privacy and terms pages: plain documents that need no scripts. */
+/* The privacy and terms pages: plain documents in the site's own look (style.css). The one script sets the theme chosen
+   in the app; without it they follow the system. */
 @font-face {
   font-family: "Atkinson Hyperlegible Next";
   src: url("/fonts/atkinson-next-var.woff2") format("woff2");
@@ -7,31 +8,162 @@
 }
 :root {
   color-scheme: light dark;
+  --bg: light-dark(#fbfaf7, #121214);
+  --tile: light-dark(#dff6ec, #1d3a30);
+  --quiet: light-dark(#f2efe9, #1b1c20);
+  --text: light-dark(#17171a, #f4f2ed);
+  --muted: light-dark(#66645e, #a6a39b);
+  --link: light-dark(#1a4fc4, #9dbdff);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+}
+* {
+  box-sizing: border-box;
 }
 body {
-  max-width: 44rem;
+  max-width: 47rem;
   margin: 0 auto;
-  padding: 32px 20px 64px;
-  background: light-dark(#fbfaf7, #14161b);
-  color: light-dark(#1d2230, #e9ebf0);
+  padding: 0 20px 48px;
+  background: var(--bg);
+  color: var(--text);
   font:
-    17px/1.6 "Atkinson Hyperlegible Next",
+    18px/1.6 "Atkinson Hyperlegible Next",
     "Segoe UI",
     system-ui,
     sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 a {
-  color: light-dark(#1f55cc, #8fb2ff);
+  color: var(--link);
+  text-underline-offset: 3px;
+}
+a:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 72px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 19px;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+.brand strong {
+  color: var(--text);
+  font-weight: 800;
+}
+header nav {
+  display: flex;
+  gap: 4px;
+}
+header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 99px;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: background-color 0.15s;
+}
+header nav a:hover,
+header nav a[aria-current] {
+  background: var(--quiet);
 }
 h1 {
-  margin: 32px 0 4px;
-  font-size: 2.2rem;
-  line-height: 1.15;
+  margin: 48px 0 0;
+  font-size: clamp(40px, 9vw, 64px);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+}
+.date {
+  margin: 12px 0 28px;
+  color: var(--muted);
 }
 h2 {
-  margin: 32px 0 8px;
-  font-size: 1.25rem;
+  margin: 44px 0 8px;
+  scroll-margin-top: 20px;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.short {
+  margin: 28px 0;
+  padding: 26px 28px;
+  border-radius: 32px;
+  background: var(--tile);
+}
+.short h2 {
+  margin: 0 0 8px;
+}
+.short ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 600;
+}
+.contents ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.contents li {
+  margin: 0;
+}
+.contents a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 99px;
+  background: var(--quiet);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: transform 0.15s;
+}
+.contents a:active {
+  transform: scale(0.96);
+}
+main > ul {
+  padding-left: 22px;
+}
+main > ul > li::marker {
+  color: var(--muted);
 }
 li {
-  margin: 6px 0;
+  margin: 10px 0;
+}
+footer {
+  margin-top: 56px;
 }

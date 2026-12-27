@@ -221,11 +221,6 @@ const server = await createServer({
                   return;
                 }
                 if (req.url.endsWith("cancel")) {
-                  if (pairingMode === "cancel-error") {
-                    res.statusCode = 503;
-                    res.end("{}");
-                    return;
-                  }
                   pairingCancels++;
                   if (pairingMode === "claim-on-cancel") {
                     item.state = "claimed";
@@ -247,6 +242,14 @@ const server = await createServer({
                     return;
                   }
                   if (pairingMode === "expired") item.state = "expired";
+                  if (pairingMode === "claim") {
+                    item.state = "claimed";
+                    item.machine = {
+                      id: pairingMachine.id,
+                      name: pairingMachine.name,
+                    };
+                    pairedMachine = true;
+                  }
                 }
                 result = item;
               } else if (req.url === "/api/device-pairing/lookup") {
@@ -413,8 +416,19 @@ try {
     });
   }
   async function click(selector) {
+    // A window still moving in is not where it will be pressed, and a page still turning is quicker than any person.
+    await waitFor(
+      "!document.documentElement.dataset.turn&&!document.querySelector('dialog')?.getAnimations().some((a)=>a.playState==='running')",
+    );
     const point = await browser.evaluate(
-      `(() => { const el=document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({block:'center'}); const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`,
+      `(async () => {
+        // Lists above it may still be loading: press it only where it stays.
+        const el=document.querySelector(${JSON.stringify(selector)});
+        const place=()=>{ el.scrollIntoView({block:'center',behavior:'instant'}); const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; };
+        let last=place(), still=0;
+        for (let i=0;i<60&&still<4;i++) { await new Promise(requestAnimationFrame); const now=place(); still=now.x===last.x&&now.y===last.y?still+1:0; last=now; }
+        return last;
+      })()`,
     );
     await browser.command("Input.dispatchMouseEvent", {
       type: "mousePressed",
@@ -792,7 +806,8 @@ try {
       );
       assert.equal(
         await browser.evaluate(
-          "document.querySelectorAll('img,script,iframe').length",
+          // Beacon's own mark is the only picture.
+          "document.querySelectorAll('img:not([src$=\"/beacon-mark-192.png\"]),script,iframe').length",
         ),
         0,
       );
@@ -838,6 +853,8 @@ try {
   );
   console.log(`Appearance browser review passed. Artifacts: ${output}`);
 } catch (error) {
+  // First: closing the browser can fail too, and would hide it.
+  console.error(error);
   console.error(
     await browser?.evaluate(
       "({url:location.href,text:document.body.innerText.slice(0,1600)})",

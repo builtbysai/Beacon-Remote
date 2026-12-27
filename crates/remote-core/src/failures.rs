@@ -1,0 +1,269 @@
+//! What a Beacon program writes down when it crashes or something it relies on fails (ADR 0085): what and where in the
+//! program, never a name, an address, input, a picture or a file's content. It is kept in `errors.log` for a person to
+//! read, and in `errors.new` until the program that talks to the server has sent it.
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const LOG: &str = "errors.log";
+pub const OLD_LOG: &str = "errors.old.log";
+pub const NEW: &str = "errors.new";
+pub const SENDING: &str = "errors.sending";
+/// Every file this module may leave in its folder.
+pub const FILES: [&str; 4] = [LOG, OLD_LOG, NEW, SENDING];
+const LOG_MAX: u64 = 64 * 1024;
+/// Not sent yet, at most: a program that fails in a circle does not fill the disk.
+const NEW_MAX: u64 = 16 * 1024;
+
+/// The exact source this program was built from, in a packaged build.
+pub fn build() -> &'static str {
+    option_env!("BEACON_SOURCE_COMMIT").unwrap_or("development")
+}
+
+struct Target {
+    program: &'static str,
+    folder: PathBuf,
+}
+static TARGET: OnceLock<Target> = OnceLock::new();
+static LAST: Mutex<String> = Mutex::new(String::new());
+
+/// The folder of the programs a person runs.
+pub fn user_folder() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| Path::new(&base).join("Beacon Remote"))
+}
+
+/// Starts writing down this program's crashes, in `folder`. `program` is one of the server's names for a source.
+pub fn watch(program: &'static str, folder: PathBuf) {
+    if TARGET.set(Target { program, folder }).is_err() {
+        return;
+    }
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic| {
+            let what = panic
+                .payload()
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| panic.payload().downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            let place = panic
+                .location()
+                .map_or(String::new(), |at| format!("{}:{}", at.file(), at.line()));
+            record("crash", &what, &place);
+            before(panic);
+        }));
+        #[cfg(windows)]
+        native::watch();
+    });
+}
+
+/// Something this program relies on failed. The same failure again and again is written once.
+pub fn failed(message: &str, place: &str) {
+    note("error", message, place);
+}
+/// How a connection ended.
+pub fn ended(cause: &str) {
+    record("ended", cause, "");
+}
+fn note(kind: &str, message: &str, place: &str) {
+    if let Ok(mut last) = LAST.lock() {
+        if *last == message {
+            return;
+        }
+        last.clear();
+        last.push_str(message);
+    }
+    record(kind, message, place);
+}
+
+fn record(kind: &str, message: &str, place: &str) {
+    let Some(target) = TARGET.get() else { return };
+    let line = line(target.program, kind, message, place);
+    let _ = fs::create_dir_all(&target.folder);
+    append(&target.folder, &line);
+}
+
+fn append(folder: &Path, line: &str) {
+    let log = folder.join(LOG);
+    if size(&log) > LOG_MAX {
+        let _ = fs::rename(&log, folder.join(OLD_LOG));
+    }
+    write(&log, line);
+    let new = folder.join(NEW);
+    if size(&new) < NEW_MAX {
+        write(&new, line);
+    }
+}
+fn size(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |meta| meta.len())
+}
+fn write(path: &Path, line: &str) {
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// time, program, kind, build, message, place; separated by tabs.
+fn line(program: &str, kind: &str, message: &str, place: &str) -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let mut line = format!("{seconds}\t{program}\t{kind}\t{}", build());
+    for (text, most) in [(message, 280), (place, 600)] {
+        let _ = write!(line, "\t{}", tidy(text, most));
+    }
+    line.push('\n');
+    line
+}
+
+/// One line, without the name of the person whose folder a path goes through.
+fn tidy(text: &str, most: usize) -> String {
+    let one: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let lower = one.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut from = 0;
+    while let Some(at) = [r"\users\", "/users/"]
+        .iter()
+        .filter_map(|mark| lower[from..].find(mark).map(|at| from + at + mark.len()))
+        .min()
+    {
+        out.push_str(&one[from..at]);
+        out.push_str("<user>");
+        from = one[at..]
+            .find(['\\', '/'])
+            .map_or(one.len(), |next| at + next);
+    }
+    out.push_str(&one[from..]);
+    out.chars().take(most).collect()
+}
+
+/// One failure not yet sent.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Report {
+    pub source: String,
+    pub kind: String,
+    pub build: String,
+    pub message: String,
+    pub place: String,
+}
+
+/// Takes the failures of a folder that were not sent yet. Call [`sent`] once the server has them.
+pub fn unsent(folder: &Path) -> Vec<Report> {
+    let sending = folder.join(SENDING);
+    if !sending.exists() && fs::rename(folder.join(NEW), &sending).is_err() {
+        return Vec::new();
+    }
+    let text = fs::read(&sending).unwrap_or_default();
+    String::from_utf8_lossy(&text)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\t').skip(1).map(str::to_owned);
+            Some(Report {
+                source: parts.next()?,
+                kind: parts.next()?,
+                build: parts.next()?,
+                message: parts.next().filter(|text| !text.trim().is_empty())?,
+                place: parts.next()?,
+            })
+        })
+        .collect()
+}
+pub fn sent(folder: &Path) {
+    let _ = fs::remove_file(folder.join(SENDING));
+}
+
+/// A crash below Rust (a driver, a Windows library): its number and which file it was in.
+#[cfg(windows)]
+mod native {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct Record {
+        code: u32,
+        flags: u32,
+        next: *const Record,
+        address: *mut c_void,
+    }
+    #[repr(C)]
+    struct Pointers {
+        record: *const Record,
+        context: *const c_void,
+    }
+    type Filter = unsafe extern "system" fn(*const Pointers) -> i32;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetUnhandledExceptionFilter(filter: Option<Filter>) -> Option<Filter>;
+        fn GetModuleHandleExW(flags: u32, address: *const c_void, module: *mut *mut c_void) -> i32;
+        fn GetModuleFileNameW(module: *mut c_void, name: *mut u16, size: u32) -> u32;
+    }
+    unsafe extern "system" fn crashed(pointers: *const Pointers) -> i32 {
+        // SAFETY: Windows passes the exception it is handling; both pointers are checked before use.
+        unsafe {
+            if let Some(record) = pointers.as_ref().and_then(|p| p.record.as_ref()) {
+                let mut module = std::ptr::null_mut();
+                let mut name = [0u16; 260];
+                // 4 | 2: find the module an address is in, without holding it.
+                let place = if GetModuleHandleExW(6, record.address, &mut module) != 0 {
+                    let length = GetModuleFileNameW(module, name.as_mut_ptr(), 260) as usize;
+                    let path = String::from_utf16_lossy(&name[..length.min(260)]);
+                    let file = path.rsplit('\\').next().unwrap_or_default().to_owned();
+                    format!("{file}+{:#x}", record.address as usize - module as usize)
+                } else {
+                    String::new()
+                };
+                super::record("crash", &format!("Windows {:#010x}", record.code), &place);
+            }
+        }
+        // Windows carries on as it would have (its own report, the end of the program).
+        0
+    }
+    pub(super) fn watch() {
+        // SAFETY: the filter is a plain function that lives as long as the program.
+        unsafe {
+            SetUnhandledExceptionFilter(Some(crashed));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_kept_for_people_and_handed_over_once() {
+        let folder = std::env::temp_dir().join(format!("beacon-failures-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        append(
+            &folder,
+            &line(
+                "app",
+                "crash",
+                "no\tway\nout",
+                r"C:\Users\Sam Smith\src\a.rs:4",
+            ),
+        );
+        let reports = unsent(&folder);
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].message, "no way out");
+        assert_eq!(reports[0].place, r"C:\Users\<user>\src\a.rs:4");
+        // Not reached: offered again. Sent: gone, and the log for people stays.
+        assert_eq!(unsent(&folder), reports);
+        sent(&folder);
+        assert!(unsent(&folder).is_empty());
+        assert!(folder.join(LOG).exists());
+        // A program failing in a circle stops filling the queue.
+        for _ in 0..2000 {
+            append(&folder, &line("app", "error", "again", "b.rs:1"));
+        }
+        assert!(size(&folder.join(NEW)) < NEW_MAX + 1024);
+        assert!(size(&folder.join(LOG)) < LOG_MAX + 1024);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+}

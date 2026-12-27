@@ -456,8 +456,17 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
         // The relay's log, in a folder the person may keep other things in.
         if let Some(local) = context.credentials.parent() {
             let logs = local.join("Beacon Remote");
-            let log = logs.join("feature-relay.log");
-            check(&log, remove_file(&log));
+            // The last four are the crash and error log (crates/remote-core/src/failures.rs).
+            for name in [
+                "feature-relay.log",
+                "errors.log",
+                "errors.old.log",
+                "errors.new",
+                "errors.sending",
+            ] {
+                let log = logs.join(name);
+                check(&log, remove_file(&log));
+            }
             let _ = fs::remove_dir(logs);
         }
     }

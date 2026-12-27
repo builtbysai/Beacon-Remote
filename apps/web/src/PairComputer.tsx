@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Character } from "./Characters.js";
 import { api, ApiError } from "./api.js";
+import { Dialog } from "./Dialog.js";
+import { useReleaseStatus } from "./release.js";
 import { qrModules } from "./qr.js";
 
 type Progress = {
@@ -87,12 +89,13 @@ function DeviceCodeApproval({
   }
 
   return (
-    <div className="pairing-field pairing-device-code">
-      <span>Or type the code the device is showing</span>
+    <div className="pairing-device-code">
+      <p>Type the code it shows.</p>
       <div className="pairing-code-row">
         <input
           aria-label="Code shown on the device"
           placeholder="XXXX-XXXX"
+          autoFocus
           value={text}
           maxLength={9}
           autoComplete="off"
@@ -107,21 +110,19 @@ function DeviceCodeApproval({
           }}
         />
         <button
-          className="secondary"
           disabled={compact.length !== 8 || busy}
           onClick={() => void check()}
         >
-          Check code
+          Continue
         </button>
       </div>
       {found && (
-        <p role="status">
-          <strong>{found.name}</strong> wants to join your account. Only approve
-          it if you are looking at that device right now.{" "}
+        <div role="status">
+          <p>Is {found.name} the device in front of you?</p>
           <button disabled={busy} onClick={() => void approve()}>
-            Approve {found.name}
+            Add {found.name}
           </button>
-        </p>
+        </div>
       )}
       {message && (
         <p className="error" role="alert">
@@ -131,6 +132,10 @@ function DeviceCodeApproval({
     </div>
   );
 }
+
+type Way = "windows" | "android" | "code";
+const agent = () =>
+  typeof navigator === "undefined" ? "" : navigator.userAgent;
 
 export function PairComputer({
   onClose,
@@ -147,10 +152,13 @@ export function PairComputer({
   const [error, setError] = useState("");
   const [statusError, setStatusError] = useState("");
   const [creating, setCreating] = useState(true);
-  const [cancelling, setCancelling] = useState(false);
-  const [copied, setCopied] = useState<"code" | "address" | "link" | null>(
-    null,
-  );
+  const [copied, setCopied] = useState<"code" | "address" | null>(null);
+  const onAndroid = /Android/.test(agent());
+  const onWindows = /Windows/.test(agent());
+  // Starts with the device in the person's hands.
+  const [way, setWay] = useState<Way>(onAndroid ? "android" : "windows");
+  const { release } = useReleaseStatus();
+  const installer = release?.installer ?? release;
   const [seconds, setSeconds] = useState(300);
   // The code's full lifetime as the server issued it, so the bar starts full whatever that lifetime is.
   const [lifetime, setLifetime] = useState(300);
@@ -159,11 +167,6 @@ export function PairComputer({
   const settled = useRef(false);
   const paired = useRef(onPaired);
   paired.current = onPaired;
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-
   useEffect(() => {
     let live = true;
     settled.current = false;
@@ -208,11 +211,17 @@ export function PairComputer({
       const code = owned.current;
       owned.current = null;
       if (code)
-        void api(
+        void api<Progress>(
           "enrollments/cancel",
           { code },
           AbortSignal.timeout(5000),
-        ).catch(() => {});
+        )
+          // The computer was quicker: it is in the account, so show it.
+          .then((result) => {
+            if (result.state === "claimed")
+              paired.current(result.machine?.id ?? null);
+          })
+          .catch(() => {});
     };
   }, [attempt]);
 
@@ -263,9 +272,7 @@ export function PairComputer({
           setStatusError("");
           return;
         }
-        setStatusError(
-          "Couldn’t check pairing. Retrying; the code still expires automatically.",
-        );
+        setStatusError("Couldn’t check pairing. Trying again.");
       }
       timer = window.setTimeout(() => void poll(), 2000);
     }
@@ -276,35 +283,7 @@ export function PairComputer({
     };
   }, [invitation]);
 
-  async function cancel() {
-    if (!invitation || progress.state !== "waiting") {
-      onClose();
-      return;
-    }
-    setCancelling(true);
-    setError("");
-    try {
-      const result = await api<Progress>(
-        "enrollments/cancel",
-        { code: invitation.code },
-        AbortSignal.timeout(5000),
-      );
-      owned.current = null;
-      settled.current = true;
-      if (result.state === "claimed") {
-        setProgress(result);
-        paired.current(result.machine?.id ?? null);
-      } else onClose();
-    } catch {
-      if (!settled.current)
-        setError(
-          "Couldn’t cancel the code. Try again; it remains valid until it expires.",
-        );
-    } finally {
-      setCancelling(false);
-    }
-  }
-  async function copy(value: string, kind: "code" | "address" | "link") {
+  async function copy(value: string, kind: "code" | "address") {
     const code = owned.current;
     try {
       await navigator.clipboard.writeText(value);
@@ -314,165 +293,205 @@ export function PairComputer({
       }
     } catch {
       if (owned.current === code && !settled.current)
-        setError("Couldn’t copy. Select the address or code manually.");
+        setError("Couldn’t copy. Select it instead.");
     }
   }
-  const waiting = progress.state === "waiting";
-  return (
-    <section
-      className="pairing-panel"
-      aria-labelledby="pairing-title"
-      aria-busy={creating || cancelling}
-    >
-      <div className="pairing-heading">
-        <h2 id="pairing-title" ref={heading} tabIndex={-1}>
-          {progress.state === "claimed" ? "Computer paired" : "Add a computer"}
-        </h2>
-        <button
-          className="secondary"
-          disabled={cancelling}
-          onClick={() => void cancel()}
-        >
-          {cancelling ? "Cancelling…" : waiting ? "Cancel pairing" : "Done"}
-        </button>
+  const added = (id: string, name: string) => {
+    // The device was approved directly, so the one-use code is no longer needed.
+    if (invitation)
+      void api(
+        "enrollments/cancel",
+        { code: invitation.code },
+        AbortSignal.timeout(5000),
+      ).catch(() => undefined);
+    owned.current = null;
+    settled.current = true;
+    setProgress({ state: "claimed", machine: { id, name } });
+    paired.current(id);
+  };
+  const claimed = progress.state === "claimed";
+  const ended =
+    progress.state === "expired" ||
+    progress.state === "cancelled" ||
+    progress.state === "unavailable";
+  const again = () => setAttempt((value) => value + 1);
+  const address = window.location.host;
+  const code = invitation && (
+    <div className="pairing-code">
+      <button
+        type="button"
+        className="pairing-code-copy"
+        disabled={seconds <= 0}
+        onClick={() => void copy(invitation.code, "code")}
+      >
+        <code aria-label="Pairing code">
+          {seconds > 0 ? invitation.code : "Checking…"}
+        </code>
+        <span aria-live="polite">{copied === "code" ? "Copied" : "Copy"}</span>
+      </button>
+      <div
+        className="pairing-timer"
+        role="timer"
+        aria-label={`Expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}
+        style={{
+          ["--left" as string]: `${Math.max(0, Math.min(1, seconds / lifetime)) * 100}%`,
+        }}
+      >
+        <i />
       </div>
+    </div>
+  );
+  return (
+    <Dialog
+      className="pairing-panel"
+      titleId="pairing-title"
+      title={claimed ? "It’s paired" : "Add a computer"}
+      aria-busy={creating}
+      onClose={onClose}
+    >
       {(error || statusError) && (
         <p className="error" role="alert">
           {error || statusError}
         </p>
       )}
-      {creating ? (
-        <p role="status">Creating a one-use code…</p>
-      ) : progress.state === "claimed" ? (
+      {claimed ? (
         <div role="status" className="pairing-done">
           <Character tone="mint" mood="wow" className="pairing-done-char" />
           <p>
-            <strong>{progress.machine?.name ?? "Your device"}</strong> is paired
-            with your account.
+            <strong>{progress.machine?.name ?? "Your device"}</strong> is in
+            your list. Choose on the device what it shares.
           </p>
-          <p>Choose on the device what it shares.</p>
         </div>
-      ) : progress.state === "expired" ||
-        progress.state === "cancelled" ||
-        progress.state === "unavailable" ? (
+      ) : (
         <>
-          <p role="status">
-            {progress.state === "expired"
-              ? "This code expired."
-              : progress.state === "cancelled"
-                ? "This code was cancelled."
-                : "This code is no longer available."}
-          </p>
-          <button onClick={() => setAttempt((value) => value + 1)}>
-            Create a new code
+          <div
+            className="segmented pairing-ways"
+            role="group"
+            aria-label="What are you adding?"
+          >
+            {(
+              [
+                ["windows", "Windows PC"],
+                ["android", "Android phone"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={way === value}
+                onClick={() => setWay(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="pairing-way" key={way}>
+            {way === "code" ? (
+              <DeviceCodeApproval onApproved={added} />
+            ) : ended ? (
+              <div className="pairing-ended">
+                <p role="status">
+                  {progress.state === "expired"
+                    ? "This code expired."
+                    : "This code is no longer available."}
+                </p>
+                <button className="pairing-again" onClick={again}>
+                  Get a new code
+                </button>
+              </div>
+            ) : way === "windows" ? (
+              <>
+                {onWindows ? (
+                  <>
+                    <p>
+                      Install it on this PC. It comes back here to be added.
+                    </p>
+                    {installer && (
+                      <a
+                        className="button pairing-main"
+                        href={`/downloads/${installer.file}`}
+                        download
+                      >
+                        Download for Windows
+                      </a>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      On the PC, open this address and choose Download. The PC
+                      then asks to be added.
+                    </p>
+                    <button
+                      type="button"
+                      className="pairing-code-copy pairing-address"
+                      onClick={() =>
+                        void copy(window.location.origin, "address")
+                      }
+                    >
+                      <strong>{address}</strong>
+                      <span aria-live="polite">
+                        {copied === "address" ? "Copied" : "Copy"}
+                      </span>
+                    </button>
+                  </>
+                )}
+                <p className="pairing-or">Already installed? Use this code.</p>
+                {code}
+              </>
+            ) : onAndroid ? (
+              <>
+                <p>Install the app on this phone, then open it from here.</p>
+                {invitation && seconds > 0 && (
+                  <a
+                    className="button pairing-main"
+                    href={pairingLink(window.location.origin, invitation.code)}
+                  >
+                    Open in the app
+                  </a>
+                )}
+                {release?.android && (
+                  <a
+                    className="button secondary pairing-main"
+                    href={`/downloads/${release.android.file}`}
+                    download
+                  >
+                    Get the app
+                  </a>
+                )}
+              </>
+            ) : (
+              <>
+                <p>
+                  Install the app from <strong>{address}</strong> on the phone,
+                  then scan this with its camera.
+                </p>
+                {invitation && seconds > 0 && (
+                  <PairingQr
+                    link={pairingLink(window.location.origin, invitation.code)}
+                  />
+                )}
+              </>
+            )}
+            {!creating && !invitation && !ended && way !== "code" && (
+              <button className="pairing-again" onClick={again}>
+                Try again
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() =>
+              setWay(
+                way !== "code" ? "code" : onAndroid ? "android" : "windows",
+              )
+            }
+          >
+            {way === "code" ? "Back" : "The device shows a code instead"}
           </button>
         </>
-      ) : invitation ? (
-        <>
-          <div className="pairing-layout">
-            <div className="pairing-main">
-              <p className="pairing-lead">
-                On a Windows PC, <a href="#downloads">install Beacon Remote</a>.
-                It opens your browser and asks to be added; no code needed.
-              </p>
-              <div className="pairing-field">
-                <span>Or enter this code in the app</span>
-                <div className="pairing-code-row pairing-code-big">
-                  <code aria-label="Pairing code">
-                    {seconds > 0 ? invitation.code : "Checking expiry…"}
-                  </code>
-                  <button
-                    className="secondary"
-                    disabled={seconds <= 0}
-                    onClick={() => void copy(invitation.code, "code")}
-                  >
-                    {copied === "code" ? "Copied" : "Copy code"}
-                  </button>
-                </div>
-                <div
-                  className="pairing-timer"
-                  style={{
-                    ["--left" as string]: `${Math.max(0, Math.min(1, seconds / lifetime)) * 100}%`,
-                  }}
-                >
-                  <i />
-                </div>
-                <p className="note">
-                  {seconds > 0
-                    ? `One use · expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
-                    : "Checking whether the code was used…"}
-                </p>
-              </div>
-            </div>
-            <div className="pairing-field pairing-phone">
-              <span>On an Android phone</span>
-              {seconds > 0 && (
-                <PairingQr
-                  link={pairingLink(window.location.origin, invitation.code)}
-                />
-              )}
-              <p className="note">
-                Scan with the phone’s camera once{" "}
-                <a href="#downloads">the app</a> is installed.
-              </p>
-              <div className="pairing-code-row">
-                <a
-                  href={pairingLink(window.location.origin, invitation.code)}
-                  aria-disabled={seconds <= 0}
-                >
-                  Open link
-                </a>
-                <button
-                  className="secondary"
-                  disabled={seconds <= 0}
-                  onClick={() =>
-                    void copy(
-                      pairingLink(window.location.origin, invitation.code),
-                      "link",
-                    )
-                  }
-                >
-                  {copied === "link" ? "Copied" : "Copy link"}
-                </button>
-              </div>
-            </div>
-          </div>
-          {/* Everything else is for less common setups (review R07): one disclosure instead of equal weight. */}
-          <details className="pairing-more">
-            <summary>Other ways to pair</summary>
-            <div className="pairing-field">
-              <span>Workspace address</span>
-              <div className="pairing-code-row">
-                <code>{window.location.origin}</code>
-                <button
-                  className="secondary"
-                  onClick={() => void copy(window.location.origin, "address")}
-                >
-                  {copied === "address" ? "Copied" : "Copy address"}
-                </button>
-              </div>
-            </div>
-            <DeviceCodeApproval
-              onApproved={(id, name) => {
-                // The device was approved directly, so the one-use code above is no longer needed.
-                void api(
-                  "enrollments/cancel",
-                  { code: invitation.code },
-                  AbortSignal.timeout(5000),
-                ).catch(() => undefined);
-                owned.current = null;
-                settled.current = true;
-                setProgress({ state: "claimed", machine: { id, name } });
-                paired.current(id);
-              }}
-            />
-          </details>
-        </>
-      ) : (
-        <button onClick={() => setAttempt((value) => value + 1)}>
-          Try again
-        </button>
       )}
-    </section>
+    </Dialog>
   );
 }

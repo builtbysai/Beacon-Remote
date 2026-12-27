@@ -5,28 +5,56 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Terms of service | Beacon Remote</title>
     <meta name="description" content="The terms for using Beacon Remote." />
+    <script src="/appearance.js"></script>
     <link rel="stylesheet" href="/legal.css" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
-    <nav>
-      <a href="/">Beacon Remote</a> · <a href="/privacy">Privacy</a> ·
-      <a href="/terms">Terms</a>
-    </nav>
+    <header>
+      <a class="brand" href="/"
+        ><img src="/beacon-mark.svg" alt="" width="34" height="34" />
+        <span><strong>Beacon</strong> Remote</span></a
+      >
+      <nav aria-label="Legal">
+        <a href="/privacy">Privacy</a>
+        <a href="/terms" aria-current="page">Terms</a>
+      </nav>
+    </header>
     <main>
       <h1>Terms of service</h1>
-      <p>In effect from December 25, 2026.</p>
+      <p class="date">In effect from December 25, 2026.</p>
       <p>
         These terms cover your use of Beacon Remote: this website, its programs
         for Windows and Android, and the servers behind them. It is run by Hans
         Sai. By using it you agree to them.
       </p>
-      <h2>What it does</h2>
+      <section class="short" aria-labelledby="in-short">
+        <h2 id="in-short">In short</h2>
+        <ul>
+          <li>Connect only to computers you own or are allowed to use.</li>
+          <li>It is free, early software, provided as it is.</li>
+          <li>You can stop and delete your account at any time.</li>
+        </ul>
+      </section>
+      <nav class="contents" aria-label="On this page">
+        <ol>
+          <li><a href="#what-it-does">What it does</a></li>
+          <li><a href="#only-with-permission">Only with permission</a></li>
+          <li>
+            <a href="#your-account-and-computers">Your account and computers</a>
+          </li>
+          <li><a href="#your-content">Your content</a></li>
+          <li><a href="#ending-use">Ending use</a></li>
+          <li><a href="#no-warranty">No warranty</a></li>
+          <li><a href="#changes-and-contact">Changes and contact</a></li>
+        </ol>
+      </nav>
+      <h2 id="what-it-does">What it does</h2>
       <p>
         Beacon Remote lets you see and control computers from a browser. It is
         early software, it is free, and it may change, be interrupted or stop.
       </p>
-      <h2>Only with permission</h2>
+      <h2 id="only-with-permission">Only with permission</h2>
       <ul>
         <li>
           Connect only to computers you own or whose owner has allowed you to.
@@ -41,7 +69,7 @@
           overload this or any other service.
         </li>
       </ul>
-      <h2>Your account and computers</h2>
+      <h2 id="your-account-and-computers">Your account and computers</h2>
       <ul>
         <li>
           Use an email address that is yours and keep your ways of signing in
@@ -58,19 +86,19 @@
         </li>
         <li>Keep your own backups of anything important.</li>
       </ul>
-      <h2>Your content</h2>
+      <h2 id="your-content">Your content</h2>
       <p>
         Your files, screens and messages stay yours. The service handles them
         only to provide the connection you ask for, as the
         <a href="/privacy">privacy policy</a> describes.
       </p>
-      <h2>Ending use</h2>
+      <h2 id="ending-use">Ending use</h2>
       <p>
         You can stop at any time and delete your account in Settings. An account
         that breaks these terms or puts the service or other people at risk may
         be suspended or closed.
       </p>
-      <h2>No warranty</h2>
+      <h2 id="no-warranty">No warranty</h2>
       <p>
         Beacon Remote is provided as it is, without warranties of any kind, as
         far as the law allows. Do not rely on it for emergencies or anywhere a
@@ -79,7 +107,7 @@
         or business that result from using it. Rights that the law does not let
         you give up are not affected.
       </p>
-      <h2>Changes and contact</h2>
+      <h2 id="changes-and-contact">Changes and contact</h2>
       <p>
         When these terms change, the new version and its date appear on this
         page. Questions:
@@ -88,5 +116,8 @@
         >.
       </p>
     </main>
+    <footer>
+      <a href="/">Back to Beacon Remote</a>
+    </footer>
   </body>
 </html>

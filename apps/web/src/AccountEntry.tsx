@@ -108,7 +108,6 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
   return (
     <>
       <h1>Create your account</h1>
-      <p>We will email a link to confirm your address.</p>
       <form onSubmit={submit}>
         <label>
           Email address
@@ -122,11 +121,12 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
           />
         </label>
         <label>
-          Password (at least 8 characters)
+          Password
           <input
             name="password"
             type="password"
             autoComplete="new-password"
+            placeholder="8 characters or more"
             minLength={8}
             maxLength={512}
             required

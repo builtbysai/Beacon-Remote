@@ -16,7 +16,8 @@ DECLARE
     'email_verifications','session_quality','team_members','support_links',
     'support_messages','wake_requests','machine_restarts','boot_agents',
     'signin_endpoints','signin_leases','passkeys','signin_links',
-    'viewer_browsers','viewer_approvals','account_notices'
+    'viewer_browsers','viewer_approvals','account_notices',
+    'error_reports'
   ];
   present text[];
   item text;
@@ -68,6 +69,10 @@ BEGIN
   -- Emailed sign-in links are kept by address, not by account (migration 033); an older schema has none.
   IF 'signin_links' = ANY(present) THEN
     EXECUTE 'DELETE FROM public.signin_links';
+  END IF;
+  -- Failure reports name no account (migration 042); a clean slate has none.
+  IF 'error_reports' = ANY(present) THEN
+    EXECUTE 'DELETE FROM public.error_reports';
   END IF;
   DELETE FROM public.accounts;
   GET DIAGNOSTICS removed = ROW_COUNT;

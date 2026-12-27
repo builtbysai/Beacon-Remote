@@ -71,6 +71,8 @@ fn maintenance(arguments: &[String]) -> bool {
 
 fn main() {
     #[cfg(windows)]
+    beacon_remote_agent::failures::watch();
+    #[cfg(windows)]
     if maintenance(&std::env::args().collect::<Vec<_>>()) {
         return;
     }

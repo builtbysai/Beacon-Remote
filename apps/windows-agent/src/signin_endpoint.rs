@@ -797,6 +797,7 @@ fn private_state_name(name: &str) -> PrivateState {
         "supervisor.log" | "supervisor.old.log" | ON_CARD_SWITCH | crate::removal::SERVER_KEY => {
             PrivateState::Log
         }
+        name if beacon_remote_core::failures::FILES.contains(&name) => PrivateState::Log,
         name if crate::signin_viewers::is_state_name(name) => PrivateState::Viewer,
         _ => PrivateState::Unknown,
     }
@@ -1765,6 +1766,12 @@ fn service_main(_: Vec<OsString>) {
     }
 }
 
+/// The worker's crashes go to the service's own protected folder.
+pub(crate) fn watch_failures(machine: &str) {
+    if let Ok((_, data)) = paths(machine) {
+        crate::failures::watch_in(data);
+    }
+}
 /// Appends one line to the supervisor's protected log (SYSTEM and Administrators only, capped at 32 KiB).
 /// Errors and states only: never grants, keys, pixels, input or credentials.
 pub(crate) fn diag(machine: &str, line: &str) {
@@ -1806,6 +1813,7 @@ fn run_service() -> Result<(), HostError> {
         return Err("The sign-in supervisor must run in Session 0".into());
     }
     let machine = MACHINE.get().ok_or("Missing sign-in service machine")?;
+    crate::failures::watch_in(paths(machine)?.1);
     let revoke = Arc::new(signin_revoke::LocalRevoke::new(
         paths(machine)?.0.join("disabled.latch"),
     ));
@@ -1889,6 +1897,7 @@ fn run_service() -> Result<(), HostError> {
             }
         }
         let _stop_listener = StopListener(listener_stop.clone());
+        crate::failures::keep_sending(server.clone(), paths(machine)?.1, listener_stop.clone());
         start_wake_listener(
             server.clone(),
             machine.to_owned(),

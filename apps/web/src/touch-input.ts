@@ -3,6 +3,7 @@
 //   tap then press-and-move drags, two fingers scroll and a two-finger tap right-clicks.
 // - "direct": touching a spot moves the cursor there. A tap clicks, a held touch right-clicks,
 //   moving the finger drags, and two fingers scroll.
+// A finger always wobbles a little: until it has clearly moved, nothing moves, so a tap acts where it was meant.
 // It only reports actions; the caller sends them and owns authorization and release.
 export type TouchMode = "trackpad" | "direct";
 export type TouchEvent = {
@@ -21,7 +22,10 @@ const TAP_MILLISECONDS = 250;
 const TAP_DISTANCE = 10;
 const DRAG_GAP_MILLISECONDS = 300;
 const LONG_PRESS_MILLISECONDS = 450;
-const TRACKPAD_SPEED = 1.6;
+// How far the pointer goes for the finger's way: slow fingers place it finely, quick ones cross the screen.
+const SLOWEST = 0.6;
+const FASTEST = 2.4;
+const GAIN = 1.1;
 const SCROLL_PER_PIXEL = 4;
 
 type Finger = {
@@ -30,12 +34,14 @@ type Finger = {
   startX: number;
   startY: number;
   startTime: number;
+  time: number;
 };
 
 export class TouchPad {
   private fingers = new Map<number, Finger>();
   private cursor: { x: number; y: number };
   private lastTap = -Infinity;
+  private lastTapAt = { x: 0, y: 0 };
   private dragging = false;
   private moved = false;
   private longPressed = false;
@@ -84,21 +90,34 @@ export class TouchPad {
         startX: event.x,
         startY: event.y,
         startTime: event.time,
+        time: event.time,
       });
       if (this.fingers.size === 1) {
         this.moved = false;
         this.longPressed = false;
         this.sawTwo = false;
         if (this.options.mode() === "direct") {
-          const point = this.options.locate(event.x, event.y);
+          // The second tap of a double tap lands where the first did.
+          const again =
+            event.time - this.lastTap < DRAG_GAP_MILLISECONDS &&
+            Math.hypot(event.x - this.lastTapAt.x, event.y - this.lastTapAt.y) <
+              TAP_DISTANCE * 3;
+          const point = again
+            ? this.cursor
+            : this.options.locate(event.x, event.y);
           if (point) {
             this.cursor = point;
             actions.push({ type: "move", ...point });
           }
-        } else if (event.time - this.lastTap < DRAG_GAP_MILLISECONDS) {
-          // Tap, then press again and move: a drag with the button held.
-          this.dragging = true;
-          actions.push({ type: "button", button: "left", down: true });
+        } else {
+          // The computer's pointer may be elsewhere (never placed, or moved by somebody there): put it where this page
+          // shows it, so what follows acts there.
+          actions.push(this.place());
+          if (event.time - this.lastTap < DRAG_GAP_MILLISECONDS) {
+            // Tap, then press again and move: a drag with the button held.
+            this.dragging = true;
+            actions.push({ type: "button", button: "left", down: true });
+          }
         }
       } else if (this.fingers.size === 2) {
         this.sawTwo = true;
@@ -114,8 +133,10 @@ export class TouchPad {
     if (event.kind === "move") {
       const dx = event.x - finger.x;
       const dy = event.y - finger.y;
+      const elapsed = Math.max(1, event.time - finger.time);
       finger.x = event.x;
       finger.y = event.y;
+      finger.time = event.time;
       if (this.fingers.size >= 2) {
         if (
           Math.hypot(event.x - finger.startX, event.y - finger.startY) >
@@ -147,8 +168,10 @@ export class TouchPad {
           this.cursor = point;
           actions.push({ type: "move", ...point });
         }
-      } else if (dx !== 0 || dy !== 0) {
-        const factor = this.options.scale() * TRACKPAD_SPEED;
+      } else if (this.moved && (dx !== 0 || dy !== 0)) {
+        const speed = Math.hypot(dx, dy) / elapsed;
+        const factor =
+          this.options.scale() * Math.min(FASTEST, SLOWEST + speed * GAIN);
         const { width, height } = this.options.bounds();
         const within = (value: number, size: number) =>
           Math.min(Math.max(0, value), Math.max(0, size - 1));
@@ -156,11 +179,7 @@ export class TouchPad {
           x: within(this.cursor.x + dx * factor, width),
           y: within(this.cursor.y + dy * factor, height),
         };
-        actions.push({
-          type: "move",
-          x: Math.round(this.cursor.x),
-          y: Math.round(this.cursor.y),
-        });
+        actions.push(this.place());
       }
       return actions;
     }
@@ -191,8 +210,23 @@ export class TouchPad {
     if (duration < TAP_MILLISECONDS && travelled <= TAP_DISTANCE) {
       actions.push(...this.click("left"));
       this.lastTap = event.time;
+      this.lastTapAt = { x: event.x, y: event.y };
     }
     return actions;
+  }
+
+  /** Where the pointer is now, or was put by something else (real touch, a mouse). */
+  at(point?: { x: number; y: number }): { x: number; y: number } {
+    if (point) this.cursor = { ...point };
+    return { ...this.cursor };
+  }
+
+  private place(): TouchAction {
+    return {
+      type: "move",
+      x: Math.round(this.cursor.x),
+      y: Math.round(this.cursor.y),
+    };
   }
 
   // Cancel, blur or a lost channel: nothing stays held.

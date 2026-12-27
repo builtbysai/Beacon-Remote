@@ -2306,13 +2306,6 @@ code.hash {
   border-radius: 20px;
   background: #fff;
 }
-.pairing-device-code input {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
 
 /* ---- Lists and panels (Sessions, Activity, Assist, Settings) ----------------------------------------------- */
 .workspace-panel {
@@ -3805,101 +3798,6 @@ label {
 }
 
 /* ---- Pairing and notices ----------------------------------------------------------------------------------- */
-.pairing-panel {
-  max-width: 880px;
-  padding: 32px;
-}
-.pairing-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 232px;
-  gap: 32px;
-  align-items: start;
-}
-.pairing-main,
-.pairing-phone {
-  min-width: 0;
-}
-.pairing-lead {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-.pairing-code-big {
-  display: grid;
-  gap: 8px;
-}
-.pairing-code-big code {
-  padding: 22px 20px;
-  border-radius: 22px;
-  font-family: var(--font-mono);
-  font-size: clamp(22px, 3.4vw, 34px);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.pairing-code-big button {
-  width: 100%;
-}
-.pairing-timer {
-  height: 6px;
-  margin-top: 12px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: rgb(0 0 0 / 0.1);
-}
-:root[data-theme="dark"] .pairing-timer {
-  background: rgb(255 255 255 / 0.12);
-}
-.pairing-timer i {
-  display: block;
-  width: var(--left, 100%);
-  height: 100%;
-  border-radius: 99px;
-  background: var(--accent);
-  transition: width 1s linear;
-}
-.pairing-timer + .note {
-  margin: 8px 0 0;
-}
-.pairing-phone {
-  margin-top: 20px;
-  padding: 18px;
-  border-radius: 24px;
-  background: var(--surface);
-  text-align: center;
-}
-.pairing-phone > span {
-  display: block;
-  font-size: 15px;
-}
-.pairing-phone .pairing-qr {
-  margin: 12px auto 0;
-  padding: 0;
-  width: 160px;
-  height: 160px;
-}
-.pairing-phone .note {
-  margin: 10px 0 0;
-  font-size: 14px;
-}
-.pairing-phone .pairing-code-row {
-  justify-content: center;
-  flex-wrap: wrap;
-}
-.pairing-phone .pairing-code-row a {
-  font-weight: 700;
-}
-.pairing-phone .pairing-code-row button {
-  min-height: 36px;
-  padding: 0 14px;
-  font-size: 14px;
-}
-.pairing-get {
-  display: inline-block;
-  margin-top: 20px;
-  font-weight: 700;
-}
 .pairing-done {
   display: flex;
   align-items: center;
@@ -3943,15 +3841,6 @@ label {
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M12 6v7M12 18v.01'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M12 6v7M12 18v.01'/%3E%3C/svg%3E");
 }
-@media (max-width: 800px) {
-  .pairing-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-  .pairing-phone {
-    margin-top: 20px;
-  }
-}
 @media (max-width: 520px) {
   .pairing-panel {
     padding: 22px 18px;
@@ -3960,12 +3849,6 @@ label {
     flex-direction: column;
     align-items: flex-start;
   }
-}
-.pairing-heading {
-  flex-wrap: nowrap;
-}
-.pairing-phone .pairing-code-row button.secondary {
-  background: var(--tile);
 }
 
 /* ---- Account menu ------------------------------------------------------------------------------------------ */
@@ -4082,22 +3965,6 @@ label {
   animation-iteration-count: 1;
 }
 
-/* Pairing: the code is the one main path; other methods sit behind one disclosure (review R07). */
-.pairing-more {
-  margin-top: 16px;
-}
-.pairing-more > summary {
-  cursor: pointer;
-  min-height: 44px;
-  display: list-item;
-  font-weight: 600;
-  color: var(--muted);
-}
-.pairing-more[open] > summary {
-  color: var(--text);
-  margin-bottom: 8px;
-}
-
 .approve-actions {
   margin-top: 20px;
 }
@@ -4197,16 +4064,54 @@ label {
   }
 }
 .approve-browser ul {
-  margin: 0.75rem 0 1rem;
-  padding-left: 1.25rem;
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
 }
-.approve-browser li + li {
-  margin-top: 0.5rem;
+.approve-browser li {
+  display: grid;
+  gap: 2px;
+  padding: 14px 18px;
+  border-radius: 20px;
+  background: var(--bg);
+}
+.approve-browser li span {
+  color: var(--muted);
 }
 .approve-browser-code code {
-  font-size: 1.25rem;
-  letter-spacing: 0.05em;
-  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  justify-content: center;
+  gap: 6px 20px;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.approve-browser-wait::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .approve-browser-wait::before {
+    animation: approve-wait 1.4s ease-in-out infinite;
+  }
+  @keyframes approve-wait {
+    50% {
+      opacity: 0.25;
+      transform: scale(0.7);
+    }
+  }
 }
 
 /* A button on a card of the button's own colour needs a shape of its own. */
@@ -4220,4 +4125,402 @@ label {
   width: 100%;
   min-height: 52px;
   margin-top: 16px;
+}
+
+/* The whole page failed (ErrorBoundary.tsx). */
+.page-failed {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: start;
+  gap: 12px;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+/* ---- One short task over the page (Dialog.tsx) ------------------------------------------------------------- */
+.dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(760px, calc(100dvh - 32px));
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 32px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  animation: dialog-in 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.04);
+}
+:root[data-theme="dark"] .dialog {
+  background: var(--tile);
+}
+.dialog::backdrop {
+  background: rgb(12 12 16 / 0.5);
+  animation: fade 0.2s ease-out;
+}
+.dialog[data-leaving] {
+  animation: dialog-out 0.17s ease-in forwards;
+}
+.dialog[data-leaving]::backdrop {
+  opacity: 0;
+  transition: opacity 0.17s;
+}
+.dialog-body {
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+}
+.dialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dialog-top h2 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.dialog-top h2:focus {
+  outline: none;
+}
+button.dialog-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+button.dialog-close:hover {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+.dialog-close svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  transition: transform 0.25s var(--spring);
+}
+.dialog-close:hover svg {
+  transform: rotate(90deg);
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(var(--leave, 8px)) scale(var(--shrink, 0.98));
+  }
+}
+@media (max-width: 700px) {
+  .dialog {
+    --leave: 60%;
+    --shrink: 1;
+    width: 100vw;
+    max-height: 92dvh;
+    margin: auto 0 0;
+    border-radius: 32px 32px 0 0;
+    animation-name: sheet-in;
+  }
+  .dialog-body {
+    padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+/* Words that act like a button, where a pill would shout. */
+button.link-button {
+  justify-self: center;
+  min-height: 44px;
+  padding: 0 8px;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s;
+}
+button.link-button:hover {
+  background: none;
+  text-decoration-color: currentColor;
+}
+
+/* ---- Add a computer ----------------------------------------------------------------------------------------- */
+.dialog.pairing-panel {
+  max-width: none;
+  margin-bottom: auto;
+  padding: 0;
+}
+@media (max-width: 700px) {
+  .dialog.pairing-panel {
+    margin-bottom: 0;
+  }
+}
+.dialog.pairing-panel p {
+  margin: 0;
+}
+.pairing-ways {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: none;
+}
+.pairing-ways button {
+  min-height: 44px;
+  padding: 0 10px;
+  background: none;
+  color: var(--text);
+}
+.pairing-ways button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+.pairing-way {
+  display: grid;
+  gap: 14px;
+  min-height: 252px;
+  align-content: start;
+  animation: settle-in 0.24s ease-out;
+}
+.pairing-main {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-height: 52px;
+}
+.pairing-way .pairing-or {
+  margin-top: 6px;
+  font-size: 15px;
+  color: var(--muted);
+}
+button.pairing-code-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 18px;
+  border-radius: 20px;
+  background: var(--tint-blue);
+  color: var(--text);
+  text-align: left;
+}
+button.pairing-code-copy:hover {
+  background: color-mix(in srgb, var(--tint-blue) 88%, var(--text));
+}
+.pairing-code-copy code {
+  min-width: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.pairing-code-copy strong {
+  min-width: 0;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.pairing-code-copy span {
+  flex: none;
+  font-weight: 700;
+  color: var(--accent-text);
+}
+.pairing-timer {
+  height: 4px;
+  margin: 10px 18px 0;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.pairing-timer i {
+  display: block;
+  width: var(--left, 100%);
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 1s linear;
+}
+.dialog .pairing-qr {
+  width: min(216px, 100%);
+  height: auto;
+  margin: 0 auto;
+}
+.pairing-ended,
+.pairing-device-code {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.pairing-device-code {
+  justify-items: stretch;
+}
+.pairing-device-code input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ---- Sign in: everything on one screen ---------------------------------------------------------------------- */
+[data-page="signin"].public-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+[data-page="signin"] > .login {
+  margin-block: auto;
+}
+.login-char {
+  width: 104px;
+  margin-top: -84px;
+}
+.login h1 {
+  font-size: 34px;
+}
+.sign-in-methods > button,
+.sign-in-methods form > button {
+  min-height: 52px;
+  margin: 0;
+}
+.sign-in-methods form {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.sign-in-methods > p[role="status"] {
+  margin: 0 0 8px;
+  text-align: center;
+}
+.sign-in-methods .with-mark {
+  position: relative;
+  background: var(--surface);
+}
+.with-mark svg {
+  position: absolute;
+  left: 20px;
+  width: 20px;
+  height: 20px;
+}
+.with-mark .line-mark {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sign-in-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+.sign-in-or::before,
+.sign-in-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-strong);
+}
+.login .sign-in-methods .note {
+  display: grid;
+  margin: 6px 0 0;
+}
+.login-links > span {
+  flex-basis: 100%;
+}
+.login-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 16px;
+}
+.login-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+@media (max-width: 700px) {
+  /* The card is the page; what the footer holds is in the menu. */
+  [data-page="signin"].public-shell > footer {
+    justify-content: center;
+    margin-top: 0;
+    padding-block: 12px;
+  }
+  [data-page="signin"].public-shell > footer > span,
+  [data-page="signin"].public-shell > footer a[href^="#"] {
+    display: none;
+  }
+}
+
+/* ---- From page to page (page-turn.ts) ------------------------------------------------------------------------ */
+[data-turn] .workspace-topbar,
+[data-turn] .public-shell > header {
+  view-transition-name: top;
+}
+[data-turn] .workspace-nav {
+  view-transition-name: nav;
+}
+/* A press during the movement still reaches the page. */
+[data-turn]::view-transition {
+  pointer-events: none;
+}
+[data-turn]::view-transition-group(*) {
+  animation-duration: 0.26s;
+}
+[data-turn]::view-transition-old(root) {
+  animation: turn-out 0.13s ease-in both;
+}
+[data-turn]::view-transition-new(root) {
+  animation: turn-in 0.26s cubic-bezier(0.2, 0.8, 0.3, 1) 0.06s both;
+}
+[data-turn="back"] {
+  --turn: -1;
+}
+@keyframes turn-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--turn, 1) * -14px));
+  }
+}
+@keyframes turn-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--turn, 1) * 22px));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* To and from the privacy and terms pages, which are documents of their own. */
+  @view-transition {
+    navigation: auto;
+  }
 }

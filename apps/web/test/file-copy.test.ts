@@ -25,6 +25,12 @@ function copy(name: string, run: Copy["run"]): Copy {
   return { direction: "up", name, folder: [], size: 10, run };
 }
 
+/** Waits for what should happen rather than for a time a busy computer can miss. */
+const until = async (met: () => boolean) => {
+  for (let i = 0; i < 400 && !met(); i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
 test("one file at a time; a failure does not stop the rest and can be tried again", async () => {
   let jobs: Job[] = [];
   const queue = new FileQueue((next) => (jobs = next));
@@ -52,13 +58,13 @@ test("one file at a time; a failure does not stop the rest and can be tried agai
       run(() => ({ status: "done" })),
     ),
   ]);
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await until(() => states(jobs).join() === "done,failed,done");
   assert.deepEqual(states(jobs), ["done", "failed", "done"]);
   assert.equal(jobs[1]!.note, "Disk full.");
   assert.equal(queueSummary(jobs), "2 copied · 1 failed");
   broken = false;
   queue.retry();
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await until(() => states(jobs).join() === "done,done,done");
   assert.deepEqual(states(jobs), ["done", "done", "done"]);
   queue.clearFinished();
   assert.equal(queueSummary(jobs), "");

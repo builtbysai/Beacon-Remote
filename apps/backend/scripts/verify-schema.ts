@@ -89,6 +89,17 @@ try {
       "issued_at_ms",
       "signature",
     ],
+    error_reports: [
+      "fingerprint",
+      "source",
+      "kind",
+      "build",
+      "message",
+      "place",
+      "times",
+      "first_at",
+      "last_at",
+    ],
     account_notices: [
       "id",
       "account_id",

@@ -46,6 +46,7 @@ impl State {
     fn end(&mut self, cause: std::fmt::Arguments) {
         if !self.ended {
             signin_worker::trace(&format!("authority: ended first by {cause}"));
+            beacon_remote_core::failures::ended(&cause.to_string());
         }
         self.ended = true;
         self.peer = false;

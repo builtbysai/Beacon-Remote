@@ -9,6 +9,7 @@ export class ApiError extends Error {
             ? "That password has appeared in a data leak. Choose another one."
             : "Request failed. Please try again.",
     );
+    this.name = "ApiError";
   }
 }
 

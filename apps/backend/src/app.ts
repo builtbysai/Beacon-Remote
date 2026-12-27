@@ -36,6 +36,11 @@ import { registerAccountData } from "./account-data.js";
 import { registerTeam, syncTeam } from "./team.js";
 import { registerSupportLinks } from "./support-links.js";
 import { purgeStale } from "./retention.js";
+import {
+  recordError,
+  registerErrorReports,
+  serverFailure,
+} from "./error-reports.js";
 import { registerDeviceRemoval } from "./device-removal.js";
 import { createRemovalSigner, registerRemovalKey } from "./removal-order.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
@@ -110,13 +115,21 @@ export async function createApp(
     reply.header("X-Content-Type-Options", "nosniff");
   });
   // Request bodies, keys, codes, password hashes and signatures never enter logs.
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     const status =
       error instanceof Error &&
       "statusCode" in error &&
       typeof error.statusCode === "number"
         ? error.statusCode
         : 500;
+    if (status >= 500)
+      void recordError(
+        pool,
+        serverFailure(
+          error,
+          `${request.method} ${request.routeOptions.url ?? "unknown"}`,
+        ),
+      ).catch(() => undefined);
     reply
       .code(status)
       .send({ error: status === 429 ? "Too many requests" : "Request failed" });
@@ -181,6 +194,7 @@ export async function createApp(
   const purgeTimer = setInterval(purgeGuests, 10 * 60 * 1000);
   purgeTimer.unref();
   app.addHook("onClose", async () => clearInterval(purgeTimer));
+  registerErrorReports(app, pool, config.WEB_ORIGIN);
   function sameOrigin(request: FastifyRequest) {
     return request.headers.origin === config.WEB_ORIGIN;
   }

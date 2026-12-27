@@ -116,31 +116,23 @@ export function SignInMethods({
   if (sentTo)
     return (
       <div className="sign-in-methods">
+        <h1>Check your email</h1>
         <p role="status">
-          If {sentTo} can sign in here, a link is on its way. It works once and
-          expires in 15 minutes.
+          If <strong>{sentTo}</strong> can sign in here, a link is on its way.
+          It works once, for 15 minutes.
         </p>
         <button className="secondary" onClick={() => setSentTo("")}>
-          Back
+          Use another way
         </button>
       </div>
     );
   return (
     <div className="sign-in-methods">
-      {passkeys() && (
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy}
-          onClick={() => void passkey()}
-        >
-          Sign in with a passkey
-        </button>
-      )}
+      <h1>Sign in</h1>
       {config.google && (
         <button
           type="button"
-          className="secondary"
+          className="secondary with-mark"
           disabled={busy}
           onClick={() =>
             void attempt(
@@ -149,21 +141,40 @@ export function SignInMethods({
             )
           }
         >
+          <GoogleMark />
           Continue with Google
+        </button>
+      )}
+      {passkeys() && (
+        <button
+          type="button"
+          className="secondary with-mark"
+          disabled={busy}
+          onClick={() => void passkey()}
+        >
+          <svg viewBox="0 0 24 24" className="line-mark" aria-hidden="true">
+            <circle cx="9" cy="8" r="4" />
+            <path d="M2.5 20c.6-3.8 3-6 6.5-6 1 0 1.9.2 2.7.6M17.500 13.500a3 3 0 1 0-1.200 0V21l1.700-1.600-1-1.600 1.300-1.400z" />
+          </svg>
+          Sign in with a passkey
         </button>
       )}
       {config.emailRecovery && (
         <form onSubmit={email}>
-          <label>
-            Email address
-            <input
-              name="email"
-              type="email"
-              autoComplete="email"
-              maxLength={254}
-              required
-            />
-          </label>
+          {(config.google || passkeys()) && (
+            <p className="sign-in-or" aria-hidden="true">
+              or
+            </p>
+          )}
+          <input
+            name="email"
+            type="email"
+            aria-label="Email address"
+            placeholder="Email address"
+            autoComplete="email"
+            maxLength={254}
+            required
+          />
           <button disabled={busy}>Email me a sign-in link</button>
         </form>
       )}
@@ -172,20 +183,45 @@ export function SignInMethods({
           {error}
         </p>
       )}
-      <button
-        type="button"
-        className="secondary use-password"
-        onClick={onPassword}
-      >
-        Use a password
-      </button>
-      {config.open && config.emailRecovery && (
-        <p className="note">
-          New here? {config.google ? "Google or an" : "An"} emailed link makes
-          your account.
-        </p>
-      )}
+      <p className="note">
+        {config.open && config.emailRecovery && (
+          <span>
+            New here? {config.google ? "Google or an" : "An"} emailed link makes
+            your account.
+          </span>
+        )}
+        <button
+          type="button"
+          className="link-button use-password"
+          onClick={onPassword}
+        >
+          Use a password
+        </button>
+      </p>
     </div>
+  );
+}
+
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.500 12.270c0-.79-.07-1.540-.2-2.270H12v4.510h6.470a5.530 5.530 0 0 1-2.400 3.630v3h3.870c2.270-2.090 3.560-5.170 3.560-8.870z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.240 0 5.950-1.080 7.940-2.910l-3.870-3c-1.080.72-2.450 1.160-4.070 1.160-3.130 0-5.780-2.110-6.730-4.960H1.280v3.090A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.270 14.290a7.200 7.200 0 0 1 0-4.580V6.620H1.280a12 12 0 0 0 0 10.760z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.750c1.770 0 3.350.61 4.600 1.800l3.420-3.420A11.500 11.500 0 0 0 12 0 12 12 0 0 0 1.280 6.620l3.990 3.090C6.220 6.860 8.870 4.750 12 4.750z"
+      />
+    </svg>
   );
 }
 

@@ -3,6 +3,7 @@ import { parseConfig } from "./config.js";
 import { createApp } from "./app.js";
 import { endInterruptedSessions } from "./sessions.js";
 import { acquireBackendOwnership } from "./backend-ownership.js";
+import { recordError, serverFailure } from "./error-reports.js";
 
 const config = parseConfig(process.env);
 const ownership = await acquireBackendOwnership(config.DATABASE_URL, () => {
@@ -12,6 +13,17 @@ const ownership = await acquireBackendOwnership(config.DATABASE_URL, () => {
   process.exit(1);
 });
 const pool = new Pool({ connectionString: config.DATABASE_URL, max: 8 });
+// A failure nothing caught: keep it, then stop as before (the container starts again).
+for (const event of ["uncaughtException", "unhandledRejection"] as const)
+  process.once(event, (error: unknown) => {
+    console.error("Backend stopped by an uncaught failure");
+    const report = serverFailure(error, event);
+    console.error(report.message, report.place);
+    setTimeout(() => process.exit(1), 2000);
+    void recordError(pool, { ...report, kind: "crash" })
+      .catch(() => undefined)
+      .finally(() => process.exit(1));
+  });
 let app: Awaited<ReturnType<typeof createApp>> | undefined;
 let shutdownPromise: Promise<void> | undefined;
 function shutdown() {

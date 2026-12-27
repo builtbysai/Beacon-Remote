@@ -14,6 +14,8 @@ Push-Location $root
 try {
     $commit = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') { throw 'Git build identity unavailable' }
+    # Crash and error reports say which build they came from (crates/remote-core/src/failures.rs).
+    $env:BEACON_SOURCE_COMMIT = $commit
     $nativeChanges = & git status --porcelain -- apps/windows-agent apps/windows-camera apps/windows-session apps/windows-setup crates Cargo.toml Cargo.lock .cargo packaging/windows-development packaging/windows-trust scripts/Build-DevelopmentHost.ps1 scripts/Beacon-Signing.ps1 scripts/Native-Toolchain.ps1 scripts/Test-RemoteCi.ps1 scripts/Test-NativeRuntime.ps1
     if ($nativeChanges) { throw 'Commit and validate native changes before packaging exact-commit binaries' }
     if ($NetworkBroker -and -not $SignInMedia) { throw '-NetworkBroker needs -SignInMedia' }
@@ -83,4 +85,4 @@ try {
         Write-Host "Unsigned installer: $setup (create a certificate with scripts\Beacon-Signing.ps1 -Action New)"
     }
     Write-Host "Internal development package: $output.zip"
-} finally { Remove-Item Env:BEACON_CAMERA_DLL, Env:BEACON_TRUST_DIR -ErrorAction SilentlyContinue; Pop-Location }
+} finally { Remove-Item Env:BEACON_CAMERA_DLL, Env:BEACON_TRUST_DIR, Env:BEACON_SOURCE_COMMIT -ErrorAction SilentlyContinue; Pop-Location }

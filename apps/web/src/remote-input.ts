@@ -274,6 +274,15 @@ export function attachRemoteInput(
   let monitorIndex = 0;
   const locked = () =>
     typeof document !== "undefined" && document.pointerLockElement === element;
+  // A finger has no cursor on this screen: the page shows the pointer over the picture instead (TouchPointer).
+  const showTouchPointer = (point: { x: number; y: number }) => {
+    if (display)
+      element.dispatchEvent(
+        new CustomEvent("beacon-pointer", {
+          detail: { x: point.x / display.width, y: point.y / display.height },
+        }),
+      );
+  };
   const showCursor = () => {
     if (pictureCursor && element.style) {
       ++cursorGeneration;
@@ -449,6 +458,7 @@ export function attachRemoteInput(
     synthetic.clear();
     touchPad?.release();
     realTouch.clear();
+    onScreen.clear();
     penTracker.clear();
     fingers.clear();
     pending = null;
@@ -498,18 +508,13 @@ export function attachRemoteInput(
           x: action.x,
           y: action.y,
         };
-        element.dispatchEvent(
-          new CustomEvent("beacon-pointer", {
-            detail: {
-              x: action.x / display.width,
-              y: action.y / display.height,
-            },
-          }),
-        );
+        showTouchPointer(action);
         if (!frame) frame = requestAnimationFrame(flush);
       } else {
         flush();
         send(action);
+        if (action.type === "button" && action.down)
+          element.dispatchEvent(new Event("beacon-pointer-press"));
       }
     }
   };
@@ -549,10 +554,22 @@ export function attachRemoteInput(
   };
   const penInUse = (event: PointerEvent) =>
     event.pointerType === "pen" && Boolean(signIn) && canPen;
+  const onScreen = new Set<number>();
+  let asTouch = false;
   const touch =
     (kind: "down" | "move" | "up" | "cancel") => (event: PointerEvent) => {
       if (event.pointerType === "mouse" || !display) return;
-      if (signIn && canTouch && touchMode() === "direct") {
+      // Decided when the first finger lands, so one gesture is never half touch and half mouse.
+      if (kind === "down") {
+        if (!onScreen.size)
+          asTouch =
+            Boolean(signIn) &&
+            canTouch &&
+            touchMode() === "direct" &&
+            signIn?.fingersAsTouch?.() !== false;
+        onScreen.add(event.pointerId);
+      } else if (kind !== "move") onScreen.delete(event.pointerId);
+      if (asTouch) {
         event.preventDefault();
         if (kind === "down") element.focus();
         const point = physicalPoint(
@@ -564,7 +581,17 @@ export function attachRemoteInput(
           display.width,
           display.height,
         );
-        const contacts = realTouch.handle(kind, event.pointerId, point);
+        const contacts = realTouch.handle(kind, event.pointerId, point, {
+          x: event.clientX,
+          y: event.clientY,
+        });
+        const finger = contacts?.find((contact) => contact.id === 0);
+        if (finger) {
+          touchPad?.at(finger);
+          showTouchPointer(finger);
+          if (finger.phase === "down")
+            element.dispatchEvent(new Event("beacon-pointer-press"));
+        }
         if (contacts) send({ type: "touch", displayId: display.id, contacts });
         return;
       }
@@ -1169,6 +1196,14 @@ export function attachRemoteInput(
         // A pointer this page cannot use (too large, unexpected) is left out, never fatal: hide ours, carry on.
         const cursor = signInCursor(event.data, signIn);
         cursorShape = cursor ? cursor.shape : null;
+        element.dispatchEvent(
+          new CustomEvent("beacon-pointer-shape", {
+            detail: cursorShape && {
+              ...cursorShape,
+              desktopWidth: display.width,
+            },
+          }),
+        );
         // What the last pointer message was (for diagnostics): a shape, hidden, or refused.
         if (element.dataset)
           element.dataset.pointer = cursor
@@ -1265,6 +1300,10 @@ export function attachRemoteInput(
       if (switched) {
         askFastFrames();
         showCursor();
+        // Another screen: the old place means nothing there.
+        const middle = { x: next.width / 2, y: next.height / 2 };
+        touchPad?.at(middle);
+        showTouchPointer(middle);
         return;
       }
       onPlatform("desktop");
@@ -1276,6 +1315,7 @@ export function attachRemoteInput(
       // its size: input before that is not sent).
       wantLocalCursor = Boolean(next.localCursor);
       askLocalCursor();
+      showTouchPointer({ x: next.width / 2, y: next.height / 2 });
       return;
     }
     if (
@@ -1507,6 +1547,11 @@ export function attachRemoteInput(
   const longPress = setInterval(() => {
     if (touchPad && fingers.size) apply(touchPad.pending(performance.now()));
   }, 100);
+  const heldTouch = setInterval(() => {
+    const contacts = asTouch && display ? realTouch.held() : null;
+    if (contacts && display)
+      send({ type: "touch", displayId: display.id, contacts });
+  }, 50);
   element.addEventListener("pointermove", pointerMove);
   element.addEventListener("pointerdown", pointerDown);
   element.addEventListener("pointerup", pointerUp);
@@ -1603,19 +1648,23 @@ export function attachRemoteInput(
   element.addEventListener("beacon-still-here", stillHere);
   // Roadmap M5: the computer's sound on or off.
   const sound = (event: Event) => {
-    if (signIn && canSound)
-      send({ type: "sound", on: (event as CustomEvent).detail === true });
+    unsent.set("sound", (event as CustomEvent).detail === true);
+    tellAsked();
   };
   element.addEventListener("beacon-sound", sound);
   // ADR 0080: a terminal on or off, and the picture shown or hidden behind it. Nothing can be sent before the first
   // picture, and a terminal opened with the connection is asked for before that: kept until it has been sent.
   // ADR 0082: the tunnels' channel is asked for the same way.
-  const unsent = new Map<"terminal" | "picture" | "ports", boolean>();
+  const unsent = new Map<"terminal" | "picture" | "ports" | "sound", boolean>();
   const tellAsked = () => {
     if (!signIn) return;
     for (const [type, on] of unsent)
       if (
-        (type === "ports" ? canPorts : canTerminal) &&
+        (type === "ports"
+          ? canPorts
+          : type === "sound"
+            ? canSound
+            : canTerminal) &&
         send({ type, on }) !== undefined
       )
         unsent.delete(type);
@@ -1726,6 +1775,7 @@ export function attachRemoteInput(
     signIn?.attentionState?.(false);
     clearInterval(heartbeat);
     clearInterval(longPress);
+    clearInterval(heldTouch);
     clearInterval(pasteTimer);
     (
       navigator as Navigator & { keyboard?: { unlock?: () => void } }
