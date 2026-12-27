@@ -64,3 +64,7 @@ peer on `host-resumed`. Reuse the existing reconnect code.
 
 1. Is a 20 s host window acceptable, or should trusted sessions get more (the viewer window is 300 s)?
 2. Should attended sessions resume, or only unattended ones?
+
+## December 27, 2026
+
+A restart of the app itself is handled too: see [ADR 0086](decisions/0086-a-session-survives-an-app-restart.md).

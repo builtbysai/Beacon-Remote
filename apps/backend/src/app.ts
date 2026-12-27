@@ -922,7 +922,7 @@ export async function createApp(
     }
     // Row lock serializes heartbeat and revocation. A replay cannot refresh presence.
     const client = await pool.connect();
-    let restarted = false;
+    let restarted: boolean;
     try {
       await client.query("BEGIN");
       const active = await client.query<{ host_instance_id: string | null }>(

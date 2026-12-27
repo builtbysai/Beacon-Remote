@@ -21,8 +21,11 @@ The same wait applied to Windows computers, whose app never returns to a session
 - After three hand-overs within a minute the session ends: an app that keeps failing on it must not be fed forever.
 - A session a person allowed on the device is never handed over. That Allow ends with the run that asked for it.
 - Just after starting, the app waits up to 100 seconds for Android to connect its control service instead of refusing.
-- An app says whether it returns to a lost session (`reattaches`). Only those are waited for; a Windows session whose
-  app is gone ends at once and says so.
+- An app says whether it returns to a lost session (`reattaches`). Only those are waited for. A Windows session whose
+  app is gone ends at once, and the page opens a new one by itself where unattended access allows it.
+- The phone closes the picture when it loses the server, and the page took that for the end of the session. It now
+  resumes. A channel that keeps closing, or carries broken messages, still ends it.
+- One screenshot Android is slow to deliver is asked for again; only 15 seconds of silence end the session.
 - While a device is away the page says "Waiting for" and its name.
 
 ## Consequences
