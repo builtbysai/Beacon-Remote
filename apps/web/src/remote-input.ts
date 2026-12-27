@@ -227,7 +227,7 @@ export function attachRemoteInput(
   sessionId: string,
   element: HTMLVideoElement,
   onState: (ready: boolean) => void,
-  onFailure: () => void,
+  onFailure: (cause?: string) => void,
   touchMode: () => TouchMode = () => "trackpad",
   onNotice: (message: string) => void = () => undefined,
   onPlatform: (platform: "android" | "desktop") => void = () => undefined,
@@ -351,12 +351,12 @@ export function attachRemoteInput(
           performance.now() - Math.max(encodedAt, resizedAt) < 3000
         )
           return;
-        onFailure();
+        onFailure("picture-size");
         return;
       }
     }
     if (channel.bufferedAmount > 16384) {
-      onFailure();
+      onFailure("input-full");
       return;
     }
     try {
@@ -374,7 +374,7 @@ export function attachRemoteInput(
       );
       return sentSequence;
     } catch {
-      onFailure();
+      onFailure("input-send");
     }
   };
   const flush = () => {
@@ -1115,14 +1115,14 @@ export function attachRemoteInput(
         return;
       }
       if (disposed || !signIn.live() || typeof event.data !== "string") {
-        onFailure();
+        onFailure("input-late");
         return;
       }
       // The owner's application windows, answering this page's request (roadmap M7).
       if (display && canWindows && event.data.includes('"type":"windows"')) {
         const windows = signInWindows(event.data, signIn);
         if (!windows) {
-          onFailure();
+          onFailure("input-windows");
           return;
         }
         element.dispatchEvent(
@@ -1143,7 +1143,7 @@ export function attachRemoteInput(
           pong.leaseId !== signIn.leaseId ||
           !latency.receive(pong.id)
         )
-          onFailure();
+          onFailure("input-pong");
         return;
       }
       // The computer says why it is ending the connection: the view explains instead of waiting for a desktop.
@@ -1182,7 +1182,7 @@ export function attachRemoteInput(
       const next = signInDisplay(event.data, signIn);
       // Only one display message, unless the computer reports several monitors: then it repeats it after a switch.
       if (!next || (display && next.monitors === undefined)) {
-        onFailure();
+        onFailure("input-message");
         return;
       }
       const switched = display !== null;
@@ -1294,7 +1294,7 @@ export function attachRemoteInput(
           "type" in reply &&
           reply.type === "clipboard"
         ) {
-          void receiveClipboard(reply).catch(onFailure);
+          void receiveClipboard(reply).catch(() => onFailure());
           return;
         }
         if (
@@ -1305,7 +1305,7 @@ export function attachRemoteInput(
             reply.type === "clipboard_image")
         ) {
           void receiveClipboardImage(reply as Record<string, unknown>).catch(
-            onFailure,
+            () => onFailure(),
           );
           return;
         }
@@ -1465,9 +1465,9 @@ export function attachRemoteInput(
   };
   channel.onclose = () => {
     onState(false);
-    onFailure();
+    onFailure("input-closed");
   };
-  channel.onerror = onFailure;
+  channel.onerror = () => onFailure("input-error");
   const pointerMove = (event: PointerEvent) =>
     penInUse(event)
       ? pen("move", event)

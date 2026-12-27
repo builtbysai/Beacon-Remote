@@ -115,6 +115,8 @@ function iceConfiguration(ready: SignInReady): RTCConfiguration {
 }
 export class SignInConnection {
   private ended = false;
+  /** What first ended this connection, in a word: shown when it cannot come back, so a report says where to look. */
+  cause = "";
   private readonly abort = new AbortController();
   private socket?: WebSocket;
   private peer?: RTCPeerConnection;
@@ -173,7 +175,7 @@ export class SignInConnection {
     const current: { connection?: SignInConnection } = {};
     const lease = await ports.reserve(
       machine,
-      (reason) => current.connection?.end(reason),
+      (reason) => current.connection?.end(reason, "lease"),
       signal,
     );
     const connection = new SignInConnection(machine, lease, callbacks, ports);
@@ -219,7 +221,7 @@ export class SignInConnection {
           ? new TextEncoder().encode(event.data).length
           : Infinity;
       if (size > 65536 || this.pending >= 16 || this.bytes + size > 131072) {
-        this.end("unavailable");
+        this.end("unavailable", "server-size");
         return;
       }
       if (performance.now() - this.frameStart >= 60_000) {
@@ -227,29 +229,29 @@ export class SignInConnection {
         this.frames = 0;
       }
       if (++this.frames > 256) {
-        this.end("unavailable");
+        this.end("unavailable", "server-rate");
         return;
       }
       this.pending++;
       this.bytes += size;
       this.serial = this.serial
         .then(() => this.message(event.data))
-        .catch(() => this.end("unavailable"))
+        .catch(() => this.end("unavailable", "server-message"))
         .finally(() => {
           this.pending--;
           this.bytes -= size;
         });
     };
-    socket.onclose = () => this.end("unavailable");
-    socket.onerror = () => this.end("unavailable");
+    socket.onclose = () => this.end("unavailable", "server-closed");
+    socket.onerror = () => this.end("unavailable", "server-error");
     this.cancelTimer = this.ports.schedule(() => {
       if (!this.live()) return;
-      void this.lease.maintain().catch(() => this.end("unavailable"));
+      void this.lease.maintain().catch(() => this.end("unavailable", "lease"));
       if (
         this.peer?.connectionState !== "connected" &&
         performance.now() - this.started >= 10_000
       )
-        this.end("unavailable");
+        this.end("unavailable", "no-route");
     });
     this.callbacks.status("Connecting…");
   }
@@ -310,7 +312,7 @@ export class SignInConnection {
         if (
           ["disconnected", "failed", "closed"].includes(peer.connectionState)
         ) {
-          this.end("unavailable");
+          this.end("unavailable", `peer-${peer.connectionState}`);
           return;
         }
         if (peer.connectionState === "connected") {
@@ -329,13 +331,13 @@ export class SignInConnection {
             sdpMLineIndex: candidate.sdpMLineIndex ?? null,
           });
         } catch {
-          this.end("unavailable");
+          this.end("unavailable", "candidate");
         }
       };
       peer.ontrack = (event) => {
         if (!this.live()) return;
         if (event.track.kind !== "video" || this.track) {
-          this.end("unavailable");
+          this.end("unavailable", "track");
           return;
         }
         this.track = event.track;
@@ -351,7 +353,7 @@ export class SignInConnection {
         } catch {
           // Older browsers ignore the hint.
         }
-        event.track.onended = () => this.end("unavailable");
+        event.track.onended = () => this.end("unavailable", "track-ended");
         // ADR 0071: decode the frames here as they arrive and show them through a generated track; the ordinary track
         // stays ready underneath and takes over if anything here fails.
         if (this.encoded) {
@@ -525,7 +527,7 @@ export class SignInConnection {
             try {
               this.send({ type: "permission-hello", generation: 0 });
             } catch {
-              this.end("unavailable");
+              this.end("unavailable", "permission");
             }
           return;
         }
@@ -539,7 +541,7 @@ export class SignInConnection {
           channel.protocol !== ""
         ) {
           channel.close();
-          this.end("unavailable");
+          this.end("unavailable", "channel");
           return;
         }
         this.channel = channel;
@@ -554,7 +556,7 @@ export class SignInConnection {
             live: () => this.canInput(),
           });
         } catch {
-          this.end("unavailable");
+          this.end("unavailable", "input-start");
         }
       };
     } else if (message.type === "peer-ready") {
@@ -690,7 +692,7 @@ export class SignInConnection {
     try {
       this.send(command);
     } catch {
-      this.end("unavailable");
+      this.end("unavailable", "permission");
     }
   }
   stop() {
@@ -709,12 +711,13 @@ export class SignInConnection {
   transfer() {
     this.lease.transfer();
   }
-  fail() {
-    this.end("unavailable");
+  fail(cause = "") {
+    this.end("unavailable", cause);
   }
-  private end(reason: SignInEndReason) {
+  private end(reason: SignInEndReason, cause = "") {
     if (this.ended) return;
     this.ended = true;
+    this.cause = cause;
     this.abort.abort();
     this.cancelTimer?.();
     if (reason === "unavailable") this.lease.suspend();
