@@ -32,6 +32,11 @@ import {
   type Transfer,
 } from "./file-transfer.js";
 import { attachRemoteInput } from "./remote-input.js";
+import type { TouchMode } from "./touch-input.js";
+import {
+  readViewPreferences,
+  saveViewPreferences,
+} from "./view-preferences.js";
 import {
   ClipboardClient,
   ClipboardRefused,
@@ -57,6 +62,13 @@ import {
 import "./signin-view.css";
 
 // Loaded with the first terminal: most connections never open one.
+const has = (what: string) =>
+  typeof window.matchMedia === "function" && window.matchMedia(what).matches;
+const hasTouch = has("(any-pointer: coarse)");
+const hasMouse = has("(any-pointer: fine)");
+/** The program at this end of a tunnel is Beacon Remote for Windows. */
+const onWindows = /Windows/.test(navigator.userAgent);
+const TOUCH_HINT = "beacon-remote:touch-explained";
 const TerminalPanel = lazy(() =>
   import("./TerminalPanel.js").then((module) => ({
     default: module.TerminalPanel,
@@ -156,6 +168,11 @@ export function SignInView({
   const clipboard = useRef<ClipboardClient | null>(null);
   const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
   const [clipStatus, setClipStatus] = useState("");
+  const [touchMode, setTouchMode] = useState<TouchMode>(
+    () => readViewPreferences(machineId).touch ?? "trackpad",
+  );
+  const touchModeRef = useRef(touchMode);
+  touchModeRef.current = touchMode;
   const [permissionView, setPermissionView] = useState<PermissionRequestView>({
     options: [],
     status: "",
@@ -462,6 +479,25 @@ export function SignInView({
     };
   }, [terminalOffered, terminalOpen]);
   // ADR 0082: tunnels to ports. They outlive a dropped connection: the next one is asked for the channel again.
+  useEffect(() => {
+    if (!input || !showingDesktop || !has("(pointer: coarse)")) return;
+    try {
+      if (localStorage.getItem(TOUCH_HINT)) return;
+      localStorage.setItem(TOUCH_HINT, "1");
+    } catch {
+      return;
+    }
+    const hint =
+      touchModeRef.current === "trackpad"
+        ? "Slide to move the pointer, tap to click. The Trackpad button makes it act where you tap instead."
+        : "It acts where you tap. The Direct touch button turns the picture into a trackpad instead.";
+    setClipStatus(hint);
+    const timer = setTimeout(
+      () => setClipStatus((now) => (now === hint ? "" : now)),
+      12_000,
+    );
+    return () => clearTimeout(timer);
+  }, [input, showingDesktop]);
   const [portsOffered, setPortsOffered] = useState(false);
   const [portsReady, setPortsReady] = useState(false);
   const [tunnelsShown, setTunnelsShown] = useState(false);
@@ -1037,7 +1073,7 @@ export function SignInView({
               if (!disposed) setInput(ready);
             },
             () => connection.current?.fail(),
-            () => "trackpad",
+            () => touchModeRef.current,
             (message) => {
               if (!disposed) setStatus(message);
             },
@@ -1397,6 +1433,25 @@ export function SignInView({
                   <ViewerIcon name="keyboard" />
                   <span>Keyboard</span>
                 </button>
+                {hasTouch && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    aria-label={`Touch: ${touchMode === "trackpad" ? "trackpad" : "direct"}`}
+                    title="Trackpad moves the pointer like a laptop touchpad. Direct acts where you tap."
+                    onClick={() => {
+                      const next =
+                        touchMode === "trackpad" ? "direct" : "trackpad";
+                      setTouchMode(next);
+                      saveViewPreferences(machineId, { touch: next });
+                    }}
+                  >
+                    <ViewerIcon name="touch" />
+                    <span>
+                      {touchMode === "trackpad" ? "Trackpad" : "Direct touch"}
+                    </span>
+                  </button>
+                )}
                 {(fileReady || driveReady) && (
                   <button
                     type="button"
@@ -1639,7 +1694,7 @@ export function SignInView({
                 <span>Terminal</span>
               </button>
             )}
-            {portsOffered && input && showingDesktop && (
+            {portsOffered && input && showingDesktop && onWindows && (
               <button
                 type="button"
                 className="rail-button"
@@ -1651,7 +1706,7 @@ export function SignInView({
                 <span>Tunnels</span>
               </button>
             )}
-            {relativeMouse && input && (
+            {relativeMouse && input && hasMouse && (
               <button
                 type="button"
                 className="rail-button"

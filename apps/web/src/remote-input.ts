@@ -589,6 +589,10 @@ export function attachRemoteInput(
             x: Math.floor(display.width / 2),
             y: Math.floor(display.height / 2),
           },
+          bounds: () => ({
+            width: display?.width ?? 0,
+            height: display?.height ?? 0,
+          }),
         });
       }
       event.preventDefault();
