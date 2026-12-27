@@ -51,6 +51,8 @@ export class TouchPad {
       // A client point as a remote pixel, or null outside the picture.
       locate: (x: number, y: number) => { x: number; y: number } | null;
       start: { x: number; y: number };
+      // The remote screen's size: the cursor stops at its edges, as it does under a real trackpad.
+      bounds: () => { width: number; height: number };
     },
   ) {
     this.cursor = { ...options.start };
@@ -147,9 +149,12 @@ export class TouchPad {
         }
       } else if (dx !== 0 || dy !== 0) {
         const factor = this.options.scale() * TRACKPAD_SPEED;
+        const { width, height } = this.options.bounds();
+        const within = (value: number, size: number) =>
+          Math.min(Math.max(0, value), Math.max(0, size - 1));
         this.cursor = {
-          x: this.cursor.x + dx * factor,
-          y: this.cursor.y + dy * factor,
+          x: within(this.cursor.x + dx * factor, width),
+          y: within(this.cursor.y + dy * factor, height),
         };
         actions.push({
           type: "move",

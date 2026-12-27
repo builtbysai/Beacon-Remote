@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Page } from "./Product.js";
 import { WorkspaceIcon } from "./WorkspaceIcon.js";
+import { useInstall } from "./install-app.js";
 
 export function AccountMenu({
   page,
@@ -13,6 +14,7 @@ export function AccountMenu({
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const [install, askToInstall] = useInstall();
   const inMenu = page === "settings" || page === "downloads";
 
   useEffect(() => {
@@ -92,6 +94,25 @@ export function AccountMenu({
             <WorkspaceIcon name="downloads" />
             Downloads
           </a>
+          {install === "ask" ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="account-install"
+              onClick={() => {
+                setOpen(false);
+                void askToInstall();
+              }}
+            >
+              <WorkspaceIcon name="computers" />
+              Install app
+            </button>
+          ) : install === "share-menu" ? (
+            <a role="menuitem" href="#downloads" onClick={() => setOpen(false)}>
+              <WorkspaceIcon name="computers" />
+              Add to Home Screen
+            </a>
+          ) : null}
           <hr />
           <button
             type="button"

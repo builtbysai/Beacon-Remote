@@ -25,6 +25,9 @@ const paths: Record<string, string> = {
     "M4 7h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 11l6-3v8l-6-3",
   terminal:
     "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7 9.5l3 2.5-3 2.5M12.5 15H17",
+  // A fingertip and what it touches.
+  touch:
+    "M9 11V6.5a1.8 1.8 0 0 1 3.6 0V11l4.6 1a2 2 0 0 1 1.6 2.2l-.6 4.8a2 2 0 0 1-2 1.8h-4.4a3 3 0 0 1-2.4-1.2L5.5 15a1.6 1.6 0 0 1 2.4-2L9 14zM6.2 8.5a4.8 4.8 0 0 1 9.2 0",
   // Two ends and the way between them.
   tunnel:
     "M4 8a4 4 0 0 1 0 8M20 8a4 4 0 0 0 0 8M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5",

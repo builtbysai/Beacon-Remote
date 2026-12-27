@@ -209,7 +209,7 @@ class MainActivity : Activity() {
                 if (machineId != null && seed != null) {
                     runCatching { identity.savePairing(origin, machineId, deviceName, seed) }
                     stopDeviceCode()
-                    if (notificationsReady()) AvailabilityService.start(this)
+                    comeOnline()
                     guidedFrom = ""
                     render()
                     handler.postDelayed({ continueGuidedSetup() }, 400)
@@ -258,9 +258,19 @@ class MainActivity : Activity() {
         super.onResume()
         handler.removeCallbacks(refreshTask)
         refreshTask.run()
+        // Allowed in Android's settings instead of in its question.
+        if (permissionStartsAvailability && identity.paired && notificationsReady()) comeOnline()
         continueGuidedSetup()
         finishAccessIfWanted()
         handler.postDelayed({ if (!isDestroyed && !isFinishing) resumeFastVideo() }, 1200)
+    }
+
+    /** A phone that was just paired is reachable at once, or as soon as setup has the notifications allowed. */
+    private fun comeOnline() {
+        if (notificationsReady()) {
+            permissionStartsAvailability = false
+            AvailabilityService.start(this)
+        } else permissionStartsAvailability = true
     }
 
     /** Back from an Android settings screen: if that step got done, go straight to the next one. */
@@ -471,7 +481,7 @@ class MainActivity : Activity() {
                 handler.post {
                     if (!isDestroyed && !isFinishing) {
                         if (result.isSuccess) {
-                            if (notificationsReady()) AvailabilityService.start(this)
+                            comeOnline()
                             // Setup starts by itself: the first system prompt appears without another tap.
                             guidedFrom = ""
                             render()

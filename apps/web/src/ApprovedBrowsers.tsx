@@ -11,6 +11,7 @@ import { wakeSignIn } from "./signin-wake.js";
 import {
   approveOn,
   browserLabel,
+  BrowserTooOld,
   forgetViewerKey,
   viewerKey,
   type Browsers,
@@ -61,7 +62,7 @@ const remember = (machineId: string, approved: boolean) => {
   }
 };
 
-type State = "checking" | "open" | "waiting" | "approved" | "error";
+type State = "checking" | "open" | "waiting" | "approved" | "error" | "old";
 
 /** Shows the connection once the computer has approved this browser; until then, how to approve it. */
 export function ApprovedBrowser({
@@ -108,8 +109,12 @@ export function ApprovedBrowser({
         setState(approved ? "open" : "waiting");
         if (approved) return;
         waited = true;
-      } catch {
+      } catch (failure) {
         if (done) return;
+        if (failure instanceof BrowserTooOld) {
+          setState("old");
+          return;
+        }
         setState((now) => (now === "open" ? now : "error"));
       }
       timer = setTimeout(() => void look(), 2000);
@@ -122,7 +127,7 @@ export function ApprovedBrowser({
     };
   }, [machineId]);
   useEffect(() => {
-    if (state === "waiting")
+    if (state === "waiting" || state === "old")
       card.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [state]);
   if (state === "open") return children;
@@ -137,7 +142,9 @@ export function ApprovedBrowser({
           ? `Approve this browser on ${name}`
           : state === "approved"
             ? "Approved. Connecting…"
-            : "Checking this browser…"}
+            : state === "old"
+              ? "This browser needs an update"
+              : "Checking this browser…"}
       </h2>
       {state === "waiting" && (
         <>
@@ -170,8 +177,14 @@ export function ApprovedBrowser({
       )}
       {state === "error" && (
         <p role="alert" className="error">
-          This browser could not be checked. Trying again. Private windows and
-          very old browsers cannot keep the key they need.
+          This browser could not be checked. Trying again. A private window may
+          not be able to keep the key it needs.
+        </p>
+      )}
+      {state === "old" && (
+        <p role="alert">
+          It is too old to keep the key that {name} knows it by. Update it, or
+          use a current Chrome, Edge, Firefox or Safari, then connect again.
         </p>
       )}
       <button type="button" className="secondary" onClick={onClose}>

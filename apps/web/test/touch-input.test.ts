@@ -14,6 +14,7 @@ function pad(mode: TouchMode) {
     locate: (x, y) =>
       x >= 0 && y >= 0 && x < 1000 && y < 500 ? { x, y } : null,
     start: { x: 100, y: 100 },
+    bounds: () => ({ width: 1000, height: 500 }),
   });
 }
 const ev = (
@@ -52,6 +53,18 @@ test("trackpad: a finger moves the cursor, a tap clicks, tap-then-move drags", (
   assert.equal(touch.handle(ev("move", 1, 1230, 220, 200))[0]?.type, "move");
   assert.deepEqual(touch.handle(ev("up", 1, 1300, 220, 200)), [
     { type: "button", button: "left", down: false },
+  ]);
+});
+
+test("trackpad: the cursor stops at the edge of the screen and leaves it at once", () => {
+  const touch = pad("trackpad");
+  touch.handle(ev("down", 1, 0, 50, 50));
+  // The computer ends a connection that points outside its screen.
+  assert.deepEqual(touch.handle(ev("move", 1, 20, -400, 900)), [
+    { type: "move", x: 0, y: 499 },
+  ]);
+  assert.deepEqual(touch.handle(ev("move", 1, 40, -390, 890)), [
+    { type: "move", x: 32, y: 467 },
   ]);
 });
 

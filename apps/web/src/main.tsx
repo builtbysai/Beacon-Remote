@@ -30,6 +30,8 @@ import { replacesRemoved } from "./computer-replacement.js";
 import { AssistPanel } from "./AssistPanel.js";
 import { SupportInvite } from "./SupportInvite.js";
 import { AccountMenu } from "./AccountMenu.js";
+import { startApp, useOnline } from "./install-app.js";
+import { useSlidingPill } from "./motion.js";
 import { ThemePicker, readTheme, saveTheme } from "./ThemePicker.js";
 import { WorkspaceIcon, workspaceItems } from "./WorkspaceIcon.js";
 import { resolveViewRequest } from "./view-request.js";
@@ -147,6 +149,8 @@ function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [usePassword, setUsePassword] = useState(false);
+  const navRow = useRef<HTMLElement>(null);
+  const chipRow = useRef<HTMLDivElement>(null);
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
   useEffect(() => {
     const change = () => {
@@ -181,6 +185,15 @@ function App() {
     const apply = () => {
       document.documentElement.dataset.theme =
         theme === "system" ? (preference.matches ? "dark" : "light") : theme;
+      // The phone's own bars take the page's colour.
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute(
+          "content",
+          getComputedStyle(document.documentElement)
+            .getPropertyValue("--bg")
+            .trim(),
+        );
     };
     apply();
     preference.addEventListener("change", apply);
@@ -215,6 +228,13 @@ function App() {
     googleBack?.challenge ?? null,
   );
   const [stale, setStale] = useState(false);
+  // Until the server has answered once, nobody knows whether this browser is signed in.
+  const [firstAnswer, setFirstAnswer] = useState<
+    "awaited" | "missing" | "came"
+  >("awaited");
+  const answered = useRef(false);
+  answered.current = firstAnswer === "came";
+  const online = useOnline();
   const [, setClock] = useState(Date.now());
   const [mediaEnabled, setMediaEnabled] = useState(false);
   const [controlEnabled, setControlEnabled] = useState(false);
@@ -402,6 +422,11 @@ function App() {
   }, [page, signedIn]);
   const workspaceOpen =
     signedIn && page !== "home" && page !== "support" && page !== "security";
+  useSlidingPill(navRow, `${workspaceOpen} ${page}`);
+  useSlidingPill(
+    chipRow,
+    `${workspaceOpen} ${page} ${filter} ${machines?.length === 0}`,
+  );
   const entryVisible =
     !supportToken &&
     (Boolean(invite || recoverToken || verifyToken || loginToken) ||
@@ -728,6 +753,7 @@ function App() {
   useEffect(() => {
     let disposed = false;
     let pending = false;
+    let turn = 0;
     async function refresh() {
       if (pending) return;
       pending = true;
@@ -737,10 +763,16 @@ function App() {
         if (!disposed && epoch === assistEpoch.current) {
           setMachines(data.machines);
           setStale(false);
+          setFirstAnswer("came");
         }
       } catch (failure) {
         if (!disposed && epoch === assistEpoch.current) {
           setStale(true);
+          setFirstAnswer((current) =>
+            current === "came" || failure instanceof ApiError
+              ? "came"
+              : "missing",
+          );
           if (
             failure instanceof Error &&
             failure.message === "Please sign in."
@@ -760,10 +792,20 @@ function App() {
     void refresh();
     const timer = setInterval(() => {
       setClock(Date.now());
-      void refresh();
+      // Signed out there is little to ask for.
+      if (knownSignedIn.current || turn++ % 6 === 5 || !answered.current)
+        void refresh();
     }, 5000);
+    // Back in front, or back on a network: at once, not at the next turn.
+    const now = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", now);
     return () => {
       disposed = true;
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", now);
       clearInterval(timer);
     };
   }, []);
@@ -1021,7 +1063,11 @@ function App() {
       {workspaceOpen ? (
         <header className="workspace-topbar">
           <Brand />
-          <nav className="workspace-nav" aria-label="Workspace">
+          <nav
+            className="workspace-nav slides"
+            ref={navRow}
+            aria-label="Workspace"
+          >
             {workspaceItems.map((item) => (
               <a
                 key={item.page}
@@ -1133,6 +1179,31 @@ function App() {
         ) : (
           <ProductPage page={page} signedIn={signedIn} />
         )
+      ) : firstAnswer !== "came" &&
+        machines === null &&
+        page !== "signin" &&
+        !entry &&
+        !invite &&
+        !recoverToken &&
+        !verifyToken &&
+        !loginToken &&
+        !challenge &&
+        !googleNote ? (
+        <section className="starting-up" aria-busy={firstAnswer === "awaited"}>
+          <Character
+            tone="blue"
+            mood={firstAnswer === "missing" ? "asleep" : "awake"}
+          />
+          <p role="status">
+            {firstAnswer === "awaited" ? (
+              <span className="starting-late">Opening your computers…</span>
+            ) : online ? (
+              "Beacon Remote can’t be reached right now. Trying again by itself."
+            ) : (
+              "You’re offline. Your computers show up here once you’re back."
+            )}
+          </p>
+        </section>
       ) : page === "signin" ||
         entry ||
         machines === null ||
@@ -1393,7 +1464,9 @@ function App() {
           )}
           {stale && (
             <p role="status" className="notice warn">
-              Connection lost. Status may be out of date.
+              {online
+                ? "Connection lost. Status may be out of date."
+                : "You’re offline. This updates by itself once you’re back."}
             </p>
           )}
           {pairRequest && (
@@ -1440,7 +1513,8 @@ function App() {
                     }}
                   />
                   <div
-                    className="filter-chips"
+                    className="filter-chips slides"
+                    ref={chipRow}
                     role="group"
                     aria-label="Computer status"
                   >
@@ -1920,4 +1994,5 @@ function App() {
   );
 }
 
+startApp();
 createRoot(document.getElementById("root")!).render(<App />);

@@ -59,16 +59,22 @@ async function describe(pair: CryptoKeyPair): Promise<ViewerKey> {
   };
 }
 
+/** The browser has no such keys: Chrome and Edge have them since 137, Firefox since 129, Safari since 17. */
+export class BrowserTooOld extends Error {}
+
 /** This browser's key, made on first use. Two tabs that start together end up with the same one. */
 export async function viewerKey(): Promise<ViewerKey> {
   const known = await stored<CryptoKeyPair | undefined>("readonly", (store) =>
     store.get(NAME),
   );
   if (known) return describe(known);
-  const fresh = (await crypto.subtle.generateKey("Ed25519", false, [
-    "sign",
-    "verify",
-  ])) as CryptoKeyPair;
+  const fresh = (await crypto.subtle
+    .generateKey("Ed25519", false, ["sign", "verify"])
+    .catch((failure: unknown) => {
+      throw (failure as Error | null)?.name === "NotSupportedError"
+        ? new BrowserTooOld()
+        : failure;
+    })) as CryptoKeyPair;
   try {
     await stored("readwrite", (store) => store.add(fresh, NAME));
     return describe(fresh);
