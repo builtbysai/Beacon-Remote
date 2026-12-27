@@ -18,6 +18,8 @@ import {
 import "./style.css";
 import "./viewer.css";
 import { LiveView, displayChoiceName, type ViewGrant } from "./LiveView.js";
+import { keepPageFresh } from "./fresh-page.js";
+import type { ViewerState } from "./viewer-bars.js";
 import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
 import { Brand, ProductPage, pageFromHash } from "./Product.js";
@@ -163,9 +165,10 @@ function App() {
       if (asked) setPairRequest(asked);
       assistEpoch.current++;
       connecting.current?.abort();
-      closeSignIn();
+      // Another page, or the phone's Back: what is open goes on, out of the way.
+      if (viewNow.current || signInContext.current) setMinimized(true);
       pairingRefresh.current?.abort();
-      cancelRestart();
+      if (!signInContext.current) cancelRestart();
       viewContext.current.active = false;
       const hash = window.location.hash;
       setEntry(
@@ -254,10 +257,33 @@ function App() {
   } | null>(null);
   const viewNow = useRef(view);
   viewNow.current = view;
+  // How the open connection is doing, for the bar that stands for it while it is minimized.
+  const [viewerState, setViewerState] = useState<ViewerState>("connecting");
   useEffect(() => {
-    setView(null);
-    setError("");
-  }, [page]);
+    if (!view && !signInView) setMinimized(false);
+  }, [view, signInView]);
+  // Nothing would be lost by loading the page again: no connection, no emailed link or pairing code being used, and
+  // either a page that only shows things or one that was opened just now.
+  const nothingToLose = useRef<(moved: boolean) => boolean>(() => false);
+  nothingToLose.current = (moved) =>
+    !viewNow.current &&
+    !signInContext.current &&
+    !busy &&
+    !waking &&
+    !awaited &&
+    !restarting &&
+    !pairOpen &&
+    !pairRequest &&
+    !challenge &&
+    !invite &&
+    !recoverToken &&
+    !verifyToken &&
+    !loginToken &&
+    !supportToken &&
+    !entry &&
+    (moved || (!selected && ["computers", "home"].includes(page)));
+  useEffect(() => keepPageFresh((moved) => nothingToLose.current(moved)), []);
+  useEffect(() => setError(""), [page]);
   const signedIn = machines !== null;
   // A signed-in visitor who opens the bare site goes straight to their computers; the product page stays one click
   // away (the brand link, #home).
@@ -271,13 +297,23 @@ function App() {
     () => () => {
       pairingRefresh.current?.abort();
       connecting.current?.abort();
+      viewContext.current.active = false;
+      // A sign-in screen opened after a restart belongs to it, and stays open on another page.
+      if (signInContext.current) return;
+      restartContext.current.active = false;
+      restartContext.current.abort.abort();
+    },
+    [page, signedIn],
+  );
+  useEffect(
+    () => () => {
       restartContext.current.active = false;
       restartContext.current.abort.abort();
       signInContext.current?.abort.abort();
       signInContext.current = null;
-      viewContext.current.active = false;
+      setSignInView(null);
     },
-    [page, signedIn],
+    [signedIn],
   );
   function cancelRestart() {
     manualViewEpoch.current++;
@@ -410,7 +446,14 @@ function App() {
     };
   }
   useEffect(() => {
-    const context = { active: signedIn && page === "computers" };
+    // Every page of the workspace: an open connection can be brought back and connected again from any of them.
+    const context = {
+      active:
+        signedIn &&
+        ["computers", "sessions", "assist", "activity", "settings"].includes(
+          page,
+        ),
+    };
     viewContext.current = context;
     return () => {
       context.active = false;
@@ -638,6 +681,11 @@ function App() {
     // The session this one takes over from, which has ended.
     endedDesktop?: string,
   ) {
+    const open = viewNow.current ?? signInContext.current;
+    if (!endedDesktop && open) {
+      setError(`You are connected to ${open.name}. End that first.`);
+      return;
+    }
     // One way in at a time: a second Connect while a password prompt is being brought up replaces the first, and a
     // wake that finishes after the person moved on opens nothing.
     connecting.current?.abort();
@@ -1126,6 +1174,7 @@ function App() {
   const onlineCount = (machines ?? []).filter(
     (machine) => !machine.revokedAt && machine.online,
   ).length;
+  const open = view ?? signInView;
   const viewHost =
     view && machines?.find((machine) => machine.id === view.machineId);
   const canOpenSignInFromDesktop =
@@ -1234,7 +1283,7 @@ function App() {
         ) : page === "assist" ? (
           <>
             <AssistPanel
-              sessionActive={view !== null}
+              sessionActive={view !== null || signInView !== null}
               onClaimed={(grant, name, shared) => {
                 if (
                   assistEpoch.current !== assistGeneration ||
@@ -1247,15 +1296,6 @@ function App() {
                 return true;
               }}
             />
-            {view && (
-              <LiveView
-                key={view.grant.id}
-                grant={view.grant}
-                name={view.name}
-                onReconnect={view.shared && reconnectView}
-                onClose={() => setView(null)}
-              />
-            )}
           </>
         ) : page === "settings" || page === "activity" ? (
           <AccountPanels
@@ -1796,7 +1836,9 @@ function App() {
                                     ? lastSeen(machine.lastSeenAt)
                                     : "Never"}
                       </span>
-                      {minimized && view?.machineId === machine.id ? (
+                      {minimized &&
+                      (view?.machineId === machine.id ||
+                        signInView?.machineId === machine.id) ? (
                         <button
                           className="device-open"
                           onClick={() => setMinimized(false)}
@@ -1920,171 +1962,182 @@ function App() {
                 )}
             </div>
           )}
-          {view && minimized && (
-            <div className="live-pill" role="status">
-              <span className="live-pill-dot" aria-hidden="true" />
-              <strong title={`${view.name} is connected`}>{view.name}</strong>
-              <button onClick={() => setMinimized(false)}>Return</button>
-              <button
-                className="live-pill-end"
-                onClick={() => {
-                  setView(null);
-                  setMinimized(false);
-                }}
-              >
-                End
-              </button>
-            </div>
-          )}
-          {!view && switching && (
-            <section
-              className="live-view switching-view"
-              aria-label={`${switching.name} remote viewer`}
-              aria-busy="true"
-            >
-              <header className="viewer-toolbar">
-                <div className="viewer-identity">
-                  <div className="viewer-identity-text">
-                    <strong>{switching.name}</strong>
-                    <span role="status">
-                      {switching.label
-                        ? `Switching to ${switching.label}…`
-                        : "Connecting…"}
-                    </span>
-                  </div>
-                </div>
-              </header>
-              <div className="viewer-stage fit">
-                {lastFrame(switching.machineId) && (
-                  <img
-                    className="switching-still"
-                    src={lastFrame(switching.machineId)}
-                    alt=""
-                  />
-                )}
+        </section>
+      )}
+      {/* What is open stays open on every page. */}
+      {open && minimized && (
+        <div className="live-pill" data-state={viewerState} role="status">
+          <span className="live-pill-dot" aria-hidden="true" />
+          <span className="live-pill-text">
+            <strong>{open.name}</strong>
+            <small>
+              {viewerState === "ended"
+                ? "Disconnected"
+                : viewerState === "viewing"
+                  ? "Connected"
+                  : "Reconnecting…"}
+            </small>
+          </span>
+          <button onClick={() => setMinimized(false)}>Return</button>
+          <button
+            className="live-pill-end"
+            onClick={() => {
+              connecting.current?.abort();
+              closeSignIn();
+              setView(null);
+              setMinimized(false);
+            }}
+          >
+            {viewerState === "ended" ? "Close" : "End"}
+          </button>
+        </div>
+      )}
+      {!view && switching && (
+        <section
+          className="live-view switching-view"
+          aria-label={`${switching.name} remote viewer`}
+          aria-busy="true"
+        >
+          <header className="viewer-toolbar">
+            <div className="viewer-identity">
+              <div className="viewer-identity-text">
+                <strong>{switching.name}</strong>
+                <span role="status">
+                  {switching.label
+                    ? `Switching to ${switching.label}…`
+                    : "Connecting…"}
+                </span>
               </div>
-            </section>
-          )}
-          {view && (
-            <LiveView
-              key={view.grant.id}
-              grant={view.grant}
-              name={view.name}
-              machineId={view.machineId}
-              onFirstFrame={desktopShown}
-              identityKey={viewHost?.identityKey}
-              minimized={minimized}
-              onMinimize={() => {
-                connecting.current?.abort();
-                setMinimized(true);
-              }}
-              onClose={() => {
-                connecting.current?.abort();
-                // Closing the desktop during a sign-in bridge ends the bridge too, so Connect works again at once.
-                desktopShown();
+            </div>
+          </header>
+          <div className="viewer-stage fit">
+            {lastFrame(switching.machineId) && (
+              <img
+                className="switching-still"
+                src={lastFrame(switching.machineId)}
+                alt=""
+              />
+            )}
+          </div>
+        </section>
+      )}
+      {view && (
+        <LiveView
+          key={view.grant.id}
+          grant={view.grant}
+          name={view.name}
+          machineId={view.machineId}
+          onFirstFrame={desktopShown}
+          identityKey={viewHost?.identityKey}
+          minimized={minimized}
+          onState={setViewerState}
+          onMinimize={() => {
+            connecting.current?.abort();
+            setMinimized(true);
+          }}
+          onClose={() => {
+            connecting.current?.abort();
+            // Closing the desktop during a sign-in bridge ends the bridge too, so Connect works again at once.
+            desktopShown();
+            setView(null);
+            setMinimized(false);
+          }}
+          displays={viewHost?.displays ?? []}
+          displayId={view.displayId}
+          onSwitchDisplay={(id) => void switchDisplay(id)}
+          onReconnect={
+            viewHost && !viewHost.revokedAt ? reconnectView : undefined
+          }
+          onTakeControl={
+            controlEnabled &&
+            viewHost?.accessMode === "trusted" &&
+            viewHost.allowControl
+              ? () => void takeControl()
+              : undefined
+          }
+          onOpenWindowsSignIn={
+            canOpenSignInFromDesktop
+              ? () => openSignInFromDesktop(viewHost, view.grant.id)
+              : undefined
+          }
+        />
+      )}
+      {signInView && (
+        <ApprovedBrowser
+          key={signInView.machineId}
+          machineId={signInView.machineId}
+          name={signInView.name}
+          onClose={() => closeSignIn()}
+        >
+          <SignInView
+            machineId={signInView.machineId}
+            name={signInView.name}
+            identityKey={
+              machines?.find((item) => item.id === signInView.machineId)
+                ?.identityKey
+            }
+            signal={signInView.abort.signal}
+            startWithTerminal={signInView.terminal}
+            minimized={minimized}
+            onState={setViewerState}
+            onMinimize={() => {
+              connecting.current?.abort();
+              setMinimized(true);
+            }}
+            onClose={() => {
+              if (bridging.current && view) {
+                void api(`sessions/${view.grant.id}/stop`, {}).catch(() => {});
+                forgetView();
                 setView(null);
-                setMinimized(false);
-              }}
-              displays={viewHost?.displays ?? []}
-              displayId={view.displayId}
-              onSwitchDisplay={(id) => void switchDisplay(id)}
-              onReconnect={
-                viewHost && !viewHost.revokedAt ? reconnectView : undefined
               }
-              onTakeControl={
-                controlEnabled &&
-                viewHost?.accessMode === "trusted" &&
-                viewHost.allowControl
-                  ? () => void takeControl()
-                  : undefined
-              }
-              onOpenWindowsSignIn={
-                canOpenSignInFromDesktop
-                  ? () => openSignInFromDesktop(viewHost, view.grant.id)
-                  : undefined
-              }
-            />
-          )}
-          {signInView && (
-            <ApprovedBrowser
-              key={signInView.machineId}
-              machineId={signInView.machineId}
-              name={signInView.name}
-              onClose={() => closeSignIn()}
-            >
-              <SignInView
-                machineId={signInView.machineId}
-                name={signInView.name}
-                identityKey={
-                  machines?.find((item) => item.id === signInView.machineId)
-                    ?.identityKey
-                }
-                signal={signInView.abort.signal}
-                startWithTerminal={signInView.terminal}
-                onClose={() => {
-                  if (bridging.current && view) {
-                    void api(`sessions/${view.grant.id}/stop`, {}).catch(
-                      () => {},
-                    );
-                    forgetView();
-                    setView(null);
-                  }
-                  closeSignIn();
-                }}
-                onDesktop={(grant, transfer) => {
+              closeSignIn();
+            }}
+            onDesktop={(grant, transfer) => {
+              if (
+                signInContext.current !== signInView ||
+                signInView.abort.signal.aborted ||
+                view !== null
+              )
+                return false;
+              transfer();
+              setView({
+                grant,
+                name: signInView.name,
+                machineId: signInView.machineId,
+              });
+              bridging.current = true;
+              bridgeTimer.current = setTimeout(desktopShown, 15_000);
+              return true;
+            }}
+            onSignedIn={() => {
+              const context = signInView;
+              void desktopAfterSignIn(context.machineId, context.abort.signal)
+                .then((grant) => {
                   if (
-                    signInContext.current !== signInView ||
-                    signInView.abort.signal.aborted ||
-                    page !== "computers" ||
-                    view !== null
-                  )
-                    return false;
-                  transfer();
+                    signInContext.current !== context ||
+                    context.abort.signal.aborted
+                  ) {
+                    void api(`sessions/${grant.id}/stop`, {}).catch(() => {});
+                    return;
+                  }
                   setView({
                     grant,
-                    name: signInView.name,
-                    machineId: signInView.machineId,
+                    name: context.name,
+                    machineId: context.machineId,
                   });
                   bridging.current = true;
                   bridgeTimer.current = setTimeout(desktopShown, 15_000);
-                  return true;
-                }}
-                onSignedIn={() => {
-                  const context = signInView;
-                  void desktopAfterSignIn(
-                    context.machineId,
-                    context.abort.signal,
-                  )
-                    .then((grant) => {
-                      if (
-                        signInContext.current !== context ||
-                        context.abort.signal.aborted
-                      ) {
-                        void api(`sessions/${grant.id}/stop`, {}).catch(
-                          () => {},
-                        );
-                        return;
-                      }
-                      setView({
-                        grant,
-                        name: context.name,
-                        machineId: context.machineId,
-                      });
-                      bridging.current = true;
-                      bridgeTimer.current = setTimeout(desktopShown, 15_000);
-                    })
-                    .catch(() => {
-                      if (signInContext.current !== context) return;
-                      closeSignIn();
-                      setError(
-                        `${context.name} signed in, but its desktop did not come online. Try Connect again.`,
-                      );
-                    });
-                }}
-              />
-            </ApprovedBrowser>
-          )}
-        </section>
+                })
+                .catch(() => {
+                  if (signInContext.current !== context) return;
+                  closeSignIn();
+                  setError(
+                    `${context.name} signed in, but its desktop did not come online. Try Connect again.`,
+                  );
+                });
+            }}
+          />
+        </ApprovedBrowser>
       )}
       {error && !entryVisible && (
         <p className="error" role="alert">

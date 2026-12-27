@@ -29,7 +29,13 @@ import { recoverTransport } from "./recover-transport.js";
 import { networkNudge, reconnectUntil } from "./reconnect.js";
 import { attachRemoteInput } from "./remote-input.js";
 import { nextDisplay } from "./monitor-choice.js";
-import { BarsHandle, usePictureZoom, useViewerBars } from "./viewer-bars.js";
+import {
+  BarsHandle,
+  useBrief,
+  usePictureZoom,
+  useViewerBars,
+  type ViewerState,
+} from "./viewer-bars.js";
 import type { TouchMode } from "./touch-input.js";
 import {
   ALL_DISPLAYS,
@@ -205,6 +211,7 @@ export function LiveView({
   onSwitchDisplay,
   onMinimize,
   minimized = false,
+  onState,
   machineId,
   identityKey,
   onFirstFrame,
@@ -229,6 +236,7 @@ export function LiveView({
   // Hide the viewer and show the device list while the session stays connected.
   onMinimize?: () => void;
   minimized?: boolean;
+  onState?: (state: ViewerState) => void;
   // The computer's displays and the one being viewed. Switching asks the computer's person again, because each display
   // is approved on its own; it never widens what was already approved.
   displays?: DisplayInfo[];
@@ -1641,8 +1649,9 @@ export function LiveView({
       : !driving && controlling
         ? "You are watching. Take or ask for control under the people button."
         : status;
+  const said = useBrief(statusLine, !ended && frames > 0);
   const hasNotice =
-    Boolean(statusLine) ||
+    Boolean(said) ||
     Boolean(permissionView.status) ||
     Boolean(identity && identityNotice(identity)) ||
     recordingSince !== null ||
@@ -1653,6 +1662,10 @@ export function LiveView({
     Boolean(restartError);
   const [again, setAgain] = useState(false);
   const zoom = usePictureZoom(stage, video);
+  const state = ended ? "ended" : frames > 0 ? "viewing" : "connecting";
+  const tellState = useRef(onState);
+  tellState.current = onState;
+  useEffect(() => tellState.current?.(state), [state]);
   const upNext = displays.length > 1 ? nextDisplay(displays, displayId) : "";
   const bars = useViewerBars(
     frames > 0,
@@ -1697,17 +1710,18 @@ export function LiveView({
       aria-label={`${name} remote viewer`}
     >
       <header className={`viewer-toolbar${compact ? " compact" : ""}`}>
-        {onMinimize && (
+        {onMinimize && !ended && (
           <button
             className="viewer-back"
-            title="Back to your computers. The session stays connected."
+            title="Back to Beacon. The session stays connected."
+            aria-label="Minimize"
             onClick={() => {
               setMenuOpen(false);
               onMinimize();
             }}
           >
             <ViewerIcon name="back" />
-            <span>Computers</span>
+            <span>Minimize</span>
           </button>
         )}
         <div className="viewer-identity">
@@ -1775,7 +1789,7 @@ export function LiveView({
       </header>
       <div className="viewer-status" hidden={!hasNotice}>
         <span role="status" data-decoded-frames={frames}>
-          {statusLine}
+          {said}
         </span>
         {identity && identityNotice(identity) && (
           <span role="status" className="viewer-identity-notice">
@@ -2171,7 +2185,10 @@ export function LiveView({
             />
           ))}
           {(frames === 0 || ended) && (
-            <div className="viewer-placeholder" role="status">
+            <div
+              className={`viewer-placeholder${machineId && lastFrame(machineId) ? " over-picture" : ""}`}
+              role="status"
+            >
               <span>{status || "Connecting…"}</span>
               {ended && onReconnect && (
                 <button

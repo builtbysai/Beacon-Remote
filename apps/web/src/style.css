@@ -1809,6 +1809,23 @@ code.hash {
   max-width: calc(100vw - 24px);
   transform: translateX(-50%);
 }
+.live-pill-text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.live-pill-text small {
+  font-size: 12px;
+  opacity: 0.75;
+}
+.live-pill[data-state="connecting"] .live-pill-dot {
+  background: var(--amber, #e6b04c);
+}
+.live-pill[data-state="ended"] .live-pill-dot {
+  background: currentColor;
+  opacity: 0.5;
+  animation: none;
+}
 .live-pill strong {
   min-width: 0;
   overflow: hidden;

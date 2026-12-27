@@ -130,6 +130,15 @@ export function ApprovedBrowser({
     if (state === "waiting" || state === "old")
       card.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [state]);
+  // Going elsewhere gives up waiting; an open connection goes on (minimized).
+  const leave = useRef(onClose);
+  leave.current = onClose;
+  useEffect(() => {
+    if (state === "open") return;
+    const left = () => leave.current();
+    window.addEventListener("hashchange", left);
+    return () => window.removeEventListener("hashchange", left);
+  }, [state]);
   if (state === "open") return children;
   return (
     <section
