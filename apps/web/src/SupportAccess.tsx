@@ -12,6 +12,7 @@ type Relationship = {
   team?: boolean;
   // Null means no limit.
   tools?: PersonTool[] | null;
+  mayRestart?: boolean;
 };
 
 const dayLabel = (millis: number) =>
@@ -38,6 +39,7 @@ export function SupportAccess({
     useState<Relationship["capability"]>("desktop:view");
   const [days, setDays] = useState(7);
   const [tools, setTools] = useState<readonly PersonTool[]>(allTools);
+  const [mayRestart, setMayRestart] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // A failed load is not an empty list: who has access stays as last known (or unknown), with a way to retry.
@@ -68,9 +70,11 @@ export function SupportAccess({
         capability,
         days,
         tools,
+        mayRestart: mayRestart && capability === "desktop:control",
       });
       setEmail("");
       setTools(allTools);
+      setMayRestart(false);
       await load();
     } catch (caught) {
       setError(
@@ -118,6 +122,7 @@ export function SupportAccess({
                     : `until ${dayLabel(entry.expiresAtMillis)}`}
                   {withheldText(entry.tools) &&
                     ` · ${withheldText(entry.tools)}`}
+                  {entry.mayRestart && " · may restart"}
                 </small>
               </span>
               {entry.team ? (
@@ -193,7 +198,16 @@ export function SupportAccess({
               </select>
             </label>
           </div>
-          <PersonTools chosen={tools} onChange={setTools} disabled={busy} />
+          <PersonTools
+            chosen={tools}
+            onChange={setTools}
+            restart={
+              capability === "desktop:control"
+                ? { allowed: mayRestart, onChange: setMayRestart }
+                : undefined
+            }
+            disabled={busy}
+          />
           {error && (
             <p className="error" role="alert">
               {error}

@@ -108,6 +108,7 @@ try {
       "created_at",
       "revoked_at",
       "tools",
+      "may_restart",
     ],
     support_invitations: [
       "code_hash",

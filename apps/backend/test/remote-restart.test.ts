@@ -30,6 +30,7 @@ test(
       HOST: "127.0.0.1",
       PORT: 3029,
       SESSION_SECRET: randomBytes(32).toString("hex"),
+      CONTROL_ENABLED: "true",
     });
     await app.ready();
     const made: string[] = [];
@@ -166,6 +167,110 @@ test(
         machine,
       ]);
       assert.equal((await restart(owner)).statusCode, 409);
+
+      // Someone the computer is shared with (ADR 0083): only if the owner allowed it, and only from their own open,
+      // driving control connection.
+      await beat();
+      const share = (extra: object) =>
+        app.inject({
+          method: "POST",
+          url: `/api/machines/${machine}/relationships`,
+          headers: owner.headers,
+          payload: {
+            email: `${stranger.id}@example.test`,
+            days: 1,
+            ...extra,
+          },
+        });
+      const connected = async (relationship: string, capability: string) => {
+        const id = randomUUID();
+        await pool.query(
+          `INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,relationship_id)
+           VALUES ($1,$2,$3,'desktop',$4,now()+interval '1 hour','active',$5,$6)`,
+          [id, stranger.id, machine, sha(id), capability, relationship],
+        );
+        return id;
+      };
+      const restartFrom = async (who: typeof owner, session: string) =>
+        (
+          await app.inject({
+            method: "POST",
+            url: `/api/sessions/${session}/restart`,
+            headers: who.headers,
+            payload: {},
+          })
+        ).statusCode;
+      const control = "desktop:control";
+      const granted = async (extra: object) => {
+        const response = await share(extra);
+        assert.equal(response.statusCode, 200);
+        return response.json().id as string;
+      };
+      const unsaid = await connected(
+        await granted({ capability: control }),
+        control,
+      );
+      assert.equal(await restartFrom(stranger, unsaid), 403, "off by default");
+      const viewer = await granted({
+        capability: "desktop:view",
+        mayRestart: true,
+      });
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT may_restart FROM support_relationships WHERE id=$1",
+            [viewer],
+          )
+        ).rows[0].may_restart,
+        false,
+        "someone who only watches is never allowed to",
+      );
+      const relationship = await granted({
+        capability: control,
+        mayRestart: true,
+      });
+      assert.equal(
+        await restartFrom(stranger, unsaid),
+        403,
+        "a connection of an earlier share gives nothing",
+      );
+      const watching = await connected(relationship, "desktop:view");
+      assert.equal(await restartFrom(stranger, watching), 403);
+      const session = await connected(relationship, control);
+      assert.equal(await restartFrom(owner, session), 403, "not their own");
+      for (const [column, off, on] of [
+        ["driving", "false", "true"],
+        ["status", "'ended'", "'active'"],
+      ]) {
+        await pool.query(
+          `UPDATE view_sessions SET ${column}=${off} WHERE id=$1`,
+          [session],
+        );
+        assert.equal(await restartFrom(stranger, session), 403, column);
+        await pool.query(
+          `UPDATE view_sessions SET ${column}=${on} WHERE id=$1`,
+          [session],
+        );
+      }
+      await pool.query(
+        "UPDATE machine_access SET mode='attended',allow_control=false WHERE machine_id=$1",
+        [machine],
+      );
+      assert.equal(await restartFrom(stranger, session), 409, "attended");
+      await pool.query(
+        "UPDATE machine_access SET mode='trusted',allow_control=true WHERE machine_id=$1",
+        [machine],
+      );
+      assert.equal(await restartFrom(stranger, session), 200);
+      assert.equal((await beat()).restart.byHelper, true);
+      const recorded = await pool.query(
+        "SELECT account_id,actor_account_id FROM audit_events WHERE machine_id=$1 AND action='machine.restart.requested' ORDER BY occurred_at DESC LIMIT 1",
+        [machine],
+      );
+      assert.deepEqual(recorded.rows[0], {
+        account_id: owner.id,
+        actor_account_id: stranger.id,
+      });
     } finally {
       await pool.query("DELETE FROM accounts WHERE id=ANY($1::uuid[])", [made]);
       await app.close();

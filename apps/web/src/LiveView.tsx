@@ -30,7 +30,7 @@ import { networkNudge, reconnectUntil } from "./reconnect.js";
 import { attachRemoteInput } from "./remote-input.js";
 import type { TouchMode } from "./touch-input.js";
 import type { DisplayInfo, SessionPermission } from "@beacon-remote/protocol";
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
 import { DriveClient } from "./drive-client.js";
@@ -76,6 +76,8 @@ export type ViewGrant = {
   reconnectSeconds?: number;
   // "policy" when the computer's own trusted-access setting approved it, so no one is asked.
   approval?: "local" | "policy";
+  // The owner lets this person restart the computer while they control it (ADR 0083).
+  mayRestart?: boolean;
   iceServers: RTCIceServer[];
   iceTransportPolicy: RTCIceTransportPolicy;
 };
@@ -125,6 +127,7 @@ const shortLabels: Record<string, string> = {
   "Sound off": "Sound",
   Record: "Record",
   "Stop recording": "Stop",
+  "Restart computer": "Restart",
   "Full screen": "Full screen",
   "Exit full screen": "Full screen",
 };
@@ -260,6 +263,10 @@ export function LiveView({
   // The person at the computer paused sharing; screen and input are off until they resume.
   const [peerPaused, setPeerPaused] = useState(false);
   const [displayError, setDisplayError] = useState("");
+  const [restartStep, setRestartStep] = useState<
+    "" | "asking" | "sending" | "requested"
+  >("");
+  const [restartError, setRestartError] = useState("");
   // The computer is sharing its sound (the person ticked it), and whether this viewer is listening.
   const [hasSound, setHasSound] = useState(false);
   // Talking through the phone's speaker (ADR 0058): the line exists only when the owner allowed it.
@@ -308,6 +315,22 @@ export function LiveView({
   const touchModeRef = useRef(touchMode);
   touchModeRef.current = touchMode;
   const controlling = grant.capability === "desktop:control";
+  async function restartComputer() {
+    setRestartStep("sending");
+    try {
+      await api(`sessions/${grant.id}/restart`, {});
+      setRestartStep("requested");
+    } catch (failure) {
+      setRestartStep("");
+      setRestartError(
+        failure instanceof ApiError && failure.status === 429
+          ? "A restart was already requested."
+          : failure instanceof ApiError && failure.status === 409
+            ? "This computer is set to ask for each connection, so it can’t be restarted from here."
+            : "Could not restart the computer.",
+      );
+    }
+  }
   function stopRecording() {
     const active = recorder.current;
     recorder.current = null;
@@ -1578,7 +1601,9 @@ export function LiveView({
     recordingSince !== null ||
     Boolean(offer) ||
     Boolean(transfer) ||
-    Boolean(displayError);
+    Boolean(displayError) ||
+    restartStep !== "" ||
+    Boolean(restartError);
   const sendNav = (action: string) =>
     video.current?.dispatchEvent(
       new CustomEvent("beacon-nav", { detail: action }),
@@ -1827,6 +1852,32 @@ export function LiveView({
           </span>
         )}
         {displayError && <span role="alert">{displayError}</span>}
+        {(restartStep === "asking" || restartStep === "sending") && (
+          <span role="status" className="viewer-transfer">
+            Restart this computer? Connections end and unsaved work can be lost.
+            Someone at the computer can cancel the 30-second countdown.{" "}
+            <button
+              className="viewer-control"
+              disabled={restartStep === "sending"}
+              onClick={() => void restartComputer()}
+            >
+              Restart
+            </button>{" "}
+            <button
+              className="viewer-control"
+              disabled={restartStep === "sending"}
+              onClick={() => setRestartStep("")}
+            >
+              Cancel
+            </button>
+          </span>
+        )}
+        {restartStep === "requested" && (
+          <span role="status">
+            Restart requested. Windows counts down 30 seconds first.
+          </span>
+        )}
+        {restartError && <span role="alert">{restartError}</span>}
         {fileError && <span role="alert">{fileError}</span>}
       </div>
       <div className="v-body">
@@ -1947,6 +1998,18 @@ export function LiveView({
                 onClick={() =>
                   recordingSince === null ? startRecording() : stopRecording()
                 }
+              />
+            )}
+            {grant.mayRestart && controlReady && driving && (
+              <RailButton
+                icon="restart"
+                label="Restart computer"
+                pressed={restartStep === "asking"}
+                disabled={restartStep === "sending"}
+                onClick={() => {
+                  setRestartError("");
+                  setRestartStep((step) => (step === "asking" ? "" : "asking"));
+                }}
               />
             )}
             <RailButton

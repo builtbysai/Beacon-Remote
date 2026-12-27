@@ -22,10 +22,13 @@ export function withheldText(tools: readonly PersonTool[] | null | undefined) {
 export function PersonTools({
   chosen,
   onChange,
+  restart,
   disabled,
 }: {
   chosen: readonly PersonTool[];
   onChange: (tools: PersonTool[]) => void;
+  // Whether they may restart the computer; only for someone who may control it (ADR 0083).
+  restart?: { allowed: boolean; onChange: (allowed: boolean) => void };
   disabled?: boolean;
 }) {
   return (
@@ -49,9 +52,21 @@ export function PersonTools({
           {permissionNames[tool]}
         </label>
       ))}
+      {restart && (
+        <label>
+          <input
+            type="checkbox"
+            checked={restart.allowed}
+            onChange={(event) => restart.onChange(event.target.checked)}
+          />
+          Restart the computer
+        </label>
+      )}
       <small>
         What is off here cannot be turned on at the computer. What is on still
         follows that computer’s own settings.
+        {restart &&
+          " A restart works only on a computer you trust with control."}
       </small>
     </fieldset>
   );

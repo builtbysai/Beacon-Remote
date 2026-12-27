@@ -914,6 +914,7 @@ export async function registerSessions(
         capability: z.enum(["desktop:view", "desktop:control"]),
         days: z.number().int().min(1).max(90),
         tools: z.array(personTool).max(7).nullable().optional(),
+        mayRestart: z.boolean().default(false),
       })
       .strict()
       .safeParse(request.body);
@@ -953,7 +954,7 @@ export async function registerSessions(
       const id = randomUUID();
       const expiresAt = new Date(Date.now() + body.data.days * 86_400_000);
       await client.query(
-        "INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,tools) VALUES ($1,$2,$3,$4,$5,$6)",
+        "INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,tools,may_restart) VALUES ($1,$2,$3,$4,$5,$6,$7)",
         [
           id,
           path.data.id,
@@ -961,6 +962,8 @@ export async function registerSessions(
           body.data.capability,
           expiresAt,
           personTools(body.data.tools),
+          // Only someone who may control the computer can be allowed to restart it.
+          body.data.mayRestart && body.data.capability === "desktop:control",
         ],
       );
       await client.query(
@@ -987,7 +990,7 @@ export async function registerSessions(
     if (!path.success)
       return reply.code(400).send({ error: "Invalid computer" });
     const result = await pool.query(
-      `SELECT r.id,a.email AS "helperEmail",r.capability,r.tools,(r.team_member_id IS NOT NULL) AS team,
+      `SELECT r.id,a.email AS "helperEmail",r.capability,r.tools,r.may_restart AS "mayRestart",(r.team_member_id IS NOT NULL) AS team,
               CASE WHEN r.team_member_id IS NULL THEN (extract(epoch FROM r.expires_at)*1000)::bigint END AS "expiresAtMillis"
        FROM support_relationships r JOIN accounts a ON a.id=r.helper_account_id
        JOIN machines m ON m.id=r.machine_id
@@ -1091,8 +1094,9 @@ export async function registerSessions(
           machine_name: string;
           tools: string[] | null;
           person_tools: boolean;
+          may_restart: boolean;
         }>(
-          `SELECT r.machine_id,r.capability,r.tools,m.person_tools,m.name AS machine_name FROM support_relationships r
+          `SELECT r.machine_id,r.capability,r.tools,r.may_restart,m.person_tools,m.name AS machine_name FROM support_relationships r
            JOIN machines m ON m.id=r.machine_id
            WHERE r.id=$1 AND r.helper_account_id=$2 AND r.revoked_at IS NULL AND r.expires_at>now()
              AND ${interactiveReadySql}
@@ -1149,6 +1153,9 @@ export async function registerSessions(
           iceServers: sessionIce(opened.session, undefined, true),
           iceTransportPolicy,
           machineName: relationship.machine_name,
+          mayRestart:
+            relationship.may_restart &&
+            opened.session.capability === "desktop:control",
         };
       } catch (error) {
         await client.query("ROLLBACK");
