@@ -538,8 +538,13 @@ export function AccountPanels({
                     {sessions?.map((session, index) => (
                       <li key={`${session.expiresAt}-${index}`}>
                         <strong>
-                          {session.browser ?? "Another browser"}
-                          {session.current ? " (this one)" : ""}
+                          {session.browser ??
+                            (session.current
+                              ? "This browser"
+                              : "Another browser")}
+                          {session.current && session.browser
+                            ? " (this one)"
+                            : ""}
                         </strong>
                         <span>
                           Signed in {when(session.signedInAt)}, until{" "}
