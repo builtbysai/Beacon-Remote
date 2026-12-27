@@ -14,6 +14,23 @@ export function fittingHtml(html: string | undefined): string | undefined {
   return html && utf8Length(html) <= MAX_HTML_BYTES ? html : undefined;
 }
 
+/**
+ * Whether this page may read the clipboard without the browser asking. Only then is it read by itself: otherwise the
+ * browser's question would cover the screen the moment a computer opens. A browser that cannot say counts as no.
+ */
+export async function mayReadUnasked(
+  permissions: Permissions | undefined = navigator.permissions,
+): Promise<boolean> {
+  try {
+    const status = await permissions?.query({
+      name: "clipboard-read" as PermissionName,
+    });
+    return status?.state === "granted";
+  } catch {
+    return false;
+  }
+}
+
 /** Reads this device's clipboard: its text, and its HTML when the browser can read it. Throws if it may not read. */
 export async function readLocalClipboard(
   clipboard: Clipboard = navigator.clipboard,

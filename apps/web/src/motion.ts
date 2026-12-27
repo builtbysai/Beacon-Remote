@@ -182,3 +182,35 @@ export function useSheet(
   }, [sheet]);
   return () => close.current();
 }
+
+/**
+ * The phone's Back while something covers the page: `onBack` instead of leaving the page. A window opened over it has
+ * its own step, which goes first.
+ */
+export function useBackKey(covering: boolean, onBack: () => void) {
+  const act = useRef(onBack);
+  act.current = onBack;
+  useEffect(() => {
+    if (!covering) return;
+    let own = false;
+    const onTop = () =>
+      Boolean((window.history.state as { cover?: boolean } | null)?.cover);
+    // Not at once: a window that closed to open this one takes its own step back first.
+    const timer = setTimeout(() => {
+      window.history.pushState({ cover: true }, "");
+      own = true;
+    }, 400);
+    const back = () => {
+      // Back on our own step: only what lay over us was closed.
+      if (!own || onTop()) return;
+      own = false;
+      act.current();
+    };
+    window.addEventListener("popstate", back);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("popstate", back);
+      if (own && onTop()) window.history.back();
+    };
+  }, [covering]);
+}

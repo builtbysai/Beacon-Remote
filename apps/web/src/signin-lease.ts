@@ -3,7 +3,7 @@ import {
   signinLeaseRenewal,
   type SignInLeaseReservation,
 } from "@beacon-remote/protocol";
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js";
 
 export type SignInEndReason =
   "stopped" | "expired" | "unavailable" | "identity";
@@ -36,11 +36,14 @@ function stopRemote(io: SignInLeaseIO, id: string) {
 // it and no renewal can revive an ended lease. Each renewal gives at most 15 seconds; how long they go on is the
 // server's to say (five minutes on the Windows password screen, a whole session on the owner's desktop), and never
 // more than a day.
+// This device's clock may be minutes off, so the server's time is never compared with it: only how much time went by
+// here counts, by both clocks, since either may stand still or jump while the device sleeps.
+const RENEWAL_LIFE = 15_000;
 const MAX_LIFETIME = 24 * 3_600_000;
 export class SignInLeaseClock {
   private ended = false;
   private deadline = 0;
-  private expires = 0;
+  private deadlineWall = 0;
   private readonly absolute: number;
   private readonly absoluteWall: number;
   constructor(
@@ -67,11 +70,8 @@ export class SignInLeaseClock {
       this.stop();
       return false;
     }
-    this.deadline = Math.min(
-      this.absolute,
-      anchor.monotonic + Math.min(15_000, Math.max(0, expires - anchor.wall)),
-    );
-    this.expires = expires;
+    this.deadline = Math.min(this.absolute, anchor.monotonic + RENEWAL_LIFE);
+    this.deadlineWall = anchor.wall + RENEWAL_LIFE;
     return this.live();
   }
   live(): boolean {
@@ -83,7 +83,7 @@ export class SignInLeaseClock {
       !Number.isFinite(wall) ||
       monotonic < this.issued.monotonic ||
       monotonic >= this.deadline ||
-      wall >= this.expires ||
+      wall >= this.deadlineWall ||
       wall >= this.absoluteWall
     )
       this.stop();
@@ -179,18 +179,21 @@ export class SignInLease {
         requestSignal,
       );
       if (!this.live()) return;
-      if (requestSignal.aborted) {
-        this.end("unavailable");
-        return;
-      }
       const renewed = signinLeaseRenewal.parse(raw);
       if (!this.clock.accept(renewed.expiresAtMillis, anchor)) {
         this.end("expired");
         return;
       }
       this.renewAt = anchor.monotonic + 5000;
-    } catch {
-      this.end("unavailable");
+    } catch (error) {
+      if (!this.live()) return;
+      // A phone's network drops for a few seconds all the time: ask again for as long as this renewal still lasts.
+      // The server's own no, or an answer that makes no sense, ends it now.
+      const refused =
+        error instanceof ApiError && error.status < 500 && error.status !== 429;
+      if (refused || (error instanceof Error && error.name === "ZodError"))
+        this.end("unavailable");
+      else this.renewAt = this.io.monotonic() + 1000;
     }
   }
   stop() {

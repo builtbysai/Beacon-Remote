@@ -15,7 +15,7 @@ import {
 import { answerProof, viewerKey } from "./viewer-key.js";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
-import { reportEnded } from "./error-reports.js";
+import { reportEnded, reportError } from "./error-reports.js";
 import { SoundPlayer } from "./sound-player.js";
 import { FolderShare, type FolderStatus } from "./folder-share.js";
 import { CameraSender } from "./camera-sender.js";
@@ -25,6 +25,10 @@ import {
   directVideoSupported,
   tapEncodedFrames,
 } from "./direct-video.js";
+
+// A slow phone needs seconds for one step of its media engine; ending it early only makes it start over.
+const STEP_MS = 10_000;
+const CONNECT_MS = 25_000;
 
 type Callbacks = {
   /** The key the server lists for this computer; the offer is checked against it and the remembered one (ADR 0061). */
@@ -239,7 +243,12 @@ export class SignInConnection {
       this.bytes += size;
       this.serial = this.serial
         .then(() => this.message(event.data))
-        .catch(() => this.end("unavailable", "server-message"))
+        .catch((error) => {
+          // An error without words is this page's own way out, counted by the name below.
+          if (this.live() && error instanceof Error && error.message)
+            reportError(error);
+          this.end("unavailable", "server-message");
+        })
         .finally(() => {
           this.pending--;
           this.bytes -= size;
@@ -252,7 +261,7 @@ export class SignInConnection {
       void this.lease.maintain().catch(() => this.end("unavailable", "lease"));
       if (
         this.peer?.connectionState !== "connected" &&
-        performance.now() - this.started >= 10_000
+        performance.now() - this.started >= CONNECT_MS
       )
         this.end("unavailable", "no-route");
     });
@@ -273,7 +282,7 @@ export class SignInConnection {
     if (!this.live()) throw new Error();
     const signal = AbortSignal.any([
       this.abort.signal,
-      AbortSignal.timeout(2000),
+      AbortSignal.timeout(STEP_MS),
     ]);
     signal.throwIfAborted();
     let rejectAbort: () => void = () => {};
@@ -320,7 +329,7 @@ export class SignInConnection {
         }
         if (peer.connectionState === "connected") {
           this.publish();
-          this.callbacks.status("Windows sign-in");
+          this.callbacks.status("Connecting…");
         }
       };
       peer.onicecandidate = (event) => {

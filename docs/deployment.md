@@ -5,8 +5,17 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 27, third release (backend, web and Windows downloads): `02a78f0b9c60b31cab6da51bdb59677c50d10254` (main after
+PR #333: touch, the pointer, sound, a log of errors and crashes, calmer pages) is the current Remote production release.
+All four checks passed on its content. Nobody was connected and no pairing code was waiting. Backup success, rollback
+tags `rollback-1ec6eb0a`, migration 042 applied, verify passed, about 22 seconds down, `/health` and `/ready` 200, no
+backend errors, ten health checks passed. Downloads last: `BeaconRemoteSetup-a361ef89.exe` (SHA-256 `c6b12354…`) with its
+update zip; no Windows code changed between it and the release. The files served by the site are byte-identical to the
+built ones. Previous manifest kept as `manifest.json.5c6cf5e4`. The Android app stays `92610474`. Not run: sound captured
+on a real computer; a crash of the Windows program reaching the log.
+
 December 27, second release (backend, web and server alerts): `1ec6eb0af1031c6aa22c980ea4f35da4c22e7eb7` (main after PR
-#331: emails that say what changed, ADR 0084) is the current Remote production release. All four checks passed on its
+#331: emails that say what changed, ADR 0084) came before it. All four checks passed on its
 content. Nobody was connected and no pairing code was waiting. Backup success, rollback tags `rollback-7558a874`,
 migration 041 applied, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors, ten health
 checks passed. A simulated outage on the server, with its own state folder and nothing sent, wrote one email for two

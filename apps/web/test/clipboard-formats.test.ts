@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   MAX_HTML_BYTES,
   fittingHtml,
+  mayReadUnasked,
   readLocalClipboard,
   writeLocalClipboard,
 } from "../src/clipboard-formats.js";
@@ -208,4 +209,18 @@ test("files just sent go on the computer's clipboard only when it says it can", 
   assert.deepEqual(sent.at(-1), { op: "write-files", count: 2 });
   client.receive(JSON.stringify({ type: "written-files", count: 2 }));
   await writing;
+});
+
+test("the clipboard is read by itself only after the browser allowed it", async () => {
+  const answer = (state: string) =>
+    ({ query: async () => ({ state }) }) as unknown as Permissions;
+  assert.equal(await mayReadUnasked(answer("granted")), true);
+  assert.equal(await mayReadUnasked(answer("prompt")), false);
+  assert.equal(await mayReadUnasked(answer("denied")), false);
+  const cannotSay = {
+    query: async () => {
+      throw new TypeError("unknown permission");
+    },
+  } as unknown as Permissions;
+  assert.equal(await mayReadUnasked(cannotSay), false);
 });

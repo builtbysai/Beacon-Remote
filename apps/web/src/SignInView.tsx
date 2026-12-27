@@ -2,6 +2,7 @@ import { soundSupported } from "./sound-player.js";
 import { TouchPointer } from "./TouchPointer.js";
 import { cameraSupported, openCamera } from "./camera-sender.js";
 import {
+  mayReadUnasked,
   readLocalClipboard,
   writeLocalClipboard,
 } from "./clipboard-formats.js";
@@ -311,6 +312,7 @@ export function SignInView({
     let image: Blob | undefined;
     try {
       ({ text, html, image } = await readLocalClipboard());
+      setClipAsks(!(await mayReadUnasked()));
     } catch {
       setClipStatus(
         "Allow clipboard access in your browser to send your clipboard.",
@@ -350,13 +352,21 @@ export function SignInView({
   // Automatic clipboard (the owner's own trusted computer): copy something anywhere on this device, come back to the
   // view, paste there. The computer pushes its own copies here; this sends ours whenever the page gets focus again.
   const lastPushed = useRef<string | null>(null);
+  // Not allowed by the browser yet: the button stays, and pressing it is what asks.
+  const [clipAsks, setClipAsks] = useState(false);
   useEffect(() => {
     if (clipMode !== "auto") return;
     const push = () => {
       const client = clipboard.current;
       if (!client || document.hidden || !navigator.clipboard?.readText) return;
-      void readLocalClipboard()
-        .then(({ text, html, image }) => {
+      void mayReadUnasked()
+        .then((may) => {
+          setClipAsks(!may);
+          return may ? readLocalClipboard() : null;
+        })
+        .then((content) => {
+          if (!content) return;
+          const { text, html, image } = content;
           // A copied image goes too, once (its size tells this copy from the last one).
           if (!text && image && client.images) {
             const key = `image:${image.size}`;
@@ -929,8 +939,14 @@ export function SignInView({
         .then(() => {
           if (!disposed) setNeedsPlay(false);
         })
-        .catch(() => {
-          if (!disposed) setNeedsPlay(true);
+        .catch((error: unknown) => {
+          // Only when the browser wants a tap first; a picture that was replaced while it started is not that.
+          if (
+            !disposed &&
+            error instanceof Error &&
+            error.name === "NotAllowedError"
+          )
+            setNeedsPlay(true);
         });
     };
     const endForGood = () => {
@@ -938,6 +954,20 @@ export function SignInView({
       // The word says where to look when someone reports it; nothing private.
       const cause = lastCause.current;
       setStatus(cause ? `Connection lost (${cause}).` : "Connection lost.");
+    };
+    // A phone that was put away stops this page altogether. Wait for the person to look again before connecting.
+    const whenSeen = (then: () => void) => {
+      if (!document.hidden) {
+        then();
+        return;
+      }
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (!disposed) then();
+        },
+        { once: true, signal: abort.signal },
+      );
     };
     const rewake = () => {
       if (
@@ -952,7 +982,12 @@ export function SignInView({
         reconnects.current = 0;
       held.current = 0;
       if (reconnects.current >= 5) {
-        endForGood();
+        if (document.hidden)
+          whenSeen(() => {
+            reconnects.current = 0;
+            rewake();
+          });
+        else endForGood();
         return;
       }
       reconnects.current += 1;
@@ -1271,6 +1306,13 @@ export function SignInView({
               rewake();
               return;
             }
+            // The page stood still longer than its permission lasts. Connecting again asks for a new one.
+            if (reason === "expired" && oneConnection.current) {
+              setEnded(false);
+              setStatus("Reconnecting…");
+              whenSeen(rewake);
+              return;
+            }
             setEnded(true);
             setStatus(
               reason === "expired"
@@ -1316,7 +1358,8 @@ export function SignInView({
         if (connection.current) connection.current.fail("no-picture");
         else abort.abort();
       }
-    }, 10000);
+      // Longer than a connection may take (CONNECT_MS): a slow phone also needs time to show the first picture.
+    }, 35_000);
     window.addEventListener("pagehide", pagehide);
     return () => {
       disposed = true;
@@ -1729,6 +1772,17 @@ export function SignInView({
                   </>
                 )}
                 {/* Automatic clipboard needs no buttons: copy on one side, paste on the other. */}
+                {clipMode === "auto" && clipAsks && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    title="Send what you copied on this device. Your browser asks once, then it goes by itself."
+                    onClick={() => void sendClipboard()}
+                  >
+                    <ViewerIcon name="sendTo" />
+                    <span>Send clipboard</span>
+                  </button>
+                )}
                 {clipMode === "button" && (
                   <>
                     <button
