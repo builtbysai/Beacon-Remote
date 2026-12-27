@@ -9,7 +9,6 @@ import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
 import {
   browserPinStore,
-  identityNotice,
   signInRefusal,
   trustChangedKey,
   type IdentityVerdict,
@@ -32,6 +31,7 @@ import {
   type Transfer,
 } from "./file-transfer.js";
 import { attachRemoteInput } from "./remote-input.js";
+import { BarsHandle, usePictureZoom, useViewerBars } from "./viewer-bars.js";
 import type { TouchMode } from "./touch-input.js";
 import {
   readViewPreferences,
@@ -489,12 +489,12 @@ export function SignInView({
     }
     const hint =
       touchModeRef.current === "trackpad"
-        ? "Slide to move the pointer, tap to click. The Trackpad button makes it act where you tap instead."
-        : "It acts where you tap. The Direct touch button turns the picture into a trackpad instead.";
+        ? "Slide to move the pointer. Tap to click."
+        : "It acts where you tap.";
     setClipStatus(hint);
     const timer = setTimeout(
       () => setClipStatus((now) => (now === hint ? "" : now)),
-      12_000,
+      6_000,
     );
     return () => clearTimeout(timer);
   }, [input, showingDesktop]);
@@ -856,12 +856,13 @@ export function SignInView({
     };
     const endForGood = () => {
       setEnded(true);
-      setStatus("Sign-in connection ended. Return to Computers to reconnect.");
+      setStatus("The connection ended.");
     };
     const rewake = () => {
       if (
         disposed ||
         endedReason.current === "another-user" ||
+        endedReason.current === "stopped" ||
         endedReason.current === "idle"
       )
         return;
@@ -1095,9 +1096,14 @@ export function SignInView({
             if (endedReason.current === "idle") {
               connection.current?.stop();
               setEnded(true);
-              setStatus(
-                "Disconnected because nobody used this connection. Return to Computers to connect again.",
-              );
+              setStatus("Disconnected because nobody used this connection.");
+              return;
+            }
+            // Somebody at the computer pressed Stop: coming back by itself would undo that.
+            if (endedReason.current === "stopped") {
+              connection.current?.stop();
+              setEnded(true);
+              setStatus("Stopped at the computer.");
               return;
             }
             // The computer said another account signed in: nothing to hand over to, so say so and stop here.
@@ -1181,7 +1187,7 @@ export function SignInView({
                 ? "Sign-in access expired."
                 : reason === "stopped"
                   ? "Control stopped."
-                  : "Sign-in connection ended. Return to Computers to reconnect.",
+                  : "The connection ended.",
             );
           }
         },
@@ -1255,10 +1261,31 @@ export function SignInView({
     connection.current?.stop();
     onClose();
   };
+  const again = () => {
+    endedReason.current = null;
+    reconnects.current = 0;
+    setEnded(false);
+    setStatus("Connecting to Windows sign-in…");
+    setAttempt((value) => value + 1);
+  };
+  const stage = useRef<HTMLDivElement>(null);
+  const zoom = usePictureZoom(stage, video);
+  const bars = useViewerBars(
+    picture,
+    ended ||
+      idleWarning ||
+      filesOpen ||
+      terminalInFront ||
+      tunnelsShown ||
+      Boolean(offer) ||
+      permissionView.canCancel,
+  );
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}`}
+      data-bars={bars.away ? "away" : "shown"}
+      data-state={ended ? "ended" : picture ? "viewing" : "connecting"}
       role="dialog"
       aria-modal="true"
       aria-label={`${name} ${showingDesktop ? "desktop" : "Windows sign-in"}`}
@@ -1302,7 +1329,14 @@ export function SignInView({
         <div className="viewer-spacer" />
         {!ended && picture && <SessionPeople machineId={machineId} own />}
         <button className="viewer-stop" ref={stopButton} onClick={close}>
-          {ended ? "Close" : "Stop control"}
+          {ended ? (
+            "Close"
+          ) : (
+            <>
+              <span className="stop-long">End session</span>
+              <span className="stop-short">End</span>
+            </>
+          )}
         </button>
       </header>
       {/* The viewer layout has one notice row; every notice stacks inside it. */}
@@ -1310,7 +1344,7 @@ export function SignInView({
         <p
           className="viewer-status"
           role="status"
-          hidden={!(picture || ended) || status === "Windows sign-in"}
+          hidden={!picture || ended || status === "Windows sign-in"}
         >
           {status}
         </p>
@@ -1322,24 +1356,10 @@ export function SignInView({
               onClick={() => {
                 trustChangedKey(browserPinStore(), machineId, identity);
                 setIdentity(null);
-                setEnded(false);
-                setStatus("Connecting to Windows sign-in…");
-                setAttempt((value) => value + 1);
+                again();
               }}
             >
               Trust the new key and connect
-            </button>
-          </p>
-        )}
-        {identity?.state === "verified" && !ended && (
-          <p className="viewer-status" role="status">
-            {identityNotice(identity)}{" "}
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => setIdentity(null)}
-            >
-              OK
             </button>
           </p>
         )}
@@ -1395,6 +1415,9 @@ export function SignInView({
           </p>
         )}
       </div>
+      {bars.phone && !ended && picture && (
+        <BarsHandle away={bars.away} onToggle={bars.toggle} />
+      )}
       <div className="v-body">
         {!ended && (
           <div
@@ -1450,6 +1473,18 @@ export function SignInView({
                     <span>
                       {touchMode === "trackpad" ? "Trackpad" : "Direct touch"}
                     </span>
+                  </button>
+                )}
+                {bars.phone && zoom.canZoom && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    aria-label={zoom.zoomed ? "Whole screen" : "Zoom in"}
+                    aria-pressed={zoom.zoomed}
+                    onClick={zoom.toggle}
+                  >
+                    <ViewerIcon name="zoom" />
+                    <span>Zoom</span>
                   </button>
                 )}
                 {(fileReady || driveReady) && (
@@ -1751,7 +1786,8 @@ export function SignInView({
           </div>
         )}
         <div
-          className="viewer-stage fit"
+          ref={stage}
+          className={`viewer-stage ${zoom.zoomed ? "zoomed" : "fit"}`}
           // Drop files on the picture to send them, as in the desktop view.
           onDragOver={(event) => {
             if (files.current && showingDesktop) event.preventDefault();
@@ -1775,10 +1811,15 @@ export function SignInView({
               if (connection.current?.canInput()) setPicture(true);
             }}
           />
-          {!picture && (
-            <p className="viewer-placeholder" role="status">
-              {status}
-            </p>
+          {(!picture || ended) && (
+            <div className="viewer-placeholder" role="status">
+              <span>{status}</span>
+              {ended && identity?.state !== "changed" && !signal.aborted && (
+                <button type="button" onClick={again}>
+                  Connect again
+                </button>
+              )}
+            </div>
           )}
           {needsPlay && !ended && (
             <button

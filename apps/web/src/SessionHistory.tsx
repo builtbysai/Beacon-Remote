@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Empty } from "./Characters.js";
 import { api } from "./api.js";
+import { when } from "./when.js";
 
 export type SessionRecord = {
   id: string;
@@ -55,8 +56,6 @@ export function diagnosis(quality: SessionRecord["quality"]): string | null {
       : "High network delay. Try a more stable network on either device.";
   if (quality.fps !== null && quality.fps > 0 && quality.fps < 10)
     return "The picture updated slowly. A quiet screen needs few updates; if motion stutters, try lower picture quality.";
-  if (quality.route === "Relayed")
-    return "Video used a relay. No change is needed if it felt responsive.";
   return null;
 }
 
@@ -186,12 +185,8 @@ export function SessionHistory() {
                   <li key={session.id}>
                     <span className="status-dot online" aria-hidden="true" />
                     <div>
-                      <strong>
-                        {session.machineName}
-                        {session.controller
-                          ? ` · by ${session.controller}`
-                          : ""}
-                      </strong>
+                      <strong>{session.machineName}</strong>
+                      {session.controller && <span>{session.controller}</span>}
                       <span>
                         {sessionState(session.status)} ·{" "}
                         {session.source === "desktop"
@@ -249,20 +244,19 @@ export function SessionHistory() {
                         )}
                       </svg>
                       <div>
-                        <strong>
-                          {session.machineName}
-                          {session.controller
-                            ? ` · by ${session.controller}`
-                            : ""}
-                        </strong>
+                        <strong>{session.machineName}</strong>
+                        {session.controller && (
+                          <span>{session.controller}</span>
+                        )}
                         <span>
                           {session.source === "desktop"
                             ? session.capability === "desktop:control"
                               ? "Control"
                               : "View only"
                             : "Video test"}
-                          {" · "}
-                          {sessionState(session.status)}
+                          {session.status === "ended"
+                            ? ""
+                            : ` · ${sessionState(session.status)}`}
                           {session.quality
                             ? ` · ${qualityLine(session.quality)}`
                             : ""}
@@ -273,11 +267,11 @@ export function SessionHistory() {
                           </small>
                         )}
                       </div>
-                      <time dateTime={session.createdAt}>
-                        {new Date(session.createdAt).toLocaleString([], {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        })}
+                      <time
+                        dateTime={session.createdAt}
+                        title={new Date(session.createdAt).toLocaleString()}
+                      >
+                        {when(session.createdAt)}
                       </time>
                     </li>
                   ))}

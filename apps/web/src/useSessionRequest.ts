@@ -3,14 +3,28 @@ import { api } from "./api.js";
 import type { ViewGrant } from "./LiveView.js";
 import { resolveViewRequest } from "./view-request.js";
 
+/** Access that lasts, so it can be used again; a support code cannot. */
+export type SharedAccess = {
+  id: string;
+  capability: "desktop:view" | "desktop:control";
+};
+
 export type SessionRequest = (
-  create: () => Promise<{ grant: ViewGrant; name: string }>,
+  create: () => Promise<{
+    grant: ViewGrant;
+    name: string;
+    shared?: SharedAccess;
+  }>,
 ) => Promise<void>;
 
 // One request across all Assist entry points; discarded grants are explicitly
 // stopped, rather than aborting the response and losing their identifiers.
 export function useSessionRequest(
-  onClaimed: (grant: ViewGrant, name: string) => boolean | void,
+  onClaimed: (
+    grant: ViewGrant,
+    name: string,
+    shared?: SharedAccess,
+  ) => boolean | void,
   sessionActive: boolean,
 ) {
   const context = useRef({
@@ -53,7 +67,7 @@ export function useSessionRequest(
         () => current.live && !current.claimed,
         (result) => {
           current.claimed = true;
-          if (accept(result.grant, result.name) === false) {
+          if (accept(result.grant, result.name, result.shared) === false) {
             current.claimed = false;
             void api(`sessions/${result.grant.id}/stop`, {}).catch(() => {});
           }

@@ -215,6 +215,7 @@ test("the computer's reason for ending is read only for this connection and only
   assert.equal(signInEnded(ended({ leaseId: randomUUID() }), scope), null);
   assert.equal(signInEnded(ended({ reason: "anything" }), scope), null);
   assert.equal(signInEnded(ended({ reason: "idle" }), scope), "idle");
+  assert.equal(signInEnded(ended({ reason: "stopped" }), scope), "stopped");
   const idle = (extra: object = {}) =>
     ended({ type: "idle", reason: undefined, seconds: 60, ...extra });
   assert.equal(signInIdle(idle(), scope), 60);

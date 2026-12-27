@@ -1209,3 +1209,236 @@
     min-height: 44px;
   }
 }
+
+/* ---- The whole screen belongs to the picture --------------------------------------------------------------- */
+/* A viewer is also a section of the page, whose own padding and width are not for it. */
+.app-shell > .live-view,
+.public-shell > .live-view {
+  max-width: none;
+  padding: 0;
+}
+.live-view .viewer-placeholder button {
+  pointer-events: auto;
+}
+.live-view .viewer-placeholder > button:not(.viewer-control) {
+  min-height: 48px;
+  padding: 0 26px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--v-accent);
+  color: #0b1424;
+  font-size: 16px;
+  font-weight: 800;
+}
+.live-view .viewer-placeholder > .viewer-control {
+  width: auto;
+  background: var(--v-hover);
+}
+.live-view .viewer-placeholder small {
+  color: var(--v-red);
+  font-size: 14px;
+}
+.live-view .v-identity {
+  margin: 4px 0 0;
+  color: var(--v-muted);
+  font-size: 13px;
+}
+.live-view .viewer-actions:not([hidden]) {
+  animation: viewer-panel-in 0.24s cubic-bezier(0.25, 0.8, 0.3, 1);
+}
+@keyframes viewer-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+/* Phones: the bars lie over the picture and slide off it (viewer-bars.tsx). */
+.live-view.phone .viewer-toolbar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  height: calc(60px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 10px 0 max(14px, env(safe-area-inset-left));
+  border: 0;
+  background: rgb(23 23 26 / 0.94);
+  transition: transform 0.32s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.live-view.phone .viewer-identity {
+  flex: 1;
+}
+.live-view.phone .viewer-spacer,
+.live-view.phone .viewer-avatar {
+  display: none;
+}
+.live-view.phone .viewer-identity-text strong {
+  font-size: 16px;
+}
+.live-view.phone .v-body {
+  grid-row: 1 / -1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.live-view.phone .viewer-stage {
+  grid-area: 1 / 1;
+  padding: 0;
+  background: #000;
+}
+.live-view.phone .viewer-stage video {
+  border-radius: 0;
+  box-shadow: none;
+  outline: 0;
+}
+.live-view.phone .viewer-stage.zoomed {
+  justify-content: flex-start;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.live-view.phone .viewer-stage.zoomed video {
+  flex: none;
+  width: var(--zoomed-width);
+  max-width: none;
+  height: 100%;
+}
+.live-view.phone .viewer-rail {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 6;
+  flex-direction: row;
+  width: auto;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  overflow: auto hidden;
+  scrollbar-width: none;
+  border: 0;
+  background: rgb(23 23 26 / 0.94);
+  transition: transform 0.32s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.live-view.phone .rail-button {
+  flex: 0 0 68px;
+}
+.live-view.phone[data-bars="away"] .viewer-toolbar {
+  visibility: hidden;
+  transform: translateY(-100%);
+  transition:
+    transform 0.32s cubic-bezier(0.3, 0.9, 0.3, 1),
+    visibility 0s 0.32s;
+}
+.live-view.phone[data-bars="away"] .viewer-rail {
+  visibility: hidden;
+  transform: translateY(100%);
+  transition:
+    transform 0.32s cubic-bezier(0.3, 0.9, 0.3, 1),
+    visibility 0s 0.32s;
+}
+.live-view .viewer-handle {
+  position: absolute;
+  top: calc(60px + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 32px;
+  min-height: 0;
+  margin-left: -44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  transition: top 0.32s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.live-view[data-bars="away"] .viewer-handle {
+  top: env(safe-area-inset-top);
+}
+.live-view .viewer-handle span {
+  width: 44px;
+  height: 6px;
+  border-radius: 999px;
+  background: #fff;
+  opacity: 0.75;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+}
+.live-view.phone > .viewer-status,
+.live-view.phone > .signin-notices {
+  position: absolute;
+  inset: calc(100px + env(safe-area-inset-top)) 12px auto;
+  z-index: 5;
+  overflow: hidden;
+  border: 0;
+  border-radius: 20px;
+  background: rgb(32 32 36 / 0.96);
+}
+.live-view.phone[data-bars="away"] > .viewer-status,
+.live-view.phone[data-bars="away"] > .signin-notices {
+  top: calc(40px + env(safe-area-inset-top));
+}
+/* The session's numbers in one line, then the tools. */
+.live-view .viewer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+}
+.live-view.phone .viewer-actions {
+  scrollbar-width: none;
+  inset: auto 8px calc(8px + env(safe-area-inset-bottom));
+  z-index: 9;
+  width: auto;
+  max-height: 60dvh;
+  padding: 16px;
+}
+.live-view.phone .viewer-actions:not([hidden]) {
+  animation-name: viewer-sheet-in;
+}
+@keyframes viewer-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+.live-view.phone .v-stats {
+  grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+  gap: 12px 8px;
+}
+.live-view.phone .v-stats > div {
+  padding: 0;
+  background: none;
+}
+.live-view.phone .v-stats dd {
+  font-size: 15px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-view.phone .viewer-toolbar,
+  .live-view.phone .viewer-rail,
+  .live-view .viewer-handle {
+    transition: none !important;
+  }
+  .live-view .viewer-actions:not([hidden]) {
+    animation: none;
+  }
+}
+
+/* The picture's frame has the picture's own shape: no black bands inside it. */
+.live-view .viewer-stage.fit {
+  container-type: size;
+}
+.live-view .viewer-stage.fit video {
+  width: min(100cqw, 100cqh * var(--picture-ratio, 1.7778));
+  height: auto;
+  aspect-ratio: var(--picture-ratio, 1.7778);
+}
+/* After the end only two things are left to do: connect again, or leave. */
+.live-view[data-state="ended"] .viewer-menu,
+.live-view[data-state="ended"] .viewer-placeholder::before {
+  display: none;
+}
+.live-view[data-state="ended"] .viewer-stop {
+  background: var(--v-raise);
+  color: var(--v-text);
+}
+.live-view.phone .stop-long {
+  display: none;
+}
+.live-view.phone .stop-short {
+  display: inline;
+}
+.live-view.phone .viewer-sheet {
+  bottom: calc(108px + env(safe-area-inset-bottom));
+}

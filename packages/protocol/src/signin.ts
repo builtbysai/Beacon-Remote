@@ -457,7 +457,7 @@ export const signinEnded = z
     type: z.literal("ended"),
     version: z.literal(1),
     ...signinContext,
-    reason: z.enum(["another-user", "idle"]),
+    reason: z.enum(["another-user", "idle", "stopped"]),
   })
   .strict();
 // Nobody has used this connection for a while: it ends in this many seconds. 0 takes the warning back.

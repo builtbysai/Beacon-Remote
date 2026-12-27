@@ -1,6 +1,11 @@
 // A tab-local identifier, never a desktop credential or renewed consent.
 const key = "beacon-remote:active-view";
-export type RememberedView = { id: string; name: string };
+export type RememberedView = {
+  id: string;
+  name: string;
+  // Which of the owner's computers it is, so its identity can be checked again after a reload.
+  machineId?: string;
+};
 export function readView(): RememberedView | null {
   try {
     const record = JSON.parse(
@@ -12,7 +17,8 @@ export function readView(): RememberedView | null {
         record.id,
       ) &&
       typeof record.name === "string" &&
-      record.name.length <= 254
+      record.name.length <= 254 &&
+      (record.machineId === undefined || typeof record.machineId === "string")
       ? record
       : null;
   } catch {

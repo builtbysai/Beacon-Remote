@@ -1806,10 +1806,19 @@ code.hash {
   background: var(--ink);
   color: var(--on-ink);
   box-shadow: var(--shadow);
+  max-width: calc(100vw - 24px);
   transform: translateX(-50%);
 }
 .live-pill strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 800;
+}
+.live-pill-dot,
+.live-pill button {
+  flex: none;
 }
 .live-pill-dot {
   width: 10px;
@@ -1986,10 +1995,9 @@ code.hash {
   font-size: 17px;
   white-space: nowrap;
 }
-/* Terminal: a second way in, below the two main ones. */
-.inspector-command button:nth-child(3) {
+/* With a terminal there are three ways in: the main one, then the other two beside each other. */
+.inspector-command:has(button:nth-child(3)) button:first-child {
   grid-column: 1 / -1;
-  min-height: 44px;
 }
 .inspector-command button.secondary {
   background: var(--surface);
@@ -2574,7 +2582,7 @@ code.hash {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr);
   gap: 12px 24px;
-  margin: 0 0 20px;
+  margin: 0;
 }
 .account-identity dt {
   color: var(--muted);
@@ -3120,7 +3128,7 @@ code.hash {
     padding: 0 16px;
   }
   .heading {
-    align-items: flex-end;
+    align-items: center;
   }
   .heading button {
     min-height: 44px;
@@ -3480,7 +3488,8 @@ label {
 }
 @media (max-width: 700px) {
   .chip {
-    padding: 0 12px;
+    gap: 6px;
+    padding: 0 9px;
     font-size: 14px;
   }
 }
@@ -3738,31 +3747,23 @@ label {
 }
 @media (max-width: 700px) {
   .session-cards li {
-    grid-template-columns: 40px minmax(0, 1fr);
-    grid-template-areas:
-      "icon main"
-      ". when";
-    padding: 16px 18px;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    padding: 14px 18px;
   }
   .session-cards .session-icon {
     width: 40px;
     height: 40px;
     padding: 9px;
   }
-  .session-cards time {
-    text-align: left;
-  }
   .activity-page .activity-rows li {
-    grid-template-columns: 14px minmax(0, 1fr);
+    grid-template-columns: 12px minmax(0, 1fr) auto;
     grid-template-areas:
-      "dot title"
-      "dot sub"
-      ". time";
-    padding: 14px 18px;
+      "dot title time"
+      "dot sub sub";
+    padding: 12px 18px;
   }
   .activity-page .activity-rows li > time {
-    text-align: left;
-    margin-top: 2px;
+    margin: 0;
   }
   .sessions-page .workspace-panel .session-rows li {
     padding: 18px;
@@ -4095,10 +4096,44 @@ label {
 .device-favourite {
   color: var(--accent, currentColor);
 }
-.inspector-favourite {
-  margin-top: 6px;
-  min-height: 36px;
+.inspector-favourite[aria-pressed="true"] {
+  color: var(--amber, #b98900);
+}
+.access-rows {
+  display: grid;
+  gap: 8px;
+}
+.access-rows > div {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--surface);
+}
+.access-rows p {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.access-rows p > span {
+  color: var(--muted);
   font-size: 13px;
+}
+.access-rows p > strong {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 750;
+}
+.access-rows > div > div {
+  display: flex;
+  gap: 8px;
+}
+.device-inspector .access-rows button.secondary {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 14px;
+  background: var(--tile);
+  font-size: 14px;
 }
 
 /* Ways to sign in (ADR 0075): one column of equal buttons, the password last. */
@@ -4144,4 +4179,9 @@ label {
   font-size: 1.25rem;
   letter-spacing: 0.05em;
   overflow-wrap: anywhere;
+}
+
+/* A button on a card of the button's own colour needs a shape of its own. */
+.device-inspector li button.secondary {
+  background: var(--tile);
 }

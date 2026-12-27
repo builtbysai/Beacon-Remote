@@ -30,5 +30,5 @@ test("a good connection says nothing; a poor one says what to try, most useful f
     /relay/,
   );
   assert.match(diagnosis(quality({ fps: 4 }))!, /slowly/);
-  assert.match(diagnosis(quality({ route: "Relayed" }))!, /relay/);
+  assert.equal(diagnosis(quality({ route: "Relayed" })), null);
 });

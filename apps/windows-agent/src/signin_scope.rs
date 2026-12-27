@@ -166,6 +166,10 @@ impl SignInScope {
             state.peer = false;
         }
     }
+    /// Somebody at the computer pressed Stop.
+    pub(crate) fn stopped_here(&self) -> bool {
+        self.local_stop.load(Ordering::Acquire)
+    }
     pub(crate) fn expired(&self) -> bool {
         self.state
             .lock()

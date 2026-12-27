@@ -1024,6 +1024,14 @@ fn frames(
     }
 }
 
+/// After Stop at the computer nothing more is shown or accepted; the connection itself stays a moment longer, so that
+/// the viewer hears why it ends (see `input`).
+async fn word_of_stop(scope: &SignInScope) {
+    if scope.stopped_here() {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 async fn input(
     channel: Arc<dyn Lane>,
     scope: Arc<SignInScope>,
@@ -1048,6 +1056,12 @@ async fn input(
             // desktop that is not the owner's (best effort; the connection ends either way).
             if crate::signin_worker::ANOTHER_USER.swap(false,Ordering::AcqRel) {
                 let ended=serde_json::json!({"type":"ended","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"reason":"another-user"});
+                let _=tokio::time::timeout(Duration::from_millis(500),channel.send_text(&ended.to_string())).await;
+                return Err(rejected());
+            }
+            // Stop was pressed at the computer. The viewer must know, or it takes the end for a lost connection and comes back.
+            if scope.stopped_here() {
+                let ended=serde_json::json!({"type":"ended","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,"reason":"stopped"});
                 let _=tokio::time::timeout(Duration::from_millis(500),channel.send_text(&ended.to_string())).await;
                 return Err(rejected());
             }
@@ -1535,7 +1549,7 @@ async fn peer(
                 // A finished frame goes out before the 10 ms housekeeping below (ADR 0071): it used to wait behind it.
                 packet=receiver.recv()=>{
                     let packet=packet.ok_or_else(rejected)?;
-                    if let Err(error)=scope.authorize(){crate::signin_worker::trace(&format!("peer loop: authority check before sending failed: {error}"));return Err(error);}
+                    if let Err(error)=scope.authorize(){crate::signin_worker::trace(&format!("peer loop: authority check before sending failed: {error}"));word_of_stop(&scope).await;return Err(error);}
                     // The negotiated payload type does not change during the connection: read it once.
                     let payload=match payload_type {Some(known)=>known,None=>{
                         let parameters=checked(&scope,true,sender.get_parameters()).await?;
@@ -1553,7 +1567,7 @@ async fn peer(
                 },
 
                 _=tick.tick()=>{
-                    if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));return Err(error);}
+                    if let Err(error)=scope.authorize_signaling(){crate::signin_worker::trace(&format!("peer loop: authority check failed: {error}"));word_of_stop(&scope).await;return Err(error);}
                     if signaling.ended(){crate::signin_worker::trace("peer loop: signaling has ended");return Err(rejected());}
                     if answered {
                         let lanes=PeerLanes{pc:&pc,scope:&scope};

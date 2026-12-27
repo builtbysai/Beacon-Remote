@@ -312,6 +312,11 @@ export function ComputerInspector({
   const sheet = useMediaQuery("(max-width: 1100px)");
   useModalSheet(panel, sheet);
   const close = useSheet(panel, onClose);
+  // On a phone these details lie over everything: they leave so the computer's screen can be seen.
+  const connecting = (start?: () => void) => {
+    start?.();
+    if (matchMedia("(max-width: 1100px)").matches) close();
+  };
   async function copyId() {
     try {
       await navigator.clipboard.writeText(machine.id);
@@ -348,10 +353,17 @@ export function ComputerInspector({
           <h2 className="inspector-name" title={machine.name}>
             {machine.name}
           </h2>
+          <p className={`inspector-state${online ? " is-online" : ""}`}>
+            <span className="inspector-status-dot" aria-hidden="true" />
+            {stateLabel}
+          </p>
+        </div>
+        <div className="inspector-heading">
           <button
             type="button"
             className="inspector-favourite secondary"
             aria-pressed={Boolean(machine.favourite)}
+            aria-label="Favourite"
             disabled={busy}
             title={
               machine.favourite
@@ -362,15 +374,8 @@ export function ComputerInspector({
           >
             <span key={String(machine.favourite)} className="pop">
               {machine.favourite ? "★" : "☆"}
-            </span>{" "}
-            Favourite
+            </span>
           </button>
-          <p className={`inspector-state${online ? " is-online" : ""}`}>
-            <span className="inspector-status-dot" aria-hidden="true" />
-            {stateLabel}
-          </p>
-        </div>
-        <div className="inspector-heading">
           <button
             className="secondary inspector-edit"
             ref={editButton}
@@ -499,7 +504,7 @@ export function ComputerInspector({
       <div className="inspector-command">
         <button
           disabled={cannotConnect || !controlEnabled || !onRequestControl}
-          onClick={() => onRequestControl?.(displayId)}
+          onClick={() => connecting(() => onRequestControl?.(displayId))}
           title={
             !controlEnabled
               ? "Control is off on this server"
@@ -513,7 +518,7 @@ export function ComputerInspector({
         <button
           className="secondary"
           disabled={cannotConnect || !onRequestView}
-          onClick={() => onRequestView?.(displayId)}
+          onClick={() => connecting(() => onRequestView?.(displayId))}
         >
           {requesting ? "Requesting…" : "View only"}
         </button>
@@ -521,7 +526,7 @@ export function ComputerInspector({
           <button
             className="secondary"
             disabled={cannotConnect || !onRequestTerminal}
-            onClick={() => onRequestTerminal?.()}
+            onClick={() => connecting(onRequestTerminal)}
             title="Open PowerShell on this computer without its desktop"
           >
             Terminal
@@ -606,71 +611,85 @@ export function ComputerInspector({
               aria-labelledby="inspector-tab-overview"
               className="inspector-panel"
             >
-              <dl className="facts">
+              <div className="access-rows">
                 <div>
-                  <dt>Access</dt>
-                  <dd>{accessLabel}</dd>
-                </div>
-                {machine.helpersUnattended !== "off" && (
-                  <div>
-                    <dt>Helpers</dt>
-                    <dd>
-                      {machine.helpersUnattended === "control"
-                        ? "View and control"
-                        : "View without asking"}
-                    </dd>
-                  </div>
-                )}
-                <div>
-                  <dt>Last seen</dt>
-                  <dd>
-                    {machine.lastSeenAt
-                      ? new Date(machine.lastSeenAt).toLocaleString()
-                      : "Never"}
-                  </dd>
-                </div>
-              </dl>
-              {!machine.revokedAt &&
-                (trusted || machine.helpersUnattended !== "off") && (
-                  <div className="actions">
-                    {machine.helpersUnattended === "control" && (
+                  <p>
+                    <span>You</span>
+                    <strong>{accessLabel}</strong>
+                  </p>
+                  {trusted && !machine.revokedAt && (
+                    <div>
+                      {machine.allowControl && (
+                        <button
+                          className="secondary"
+                          aria-label="Let me view only"
+                          disabled={busy}
+                          onClick={() => void lower({ allowControl: false })}
+                        >
+                          View only
+                        </button>
+                      )}
                       <button
                         className="secondary"
-                        disabled={busy}
-                        onClick={() => void lower({ helpers: "view" })}
-                      >
-                        Helpers: view only
-                      </button>
-                    )}
-                    {machine.helpersUnattended !== "off" && (
-                      <button
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() => void lower({ helpers: "off" })}
-                      >
-                        Helpers: always ask
-                      </button>
-                    )}
-                    {trusted && machine.allowControl && (
-                      <button
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() => void lower({ allowControl: false })}
-                      >
-                        Turn off control
-                      </button>
-                    )}
-                    {trusted && (
-                      <button
-                        className="secondary"
+                        aria-label="Ask me each time"
                         disabled={busy}
                         onClick={() => void lower({ mode: "attended" })}
                       >
-                        Ask for approval
+                        Ask each time
                       </button>
+                    </div>
+                  )}
+                </div>
+                {machine.helpersUnattended !== "off" && (
+                  <div>
+                    <p>
+                      <span>Helpers</span>
+                      <strong>
+                        {machine.helpersUnattended === "control"
+                          ? "View and control"
+                          : "View without asking"}
+                      </strong>
+                    </p>
+                    {!machine.revokedAt && (
+                      <div>
+                        {machine.helpersUnattended === "control" && (
+                          <button
+                            className="secondary"
+                            aria-label="Let helpers view only"
+                            disabled={busy}
+                            onClick={() => void lower({ helpers: "view" })}
+                          >
+                            View only
+                          </button>
+                        )}
+                        <button
+                          className="secondary"
+                          aria-label="Ask for helpers each time"
+                          disabled={busy}
+                          onClick={() => void lower({ helpers: "off" })}
+                        >
+                          Ask each time
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
+                {!online && (
+                  <div>
+                    <p>
+                      <span>Last seen</span>
+                      <strong>
+                        {machine.lastSeenAt
+                          ? new Date(machine.lastSeenAt).toLocaleString([], {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            })
+                          : "Never"}
+                      </strong>
+                    </p>
+                  </div>
+                )}
+              </div>
               {trusted &&
                 machine.allowControl &&
                 !machine.revokedAt &&

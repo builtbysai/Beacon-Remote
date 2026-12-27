@@ -206,9 +206,8 @@ function safeStorage(): Storage | undefined {
 export function identityNotice(verdict: IdentityVerdict): string | null {
   switch (verdict.state) {
     case "verified":
-      return verdict.firstUse
-        ? `Computer identity checked. Key ${verdict.code} is now remembered for this computer; compare it with the code in the Beacon Remote window on the computer.`
-        : null;
+      // Checked and as expected: nothing to say. The key is among the session's details.
+      return null;
     case "unsigned":
       return "This computer's app does not prove who it is yet. Update it for the strongest protection.";
     case "no-key":
