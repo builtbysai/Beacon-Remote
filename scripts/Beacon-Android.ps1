@@ -51,6 +51,7 @@ switch ($Action) {
         $commit = (git -C $root rev-parse --short=8 HEAD).Trim()
         if (git -C $root status --porcelain -- apps/android-host scripts/Beacon-Android.ps1) { throw 'Commit the Android host and packaging script first so the build matches a commit' }
         $env:JAVA_HOME = $javaHome
+        if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
         $env:BEACON_ANDROID_KEYSTORE = $keystore
         $env:BEACON_ANDROID_STORE_PASSWORD = (Get-Content -LiteralPath $passwordFile -Raw).Trim()
         try {
