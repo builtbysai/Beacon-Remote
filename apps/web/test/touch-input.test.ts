@@ -37,17 +37,22 @@ const click = (button: "left" | "right") => [
 
 test("trackpad: a finger moves the cursor, a tap clicks, tap-then-move drags", () => {
   const touch = pad("trackpad");
-  assert.deepEqual(touch.handle(ev("down", 1, 0, 50, 50)), []);
-  // 20 client px at scale 2 and speed 1.6 is 64 remote px.
-  assert.deepEqual(touch.handle(ev("move", 1, 20, 70, 50)), [
-    { type: "move", x: 164, y: 100 },
+  // The computer's pointer is put where this page shows it.
+  assert.deepEqual(touch.handle(ev("down", 1, 0, 50, 50)), [
+    { type: "move", x: 100, y: 100 },
   ]);
+  // A wobble is not a move.
+  assert.deepEqual(touch.handle(ev("move", 1, 1, 52, 50)), []);
+  touch.handle(ev("move", 1, 2, 50, 50));
+  // 20 client px at scale 2, quickly: more than 1:1.
+  const [moved] = touch.handle(ev("move", 1, 22, 70, 50));
+  assert.ok(moved?.type === "move" && moved.x > 140 && moved.y === 100);
   assert.deepEqual(touch.handle(ev("up", 1, 40, 70, 50)), []);
   // A quick tap with no travel clicks where the cursor is.
   touch.handle(ev("down", 1, 1000, 200, 200));
   assert.deepEqual(touch.handle(ev("up", 1, 1080, 200, 200)), click("left"));
   // Press again within 300 ms and move: the button is held for a drag, released on lift.
-  assert.deepEqual(touch.handle(ev("down", 1, 1200, 200, 200)), [
+  assert.deepEqual(touch.handle(ev("down", 1, 1200, 200, 200)).slice(1), [
     { type: "button", button: "left", down: true },
   ]);
   assert.equal(touch.handle(ev("move", 1, 1230, 220, 200))[0]?.type, "move");
@@ -63,9 +68,8 @@ test("trackpad: the cursor stops at the edge of the screen and leaves it at once
   assert.deepEqual(touch.handle(ev("move", 1, 20, -400, 900)), [
     { type: "move", x: 0, y: 499 },
   ]);
-  assert.deepEqual(touch.handle(ev("move", 1, 40, -390, 890)), [
-    { type: "move", x: 32, y: 467 },
-  ]);
+  const [back] = touch.handle(ev("move", 1, 40, -390, 890));
+  assert.ok(back?.type === "move" && back.x > 0 && back.y < 499);
 });
 
 test("two fingers scroll, and a two-finger tap right-clicks", () => {
@@ -112,4 +116,24 @@ test("cancel, blur or a lost channel never leave a button held", () => {
     { type: "button", button: "left", down: false },
   ]);
   assert.deepEqual(touch.release(), []);
+});
+
+test("trackpad: a slow finger places the pointer more finely than a quick one", () => {
+  const travel = (milliseconds: number) => {
+    const touch = pad("trackpad");
+    touch.handle(ev("down", 1, 0, 50, 50));
+    touch.handle(ev("move", 1, milliseconds, 80, 50));
+    return touch.at().x - 100;
+  };
+  assert.ok(travel(300) < 50);
+  assert.ok(travel(15) > 100);
+});
+
+test("direct: the second tap of a double tap lands where the first did", () => {
+  const touch = pad("direct");
+  touch.handle(ev("down", 1, 0, 300, 200));
+  touch.handle(ev("up", 1, 60, 300, 200));
+  assert.deepEqual(touch.handle(ev("down", 1, 200, 312, 208)), [
+    { type: "move", x: 300, y: 200 },
+  ]);
 });

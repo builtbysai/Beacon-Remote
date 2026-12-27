@@ -45,16 +45,8 @@ async fn serve(
                                 && !crate::pause::is_paused()
                                 && !crate::audio::muted()
                         };
-                        while open.load(Ordering::Acquire) && !authority.ended() {
-                            if flowing() {
-                                if let Err(error) = crate::audio::run(flowing, packets.clone()) {
-                                    println!("Sound sharing stopped: {error}");
-                                    break;
-                                }
-                            } else {
-                                std::thread::sleep(Duration::from_millis(50));
-                            }
-                        }
+                        let wanted = || open.load(Ordering::Acquire) && !authority.ended();
+                        crate::audio::keep_running(wanted, flowing, &packets);
                     }));
                 }
                 Some(DataChannelEvent::OnClose | DataChannelEvent::OnError) => break true,

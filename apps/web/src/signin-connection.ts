@@ -38,6 +38,8 @@ type Callbacks = {
   feature?: (channel: RTCDataChannel) => void;
   /** A live permission step for those features (options, pending, result, unavailable). */
   permission?: (message: unknown) => void;
+  /** The computer's sound stopped by itself (its player gave up). */
+  soundEnded?: () => void;
 };
 /** The viewer's permission commands on a continuing console connection; a sign-in lease's generation is always 0. */
 export type SignInPermissionCommand =
@@ -500,9 +502,12 @@ export class SignInConnection {
           channel.maxRetransmits === 0 &&
           channel.protocol === ""
         ) {
-          this.sound = new SoundPlayer(channel, this.soundContext, () => {
+          const player = new SoundPlayer(channel, this.soundContext, () => {
+            if (this.sound !== player) return;
             this.sound = null;
+            this.callbacks.soundEnded?.();
           });
+          this.sound = player;
           return;
         }
         // ADR 0068 stage 2: once the console connection is on the owner's desktop, the worker opens the feature
@@ -645,7 +650,10 @@ export class SignInConnection {
   }
   /** The person turned the computer's sound on (with the AudioContext made on that click) or off. */
   expectSound(context: AudioContext | null) {
+    const before = this.soundContext;
     this.soundContext = context;
+    if (before && before !== context)
+      void before.close().catch(() => undefined);
     if (!context) {
       this.sound?.close();
       this.sound = null;

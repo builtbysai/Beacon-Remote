@@ -3,6 +3,9 @@
 // every finger in every frame, so each change sends the whole set; ids 0-9 stay with a finger while it is down.
 
 export const MAX_FINGERS = 10;
+/** A finger wobbles this far (client pixels) during a tap. On a phone that is many pixels of the computer's screen,
+ * enough for Windows to see a drag, so the finger holds still there until it has clearly moved. */
+const STILL = 8;
 
 export type TouchPhase = "down" | "move" | "up";
 export type TouchContact = {
@@ -14,13 +17,24 @@ export type TouchContact = {
 
 export class RealTouch {
   /** Pointer id from the browser to the finger's id and its last position on the computer's screen. */
-  private fingers = new Map<number, { id: number; x: number; y: number }>();
+  private fingers = new Map<
+    number,
+    {
+      id: number;
+      x: number;
+      y: number;
+      from: { x: number; y: number };
+      moving: boolean;
+    }
+  >();
 
   /** The frame to send for this change, or null when it changes nothing (an eleventh finger, an unknown one). */
   handle(
     kind: "down" | "move" | "up" | "cancel",
     pointerId: number,
     point: { x: number; y: number } | null,
+    /** The same place on this screen, which decides whether the finger moved. */
+    client: { x: number; y: number },
   ): TouchContact[] | null {
     const known = this.fingers.get(pointerId);
     if (kind === "down") {
@@ -28,12 +42,23 @@ export class RealTouch {
       const used = new Set([...this.fingers.values()].map((f) => f.id));
       let id = 0;
       while (used.has(id)) id++;
-      this.fingers.set(pointerId, { id, ...point });
+      this.fingers.set(pointerId, {
+        id,
+        ...point,
+        from: { ...client },
+        moving: false,
+      });
       return this.frame(pointerId, "down");
     }
     if (!known) return null;
     if (kind === "move") {
       if (!point || (point.x === known.x && point.y === known.y)) return null;
+      if (
+        !known.moving &&
+        Math.hypot(client.x - known.from.x, client.y - known.from.y) < STILL
+      )
+        return null;
+      known.moving = true;
       known.x = point.x;
       known.y = point.y;
       return this.frame(pointerId, "move");

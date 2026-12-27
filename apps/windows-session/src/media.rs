@@ -1846,19 +1846,8 @@ async fn media_cycle(
                     viewer_generation.load(Ordering::Acquire) == generation,
                 )
             };
-            while live() {
-                if flowing() {
-                    // Ends when the viewer leaves or sharing pauses; starts again when it returns.
-                    if let Err(error) =
-                        crate::audio::run(|| live() && flowing(), audio_packets.clone())
-                    {
-                        println!("Sound sharing stopped: {error}");
-                        break;
-                    }
-                } else {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-            }
+            // Rests while the viewer is away or sharing pauses; starts again when it returns.
+            crate::audio::keep_running(live, flowing, &audio_packets);
         })
     });
     let mut audio_on = audio_track.is_some();

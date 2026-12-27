@@ -5,29 +5,33 @@ import { signInInput } from "../src/signin-input.js";
 
 test("each change sends every finger, with stable ids", () => {
   const touch = new RealTouch();
-  assert.deepEqual(touch.handle("down", 41, { x: 10, y: 20 }), [
+  assert.deepEqual(touch.handle("down", 41, { x: 10, y: 20 }, { x: 0, y: 0 }), [
     { id: 0, x: 10, y: 20, phase: "down" },
   ]);
-  assert.deepEqual(touch.handle("down", 42, { x: 50, y: 60 }), [
+  assert.deepEqual(touch.handle("down", 42, { x: 50, y: 60 }, { x: 0, y: 0 }), [
     { id: 0, x: 10, y: 20, phase: "move" },
     { id: 1, x: 50, y: 60, phase: "down" },
   ]);
-  assert.deepEqual(touch.handle("move", 41, { x: 11, y: 21 }), [
+  assert.deepEqual(touch.handle("move", 41, { x: 11, y: 21 }, { x: 9, y: 0 }), [
     { id: 0, x: 11, y: 21, phase: "move" },
     { id: 1, x: 50, y: 60, phase: "move" },
   ]);
-  assert.equal(touch.handle("move", 41, { x: 11, y: 21 }), null, "no change");
+  assert.equal(
+    touch.handle("move", 41, { x: 11, y: 21 }, { x: 9, y: 0 }),
+    null,
+    "no change",
+  );
   // Lifting the first frees id 0 for the next finger.
-  assert.deepEqual(touch.handle("up", 41, null), [
+  assert.deepEqual(touch.handle("up", 41, null, { x: 0, y: 0 }), [
     { id: 0, x: 11, y: 21, phase: "up" },
     { id: 1, x: 50, y: 60, phase: "move" },
   ]);
-  assert.deepEqual(touch.handle("down", 43, { x: 1, y: 2 }), [
+  assert.deepEqual(touch.handle("down", 43, { x: 1, y: 2 }, { x: 0, y: 0 }), [
     { id: 1, x: 50, y: 60, phase: "move" },
     { id: 0, x: 1, y: 2, phase: "down" },
   ]);
   assert.equal(
-    touch.handle("move", 99, { x: 1, y: 1 }),
+    touch.handle("move", 99, { x: 1, y: 1 }, { x: 0, y: 0 }),
     null,
     "unknown finger",
   );
@@ -36,8 +40,10 @@ test("each change sends every finger, with stable ids", () => {
 test("an eleventh finger is ignored", () => {
   const touch = new RealTouch();
   for (let finger = 0; finger < 10; finger++)
-    assert.ok(touch.handle("down", finger, { x: finger, y: finger }));
-  assert.equal(touch.handle("down", 10, { x: 0, y: 0 }), null);
+    assert.ok(
+      touch.handle("down", finger, { x: finger, y: finger }, { x: 0, y: 0 }),
+    );
+  assert.equal(touch.handle("down", 10, { x: 0, y: 0 }, { x: 0, y: 0 }), null);
 });
 
 test("a touch frame is accepted as sign-in input", () => {
@@ -149,4 +155,21 @@ test("the window list is taken only for this lease and within its bounds", async
     null,
   );
   assert.equal(signInWindows(message({ extra: true }), scope), null);
+});
+
+test("a tapping finger that wobbles stays where it touched, so Windows sees a tap", () => {
+  const touch = new RealTouch();
+  touch.handle("down", 1, { x: 100, y: 100 }, { x: 50, y: 50 });
+  assert.equal(
+    touch.handle("move", 1, { x: 120, y: 100 }, { x: 55, y: 50 }),
+    null,
+  );
+  assert.deepEqual(touch.handle("up", 1, null, { x: 55, y: 50 }), [
+    { id: 0, x: 100, y: 100, phase: "up" },
+  ]);
+  touch.handle("down", 1, { x: 100, y: 100 }, { x: 50, y: 50 });
+  assert.equal(
+    touch.handle("move", 1, { x: 140, y: 100 }, { x: 60, y: 50 })?.[0]?.x,
+    140,
+  );
 });

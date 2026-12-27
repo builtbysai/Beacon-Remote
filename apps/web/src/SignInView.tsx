@@ -1,4 +1,5 @@
 import { soundSupported } from "./sound-player.js";
+import { TouchPointer } from "./TouchPointer.js";
 import { cameraSupported, openCamera } from "./camera-sender.js";
 import {
   readLocalClipboard,
@@ -75,7 +76,7 @@ const hasTouch = has("(any-pointer: coarse)");
 const hasMouse = has("(any-pointer: fine)");
 /** The program at this end of a tunnel is Beacon Remote for Windows. */
 const onWindows = /Windows/.test(navigator.userAgent);
-const TOUCH_HINT = "beacon-remote:touch-explained";
+const TOUCH_HINT = "beacon-remote:touch-explained-2";
 const TerminalPanel = lazy(() =>
   import("./TerminalPanel.js").then((module) => ({
     default: module.TerminalPanel,
@@ -185,7 +186,7 @@ export function SignInView({
   const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
   const [clipStatus, setClipStatus] = useState("");
   const [touchMode, setTouchMode] = useState<TouchMode>(
-    () => readViewPreferences(machineId).touch ?? "trackpad",
+    () => readViewPreferences(machineId).touch ?? "direct",
   );
   const touchModeRef = useRef(touchMode);
   touchModeRef.current = touchMode;
@@ -450,11 +451,18 @@ export function SignInView({
   // Roadmap M5: the computer offers its sound, and whether it is on.
   const [soundOffered, setSoundOffered] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
+  const soundWanted = useRef(false);
+  const soundRetries = useRef<number[]>([]);
+  const startSound = useRef<() => boolean>(() => false);
   useEffect(() => {
     const element = video.current;
     if (!element) return;
-    const offered = (event: Event) =>
-      setSoundOffered((event as CustomEvent).detail === true);
+    const offered = (event: Event) => {
+      const can = (event as CustomEvent).detail === true;
+      setSoundOffered(can);
+      // A new connection knows nothing of the sound the last one played.
+      if (can && soundWanted.current) startSound.current();
+    };
     element.addEventListener("beacon-sound-offered", offered);
     return () => element.removeEventListener("beacon-sound-offered", offered);
   }, []);
@@ -505,8 +513,8 @@ export function SignInView({
     }
     const hint =
       touchModeRef.current === "trackpad"
-        ? "Slide to move the pointer. Tap to click."
-        : "It acts where you tap.";
+        ? "Slide to move the pointer. Tap to click. Two fingers scroll."
+        : "Tap where you want to click. Hold for right-click. Trackpad is below.";
     setClipStatus(hint);
     const timer = setTimeout(
       () => setClipStatus((now) => (now === hint ? "" : now)),
@@ -699,19 +707,47 @@ export function SignInView({
     );
     setSharedFolder(root.name);
   };
+  // Browsers let a page start sound only after a click; the first one is on the button, and it counts from then on.
+  startSound.current = () => {
+    if (!soundSupported()) return false;
+    connection.current?.expectSound(new AudioContext());
+    video.current?.dispatchEvent(
+      new CustomEvent("beacon-sound", { detail: true }),
+    );
+    return true;
+  };
   const toggleSound = () => {
     const on = !soundOn;
-    // Browsers start sound only from a click: the context is made here and handed to the connection.
-    const context = on && soundSupported() ? new AudioContext() : null;
-    if (on && !context) {
-      setStatus("This browser cannot play the computer's sound.");
+    if (on && !startSound.current()) {
+      setClipStatus("This browser cannot play the computer's sound.");
       return;
     }
-    connection.current?.expectSound(context);
-    video.current?.dispatchEvent(
-      new CustomEvent("beacon-sound", { detail: on }),
-    );
+    if (!on) {
+      connection.current?.expectSound(null);
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-sound", { detail: false }),
+      );
+    }
+    soundWanted.current = on;
     setSoundOn(on);
+  };
+  // The player gave up: start over, but not for ever. Then the button says off, which is the truth.
+  const soundEnded = () => {
+    const now = performance.now();
+    soundRetries.current = soundRetries.current.filter((at) => now - at < 6e4);
+    video.current?.dispatchEvent(
+      new CustomEvent("beacon-sound", { detail: false }),
+    );
+    if (soundRetries.current.length >= 3) {
+      soundWanted.current = false;
+      setSoundOn(false);
+      setClipStatus("The sound stopped. Press Sound to start it again.");
+      return;
+    }
+    soundRetries.current.push(now);
+    setTimeout(() => {
+      if (soundWanted.current) startSound.current();
+    }, 1_000);
   };
   useEffect(() => {
     const element = video.current;
@@ -1006,6 +1042,7 @@ export function SignInView({
           if (result?.outcome === "approved")
             approvedAt.current.set(result.scope, Date.now());
         },
+        soundEnded,
         feature: (channel) => {
           if (channel.label === "beacon-drive-v1" && !drive.current) {
             const client = new DriveClient({
@@ -1882,6 +1919,9 @@ export function SignInView({
               if (connection.current?.canInput()) setPicture(true);
             }}
           />
+          {hasTouch && input && picture && showingDesktop && !ended && (
+            <TouchPointer video={video} />
+          )}
           {(!shown || ended) && (
             <div
               className={`viewer-placeholder${still ? " over-picture" : ""}`}

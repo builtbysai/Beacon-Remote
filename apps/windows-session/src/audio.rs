@@ -24,15 +24,23 @@ pub fn samples(bytes: &[u8]) -> Vec<i16> {
         .collect()
 }
 
-/// Takes one frame from the front of `queue`, or silence when sound has not arrived yet. Loopback capture delivers
-/// nothing while nothing plays, so silence keeps the stream's clock steady instead of leaving gaps.
-pub fn next_frame(queue: &mut VecDeque<u8>) -> Vec<i16> {
-    if queue.len() >= BYTES_PER_FRAME {
-        let bytes: Vec<u8> = queue.drain(..BYTES_PER_FRAME).collect();
-        samples(&bytes)
-    } else {
-        vec![0; FRAME * CHANNELS]
+/// Loopback capture delivers nothing while nothing plays. After this long without any, silence is sent instead; sooner,
+/// the next piece is only late and is waited for (silence in its place is heard as a click).
+const QUIET_AFTER: Duration = Duration::from_millis(60);
+/// How often to look whether Windows plays through another device now.
+const DEVICE_CHECK: Duration = Duration::from_secs(1);
+
+/// Takes one frame from the front of `queue`. Less than a frame stays for the rest of it, unless nothing plays any more
+/// (`quiet`): then it is filled up with silence, so the stream's clock stays steady.
+pub fn next_frame(queue: &mut VecDeque<u8>, quiet: bool) -> Option<Vec<i16>> {
+    if queue.len() < BYTES_PER_FRAME {
+        if !quiet {
+            return None;
+        }
+        queue.resize(BYTES_PER_FRAME, 0);
     }
+    let bytes: Vec<u8> = queue.drain(..BYTES_PER_FRAME).collect();
+    Some(samples(&bytes))
 }
 
 /// Drops the oldest sound when more than `MAX_BACKLOG` has built up.
@@ -41,6 +49,37 @@ pub fn trim(queue: &mut VecDeque<u8>) {
         let excess = queue.len() - MAX_BACKLOG;
         // Whole frames only, so channels stay aligned.
         queue.drain(..excess - excess % BYTES_PER_FRAME);
+    }
+}
+
+/// Runs [`run`] for as long as `wanted` says, again after a failure or a change of the playing device: a computer whose
+/// speakers went away for a moment gets its sound back. A failure is told once until it works again.
+#[cfg(windows)]
+pub fn keep_running(
+    wanted: impl Fn() -> bool,
+    flowing: impl Fn() -> bool,
+    packets: &Sender<Vec<u8>>,
+) {
+    let mut told = false;
+    while wanted() {
+        if !flowing() {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        let began = Instant::now();
+        let result = run(|| wanted() && flowing(), packets.clone());
+        told &= began.elapsed() < Duration::from_secs(5);
+        if let Err(error) = result {
+            if !told {
+                println!("Sound sharing interrupted, trying again: {error}");
+                told = true;
+            }
+            for _ in 0..10 {
+                if wanted() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
     }
 }
 
@@ -85,18 +124,28 @@ pub fn run(
     encoder.set_bitrate(opus::Bitrate::Bits(64_000))?;
     let mut queue: VecDeque<u8> = VecDeque::with_capacity(BYTES_PER_FRAME * 16);
     let mut out = vec![0u8; 1500];
-    let started = Instant::now();
-    let mut sent = 0u64;
+    let playing_on = device.get_id()?;
+    let mut heard = Instant::now();
+    let mut looked = Instant::now();
+    let mut silence_due = Instant::now();
     client.start_stream()?;
     let result = (|| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         while keep_going() {
             // A timeout just means nothing was played in that slice.
             let _ = event.wait_for_event(10);
+            let before = queue.len();
             capture.read_from_device_to_deque(&mut queue)?;
+            if queue.len() > before {
+                heard = Instant::now();
+            }
             trim(&mut queue);
-            let due = (started.elapsed().as_millis() / 20) as u64;
-            while sent < due {
-                let pcm = next_frame(&mut queue);
+            // The device's own clock sets the pace while something plays, ours while nothing does.
+            loop {
+                let quiet = heard.elapsed() >= QUIET_AFTER && silence_due <= Instant::now();
+                let Some(pcm) = next_frame(&mut queue, quiet) else {
+                    break;
+                };
+                silence_due = Instant::now() + Duration::from_millis(20);
                 let length = encoder.encode(&pcm, &mut out)?;
                 // A full channel means the connection cannot keep up; late sound is worse than missing sound.
                 if let Err(error) = packets.try_send(out[..length].to_vec()) {
@@ -104,7 +153,13 @@ pub fn run(
                         return Ok(());
                     }
                 }
-                sent += 1;
+            }
+            // Headphones plugged in, another speaker chosen: the caller starts again on the new one.
+            if looked.elapsed() >= DEVICE_CHECK {
+                looked = Instant::now();
+                if enumerator.get_default_device(Direction::Render)?.get_id()? != playing_on {
+                    return Ok(());
+                }
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -119,23 +174,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sound_comes_out_in_whole_frames_and_silence_fills_the_gaps() {
+    fn a_late_piece_is_waited_for_and_silence_comes_only_when_nothing_plays() {
         let mut queue: VecDeque<u8> = VecDeque::new();
         // Nothing playing: silence, one frame's worth of samples.
-        let silent = next_frame(&mut queue);
+        let silent = next_frame(&mut queue, true).unwrap();
         assert_eq!(silent.len(), FRAME * CHANNELS);
         assert!(silent.iter().all(|sample| *sample == 0));
-        // One and a half frames of sound: one frame out, half a frame stays.
+        // One and a half frames of sound: one frame out, the half waits for its rest.
         queue.extend(std::iter::repeat_n(
             0x34u8,
             BYTES_PER_FRAME + BYTES_PER_FRAME / 2,
         ));
-        let frame = next_frame(&mut queue);
-        assert_eq!(frame.len(), FRAME * CHANNELS);
-        assert_eq!(frame[0], 0x3434);
+        assert_eq!(next_frame(&mut queue, false).unwrap()[0], 0x3434);
+        assert!(next_frame(&mut queue, false).is_none());
         assert_eq!(queue.len(), BYTES_PER_FRAME / 2);
-        // The half frame is not played alone.
-        assert!(next_frame(&mut queue).iter().all(|sample| *sample == 0));
+        // The sound ended there: the half is still played, then silence.
+        let last = next_frame(&mut queue, true).unwrap();
+        assert_eq!((last[0], last[FRAME * CHANNELS - 1]), (0x3434, 0));
+        assert!(queue.is_empty());
     }
 
     #[test]

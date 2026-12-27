@@ -1471,3 +1471,31 @@
 .live-view.phone .viewer-sheet {
   bottom: calc(108px + env(safe-area-inset-bottom));
 }
+
+/* The computer's pointer, for fingers (TouchPointer.tsx). */
+.live-view .touch-pointer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.5));
+}
+.live-view .touch-pointer[hidden] {
+  display: none;
+}
+.live-view .touch-pointer > img,
+.live-view .touch-pointer > svg {
+  position: absolute;
+  max-width: none;
+}
+.live-view .touch-pointer > span {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #6ea1ff;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
