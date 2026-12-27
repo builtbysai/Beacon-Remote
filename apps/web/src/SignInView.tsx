@@ -409,7 +409,7 @@ export function SignInView({
       )
       .catch(() => undefined);
   }, [jobs, clipMode]);
-  const [status, setStatus] = useState("Connecting to Windows sign-in…"),
+  const [status, setStatus] = useState("Connecting…"),
     [ended, setEnded] = useState(false),
     [input, setInput] = useState(false),
     [picture, setPicture] = useState(false),
@@ -1265,8 +1265,17 @@ export function SignInView({
     endedReason.current = null;
     reconnects.current = 0;
     setEnded(false);
-    setStatus("Connecting to Windows sign-in…");
-    setAttempt((value) => value + 1);
+    setStatus("Connecting…");
+    // The computer lets go of a connection that ended: get it ready first, as the first Connect does.
+    void wakeSignIn(machineId, signal, 25_000, 8000).then((ready) => {
+      if (signal.aborted) return;
+      if (ready) {
+        setAttempt((value) => value + 1);
+        return;
+      }
+      setEnded(true);
+      setStatus("The computer did not answer. Try again in a moment.");
+    });
   };
   const stage = useRef<HTMLDivElement>(null);
   const zoom = usePictureZoom(stage, video);

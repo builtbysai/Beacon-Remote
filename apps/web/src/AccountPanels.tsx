@@ -144,11 +144,11 @@ export function activityLabel(action: string) {
     case "signin.authority.locally_disabled":
       return "Sign-in screen access turned off at the computer";
     case "signin.lease.requested":
-      return "Sign-in screen opened";
+      return "Connection opened";
     case "signin.lease.stopped":
-      return "Sign-in screen closed";
+      return "Connection closed";
     case "signin.transport.ended":
-      return "Sign-in screen closed";
+      return "Connection closed";
     case "signin.wake.requested":
       return "Password prompt brought up";
     case "signin.handoff.ready":

@@ -4185,3 +4185,11 @@ label {
 .device-inspector li button.secondary {
   background: var(--tile);
 }
+
+/* A page with one thing to press: the button takes the card's width, like the others. */
+.login > h1 + button,
+.login > h1 + p[role] + button {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 16px;
+}

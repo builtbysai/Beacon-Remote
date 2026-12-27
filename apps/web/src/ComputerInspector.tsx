@@ -1,3 +1,4 @@
+import { when, withoutRepeats } from "./when.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMediaQuery, useModalSheet } from "./modal-sheet.js";
 import {
@@ -766,14 +767,16 @@ export function ComputerInspector({
                 <>
                   {history.events.length ? (
                     <ul className="timeline">
-                      {history.events.slice(0, 6).map((event) => (
-                        <li key={event.id}>
-                          <strong>{activityLabel(event.action)}</strong>
-                          <time dateTime={event.occurredAt}>
-                            {new Date(event.occurredAt).toLocaleString()}
-                          </time>
-                        </li>
-                      ))}
+                      {withoutRepeats(history.events)
+                        .slice(0, 6)
+                        .map((event) => (
+                          <li key={event.id}>
+                            <strong>{activityLabel(event.action)}</strong>
+                            <time dateTime={event.occurredAt}>
+                              {when(event.occurredAt)}
+                            </time>
+                          </li>
+                        ))}
                     </ul>
                   ) : (
                     <p className="note">No activity yet.</p>
@@ -789,7 +792,7 @@ export function ComputerInspector({
                         <li key={session.id}>
                           <strong>{sessionState(session.status)}</strong>
                           <time dateTime={session.createdAt}>
-                            {new Date(session.createdAt).toLocaleString()}
+                            {when(session.createdAt)}
                           </time>
                         </li>
                       ))}

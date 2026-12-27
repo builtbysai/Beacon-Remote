@@ -13,3 +13,18 @@ export function when(iso: string, now = new Date()): string {
     ...(at.getFullYear() === now.getFullYear() ? time : { year: "numeric" }),
   });
 }
+
+/** Newest first. The same thing recorded twice within a few seconds (both ends report it) is shown once. */
+export function withoutRepeats<
+  T extends { action: string; occurredAt: string },
+>(events: T[]): T[] {
+  return events.filter((event, at) => {
+    const newer = events[at - 1];
+    return (
+      !newer ||
+      newer.action !== event.action ||
+      Math.abs(Date.parse(newer.occurredAt) - Date.parse(event.occurredAt)) >
+        5000
+    );
+  });
+}
