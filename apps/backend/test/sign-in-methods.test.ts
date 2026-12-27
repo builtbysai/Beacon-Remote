@@ -97,6 +97,13 @@ function softPasskey(verified = true) {
   };
 }
 
+/** Emails about a change go out after the answer. */
+async function until(ready: () => boolean) {
+  for (let tries = 0; !ready() && tries < 100; tries++)
+    await new Promise((done) => setTimeout(done, 20));
+  assert.ok(ready());
+}
+
 test(
   "a passkey, Google and an emailed link sign in, and none of them opens someone else's account",
   { skip: !process.env.TEST_DATABASE_URL },
@@ -261,7 +268,8 @@ test(
         ).statusCode,
         200,
       );
-      assert.match(sent.at(-1)!.subject, /New way to sign in/);
+      await until(() => /passkey was added/.test(sent.at(-1)!.subject));
+      assert.match(sent.at(-1)!.text, /Passkey “Test”/);
       const login = async (
         passkey: ReturnType<typeof softPasskey>,
         from?: string,

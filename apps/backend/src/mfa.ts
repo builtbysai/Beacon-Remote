@@ -11,6 +11,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
+import type { Tell } from "./account-notices.js";
 import type { Config } from "./config.js";
 import { NO_PASSWORD, passwordMatches } from "./passwords.js";
 
@@ -75,8 +76,9 @@ export function registerMfa(
   config: Config,
   owner: (request: FastifyRequest) => Promise<string | null>,
   sameOrigin: (request: FastifyRequest) => boolean,
-  startSession: (accountId: string) => Promise<string>,
+  startSession: (accountId: string, request: FastifyRequest) => Promise<string>,
   setSessionCookie: (reply: FastifyReply, token: string) => void,
+  tell: Tell,
 ) {
   const master = config.SESSION_SECRET;
   const key = master
@@ -139,7 +141,11 @@ export function registerMfa(
     });
 
   // Checks a six-digit code (each time step usable once) or a recovery code (usable once).
-  async function check(account: string, code: string): Promise<boolean> {
+  async function check(
+    account: string,
+    code: string,
+    request: FastifyRequest,
+  ): Promise<boolean> {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -148,6 +154,7 @@ export function registerMfa(
         [account],
       );
       const row = found.rows[0];
+      let warned: { rowCount: number | null } | undefined;
       if (!row || (row.locked_until && row.locked_until > new Date())) {
         await client.query("ROLLBACK");
         return false;
@@ -193,7 +200,7 @@ export function registerMfa(
         );
         // Whoever gets this far already had the password (or a link or Google sign-in), so the owner should know.
         if (row.enabled_at && failed.rows[0]!.locked)
-          await client.query(
+          warned = await client.query(
             `INSERT INTO audit_events(account_id,action) SELECT $1,'account.signin.code-failed'
              WHERE NOT EXISTS (SELECT 1 FROM audit_events WHERE account_id=$1
                AND action='account.signin.code-failed' AND occurred_at>now()-interval '6 hours')`,
@@ -201,6 +208,7 @@ export function registerMfa(
           );
       }
       await client.query("COMMIT");
+      if (warned?.rowCount) void tell(account, "code-failed", [], request);
       return ok;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -268,7 +276,7 @@ export function registerMfa(
     );
     if (!pending.rowCount)
       return reply.code(409).send({ error: "Start setup first" });
-    if (!(await check(account, body.data.code)))
+    if (!(await check(account, body.data.code, request)))
       return reply.code(401).send({ error: "That code did not work" });
     const codes = recoveryCodes();
     await pool.query(
@@ -280,6 +288,7 @@ export function registerMfa(
       "DELETE FROM browser_sessions WHERE account_id=$1 AND token_hash<>$2",
       [account, digest(request.cookies.remote_session ?? "")],
     );
+    void tell(account, "two-step-on", [], request);
     return { ok: true, recoveryCodes: codes };
   });
 
@@ -312,10 +321,11 @@ export function registerMfa(
           body.data.password ?? "",
         ))
       ) ||
-      !(await check(account, body.data.code))
+      !(await check(account, body.data.code, request))
     )
       return reply.code(401).send({ error: "Password or code did not work" });
     await pool.query("DELETE FROM account_mfa WHERE account_id=$1", [account]);
+    void tell(account, "two-step-off", [], request);
     return { ok: true };
   });
 
@@ -331,9 +341,13 @@ export function registerMfa(
       .strict()
       .safeParse(request.body);
     const account = body.success ? accountOf(body.data.challenge) : null;
-    if (!body.success || !account || !(await check(account, body.data.code)))
+    if (
+      !body.success ||
+      !account ||
+      !(await check(account, body.data.code, request))
+    )
       return reply.code(401).send({ error: "Invalid login" });
-    setSessionCookie(reply, await startSession(account));
+    setSessionCookie(reply, await startSession(account, request));
     return { ok: true };
   });
 

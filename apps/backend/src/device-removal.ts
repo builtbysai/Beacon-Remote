@@ -1,6 +1,7 @@
 // Disconnect now, and uninstall and remove a computer (ADR 0039). Revoking (existing route) is the third action.
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import type { Tell } from "./account-notices.js";
 import { z } from "zod";
 import {
   supportEndRequest,
@@ -24,6 +25,7 @@ export function registerDeviceRemoval(
   endMachineSessions: (machineId: string) => Promise<void>,
   endRelationshipSessions: (relationships: string[]) => Promise<void>,
   syncTeam: (pool: Pool, owner: string) => Promise<string[]>,
+  tell: Tell,
 ) {
   const limit = { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } };
 
@@ -247,11 +249,11 @@ export function registerDeviceRemoval(
     const path = idParams.safeParse(request.params);
     if (!path.success)
       return reply.code(400).send({ error: "Invalid machine" });
-    const result = await pool.query<{ online: boolean }>(
+    const result = await pool.query<{ online: boolean; name: string }>(
       `UPDATE machines SET revoked_at=COALESCE(revoked_at,now()),
          uninstall_requested_at=COALESCE(uninstall_requested_at,now())
        WHERE id=$1 AND account_id=$2 AND support_link_id IS NULL AND uninstalled_at IS NULL
-       RETURNING (last_seen_at>now()-interval '45 seconds') AS online`,
+       RETURNING name,(last_seen_at>now()-interval '45 seconds') AS online`,
       [path.data.id, account],
     );
     if (!result.rowCount)
@@ -263,6 +265,7 @@ export function registerDeviceRemoval(
     await endMachineSessions(path.data.id);
     wake(path.data.id);
     await endRelationshipSessions(await syncTeam(pool, account));
+    void tell(account, "computer-removed", [result.rows[0]!.name], request);
     return { ok: true, online: result.rows[0]!.online === true };
   });
 

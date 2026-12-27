@@ -19,7 +19,57 @@ const settingsSections = [
   { id: "data", label: "Data" },
 ] as const;
 
-type BrowserSession = { expiresAt: string; current: boolean };
+type BrowserSession = {
+  expiresAt: string;
+  signedInAt: string;
+  browser: string | null;
+  current: boolean;
+};
+
+function MailChoice() {
+  const [optional, setOptional] = useState<boolean | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    api<{ optional: boolean }>("account/mail")
+      .then((result) => setOptional(result.optional))
+      .catch(() => setError(true));
+  }, []);
+  async function change(next: boolean) {
+    setError(false);
+    setOptional(next);
+    try {
+      await api("account/mail", { optional: next });
+    } catch {
+      setOptional(!next);
+      setError(true);
+    }
+  }
+  return (
+    <div className="quiet-panel settings-strict-identity">
+      <h2>Emails</h2>
+      <p>
+        Changes to how you sign in are always emailed to you. Reset and sign-in
+        links are sent when asked for.
+      </p>
+      <label>
+        <input
+          type="checkbox"
+          checked={optional ?? true}
+          disabled={optional === null}
+          onChange={(event) => void change(event.target.checked)}
+        />{" "}
+        Also email me when a computer is added or removed, or someone is given
+        access
+      </label>
+      {error && (
+        <p role="alert" className="error">
+          That did not work. Please try again.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export type Activity = {
   id: string;
   action: string;
@@ -488,12 +538,12 @@ export function AccountPanels({
                     {sessions?.map((session, index) => (
                       <li key={`${session.expiresAt}-${index}`}>
                         <strong>
-                          {session.current
-                            ? "This browser"
-                            : "Another browser session"}
+                          {session.browser ?? "Another browser"}
+                          {session.current ? " (this one)" : ""}
                         </strong>
                         <span>
-                          Expires {new Date(session.expiresAt).toLocaleString()}
+                          Signed in {when(session.signedInAt)}, until{" "}
+                          {when(session.expiresAt)}
                         </span>
                       </li>
                     ))}
@@ -511,6 +561,7 @@ export function AccountPanels({
                 </button>
                 <StrictIdentityChoice />
               </div>
+              <MailChoice />
             </div>
           </section>
           <section

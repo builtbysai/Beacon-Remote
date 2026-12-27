@@ -22,7 +22,8 @@ import { keepPageFresh } from "./fresh-page.js";
 import type { ViewerState } from "./viewer-bars.js";
 import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
-import { Brand, ProductPage, pageFromHash } from "./Product.js";
+import { Brand, noticeFromHash, ProductPage, pageFromHash } from "./Product.js";
+import { NoticePage } from "./NoticePage.js";
 import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
@@ -490,9 +491,14 @@ function App() {
     (Boolean(invite || recoverToken || verifyToken || loginToken) ||
       page === "signin" ||
       (!signedIn &&
-        ["computers", "sessions", "assist", "activity", "settings"].includes(
-          page,
-        )));
+        [
+          "computers",
+          "sessions",
+          "assist",
+          "activity",
+          "settings",
+          "notice",
+        ].includes(page)));
   useEffect(() => {
     if (!publicMenuOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -1273,9 +1279,14 @@ function App() {
         !loginToken &&
         page !== "signin" &&
         !(
-          ["computers", "sessions", "assist", "activity", "settings"].includes(
-            page,
-          ) && !signedIn
+          [
+            "computers",
+            "sessions",
+            "assist",
+            "activity",
+            "settings",
+            "notice",
+          ].includes(page) && !signedIn
         ) &&
         page !== "computers" ? (
         page === "sessions" ? (
@@ -1297,6 +1308,8 @@ function App() {
               }}
             />
           </>
+        ) : page === "notice" ? (
+          <NoticePage key={noticeFromHash()} id={noticeFromHash() ?? ""} />
         ) : page === "settings" || page === "activity" ? (
           <AccountPanels
             activity={page === "activity"}

@@ -1,5 +1,6 @@
 // Teams (ADR 0037): the owner names accounts that may help with all of their computers, or one group of them.
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Tell } from "./account-notices.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import {
@@ -68,6 +69,7 @@ export function registerTeam(
   sameOrigin: (request: FastifyRequest) => boolean,
   // Ends sessions that relied on revoked shares now, not at their next renewal.
   endRelationshipSessions: (relationships: string[]) => Promise<void>,
+  tell: Tell,
 ) {
   const limit = { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } };
 
@@ -160,6 +162,16 @@ export function registerTeam(
       );
       await client.query("COMMIT");
       await endRelationshipSessions(revoked);
+      if (!existing.rowCount)
+        void tell(
+          account,
+          "helper-added",
+          [
+            body.data.email,
+            `Can ${body.data.role === "technician" ? "see and control" : "see"} ${group ? `the computers in “${group}”` : "all your computers"}`,
+          ],
+          request,
+        );
       return { ok: true };
     } catch {
       await client.query("ROLLBACK");

@@ -11,7 +11,9 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { z } from "zod";
-import { accountMail } from "./account-mail.js";
+import { requestedMail } from "./account-mail.js";
+import type { Tell } from "./account-notices.js";
+import { askedFrom } from "./asked-from.js";
 import type { Config } from "./config.js";
 import type { Google, GoogleIdentity } from "./google.js";
 import type { Mailer } from "./mail.js";
@@ -55,8 +57,9 @@ export function registerSignInMethods(
     enabled: (account: string) => Promise<boolean>;
     challengeFor: (account: string) => string;
   },
-  startSession: (accountId: string) => Promise<string>,
+  startSession: (accountId: string, request: FastifyRequest) => Promise<string>,
   setSessionCookie: (reply: FastifyReply, token: string) => void,
+  tell: Tell,
 ) {
   const rpID = new URL(config.WEB_ORIGIN).hostname;
   const limit = (max: number, timeWindow = "1 minute") => ({
@@ -126,10 +129,14 @@ export function registerSignInMethods(
   }
 
   /** Signs in after an emailed link or Google; two-step sign-in still asks for its code. */
-  async function admit(reply: FastifyReply, account: string) {
+  async function admit(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    account: string,
+  ) {
     if (mfa.available && (await mfa.enabled(account)))
       return { mfaRequired: true, challenge: mfa.challengeFor(account) };
-    setSessionCookie(reply, await startSession(account));
+    setSessionCookie(reply, await startSession(account, request));
     return { ok: true };
   }
 
@@ -168,20 +175,6 @@ export function registerSignInMethods(
     return made.rows[0]?.id ?? null;
   }
 
-  /** Tells the owner about a new way in. The sign-in method stays even when the mail fails. */
-  async function announce(account: string) {
-    const row = await pool.query<{ email: string }>(
-      "SELECT email FROM accounts WHERE id=$1",
-      [account],
-    );
-    await mailer
-      ?.send({
-        to: row.rows[0]!.email,
-        ...accountMail("method", config.WEB_ORIGIN),
-      })
-      .catch(() => undefined);
-  }
-
   // --- Emailed link -------------------------------------------------------------------------------------------------
   app.post("/api/auth/link", limit(10, "1 hour"), async (request, reply) => {
     if (!sameOrigin(request))
@@ -212,11 +205,12 @@ export function registerSignInMethods(
         );
         await mailer.send({
           to: email,
-          ...accountMail(
-            "signin",
-            `${config.WEB_ORIGIN}/#login=${raw}`,
-            `${LINK_MINUTES} minutes`,
-          ),
+          ...requestedMail("signin", {
+            to: email,
+            url: `${config.WEB_ORIGIN}/#login=${raw}`,
+            minutes: LINK_MINUTES,
+            from: askedFrom(request),
+          }),
         });
       }
     } catch {
@@ -240,7 +234,7 @@ export function registerSignInMethods(
       return reply.code(403).send({ error: "That link did not work" });
     // Any other link sent to this address ends with it.
     await pool.query("DELETE FROM signin_links WHERE email=$1", [email]);
-    return admit(reply, account);
+    return admit(request, reply, account);
   });
 
   // --- Google -------------------------------------------------------------------------------------------------------
@@ -310,7 +304,13 @@ export function registerSignInMethods(
           "UPDATE accounts SET google_subject=$2 WHERE id=$1 AND google_subject IS NULL",
           [started.account, person.subject],
         );
-        if (changed.rowCount) await announce(started.account);
+        if (changed.rowCount)
+          void tell(
+            started.account,
+            "google-connected",
+            [person.email],
+            request,
+          );
         return back(changed.rowCount || linked ? "connected" : "failed");
       }
       let account = linked ?? null;
@@ -328,7 +328,7 @@ export function registerSignInMethods(
           [account, person.subject],
         );
       }
-      const result = await admit(reply, account);
+      const result = await admit(request, reply, account);
       return back(
         "challenge" in result
           ? `code&challenge=${encodeURIComponent(result.challenge!)}`
@@ -401,7 +401,7 @@ export function registerSignInMethods(
         return refuse();
       }
       // The device and its PIN, fingerprint or face are already two steps, so no authenticator code is asked.
-      setSessionCookie(reply, await startSession(row.account_id));
+      setSessionCookie(reply, await startSession(row.account_id, request));
       return { ok: true };
     },
   );
@@ -477,7 +477,12 @@ export function registerSignInMethods(
       } catch {
         return reply.code(400).send({ error: "That passkey did not work" });
       }
-      await announce(account);
+      void tell(
+        account,
+        "passkey-added",
+        [`Passkey “${parsed.data.name}”`],
+        request,
+      );
       return { ok: true };
     },
   );
@@ -530,15 +535,25 @@ export function registerSignInMethods(
       now.passkeys.length;
     if (ways <= 1)
       return reply.code(409).send({ error: "This is the only way to sign in" });
-    if ("google" in parsed.data)
-      await pool.query("UPDATE accounts SET google_subject=NULL WHERE id=$1", [
-        account,
-      ]);
-    else
-      await pool.query("DELETE FROM passkeys WHERE id=$1 AND account_id=$2", [
-        parsed.data.passkey,
-        account,
-      ]);
+    if ("google" in parsed.data) {
+      const removed = await pool.query(
+        "UPDATE accounts SET google_subject=NULL WHERE id=$1 AND google_subject IS NOT NULL",
+        [account],
+      );
+      if (removed.rowCount) void tell(account, "google-removed", [], request);
+    } else {
+      const removed = await pool.query<{ name: string }>(
+        "DELETE FROM passkeys WHERE id=$1 AND account_id=$2 RETURNING name",
+        [parsed.data.passkey, account],
+      );
+      if (removed.rows[0])
+        void tell(
+          account,
+          "passkey-removed",
+          [`Passkey “${removed.rows[0].name}”`],
+          request,
+        );
+    }
     return { ok: true };
   });
 

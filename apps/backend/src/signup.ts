@@ -12,7 +12,8 @@ import { z } from "zod";
 import type { Config } from "./config.js";
 import type { Mailer } from "./mail.js";
 import { newPassword, type LeakCheck } from "./passwords.js";
-import { accountMail } from "./account-mail.js";
+import { requestedMail } from "./account-mail.js";
+import { askedFrom } from "./asked-from.js";
 
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -30,7 +31,7 @@ export function registerSignup(
   config: Config,
   mailer: Mailer | null,
   sameOrigin: (request: FastifyRequest) => boolean,
-  startSession: (accountId: string) => Promise<string>,
+  startSession: (accountId: string, request: FastifyRequest) => Promise<string>,
   setSessionCookie: (reply: FastifyReply, token: string) => void,
   leaked: LeakCheck,
   google: boolean,
@@ -43,7 +44,11 @@ export function registerSignup(
   });
   const body = z.object({ email, password: newPassword }).strict();
 
-  async function sendVerification(accountId: string, to: string) {
+  async function sendVerification(
+    accountId: string,
+    to: string,
+    request: FastifyRequest,
+  ) {
     const raw = randomBytes(32).toString("base64url");
     await pool.query("DELETE FROM email_verifications WHERE account_id=$1", [
       accountId,
@@ -54,7 +59,12 @@ export function registerSignup(
     );
     await mailer!.send({
       to,
-      ...accountMail("verify", link(`verify=${raw}`), `${VERIFY_HOURS} hours`),
+      ...requestedMail("verify", {
+        to,
+        url: link(`verify=${raw}`),
+        minutes: VERIFY_HOURS * 60,
+        from: askedFrom(request),
+      }),
     });
   }
 
@@ -103,18 +113,22 @@ export function registerSignup(
           "INSERT INTO accounts(id,email,password_hash,email_verified) VALUES ($1,$2,$3,false)",
           [id, address, await hash(parsed.data.password)],
         );
-        await sendVerification(id, address);
+        await sendVerification(id, address, request);
       } else if (!found.email_verified) {
         // The earlier attempt was never confirmed: replace its password with this one and send a fresh link.
         await pool.query("UPDATE accounts SET password_hash=$2 WHERE id=$1", [
           found.id,
           await hash(parsed.data.password),
         ]);
-        await sendVerification(found.id, address);
+        await sendVerification(found.id, address, request);
       } else {
         await mailer!.send({
           to: address,
-          ...accountMail("existing", config.WEB_ORIGIN),
+          ...requestedMail("existing", {
+            to: address,
+            url: link("signin"),
+            from: askedFrom(request),
+          }),
         });
       }
     } catch {
@@ -140,7 +154,7 @@ export function registerSignup(
         [parsed.data.email, RESEND_GAP_SECONDS],
       );
       if (found.rows[0])
-        await sendVerification(found.rows[0].id, parsed.data.email);
+        await sendVerification(found.rows[0].id, parsed.data.email, request);
     } catch {
       return reply.code(503).send({ error: "We could not send the email." });
     }
@@ -168,7 +182,10 @@ export function registerSignup(
         [used.rows[0]!.account_id],
       );
       await client.query("COMMIT");
-      setSessionCookie(reply, await startSession(used.rows[0]!.account_id));
+      setSessionCookie(
+        reply,
+        await startSession(used.rows[0]!.account_id, request),
+      );
       return { ok: true };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -203,11 +220,12 @@ export function registerSignup(
         );
         await mailer.send({
           to: parsed.data.email,
-          ...accountMail(
-            "recover",
-            link(`recover=${raw}`),
-            `${RECOVERY_MINUTES} minutes`,
-          ),
+          ...requestedMail("recover", {
+            to: parsed.data.email,
+            url: link(`recover=${raw}`),
+            minutes: RECOVERY_MINUTES,
+            from: askedFrom(request),
+          }),
         });
       }
     } catch {

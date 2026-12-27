@@ -1,106 +1,164 @@
-// Shared account mail: no remote images/fonts, tracking or raw HTML inputs.
-export type AccountMailKind =
-  "verify" | "recover" | "existing" | "signin" | "method";
-const escape = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        character
-      ]!,
-  );
+// What each account email says. The layout is statement-mail.ts.
+import { dayAndTime, type AskedFrom } from "./asked-from.js";
+import { statementMail } from "./statement-mail.js";
 
-export function accountMail(
-  kind: AccountMailKind,
-  url: string,
-  expires?: string,
+/** An email somebody asked for by typing an address. */
+export function requestedMail(
+  kind: "verify" | "recover" | "signin" | "existing",
+  mail: { to: string; url: string; minutes?: number; from: AskedFrom },
 ) {
-  const actionUrl = new URL(url);
-  if (
-    !["https:", "http:"].includes(actionUrl.protocol) ||
-    actionUrl.username ||
-    actionUrl.password
-  )
-    throw new Error("Invalid account mail link");
-  const content =
-    kind === "verify"
-      ? {
-          subject: "Confirm your Beacon Remote account",
-          title: "Confirm your email",
-          action: "Confirm email",
-          intro:
-            "Confirm your email address to finish creating your Beacon Remote account.",
-          expiry: `This link works once and expires in ${expires}.`,
-          footer:
-            "If you didn’t sign up, ignore this email. Your address will not be confirmed.",
-        }
-      : kind === "recover"
-        ? {
-            subject: "Reset your Beacon Remote password",
-            title: "Reset your password",
-            action: "Reset password",
-            intro:
-              "Use this link to choose a new password for your Beacon Remote account.",
-            expiry: `This link works once and expires in ${expires}.`,
-            footer:
-              "If you didn’t request this, ignore this email. Your password has not changed.",
-          }
-        : kind === "signin"
-          ? {
-              subject: "Your Beacon Remote sign-in link",
-              title: "Sign in to Beacon Remote",
-              action: "Sign in",
-              intro:
-                "Use this link to sign in. If you don’t have an account yet, it makes one for you.",
-              expiry: `This link works once and expires in ${expires}.`,
-              footer:
-                "If you didn’t ask for this, ignore this email. Nobody can sign in without the link; don’t forward it.",
-            }
-          : kind === "method"
-            ? {
-                subject: "New way to sign in to Beacon Remote",
-                title: "A sign-in method was added",
-                action: "Open Beacon Remote",
-                intro:
-                  "A passkey or Google account can now sign in to your Beacon Remote account.",
-                expiry: "You can see and remove it in Settings, under Account.",
-                footer:
-                  "If this wasn’t you, sign in, remove it, end the other browser sessions and reset your password.",
-              }
-            : {
-                subject: "Beacon Remote sign-up",
-                title: "You already have an account",
-                action: "Open Beacon Remote",
-                intro:
-                  "Someone tried to sign up with this email address, which already has a Beacon Remote account.",
-                expiry:
-                  "If this was you, sign in or choose Forgot password on the sign-in page.",
-                footer:
-                  "If this wasn’t you, ignore this email. Your account has not changed.",
-              };
-  if (
-    kind !== "existing" &&
-    kind !== "method" &&
-    (!expires || expires.length > 40)
-  )
-    throw new Error("Missing account mail expiry");
-  const href = escape(actionUrl.href);
-  const text = `Beacon Remote\n\n${content.title}\n\n${content.intro}\n\n${content.action}:\n${actionUrl.href}\n\n${content.expiry}\n\n${content.footer}\n`;
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(content.subject)}</title>
-<style>@media(prefers-color-scheme:dark){body,.canvas{background:#111820!important}.card{background:#19222d!important;border-color:#313d4d!important}.copy{color:#e8eef7!important}.muted{color:#a1aec0!important}.link{color:#97bcfc!important}}</style></head>
-<body style="margin:0;background:#f5f7fa;font-family:Arial,Helvetica,sans-serif;color:#192941">
-<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${escape(content.intro)} ${escape(content.expiry)}</div>
-<table role="presentation" class="canvas" style="width:100%;background:#f5f7fa;border-collapse:collapse"><tr><td style="padding:32px 16px">
-<table role="presentation" class="card" align="center" style="width:100%;max-width:560px;border:1px solid #dce3eb;border-radius:10px;background:#fff;border-collapse:separate"><tr><td style="padding:32px">
-<p class="muted" style="margin:0 0 28px;font-size:13px;font-weight:bold;letter-spacing:1px;color:#566680">BEACON REMOTE</p>
-<h1 class="copy" style="margin:0 0 16px;font-size:24px;line-height:1.25;color:#192941">${escape(content.title)}</h1>
-<p class="copy" style="margin:0 0 24px;font-size:16px;line-height:1.6;color:#192941">${escape(content.intro)}</p>
-<table role="presentation" style="border-collapse:collapse"><tr><td style="border-radius:6px;background:#2158bd"><a href="${href}" style="display:inline-block;padding:14px 22px;font-size:15px;font-weight:bold;color:#fff;text-decoration:none">${escape(content.action)}</a></td></tr></table>
-<p class="copy" style="margin:20px 0;font-size:14px;line-height:1.6;color:#192941">${escape(content.expiry)}</p>
-<p class="muted" style="margin:24px 0 8px;font-size:12px;line-height:1.6;color:#566680">If the button doesn’t work, open this link:</p>
-<p style="margin:0 0 24px;font-size:12px;line-height:1.6;overflow-wrap:anywhere;word-break:break-all"><a class="link" href="${href}" style="color:#2158bd">${href}</a></p>
-<p class="muted" style="margin:0;padding-top:20px;border-top:1px solid #dce3eb;font-size:12px;line-height:1.6;color:#566680">${escape(content.footer)}</p>
-</td></tr></table></td></tr></table></body></html>`;
-  return { subject: content.subject, text, html };
+  const now = new Date();
+  const zone = mail.from.timeZone;
+  const asked = `Asked for ${dayAndTime(now, zone)}`;
+  const footer = `Sent to ${mail.to} because someone entered this address on Beacon Remote.`;
+  const browser = mail.from.browser ? [`From ${mail.from.browser}`] : [];
+  if (kind === "existing")
+    return statementMail({
+      tone: "go",
+      subject: "You already have a Beacon Remote account",
+      preview: "Someone tried to sign up with this address.",
+      title: "You already have an account.",
+      details: [`Sign-up tried ${dayAndTime(now, zone)}`, ...browser],
+      note: "If it was you, sign in. If it wasn’t, ignore this email: your account has not changed.",
+      action: { label: "Sign in", url: mail.url },
+      footer,
+    });
+  if (!mail.minutes) throw new Error("Missing account mail expiry");
+  const until = dayAndTime(new Date(+now + mail.minutes * 60_000), zone);
+  const says = {
+    verify: {
+      subject: "Confirm your email for Beacon Remote",
+      title: "Confirm your email.",
+      label: "Confirm email",
+      note: "This finishes creating your account. If you didn’t sign up, ignore this email and nothing is confirmed.",
+    },
+    recover: {
+      subject: "Reset your Beacon Remote password",
+      title: "Choose a new password.",
+      label: "Reset password",
+      note: "If you didn’t ask for this, ignore this email. Your password has not changed.",
+    },
+    signin: {
+      subject: "Sign in to Beacon Remote",
+      title: "Your sign-in link is ready.",
+      label: "Sign in",
+      note: "If you didn’t ask for it, ignore this email. Nobody can sign in without the link, so don’t forward it.",
+    },
+  }[kind];
+  return statementMail({
+    tone: "go",
+    subject: says.subject,
+    preview: `Works once, until ${until}.`,
+    title: says.title,
+    details: [asked, ...browser, `Works once, until ${until}`],
+    note: says.note,
+    action: { label: says.label, url: mail.url },
+    footer,
+  });
+}
+
+/** Changes the owner hears about. Those marked optional can be switched off in Settings; the rest always go out. */
+export const NOTICES = {
+  "passkey-added": {
+    title: "A passkey was added.",
+    subject: "A passkey was added to your account",
+    note: "It can now be used to sign in. If you added it, there is nothing to do.",
+  },
+  "passkey-removed": {
+    title: "A passkey was removed.",
+    subject: "A passkey was removed from your account",
+    note: "It can no longer sign in. If you removed it, there is nothing to do.",
+  },
+  "google-connected": {
+    title: "Google sign-in was connected.",
+    subject: "Google sign-in was connected to your account",
+    note: "That Google account can now sign in. If you connected it, there is nothing to do.",
+  },
+  "google-removed": {
+    title: "Google sign-in was removed.",
+    subject: "Google sign-in was removed from your account",
+    note: "Google can no longer sign in. If you removed it, there is nothing to do.",
+  },
+  "password-changed": {
+    title: "Your password was changed.",
+    subject: "Your Beacon Remote password was changed",
+    note: "Every browser was signed out. If you changed it, there is nothing to do.",
+  },
+  "two-step-on": {
+    title: "Two-step sign-in was turned on.",
+    subject: "Two-step sign-in was turned on",
+    note: "Your other browsers were signed out. If you turned it on, there is nothing to do.",
+  },
+  "two-step-off": {
+    title: "Two-step sign-in was turned off.",
+    subject: "Two-step sign-in was turned off",
+    note: "A code is no longer asked for. If you turned it off, there is nothing to do.",
+  },
+  "code-failed": {
+    title: "Someone entered wrong sign-in codes.",
+    subject: "Wrong sign-in codes were entered for your account",
+    note: "They got past the first step, so they may know your password or can read your email. Codes are refused for 15 minutes.",
+  },
+  "browser-approved": {
+    title: "A browser can now open your computers.",
+    subject: "A browser was approved for your computers",
+    note: "If you approved it, there is nothing to do.",
+  },
+  "helper-added": {
+    title: "Someone can now help on your computers.",
+    subject: "Someone was given access to your computers",
+    note: "If you gave this access, there is nothing to do.",
+    optional: true,
+  },
+  "computer-added": {
+    title: "A computer was added.",
+    subject: "A computer was added to your account",
+    note: "If you added it, there is nothing to do.",
+    optional: true,
+  },
+  "computer-removed": {
+    title: "A computer was removed.",
+    subject: "A computer was removed from your account",
+    note: "It can no longer be reached through Beacon Remote.",
+    optional: true,
+  },
+} as const satisfies Record<
+  string,
+  { title: string; subject: string; note: string; optional?: true }
+>;
+export type NoticeKind = keyof typeof NOTICES;
+
+export function noticeMail(
+  kind: NoticeKind,
+  mail: {
+    id: string;
+    to: string;
+    origin: string;
+    at: Date;
+    detail: string[];
+    from: AskedFrom;
+  },
+) {
+  const says = NOTICES[kind];
+  const at = dayAndTime(mail.at, mail.from.timeZone);
+  const optional = "optional" in says;
+  return statementMail({
+    tone: optional ? "go" : "alert",
+    subject: says.subject,
+    preview: [...mail.detail, mail.from.browser, at].filter(Boolean).join(", "),
+    title: says.title,
+    details: [
+      ...mail.detail,
+      ...(mail.from.browser ? [`From ${mail.from.browser}`] : []),
+      at,
+    ],
+    note: says.note,
+    action: { label: "Review activity", url: `${mail.origin}/#activity` },
+    second: {
+      label: "This wasn’t me",
+      url: `${mail.origin}/#notice=${mail.id}`,
+      why: "Opens this change after you sign in, and helps you secure your account.",
+    },
+    footer: `Sent to ${mail.to} about your Beacon Remote account.${optional ? " You can switch these off in Settings." : ""}`,
+  });
 }

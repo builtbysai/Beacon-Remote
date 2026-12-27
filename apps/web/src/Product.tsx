@@ -13,10 +13,16 @@ export type Page =
   | "sessions"
   | "assist"
   | "activity"
-  | "settings";
+  | "settings"
+  | "notice";
+
+/** The change that "This wasn't me" in an email is about. */
+export const noticeFromHash = () =>
+  /^#notice=([0-9a-f-]{36})$/.exec(window.location.hash)?.[1] ?? null;
 
 export function pageFromHash(): Page {
   const raw = window.location.hash.slice(1);
+  if (noticeFromHash()) return "notice";
   // Sign-up and password-reset are views of the sign-in card.
   const page = raw === "signup" || raw === "forgot" ? "signin" : raw;
   return [

@@ -42,6 +42,8 @@ import { registerSupportWorkflow } from "./support-workflow.js";
 import { registerMfa } from "./mfa.js";
 import { countWrongPassword } from "./sign-in-warnings.js";
 import { createMailer, type Mailer } from "./mail.js";
+import { createTell, registerAccountNotices } from "./account-notices.js";
+import { askedFrom } from "./asked-from.js";
 import { registerSessionPeople } from "./session-people.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
@@ -214,11 +216,12 @@ export async function createApp(
       Buffer.from(signature, "base64"),
     );
   }
-  async function startSession(accountId: string) {
+  async function startSession(accountId: string, request: FastifyRequest) {
     const token = randomBytes(32).toString("base64url");
+    const from = askedFrom(request);
     await pool.query(
-      "INSERT INTO browser_sessions VALUES ($1,$2,now()+interval '8 hours')",
-      [digest(token), accountId],
+      "INSERT INTO browser_sessions(token_hash,account_id,expires_at,browser,time_zone) VALUES ($1,$2,now()+interval '8 hours',$3,$4)",
+      [digest(token), accountId, from.browser, from.timeZone],
     );
     return token;
   }
@@ -231,6 +234,13 @@ export async function createApp(
       maxAge: 8 * 3600,
     });
   }
+  const tell = createTell(pool, mailer, config.WEB_ORIGIN, (error) =>
+    app.log.error(
+      { reason: error instanceof Error ? error.message : "unknown" },
+      "Could not tell an owner about a change",
+    ),
+  );
+  registerAccountNotices(app, pool, owner, sameOrigin);
   const signup = registerSignup(
     app,
     pool,
@@ -250,6 +260,7 @@ export async function createApp(
     sameOrigin,
     startSession,
     setSessionCookie,
+    tell,
   );
   const { fresh } = registerSignInMethods(
     app,
@@ -263,6 +274,7 @@ export async function createApp(
     mfa,
     startSession,
     setSessionCookie,
+    tell,
   );
   registerAccountData(
     app,
@@ -279,6 +291,7 @@ export async function createApp(
     config,
     accountOrGuest,
     guests,
+    tell,
   );
 
   const signRemoval = createRemovalSigner(config);
@@ -293,7 +306,7 @@ export async function createApp(
     sessionRequests.tellDriver,
     signRemoval,
   );
-  registerViewerBrowsers(app, pool, owner, sameOrigin, signin.stopLeases);
+  registerViewerBrowsers(app, pool, owner, sameOrigin, signin.stopLeases, tell);
   registerSessionPeople(app, pool, accountOrGuest, sameOrigin, {
     controlEnabled: sessionRequests.controlEnabled,
     tellDriver: (person, driving) =>
@@ -312,6 +325,7 @@ export async function createApp(
     owner,
     sameOrigin,
     sessionRequests.endRelationshipSessions,
+    tell,
   );
 
   registerSupportLinks(
@@ -344,6 +358,7 @@ export async function createApp(
     sessionRequests.endMachineSessions,
     sessionRequests.endRelationshipSessions,
     syncTeam,
+    tell,
   );
 
   app.get("/health", async () => ({ status: "ok", service: "beacon-remote" }));
@@ -448,6 +463,7 @@ export async function createApp(
           accountId,
         ]);
         await client.query("COMMIT");
+        void tell(accountId, "password-changed", [], request);
         return { ok: true };
       } catch (error) {
         await client.query("ROLLBACK");
@@ -497,7 +513,7 @@ export async function createApp(
       // challenge and must present a code before any session exists.
       if (mfa.available && (await mfa.enabled(account.id)))
         return { mfaRequired: true, challenge: mfa.challengeFor(account.id) };
-      setSessionCookie(reply, await startSession(account.id));
+      setSessionCookie(reply, await startSession(account.id, request));
       return { ok: true };
     },
   );
@@ -542,7 +558,7 @@ export async function createApp(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const result = await pool.query(
-      `SELECT expires_at AS "expiresAt", token_hash=$2 AS current
+      `SELECT expires_at AS "expiresAt", browser, authenticated_at AS "signedInAt", token_hash=$2 AS current
        FROM browser_sessions WHERE account_id=$1 AND expires_at>now()
        ORDER BY expires_at DESC LIMIT 100`,
       [account, digest(request.cookies.remote_session!)],
@@ -806,6 +822,7 @@ export async function createApp(
         // A new computer joins the teams whose scope covers it.
         await syncTeam(client, account);
         await client.query("COMMIT");
+        void tell(account, "computer-added", [parsed.data.name]);
         return { version: 1, machineId: id, heartbeatIntervalSeconds: 15 };
       } catch {
         await client.query("ROLLBACK");
@@ -1349,6 +1366,10 @@ export async function createApp(
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const id = z.object({ id: z.uuid() }).safeParse(request.params);
     if (!id.success) return reply.code(400).send({ error: "Invalid machine" });
+    const before = await pool.query<{ name: string }>(
+      "SELECT name FROM machines WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL AND support_link_id IS NULL",
+      [id.data.id, account],
+    );
     const result = await pool.query(
       `WITH revoked AS (UPDATE machines SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND account_id=$2 RETURNING id)
        INSERT INTO audit_events(account_id,machine_id,action) SELECT $2,id,'machine.revoked' FROM revoked RETURNING machine_id`,
@@ -1356,6 +1377,8 @@ export async function createApp(
     );
     if (!result.rowCount)
       return reply.code(404).send({ error: "Machine unavailable" });
+    if (before.rows[0])
+      void tell(account, "computer-removed", [before.rows[0].name], request);
     sessionRequests.wake(id.data.id);
     await sessionRequests.endMachineSessions(id.data.id);
     await sessionRequests.endRelationshipSessions(
