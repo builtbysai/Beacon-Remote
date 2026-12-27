@@ -341,6 +341,7 @@ export function attachRemoteInput(
   let attentionCooldown: ReturnType<typeof setTimeout> | undefined;
   const send = (input: Record<string, unknown>) => {
     if (disposed || channel.readyState !== "open" || !display) return;
+    if (signIn?.away?.()) return;
     if (signIn && !signIn.live()) {
       onFailure();
       return;

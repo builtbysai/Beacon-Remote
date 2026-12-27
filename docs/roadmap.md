@@ -309,6 +309,8 @@ In this order; each needs its own decision record first.
 - Removing a computer from the website works while it is offline and needs nobody there; only the server's signed order
   triggers it (owner, December 26, 2026; [ADR 0081](decisions/0081-signed-removal.md)).
 - Relay speed adapts to how many devices are connected through the relay (owner, December 26, 2026).
+- Every release ships every app from one commit: website, Windows and Android (owner, December 27, 2026). There are no
+  users yet, so nothing is kept for older versions.
 
 ## Working boundaries
 

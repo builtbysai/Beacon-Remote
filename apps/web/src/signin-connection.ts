@@ -29,6 +29,8 @@ import {
 // A slow phone needs seconds for one step of its media engine; ending it early only makes it start over.
 const STEP_MS = 10_000;
 const CONNECT_MS = 25_000;
+/** How long a working connection may be without network. The computer waits as long (`signin_media.rs`). */
+const NETWORK_AWAY_MS = 8_000;
 
 type Callbacks = {
   /** The key the server lists for this computer; the offer is checked against it and the remembered one (ADR 0061). */
@@ -68,6 +70,8 @@ export type SignInConnectionPorts = {
   socket: (url: string) => WebSocket;
   peer: (config: RTCConfiguration) => RTCPeerConnection;
   schedule: (callback: () => void) => () => void;
+  /** Milliseconds that only go forward. */
+  now?: () => number;
   origin: string;
   pins: PinStore;
   /** This browser's word for its answer (ADR 0078). */
@@ -167,6 +171,8 @@ export class SignInConnection {
   private frameStart = performance.now();
   private readonly started = performance.now();
   private cancelTimer?: () => void;
+  /** Since when the network has been away, on a connection that worked. */
+  private awaySince: number | null = null;
   private constructor(
     private readonly machine: string,
     private readonly lease: SignInLease,
@@ -203,6 +209,13 @@ export class SignInConnection {
   }
   private live() {
     return !this.ended && this.lease.live();
+  }
+  /** The network is away for a moment: nothing gets through, and nothing is kept to be done later. */
+  private away() {
+    return this.live() && this.awaySince !== null;
+  }
+  private now() {
+    return this.ports.now ? this.ports.now() : performance.now();
   }
   canInput() {
     return (
@@ -259,6 +272,11 @@ export class SignInConnection {
     this.cancelTimer = this.ports.schedule(() => {
       if (!this.live()) return;
       void this.lease.maintain().catch(() => this.end("unavailable", "lease"));
+      if (this.awaySince !== null) {
+        if (this.now() - this.awaySince >= NETWORK_AWAY_MS)
+          this.end("unavailable", "peer-disconnected");
+        return;
+      }
       if (
         this.peer?.connectionState !== "connected" &&
         performance.now() - this.started >= CONNECT_MS
@@ -321,13 +339,23 @@ export class SignInConnection {
       const peer = this.peer;
       peer.onconnectionstatechange = () => {
         if (!this.live()) return;
-        if (
-          ["disconnected", "failed", "closed"].includes(peer.connectionState)
-        ) {
+        if (peer.connectionState === "disconnected") {
+          // From Wi-Fi to the garden and back: often it returns by itself. The computer waits as long, lets go of
+          // what was held, and the permission still ends by its own time.
+          this.awaySince ??= this.now();
+          this.callbacks.status("Waiting for the network…");
+          return;
+        }
+        if (["failed", "closed"].includes(peer.connectionState)) {
           this.end("unavailable", `peer-${peer.connectionState}`);
           return;
         }
         if (peer.connectionState === "connected") {
+          if (this.awaySince !== null) {
+            this.awaySince = null;
+            this.callbacks.status("Connected again.");
+            return;
+          }
           this.publish();
           this.callbacks.status("Connecting…");
         }
@@ -568,7 +596,8 @@ export class SignInConnection {
         try {
           this.disposeInput = this.callbacks.input(channel, {
             ...binding,
-            live: () => this.canInput(),
+            live: () => this.canInput() || this.away(),
+            away: () => this.away(),
           });
         } catch {
           this.end("unavailable", "input-start");

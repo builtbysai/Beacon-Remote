@@ -145,6 +145,7 @@ function fixture(connectable = true) {
         tick = () => {};
       };
     },
+    now: () => mono,
     origin: "https://remote.example",
     pins: {
       get: (id) => pins.get(id),
@@ -254,7 +255,7 @@ test("scoped negotiation answers the worker and admits only the connected dedica
   f.peer.ondatachannel?.({ channel });
   assert.equal(connection.canInput(), true);
   assert.equal(f.scope?.live(), true);
-  f.peer.state("disconnected");
+  f.peer.state("failed");
   assert.equal(connection.canInput(), false);
   assert.equal(f.scope?.live(), false);
   assert.equal(f.disposed, 1);
@@ -663,4 +664,37 @@ test("a terminal opens only after this page asked, once, and takes nothing else 
     [1, 0, 1, 1],
   );
   assert.equal(connection.canInput(), true);
+});
+
+test("a network that comes back within eight seconds keeps the connection, without input in between; one that does not ends it", async () => {
+  const f = fixture();
+  const connection = await SignInConnection.start(
+    f.machine,
+    f.callbacks,
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  f.peer.state("connected");
+  f.peer.ondatachannel?.({ channel: inputChannel() });
+  f.peer.state("disconnected");
+  f.advance(7000);
+  f.tick();
+  assert.equal(connection.canInput(), false);
+  assert.equal(f.scope?.away?.(), true, "input is dropped, not kept");
+  assert.equal(f.scope?.live(), true, "and does not end the connection");
+  assert.equal(f.disposed, 0);
+  f.peer.state("connected");
+  assert.equal(connection.canInput(), true);
+  assert.equal(f.scope?.away?.(), false);
+  // The next time counts anew.
+  f.peer.state("disconnected");
+  f.advance(7900);
+  f.tick();
+  assert.equal(f.disposed, 0);
+  f.advance(100);
+  f.tick();
+  assert.equal(f.disposed, 1);
+  assert.equal(f.scope?.live(), false);
+  assert.equal(f.scope?.away?.(), false);
 });
