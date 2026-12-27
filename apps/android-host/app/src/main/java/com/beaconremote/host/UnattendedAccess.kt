@@ -3,6 +3,8 @@ package com.beaconremote.host
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
+import android.os.Process
+import android.os.SystemClock
 
 object UnattendedAccess {
     fun ready(context: Context): Boolean = Build.VERSION.SDK_INT >= 30 &&
@@ -10,6 +12,18 @@ object UnattendedAccess {
         SharingNotifications.ready(context) &&
         (Identity(context).unlockFromViewer ||
             context.getSystemService(KeyguardManager::class.java).let { !it.isDeviceLocked && !it.isKeyguardLocked })
+
+    /**
+     * Just after this app started (an update, a crash), Android has not yet connected the control service it lists as
+     * turned on. A request that comes in meanwhile waits for it instead of being refused.
+     */
+    fun starting(context: Context): Boolean =
+        waitsForControl(ControlService.enabled(context), ControlService.instance != null, SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
+
+    fun waitsForControl(enabled: Boolean, connected: Boolean, runningMillis: Long): Boolean =
+        enabled && !connected && runningMillis < CONTROL_START_MILLIS
+
+    private const val CONTROL_START_MILLIS = 100_000L
 
     // Policy approval of remembered helpers must never inherit the owner's unattended opt-in.
     fun accepts(local: Boolean, policy: Boolean, helper: Boolean, ready: Boolean): Boolean = local && policy && !helper && ready

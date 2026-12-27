@@ -25,6 +25,7 @@ import { useEffect, useRef, useState } from "react";
 import { playForSession } from "./playback.js";
 import { viewDeadline } from "./deadline.js";
 import { rememberView, forgetView } from "./resume-view.js";
+import { inputLossRecovers } from "./input-loss.js";
 import { peerLifetime } from "./peer-lifetime.js";
 import { recoverTransport } from "./recover-transport.js";
 import { networkNudge, reconnectUntil } from "./reconnect.js";
@@ -499,6 +500,7 @@ export function LiveView({
   // A rebuilt transport inherits this: while the computer is away it sends no consent, and a viewer
   // that forgot it was resumable would stop the whole session when the computer came back.
   const wasResumable = useRef("");
+  const inputLosses = useRef<number[]>([]);
   // The device's own clipboard setting, announced when control opens: off, button only (default) or automatic.
   const [clipboardMode, setClipboardMode] = useState<"off" | "button" | "auto">(
     "button",
@@ -873,6 +875,7 @@ export function LiveView({
     let inputChannel: RTCDataChannel | undefined;
     let finished = false;
     let recovering = false;
+    let inputLoss: ReturnType<typeof setTimeout> | undefined;
     let replaced = false;
     let socketClosed = () => {};
     const recoveryAbort = new AbortController();
@@ -894,6 +897,7 @@ export function LiveView({
     function closeTransport() {
       if (closed) return;
       closed = true;
+      clearTimeout(inputLoss);
       permissions.current = null;
       setRequestedScope("");
       requestedPermissions.reset();
@@ -1041,9 +1045,25 @@ export function LiveView({
           if (!ready) setInputRoundTripMillis(null);
           if (upgraded && ready) setStatus(CONTROLLING);
         },
-        () => {
+        (cause) => {
           if (!upgraded) {
-            finish("The connection ended.");
+            if (closed || recovering) return;
+            if (
+              !inputLossRecovers(
+                cause,
+                resumable,
+                inputLosses.current,
+                performance.now(),
+              )
+            ) {
+              finish("The connection ended.");
+              return;
+            }
+            // A session that was stopped says so in this moment; otherwise it is resumed.
+            setStatus("Reconnecting…");
+            inputLoss ??= setTimeout(() => {
+              if (!closed) void reconnect();
+            }, 500);
           } else if (!closed && inputChannel === channel) {
             const dispose = detachInput;
             detachInput = undefined;
@@ -1546,6 +1566,9 @@ export function LiveView({
                 sender.current?.cancel();
                 setOffer(null);
               }
+              break;
+            case "host-away":
+              setStatus(`Waiting for ${name}…`);
               break;
             case "ended":
               finish("Session ended.");

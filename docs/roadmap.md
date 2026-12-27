@@ -267,8 +267,8 @@ Built December 24, waiting for the Pixel: fast sharing no longer reads pictures 
 diagnostic that is off; without fast sharing, screenshots run at 2.9 a second instead of 2.4–2.5 (emulator; Android
 allows 3).
 Then what the viewer sees while the phone's screen is off, and the background limits.
-Open (December 27): when the phone app is replaced or stopped during a session, the website says "Connecting video…" for up
-to two minutes (`HOST_RECONNECT_MS`) before it gives up; End, then Connect, works at once.
+Built December 27: a session survives an update or restart of the phone's app
+([ADR 0086](decisions/0086-a-session-survives-an-app-restart.md)).
 
 ## Later stages
 

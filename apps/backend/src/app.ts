@@ -922,15 +922,19 @@ export async function createApp(
     }
     // Row lock serializes heartbeat and revocation. A replay cannot refresh presence.
     const client = await pool.connect();
+    let restarted: boolean;
     try {
       await client.query("BEGIN");
-      const active = await client.query(
+      const active = await client.query<{ host_instance_id: string | null }>(
         // Presence does not change a referenced key. NO KEY UPDATE still
         // serializes admission/revocation, while allowing a concurrent consent
         // transaction's audit FK check to finish before we invalidate its row.
-        "SELECT id FROM machines WHERE id=$1 AND revoked_at IS NULL AND (temporary_until IS NULL OR temporary_until>now()) FOR NO KEY UPDATE",
+        "SELECT host_instance_id FROM machines WHERE id=$1 AND revoked_at IS NULL AND (temporary_until IS NULL OR temporary_until>now()) FOR NO KEY UPDATE",
         [body.machineId],
       );
+      restarted =
+        body.instanceId !== undefined &&
+        active.rows[0]?.host_instance_id !== body.instanceId;
       if (!active.rowCount) {
         await client.query("ROLLBACK");
         return reply.code(401).send({ error: "Heartbeat rejected" });
@@ -992,6 +996,8 @@ export async function createApp(
     } finally {
       client.release();
     }
+    // Before asking what waits for this computer, so its new run is offered the session at once.
+    if (restarted) await sessionRequests.hostRestarted(body.machineId);
     const aborted = new AbortController();
     const disconnect = () => aborted.abort();
     reply.raw.once("close", disconnect);

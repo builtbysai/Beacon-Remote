@@ -163,7 +163,10 @@ class AvailabilityService : Service() {
                 }
                 retry.succeeded()
                 val sessions = reply.optJSONArray("sessions")
-                val grant = if (sessions != null && sessions.length() > 0) sessions.getJSONObject(0) else null
+                val offered = if (sessions != null && sessions.length() > 0) sessions.getJSONObject(0) else null
+                // The server keeps offering it until this phone takes it.
+                val early = offered?.optString("approval") == "policy" && before && UnattendedAccess.starting(this)
+                val grant = if (early) null else offered
                 apply {
                     val trusted = access?.optString("mode") == "trusted" && access.optBoolean("allowControl")
                     if (before && AccessIntents.fence.revision() == accessRevision && identity.unattended && access != null && !trusted) {
@@ -182,7 +185,7 @@ class AvailabilityService : Service() {
                         }
                     }
                 }
-                val pause = reply.optLong("pollAfterMillis", 0)
+                val pause = if (early) 500 else reply.optLong("pollAfterMillis", 0)
                 if (pause > 0) Thread.sleep(pause)
             } catch (rejected: Api.Rejected) {
                 apply {

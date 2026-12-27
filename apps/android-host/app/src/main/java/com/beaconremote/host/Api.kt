@@ -47,6 +47,13 @@ object Api {
             .build()
     private val json = "application/json".toMediaType()
 
+    /** This run of the app. The server learns from a new one that the app was started again (ADR 0086). */
+    private val run: String = UUID.randomUUID().toString()
+
+    /** What presence signs: protocol v2, which binds this run of the app. */
+    internal fun presenceMessage(machine: String, timestamp: Long, nonce: String, run: String) =
+        "beacon-remote:heartbeat:v2\n$machine\n$timestamp\n$nonce\n$run"
+
     /**
      * An https origin, or the emulator's route to the development computer. A debug build also accepts loopback, which on a
      * phone is only an `adb reverse` tunnel to a test server; a release build never does. Anything else is refused.
@@ -114,13 +121,14 @@ object Api {
         if (!identity.paired || identity.accessBinding() != expected) throw java.io.IOException("Pairing changed")
         val timestamp = System.currentTimeMillis()
         val nonce = UUID.randomUUID().toString()
-        val signature = identity.sign("beacon-remote:heartbeat:v1\n${expected.machineId}\n$timestamp\n$nonce")
+        val signature = identity.sign(presenceMessage(expected.machineId, timestamp, nonce, run))
         val body =
             JSONObject()
                 .put("version", 1)
                 .put("machineId", expected.machineId)
                 .put("timestamp", timestamp)
                 .put("nonce", nonce)
+                .put("instanceId", run)
                 .put("signature", signature)
         // The local network's name, so the phone can wake the owner's computers on it (ADR 0042). No addresses of its
         // own: a phone cannot be woken this way.
