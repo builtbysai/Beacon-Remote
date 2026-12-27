@@ -5,8 +5,18 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 27, fifth release (website, Windows and Android together): `ba646a115c1412628c4ab2b33eff8ad49011542b` (main after
+PR #336: short network drops no longer end a session, the Windows window closes to the tray, shorter texts) is the
+current Remote production release. All four checks passed on its content. Nobody was connected and no pairing code was
+waiting. Backup success, rollback tags `rollback-dcf59ea5`, no new migration, verify passed, about 22 seconds down,
+`/health` and `/ready` 200, no backend errors, ten health checks passed. Downloads last, all from `b6abf3bf`, whose app
+code is the release's: `BeaconRemoteSetup-b6abf3bf.exe` (SHA-256 `5046fcf9…`), its update zip and
+`BeaconRemoteHost-b6abf3bf.apk` (SHA-256 `971ecea1…`, the first new Android app since `92610474`). The files served by
+the site are byte-identical to the built ones. Previous manifest kept as `manifest.json.a361ef89`. The owner's PC runs
+it, services included. Not run: a physical phone, as viewer or as host.
+
 December 27, fourth release (website): `dcf59ea54533038e25ae34c0f0f2994a3ecb5eaa` (main after PR #334: a phone keeps its
-connection through slow moments, Back returns to the page) is the current Remote production release. All four checks
+connection through slow moments, Back returns to the page) came before it. All four checks
 passed on its content. Nobody was connected and no pairing code was waiting. Backup success, rollback tags
 `rollback-02a78f0b`, no new migration, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend
 errors, ten health checks passed. Downloads unchanged (`a361ef89`, Android `92610474`). Before it, an Android emulator
