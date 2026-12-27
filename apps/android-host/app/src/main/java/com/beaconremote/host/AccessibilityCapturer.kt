@@ -21,6 +21,12 @@ import org.webrtc.VideoFrame
 private const val SCREENSHOT_INTERVAL_MS = 340L
 private const val SCREENSHOT_RETRY_MS = 40L
 
+/** A busy phone can leave one request unanswered: it is asked again. Only a phone that stays silent this long is given up. */
+private const val SCREENSHOT_ANSWER_MS = 2_500L
+private const val SCREENSHOT_SILENCE_MS = 15_000L
+
+internal fun screenSilent(answeredAt: Long, now: Long): Boolean = now - answeredAt >= SCREENSHOT_SILENCE_MS
+
 /** How long to wait before the next screenshot, when the last was asked for at [askedAt]. */
 internal fun untilNextScreenshot(askedAt: Long, now: Long): Long = (askedAt + SCREENSHOT_INTERVAL_MS - now).coerceIn(0L, SCREENSHOT_INTERVAL_MS)
 
@@ -37,6 +43,8 @@ class AccessibilityCapturer(
     private var observer: CapturerObserver? = null
     @Volatile private var running = false
     @Volatile private var generation = 0
+    // When Android last answered a request, or when asking began. Main thread only.
+    private var answeredAt = 0L
 
     override fun initialize(helper: SurfaceTextureHelper?, context: Context?, observer: CapturerObserver) { this.observer = observer }
     override fun isScreencast() = true
@@ -49,6 +57,7 @@ class AccessibilityCapturer(
                 generation++
                 observer?.onCapturerStarted(true)
             }
+            answeredAt = SystemClock.elapsedRealtime()
             capture(generation)
         }
     }
@@ -69,19 +78,23 @@ class AccessibilityCapturer(
         if (!running || epoch != generation) return
         if (!locallyAllowed()) { failed("Unattended permission is off or the phone is locked"); return }
         // Paused, detached, or without a fresh lease: don't even ask Android for pixels.
-        if (!allowed()) { handler.postDelayed({ capture(epoch) }, 500); return }
+        if (!allowed()) { answeredAt = SystemClock.elapsedRealtime(); handler.postDelayed({ capture(epoch) }, 500); return }
         val service = ControlService.instance ?: return
         val askedAt = SystemClock.elapsedRealtime()
         var completed = false
         val timeout = Runnable {
-            if (!completed && running && epoch == generation) { completed = true; failed("Screen access did not respond") }
+            if (!completed && running && epoch == generation) {
+                completed = true
+                if (screenSilent(answeredAt, SystemClock.elapsedRealtime())) failed("Screen access did not respond") else capture(epoch)
+            }
         }
-        handler.postDelayed(timeout, 2500)
+        handler.postDelayed(timeout, SCREENSHOT_ANSWER_MS)
         try {
             service.takeScreenshot(Display.DEFAULT_DISPLAY, context.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     if (completed || !running || epoch != generation) { result.hardwareBuffer.close(); return }
                     completed = true
+                    answeredAt = SystemClock.elapsedRealtime()
                     handler.removeCallbacks(timeout)
                     try {
                         conversion.execute {
@@ -109,7 +122,7 @@ class AccessibilityCapturer(
                 }
                 override fun onFailure(errorCode: Int) {
                     if (completed) return
-                    completed = true; handler.removeCallbacks(timeout)
+                    completed = true; answeredAt = SystemClock.elapsedRealtime(); handler.removeCallbacks(timeout)
                     if (!running || epoch != generation) return
                     if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
                         handler.postDelayed({ capture(epoch) }, SCREENSHOT_RETRY_MS)

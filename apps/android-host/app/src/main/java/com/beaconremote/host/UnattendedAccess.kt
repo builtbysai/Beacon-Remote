@@ -23,7 +23,7 @@ object UnattendedAccess {
     fun waitsForControl(enabled: Boolean, connected: Boolean, runningMillis: Long): Boolean =
         enabled && !connected && runningMillis < CONTROL_START_MILLIS
 
-    private const val CONTROL_START_MILLIS = 20_000L
+    private const val CONTROL_START_MILLIS = 100_000L
 
     // Policy approval of remembered helpers must never inherit the owner's unattended opt-in.
     fun accepts(local: Boolean, policy: Boolean, helper: Boolean, ready: Boolean): Boolean = local && policy && !helper && ready

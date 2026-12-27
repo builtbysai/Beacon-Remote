@@ -20,6 +20,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 class ControlService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
+        // After a crash Android brings this service and availability back up to ten seconds apart. The first starts the other.
+        val identity = Identity(this)
+        if (identity.paired && identity.wantsAvailable) runCatching { AvailabilityService.start(this) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

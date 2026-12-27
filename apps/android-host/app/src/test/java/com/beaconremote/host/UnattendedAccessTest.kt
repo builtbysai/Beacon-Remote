@@ -18,7 +18,7 @@ class UnattendedAccessTest {
         assertTrue(UnattendedAccess.waitsForControl(enabled = true, connected = false, runningMillis = 1_000))
         assertFalse(UnattendedAccess.waitsForControl(enabled = true, connected = true, runningMillis = 1_000))
         assertFalse(UnattendedAccess.waitsForControl(enabled = false, connected = false, runningMillis = 1_000))
-        assertFalse(UnattendedAccess.waitsForControl(enabled = true, connected = false, runningMillis = 20_000))
+        assertFalse(UnattendedAccess.waitsForControl(enabled = true, connected = false, runningMillis = 100_000))
     }
 
     @Test fun presenceIsSignedForThisRunOfTheApp() {
