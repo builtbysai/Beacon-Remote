@@ -212,7 +212,7 @@ test("revocation, removal and policy lowering stop automatic reconnection", asyn
   ]) {
     await assert.rejects(
       waitForRestart({ ...base, observe: async () => observed }),
-      /Unattended access changed/,
+      /^Error: Stopped\. (Unattended access changed|Access to this computer was removed)\.$/,
     );
   }
 });

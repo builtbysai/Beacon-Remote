@@ -50,9 +50,7 @@ export async function waitForRestartAccess(
   let wentOffline = false;
   while (options.isCurrent()) {
     if (now() >= deadline)
-      throw new Error(
-        "Reconnect timed out. The computer may still be restarting or waiting for Windows sign-in.",
-      );
+      throw new Error("No answer yet. It may still be restarting.");
     let machines: Machine[];
     try {
       machines = await options.observe();
@@ -79,9 +77,7 @@ export async function waitForRestartAccess(
       machine.uninstallPending ||
       machine.uninstalledAt
     )
-      throw new Error(
-        "Reconnect stopped because this computer's access was removed.",
-      );
+      throw new Error("Stopped. Access to this computer was removed.");
     if (
       machine.accessMode !== "trusted" ||
       (options.capability === "desktop:control" && !machine.allowControl)

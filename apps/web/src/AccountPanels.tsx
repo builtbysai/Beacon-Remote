@@ -238,8 +238,7 @@ function StrictIdentityChoice() {
         Only connect to computers that prove who they are
       </label>
       <p className="muted">
-        Also refuse phones and computers that can’t prove who they are. This
-        browser only.
+        Phones can’t, so they are refused. This browser only.
       </p>
       {!kept && (
         <p role="status" className="notice">
