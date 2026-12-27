@@ -18,17 +18,17 @@ use std::{
 };
 use webrtc::data_channel::DataChannelEvent;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON},
         Pipes::CreatePipe,
         SystemInformation::GetSystemDirectoryW,
         Threading::{
             CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
-            InitializeProcThreadAttributeList, UpdateProcThreadAttribute, WaitForSingleObject,
-            CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
-            PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES,
-            STARTUPINFOEXW,
+            InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
+            WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+            INFINITE, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+            STARTF_USESTDHANDLES, STARTUPINFOEXW,
         },
     },
 };
@@ -38,6 +38,8 @@ const WINDOW: usize = 256 * 1024;
 /// Typed or pasted text the shell has not taken yet, at most.
 const TYPED: usize = 8 * 1024 * 1024;
 const CHUNK: usize = 16 * 1024;
+/// How long a shell gets to end by itself once its console has closed.
+const SHELL_END_MS: u32 = 2000;
 
 type Size = (i16, i16);
 
@@ -72,7 +74,17 @@ impl Console {
 
 struct Handle(HANDLE);
 unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
 impl Handle {
+    /// Ends the process if closing its console did not. A shell closed while it is still starting can miss that its
+    /// console is gone and would stay, with nobody able to reach it.
+    fn end(&self) {
+        unsafe {
+            if WaitForSingleObject(self.0, SHELL_END_MS) == WAIT_TIMEOUT {
+                TerminateProcess(self.0, 1);
+            }
+        }
+    }
     /// The process's exit code, once it has ended.
     fn wait(&self) -> u32 {
         let mut code = 0u32;
@@ -208,6 +220,7 @@ fn launch((cols, rows): Size) -> std::io::Result<(Console, Handle, File, File)> 
 
 struct Shell {
     console: Arc<Console>,
+    process: Arc<Handle>,
     typed: std::sync::mpsc::Sender<Vec<u8>>,
     waiting: Arc<AtomicUsize>,
     output: tokio::sync::mpsc::Receiver<Vec<u8>>,
@@ -217,6 +230,7 @@ impl Shell {
     fn start(size: Size) -> std::io::Result<Self> {
         let (console, process, mut input, mut output) = launch(size)?;
         let console = Arc::new(console);
+        let process = Arc::new(process);
         let (typed, to_type) = std::sync::mpsc::channel::<Vec<u8>>();
         let waiting = Arc::new(AtomicUsize::new(0));
         let taken = waiting.clone();
@@ -238,14 +252,15 @@ impl Shell {
             }
         });
         let (done, exit) = tokio::sync::oneshot::channel();
-        let ended = console.clone();
+        let (ended, watched) = (console.clone(), process.clone());
         std::thread::spawn(move || {
-            let _ = done.send(process.wait());
+            let _ = done.send(watched.wait());
             // The rest of its output comes out, then the output ends.
             ended.close();
         });
         Ok(Self {
             console,
+            process,
             typed,
             waiting,
             output: receiver,
@@ -262,8 +277,11 @@ impl Drop for Shell {
     fn drop(&mut self) {
         // Nobody reads any more, so the reading thread runs to the end and closing cannot wait for it.
         self.output.close();
-        let console = self.console.clone();
-        std::thread::spawn(move || console.close());
+        let (console, process) = (self.console.clone(), self.process.clone());
+        std::thread::spawn(move || {
+            console.close();
+            process.end();
+        });
     }
 }
 
@@ -411,6 +429,21 @@ mod tests {
             .await
             .expect("closing the terminal ends its shell")
             .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_terminal_closed_while_its_shell_starts_leaves_nothing_running() {
+        // Closed at once, several times, and at moments through the shell's start.
+        for wait in [0, 0, 0, 0, 20, 60, 120, 200, 300] {
+            let mut shell = Shell::start((80, 25)).unwrap();
+            let exit = std::mem::replace(&mut shell.exit, tokio::sync::oneshot::channel().1);
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            drop(shell);
+            tokio::time::timeout(Duration::from_secs(20), exit)
+                .await
+                .unwrap_or_else(|_| panic!("still running when closed after {wait} ms"))
+                .unwrap();
+        }
     }
 
     #[test]

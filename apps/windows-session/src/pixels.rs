@@ -8,6 +8,7 @@ const PARALLEL_FROM: u64 = 640 * 360;
 /// Keeps the conversion from taking over a small computer's processor.
 const MAX_THREADS: usize = 4;
 
+/// The whole output is the one picture, fitted and centered; the rest is black.
 pub fn nv12(
     bgra: &[u8],
     sw: u32,
@@ -15,6 +16,42 @@ pub fn nv12(
     output: &mut [u8],
     w: u32,
     h: u32,
+) -> Result<(), &'static str> {
+    if sw == 0 || sh == 0 || w < 2 || h < 2 {
+        return Err("Invalid bounded pixel frame");
+    }
+    let (fw, fh) = if u64::from(sw) * u64::from(h) > u64::from(sh) * u64::from(w) {
+        (
+            w,
+            ((u64::from(sh) * u64::from(w) / u64::from(sw)) as u32).max(2) & !1,
+        )
+    } else {
+        (
+            ((u64::from(sw) * u64::from(h) / u64::from(sh)) as u32).max(2) & !1,
+            h,
+        )
+    };
+    let place = (((w - fw) / 2) & !1, ((h - fh) / 2) & !1, fw, fh);
+    blank(output);
+    nv12_at(bgra, sw, sh, output, (w, h), place)
+}
+
+/// Makes an NV12 picture black.
+pub fn blank(output: &mut [u8]) {
+    let luma = output.len() / 3 * 2;
+    output[..luma].fill(16);
+    output[luma..].fill(128);
+}
+
+/// Draws one picture into the rectangle `place` (x, y, width, height; all even) of an NV12 picture of `size`, leaving
+/// the rest as it is. Several displays share one picture this way without first being copied together.
+pub fn nv12_at(
+    bgra: &[u8],
+    sw: u32,
+    sh: u32,
+    output: &mut [u8],
+    (w, h): (u32, u32),
+    (ox, oy, fw, fh): (u32, u32, u32, u32),
 ) -> Result<(), &'static str> {
     let source_size = u64::from(sw)
         .checked_mul(u64::from(sh))
@@ -32,26 +69,18 @@ pub fn nv12(
         || !w.is_multiple_of(2)
         || !h.is_multiple_of(2)
         || target_size != output.len() as u64
+        || [ox, oy, fw, fh]
+            .iter()
+            .any(|value| !value.is_multiple_of(2))
+        || fw == 0
+        || fh == 0
+        || ox.checked_add(fw).is_none_or(|right| right > w)
+        || oy.checked_add(fh).is_none_or(|bottom| bottom > h)
     {
         return Err("Invalid bounded pixel frame");
     }
-    let (fw, fh) = if u64::from(sw) * u64::from(h) > u64::from(sh) * u64::from(w) {
-        (
-            w,
-            ((u64::from(sh) * u64::from(w) / u64::from(sw)) as u32).max(2) & !1,
-        )
-    } else {
-        (
-            ((u64::from(sw) * u64::from(h) / u64::from(sh)) as u32).max(2) & !1,
-            h,
-        )
-    };
-    let ox = ((w - fw) / 2) & !1;
-    let oy = ((h - fh) / 2) & !1;
     let y_size = (w * h) as usize;
     let (luma, chroma) = output.split_at_mut(y_size);
-    luma.fill(16);
-    chroma.fill(128);
     // Where each output column and row reads from (nearest source pixel), as byte offsets into the source.
     let columns: Vec<usize> = (0..fw)
         .map(|x| (u64::from(x) * u64::from(sw) / u64::from(fw)) as usize * 4)
@@ -149,6 +178,30 @@ impl Picture<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn two_displays_share_one_picture_each_in_its_own_place() {
+        // White on the left, red on the right and lower; the corner no display covers stays black.
+        let mut output = vec![0; 8 * 4 * 3 / 2];
+        blank(&mut output);
+        nv12_at(&[255; 16], 2, 2, &mut output, (8, 4), (0, 0, 4, 4)).unwrap();
+        nv12_at(
+            &[0, 0, 255, 255].repeat(4),
+            2,
+            2,
+            &mut output,
+            (8, 4),
+            (4, 2, 4, 2),
+        )
+        .unwrap();
+        assert_eq!(&output[..8], &[235, 235, 235, 235, 16, 16, 16, 16]);
+        assert_eq!(&output[16..24], &[235, 235, 235, 235, 82, 82, 82, 82]);
+        assert_eq!(&output[32..40], &[128; 8]);
+        assert_eq!(&output[40..], &[128, 128, 128, 128, 90, 240, 90, 240]);
+        // A place past the edge, or an odd one, is refused.
+        assert!(nv12_at(&[0; 16], 2, 2, &mut output, (8, 4), (6, 0, 4, 4)).is_err());
+        assert!(nv12_at(&[0; 16], 2, 2, &mut output, (8, 4), (1, 0, 4, 4)).is_err());
+    }
+
     #[test]
     fn bgra_color_order_range_and_letterboxing_match_nv12() {
         let mut output = vec![0; 24];

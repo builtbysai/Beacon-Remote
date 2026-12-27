@@ -1,7 +1,13 @@
 import { when, withoutRepeats } from "./when.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  opensWithAllDisplays,
+  saveViewPreferences,
+} from "./view-preferences.js";
 import { useMediaQuery, useModalSheet } from "./modal-sheet.js";
 import {
+  ALL_DISPLAYS,
+  canShowAllDisplays,
   fromBase64url,
   IDLE_MINUTES,
   keyFingerprint,
@@ -112,12 +118,17 @@ export function ComputerInspector({
   /** Whether a removed computer has this one's name (see computer-replacement.ts). */
   replacesRemoved?: boolean;
 }) {
-  const [display, setDisplay] = useState("");
   const displays = machine.displays ?? [];
+  const canShowAll = canShowAllDisplays(displays);
+  const [display, setDisplay] = useState(() =>
+    opensWithAllDisplays(machine) ? ALL_DISPLAYS : "",
+  );
   // Only a display this computer reported can be chosen; otherwise the primary display is shared.
-  const displayId = displays.some((entry) => entry.id === display)
-    ? display
-    : undefined;
+  const displayId =
+    displays.some((entry) => entry.id === display && !entry.primary) ||
+    (display === ALL_DISPLAYS && canShowAll)
+      ? display
+      : undefined;
   const [editing, setEditing] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -490,11 +501,16 @@ export function ComputerInspector({
           Display
           <select
             value={displayId ?? ""}
-            onChange={(event) => setDisplay(event.target.value)}
+            onChange={(event) => {
+              setDisplay(event.target.value);
+              saveViewPreferences(machine.id, {
+                displays: event.target.value === ALL_DISPLAYS ? "all" : "one",
+              });
+            }}
           >
-            <option value="">Primary display</option>
+            {canShowAll && <option value={ALL_DISPLAYS}>All displays</option>}
             {displays.map((entry, index) => (
-              <option key={entry.id} value={entry.id}>
+              <option key={entry.id} value={entry.primary ? "" : entry.id}>
                 Display {index + 1} · {entry.width}×{entry.height}
                 {entry.primary ? " · Primary" : ""}
               </option>
@@ -505,7 +521,14 @@ export function ComputerInspector({
       <div className="inspector-command">
         <button
           disabled={cannotConnect || !controlEnabled || !onRequestControl}
-          onClick={() => connecting(() => onRequestControl?.(displayId))}
+          onClick={() =>
+            connecting(() =>
+              // Connect itself shows all displays when that is the choice, and also finds the way in when locked.
+              onRequestControl?.(
+                displayId === ALL_DISPLAYS ? undefined : displayId,
+              ),
+            )
+          }
           title={
             !controlEnabled
               ? "Control is off on this server"

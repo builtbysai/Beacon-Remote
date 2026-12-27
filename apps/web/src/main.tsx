@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { Machine } from "@beacon-remote/protocol";
-import { signinAuthorityState } from "@beacon-remote/protocol";
+import { ALL_DISPLAYS, signinAuthorityState } from "@beacon-remote/protocol";
+import {
+  opensWithAllDisplays,
+  saveViewPreferences,
+} from "./view-preferences.js";
 import { wakeSignIn } from "./signin-wake.js";
 import { startingLabel } from "./computer-status.js";
 import { desktopAfterSignIn } from "./signin-handoff.js";
@@ -13,7 +17,7 @@ import {
 } from "./address-book.js";
 import "./style.css";
 import "./viewer.css";
-import { LiveView, displayName, type ViewGrant } from "./LiveView.js";
+import { LiveView, displayChoiceName, type ViewGrant } from "./LiveView.js";
 import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
 import { Brand, ProductPage, pageFromHash } from "./Product.js";
@@ -426,6 +430,7 @@ function App() {
           grant,
           name: previous.name,
           machineId: previous.machineId,
+          displayId: previous.displayId,
         }),
       (unused) => api(`sessions/${unused.id}/stop`, {}),
     ).catch(() => forgetView());
@@ -486,13 +491,15 @@ function App() {
     const machine = machines?.find((entry) => entry.id === view.machineId);
     if (!machine) return;
     connecting.current?.abort();
+    saveViewPreferences(machine.id, {
+      displays: displayId === ALL_DISPLAYS ? "all" : "one",
+    });
     const capability = view.grant.capability ?? "desktop:view";
     // Between the two streams the viewer keeps the last picture on screen, never the computer list or black.
-    const target = machine.displays?.find((entry) => entry.id === displayId);
     setSwitching({
       machineId: machine.id,
       name: machine.name,
-      label: target ? displayName(target) : "the other display",
+      label: displayChoiceName(displayId, machine.displays ?? []),
     });
     try {
       try {
@@ -517,7 +524,8 @@ function App() {
       await api(`sessions/${view.grant.id}/stop`, {}).catch(() => {});
       forgetView();
       setView(null);
-      if (displayId) await testVideo(machine, "desktop:control", displayId);
+      if (displayId && displayId !== ALL_DISPLAYS)
+        await testVideo(machine, "desktop:control", displayId);
       else await connect(machine, false, view.grant.id);
     } finally {
       setSwitching(null);
@@ -546,7 +554,10 @@ function App() {
     setSwitching({ machineId: machine.id, name: machine.name });
     try {
       // The computer may be locked by now; Connect finds the way in.
-      if (capability === "desktop:control" && !displayId) {
+      if (
+        capability === "desktop:control" &&
+        (!displayId || displayId === ALL_DISPLAYS)
+      ) {
         forgetView();
         setView(null);
         await connect(machine, false, view.grant.id);
@@ -723,6 +734,7 @@ function App() {
     await testVideo(
       machine,
       controlEnabled ? "desktop:control" : "desktop:view",
+      opensWithAllDisplays(machine) ? ALL_DISPLAYS : undefined,
     );
   }
 

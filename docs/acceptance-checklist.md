@@ -138,7 +138,8 @@ journey. These need a person:
 - [ ] **Sound.** Allow a view session and tick "Also share this computer's sound". Play a video on that computer; choose Sound on in
       the viewer and hear it. The sharing window says "Sound shared". Allow another session without the box: no Sound button.
 - [ ] **Two displays.** With a second monitor, the viewer shows a Display menu. Choose the other display: the computer is asked again
-      and names that display; the picture changes. Unplug the monitor: the menu loses it.
+      and names that display; the picture changes. Unplug the monitor: the menu loses it. Choose All displays: each is shown where it
+      stands, and the pointer crosses between them.
 - [ ] **Wake.** Put a computer to sleep (wired, wake-on-LAN enabled in its firmware and network card settings). With another of your
       computers awake on the same network, its panel offers "Wake this computer"; it wakes within a minute.
 - [ ] **Restart.** For a computer that trusts your account with control, "Restart computer…" shows Windows' 30-second countdown on it;

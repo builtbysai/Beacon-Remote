@@ -7,7 +7,10 @@ import { z } from "zod";
 import type { Config } from "./config.js";
 import { viewerPolling } from "./machine-polling.js";
 import {
+  ALL_DISPLAYS,
+  canShowAllDisplays,
   displayInfo,
+  type DisplayInfo,
   hostProofWire,
   sessionPermissionSignal,
   supportCode,
@@ -641,7 +644,9 @@ export async function registerSessions(
           capability: z
             .enum(["desktop:view", "desktop:control"])
             .default("desktop:view"),
-          displayId: displayInfo.shape.id.optional(),
+          displayId: z
+            .union([displayInfo.shape.id, z.literal(ALL_DISPLAYS)])
+            .optional(),
           // Automatic restart recovery must never fall back to a local Allow prompt.
           requirePolicy: z.boolean().default(false),
           signinLeaseId: z.uuid().optional(),
@@ -725,11 +730,13 @@ export async function registerSessions(
           return reply.code(403).send({ error: "Control unavailable" });
         }
         // Only a display the computer itself reported can be chosen.
-        const known = machine.rows[0].displays as { id: string }[];
+        const known = machine.rows[0].displays as DisplayInfo[];
         if (
           body.data.displayId &&
           (body.data.source !== "desktop" ||
-            !known.some((display) => display.id === body.data.displayId))
+            (body.data.displayId === ALL_DISPLAYS
+              ? !canShowAllDisplays(known)
+              : !known.some((display) => display.id === body.data.displayId)))
         ) {
           await client.query("ROLLBACK");
           return reply.code(400).send({ error: "Unknown display" });

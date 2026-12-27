@@ -28,9 +28,15 @@ import { peerLifetime } from "./peer-lifetime.js";
 import { recoverTransport } from "./recover-transport.js";
 import { networkNudge, reconnectUntil } from "./reconnect.js";
 import { attachRemoteInput } from "./remote-input.js";
+import { nextDisplay } from "./monitor-choice.js";
 import { BarsHandle, usePictureZoom, useViewerBars } from "./viewer-bars.js";
 import type { TouchMode } from "./touch-input.js";
-import type { DisplayInfo, SessionPermission } from "@beacon-remote/protocol";
+import {
+  ALL_DISPLAYS,
+  canShowAllDisplays,
+  type DisplayInfo,
+  type SessionPermission,
+} from "@beacon-remote/protocol";
 import { api, ApiError } from "./api.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
@@ -116,6 +122,15 @@ export function transferLine(transfer: Transfer): string {
 }
 
 // A short name for a display the computer reported: "Display 2 · 2560×1440", with "main" for the primary one.
+/** What the display list calls one display, or all of them at once. */
+export function displayChoiceName(
+  id: string,
+  displays: readonly DisplayInfo[],
+): string {
+  if (id === ALL_DISPLAYS) return "all displays";
+  const chosen = displays.find((entry) => entry.id === id);
+  return chosen ? displayName(chosen) : "the other display";
+}
 export function displayName(display: DisplayInfo): string {
   const number = display.id.replace(/^\\\\\.\\DISPLAY/, "");
   return `Display ${number} · ${display.width}×${display.height}${display.primary ? " · main" : ""}`;
@@ -137,6 +152,8 @@ const shortLabels: Record<string, string> = {
   "Restart computer": "Restart",
   "Take control": "Control",
   "Zoom in": "Zoom",
+  "All displays": "Displays",
+  "One display": "Displays",
   "Whole screen": "Zoom",
   "Full screen": "Full screen",
   "Exit full screen": "Full screen",
@@ -1400,7 +1417,13 @@ export function LiveView({
                 wasResumable.current = resumable ? grant.id : "";
                 // The person at the computer may allow viewing but not the control that was asked for.
                 if (message.control === false) controlGranted = false;
-                if (resumable) rememberView({ id: grant.id, name, machineId });
+                if (resumable)
+                  rememberView({
+                    id: grant.id,
+                    name,
+                    machineId,
+                    ...(displayId ? { displayId } : {}),
+                  });
                 approvedAt ??= performance.now();
                 setTimings((current) => ({
                   ...current,
@@ -1630,6 +1653,7 @@ export function LiveView({
     Boolean(restartError);
   const [again, setAgain] = useState(false);
   const zoom = usePictureZoom(stage, video);
+  const upNext = displays.length > 1 ? nextDisplay(displays, displayId) : "";
   const bars = useViewerBars(
     frames > 0,
     ended ||
@@ -1968,6 +1992,13 @@ export function LiveView({
                 label={zoom.zoomed ? "Whole screen" : "Zoom in"}
                 pressed={zoom.zoomed}
                 onClick={zoom.toggle}
+              />
+            )}
+            {displays.length > 1 && onSwitchDisplay && (
+              <RailButton
+                icon="displays"
+                label={upNext === ALL_DISPLAYS ? "All displays" : "One display"}
+                onClick={() => onSwitchDisplay(upNext)}
               />
             )}
             {(fileReady || driveReady) && (
@@ -2322,6 +2353,9 @@ export function LiveView({
                 }
                 onChange={(event) => onSwitchDisplay(event.target.value)}
               >
+                {canShowAllDisplays(displays) && (
+                  <option value={ALL_DISPLAYS}>All displays</option>
+                )}
                 {displays.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {displayName(entry)}

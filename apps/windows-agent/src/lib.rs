@@ -584,6 +584,9 @@ fn local_displays() -> Vec<serde_json::Value> {
             "id": String::from_utf16_lossy(&info.szDevice[..length]),
             "width": mode.dmPelsWidth,
             "height": mode.dmPelsHeight,
+            // Where Windows places it. Reporting this also says that all displays can be shown in one picture.
+            "x": mode.Anonymous1.Anonymous2.dmPosition.x,
+            "y": mode.Anonymous1.Anonymous2.dmPosition.y,
             "primary": info.monitorInfo.dwFlags & 1 != 0,
         }));
         1
