@@ -41,7 +41,7 @@ import { AssistPanel } from "./AssistPanel.js";
 import { SupportInvite } from "./SupportInvite.js";
 import { AccountMenu } from "./AccountMenu.js";
 import { startApp, useOnline } from "./install-app.js";
-import { useSlidingPill } from "./motion.js";
+import { useBackKey, useSlidingPill } from "./motion.js";
 import { ThemePicker, readTheme, saveTheme } from "./ThemePicker.js";
 import { WorkspaceIcon, workspaceItems } from "./WorkspaceIcon.js";
 import { resolveViewRequest } from "./view-request.js";
@@ -274,6 +274,11 @@ function App() {
   useEffect(() => {
     if (!view && !signInView) setMinimized(false);
   }, [view, signInView]);
+  // Back shows the page again; the connection goes on, as with the arrow at the top.
+  useBackKey(Boolean(view || signInView) && !minimized, () => {
+    connecting.current?.abort();
+    setMinimized(true);
+  });
   // Nothing would be lost by loading the page again: no connection, no emailed link or pairing code being used, and
   // either a page that only shows things or one that was opened just now.
   const nothingToLose = useRef<(moved: boolean) => boolean>(() => false);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { ApiError } from "../src/api.js";
 import {
   SignInLease,
   SignInLeaseClock,
@@ -200,4 +201,71 @@ test("a malformed known reservation is stopped without exposing its response or 
   );
   await Promise.resolve();
   assert.equal(paths[1], `signin/leases/${response.id}/stop`);
+});
+
+test("a clock that is minutes off changes nothing, in either direction", () => {
+  for (const off of [-600_000, 600_000]) {
+    const f = fixture();
+    const server = () => f.io.wall() + off;
+    const clock = new SignInLeaseClock(server() + 15_000, f.anchor(), f.io);
+    f.advance(14_000);
+    assert.equal(clock.live(), true);
+    assert.equal(clock.accept(server() + 15_000, f.anchor()), true);
+    f.advance(15_000);
+    assert.equal(clock.live(), false);
+  }
+});
+
+test("a device that slept has no permission left, even if one of its clocks stood still", () => {
+  let wall = 1_000_000;
+  const io = { wall: () => wall, monotonic: () => 100 };
+  const clock = new SignInLeaseClock(
+    wall + 15_000,
+    { wall, monotonic: 100 },
+    io,
+  );
+  wall += 15_000;
+  assert.equal(clock.live(), false);
+});
+
+test("a renewal the network lost is asked again while the last one lasts; the server's no is final", async () => {
+  const f = fixture();
+  let answer: () => unknown = () => ({
+    scope: "windows:sign-in",
+    expiresAtMillis: f.io.wall() + 15_000,
+  });
+  const ended: string[] = [];
+  const lease = await SignInLease.reserve(
+    randomUUID(),
+    (reason) => ended.push(reason),
+    new AbortController().signal,
+    {
+      ...f.io,
+      request: async (path) =>
+        path.endsWith("/signin-leases")
+          ? grant(f.io.wall() + 15_000)
+          : answer(),
+    },
+  );
+  const good = answer;
+  const lost = () => {
+    throw new TypeError("Failed to fetch");
+  };
+  answer = lost;
+  f.advance(5000);
+  await lease.maintain();
+  f.advance(1000);
+  await lease.maintain();
+  assert.equal(lease.live(), true);
+  answer = good;
+  f.advance(1000);
+  await lease.maintain();
+  f.advance(14_000);
+  assert.equal(lease.live(), true, "the third try counted");
+  answer = () => {
+    throw new ApiError(404);
+  };
+  await lease.maintain();
+  assert.equal(lease.live(), false);
+  assert.deepEqual(ended, ["unavailable"]);
 });

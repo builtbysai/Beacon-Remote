@@ -1,3 +1,4 @@
+import { mayReadUnasked } from "./clipboard-formats.js";
 import { talkMids } from "./talk-line";
 import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
 import {
@@ -545,8 +546,8 @@ export function LiveView({
     const sync = () => {
       const client = clipboardChannel.current;
       if (!client || document.visibilityState !== "visible") return;
-      navigator.clipboard
-        ?.readText()
+      void mayReadUnasked()
+        .then((may) => (may ? navigator.clipboard.readText() : ""))
         .then((text) => {
           if (!text || [...text].length > MAX_WRITE_CHARS) return;
           if (text === lastClipSent.current) return;
