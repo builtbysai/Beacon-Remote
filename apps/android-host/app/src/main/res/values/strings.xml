@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="control_description">Lets an approved helper touch and type during a remote session. If you separately enable unattended access in Beacon, your own account may see this unlocked screen and control it without another prompt. Sharing has a persistent notification with Pause and Stop. Secure content and lock screens cannot be shared. Disable unattended access in Beacon or turn off this service to revoke permission.</string>
+    <string name="control_description">Lets the person connected see, touch and type on this phone. With Connect without asking on, your account can also unlock it without a prompt. Pause and Stop stay in the notification. Turn this off to stop remote control.</string>
 </resources>
