@@ -1180,6 +1180,17 @@ input[type="radio"] {
   border-radius: 28px;
   background: var(--tile);
 }
+.notice-facts {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+  font-size: 1.125rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.notice-steps {
+  margin: 40px 0 -8px;
+}
 .quiet-panel h2 {
   margin-bottom: 10px;
 }

@@ -63,7 +63,7 @@ export function NoticePage({ id }: { id: string }) {
       </div>
       {notice && (
         <div className="quiet-panel">
-          <ul className="history-list">
+          <ul className="notice-facts">
             {[
               ...notice.detail,
               notice.browser && `From ${notice.browser}`,
@@ -84,7 +84,7 @@ export function NoticePage({ id }: { id: string }) {
         </div>
       )}
       {missing && <p role="alert">{missing}</p>}
-      <h2>If it wasn’t you</h2>
+      <h2 className="notice-steps">If it wasn’t you</h2>
       {error && (
         <p role="alert" className="error">
           {error}
