@@ -4,7 +4,7 @@ import { api, ApiError } from "./api.js";
 /** An account without a password proves itself by having just signed in. */
 const signInAgain = (failure: unknown) =>
   failure instanceof ApiError && failure.status === 403
-    ? "For your safety, sign out and in again first, then do this within ten minutes."
+    ? "Sign out and in again first."
     : null;
 
 // Export and deletion of the account's own data. Both ask for the password again, and the authenticator
@@ -110,8 +110,7 @@ export function DataPanel() {
         {deleting ? (
           <form onSubmit={erase} className="mfa-form">
             <p>
-              This removes your account, every paired computer and all history.
-              It can’t be undone. The computers can be paired to a new account.
+              Removes your account, computers and history. It can’t be undone.
             </p>
             <label>
               Password, if you have one

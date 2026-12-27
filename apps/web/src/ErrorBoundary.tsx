@@ -18,10 +18,7 @@ export class ErrorBoundary extends Component<
     return (
       <main className="page-failed" role="alert">
         <h1>This page stopped working</h1>
-        <p>
-          The problem was reported. Your computers are not affected, and any
-          connection from this page has ended.
-        </p>
+        <p>It was reported. Your computers are fine.</p>
         <button onClick={() => window.location.reload()}>Reload</button>
       </main>
     );

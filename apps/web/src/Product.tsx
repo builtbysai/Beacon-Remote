@@ -114,8 +114,7 @@ export function ProductPage({
               </span>
             </h1>
             <p className="hero-lede">
-              Open your Windows computers from a browser. They ask first, unless
-              you let your own account in, and always show when they are shared.
+              Open your Windows computers from any browser.
             </p>
             <div className="actions">
               <a className="button" href={workspace}>
@@ -149,10 +148,7 @@ export function ProductPage({
                   <p className="shot-dialog-ask">
                     Allow a browser to view this computer?
                   </p>
-                  <p>
-                    It can see your screen. It cannot use your keyboard or mouse
-                    unless you allow that as well.
-                  </p>
+                  <p>It can see your screen, not control it.</p>
                   <div className="shot-dialog-actions">
                     <span>Decline</span>
                     <span className="is-primary">Allow once</span>
@@ -161,8 +157,7 @@ export function ProductPage({
               </div>
               <h3>It asks first.</h3>
               <p>
-                A computer asks before every connection. Trusted access, if you
-                turn it on, applies to your own account only.
+                Every connection asks first, unless you let your own account in.
               </p>
             </article>
             <article className="tile tile-visible">
@@ -174,10 +169,7 @@ export function ProductPage({
                 </div>
               </div>
               <h3>You can always see it.</h3>
-              <p>
-                Sharing shows on the computer, with a Stop button that works at
-                any time.
-              </p>
+              <p>Sharing always shows, with a Stop button.</p>
             </article>
             <article className="tile tile-input">
               <div className="tile-ui" aria-hidden="true">
@@ -187,10 +179,7 @@ export function ProductPage({
                 </div>
               </div>
               <h3>Viewing is not control.</h3>
-              <p>
-                Control is a separate request, and held keys are released when a
-                session ends.
-              </p>
+              <p>Watching and control are separate.</p>
             </article>
             <article className="tile tile-revoke">
               <div className="tile-ui" aria-hidden="true">
@@ -203,9 +192,7 @@ export function ProductPage({
                 </div>
               </div>
               <h3>Revoke it and it stays out.</h3>
-              <p>
-                A revoked computer cannot connect again until you pair it again.
-              </p>
+              <p>Remove a computer and its access ends.</p>
             </article>
           </div>
         </section>
@@ -221,18 +208,12 @@ export function ProductPage({
             <li>
               <Character tone="mint" mood="wave" className="path-char" />
               <h3>Add it to your account</h3>
-              <p>
-                Your browser opens. Sign in, or create an account, and add the
-                computer.
-              </p>
+              <p>Sign in and add the computer.</p>
             </li>
             <li>
               <Character tone="blue" mood="awake" className="path-char" />
               <h3>Connect</h3>
-              <p>
-                Pick a computer, then Remote or View only. It asks whoever is
-                there, unless you turned on unattended access.
-              </p>
+              <p>Pick a computer and connect.</p>
             </li>
           </ol>
         </section>
@@ -262,23 +243,11 @@ export function ProductPage({
         <div className="support-columns">
           <div>
             <h2>Getting help</h2>
-            <p>
-              If a technician sent you a link, open it and follow the steps.
-              Otherwise:
-            </p>
+            <p>Got a link? Open it. Otherwise:</p>
             <ol className="help-steps">
-              <li>
-                Open Beacon Remote on your Windows computer and choose Support
-                code.
-              </li>
-              <li>
-                Read the code to the person helping you. It works once and
-                expires in 15 minutes.
-              </li>
-              <li>
-                Choose Allow when they connect. You can pause or stop at any
-                time.
-              </li>
+              <li>In Beacon Remote on your computer, choose Support code.</li>
+              <li>Read the code to the person helping you.</li>
+              <li>Choose Allow. Stop any time.</li>
             </ol>
           </div>
           <div>
@@ -301,30 +270,21 @@ export function ProductPage({
           <article className="tile mint">
             <h2>Asks first</h2>
             <p>
-              Every connection needs approval on the computer, unless you turn
-              on unattended access for your own account.
+              Every connection needs approval, unless you let your own account
+              in.
             </p>
           </article>
           <article className="tile sun">
             <h2>Always stoppable</h2>
-            <p>
-              A Stop button stays on screen while you share. Losing
-              authorization ends access.
-            </p>
+            <p>A Stop button stays on screen while you share.</p>
           </article>
           <article className="tile blue">
             <h2>Keys stay put</h2>
-            <p>
-              Each device makes its own key, and the key stays there. Pairing
-              codes expire and work once.
-            </p>
+            <p>Each device keeps its own key. Codes work once.</p>
           </article>
           <article className="tile coral">
             <h2>View means view</h2>
-            <p>
-              Watching never grants mouse or keyboard. Accounts are isolated
-              from each other.
-            </p>
+            <p>Watching never grants mouse or keyboard.</p>
           </article>
         </div>
         <p className="security-note">

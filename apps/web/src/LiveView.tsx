@@ -374,7 +374,7 @@ export function LiveView({
         failure instanceof ApiError && failure.status === 429
           ? "A restart was already requested."
           : failure instanceof ApiError && failure.status === 409
-            ? "This computer is set to ask for each connection, so it can’t be restarted from here."
+            ? "This computer asks each time, so it can’t restart from here."
             : "Could not restart the computer.",
       );
     }
@@ -591,14 +591,10 @@ export function LiveView({
       ) {
         // The person at the computer approves this for the connection; send again once they have.
         if (permissionView.options.includes("clipboard")) {
-          setClipStatus(
-            "Asking the computer for clipboard access. Send again after it is approved.",
-          );
+          setClipStatus("Asked. Send again once approved.");
           permissions.current?.request("clipboard");
         } else {
-          setClipStatus(
-            "The computer is not offering clipboard access right now. Try again in a moment.",
-          );
+          setClipStatus("Clipboard not available. Try again in a moment.");
         }
       } else {
         setClipStatus(
@@ -1002,7 +998,7 @@ export function LiveView({
                 ? controlling && controlGranted
                   ? CONTROLLING
                   : controlling
-                    ? "Control was not allowed on the computer. You are watching."
+                    ? "Control not allowed. You are watching."
                     : ""
                 : "",
             );
@@ -1274,7 +1270,7 @@ export function LiveView({
             ? controlling && controlGranted
               ? CONTROLLING
               : controlling
-                ? "Control was not allowed on the computer. You are watching."
+                ? "Control not allowed. You are watching."
                 : ""
             : "",
         );
@@ -1469,9 +1465,9 @@ export function LiveView({
                 if (decision === "refuse") {
                   finish(
                     verdict.state === "failed"
-                      ? "This computer's identity proof did not check out, so nothing was shown or sent. Try again; if it keeps happening, check the computer."
+                      ? "This computer could not prove who it is. Nothing was shared."
                       : verdict.state === "unproven"
-                        ? "This computer proved who it is before but did not this time, so nothing was shown or sent. Check that its Beacon Remote app is up to date, then try again."
+                        ? "This computer could not prove who it is this time. Nothing was shared. Update Beacon Remote on it."
                         : "Strict mode: this computer could not prove who it is.",
                   );
                   return;
@@ -1486,9 +1482,7 @@ export function LiveView({
                   setKeyPending(false);
                   if (closed) return;
                   if (!trusted) {
-                    finish(
-                      "Cancelled: this computer presented a different key than before.",
-                    );
+                    finish("Cancelled. This computer’s key has changed.");
                     return;
                   }
                   trustChangedKey(browserPinStore(), machineId, verdict);
@@ -1648,7 +1642,7 @@ export function LiveView({
     ended || peerPaused || frames === 0
       ? ""
       : !driving && controlling
-        ? "You are watching. Take or ask for control under the people button."
+        ? "You are watching."
         : status;
   const said = useBrief(statusLine, !ended && frames > 0);
   const hasNotice =
@@ -1911,9 +1905,7 @@ export function LiveView({
           </span>
         )}
         {restartStep === "requested" && (
-          <span role="status">
-            Restart requested. Windows counts down 30 seconds first.
-          </span>
+          <span role="status">Restarting in 30 seconds.</span>
         )}
         {restartError && <span role="alert">{restartError}</span>}
         {fileError && <span role="alert">{fileError}</span>}
@@ -2199,9 +2191,7 @@ export function LiveView({
                     setAgain(true);
                     void onReconnect()
                       .catch(() =>
-                        setStatus(
-                          "Could not connect. The computer may be offline or the access may have ended.",
-                        ),
+                        setStatus("Could not connect. It may be offline."),
                       )
                       .finally(() => setAgain(false));
                   }}
@@ -2240,8 +2230,7 @@ export function LiveView({
           )}
           {peerPaused && !ended && (
             <p className="viewer-paused" role="status">
-              Sharing is paused by the person using this device. Screen and
-              input resume when they choose.
+              They paused sharing.
             </p>
           )}
           {permissionView.canCancel && !ended && (
@@ -2504,9 +2493,7 @@ export function LiveView({
                   .then((names) => {
                     const name = names[0];
                     if (!name) {
-                      setPrintStatus(
-                        "No printer was chosen on the computer. Ask for Printing access again.",
-                      );
+                      setPrintStatus("No printer chosen. Ask again.");
                       return;
                     }
                     const picker = document.createElement("input");
@@ -2582,7 +2569,7 @@ export function LiveView({
               data-g="unlock"
               className="viewer-control"
               aria-expanded={padOpen}
-              title="Type the phone's passcode here. It is sent to the phone and not saved."
+              title="Type the phone’s passcode. It is not saved."
               onClick={() => setPadOpen((open) => !open)}
             >
               Unlock phone
@@ -2642,8 +2629,7 @@ export function LiveView({
                   Clear
                 </button>
                 <p className="note" role="status">
-                  Click the dots in order, then Draw pattern. It is sent to the
-                  phone and not saved.
+                  Click the dots in order, then Draw pattern. Not saved.
                 </p>
               </div>
             )}
@@ -2678,7 +2664,7 @@ export function LiveView({
                   Send password
                 </button>
                 <p className="note" role="status">
-                  The password is sent to the phone and not saved.
+                  Not saved.
                 </p>
               </form>
             )}
@@ -2780,8 +2766,7 @@ export function LiveView({
                   </button>
                 ))}
                 <p className="note" role="status">
-                  {padNote ||
-                    "Your passcode is sent to the phone as you press. It is not saved."}
+                  {padNote || "Sent as you press. Not saved."}
                 </p>
               </div>
             )}
@@ -2855,7 +2840,7 @@ export function LiveView({
               data-g="chat"
               className="viewer-control"
               aria-pressed={talkState === "on"}
-              title="Talk through the phone's speaker. Only while the phone is unlocked and the owner allowed it."
+              title="Talk through the phone’s speaker while it’s unlocked"
               onClick={() => void toggleTalk()}
             >
               {talkState === "on"
@@ -2868,7 +2853,7 @@ export function LiveView({
           {controlReady && phoneHost && talkReady && talkState !== "off" && (
             <p data-g="chat" className="note" role="status">
               {talkState === "on"
-                ? "The phone's speaker is playing your voice. Its notification says someone is talking."
+                ? "The phone’s speaker is playing your voice"
                 : talkState === "locked"
                   ? "The phone is locked, so it will not play your voice."
                   : talkState === "disabled"
@@ -2888,7 +2873,7 @@ export function LiveView({
               data-g="view"
               className="viewer-control"
               aria-pressed={touchMode === "direct"}
-              title="Trackpad moves the cursor like a laptop touchpad. Touch acts where you tap."
+              title="Trackpad, or tap where you want to click"
               onClick={() => {
                 const next = touchMode === "trackpad" ? "direct" : "trackpad";
                 setTouchMode(next);
@@ -2919,7 +2904,7 @@ export function LiveView({
               data-dup
               data-g="view"
               className="viewer-control"
-              title="Record this session in your browser. The person using the device is told while it records."
+              title="Record in your browser. They are told."
               onClick={() =>
                 recordingSince === null ? startRecording() : stopRecording()
               }
@@ -2942,7 +2927,7 @@ export function LiveView({
                   "recording",
                   !recordingAllowed,
                   "Record…",
-                  "Ask to record this session (the person there is told while it records)",
+                  "Ask to record. They are told.",
                 ],
                 [
                   "drive",
@@ -2982,7 +2967,7 @@ export function LiveView({
               <button
                 data-g="files"
                 className="viewer-control"
-                title="Send files and folders, and open the computer's shared folder"
+                title="Files and folders"
                 onClick={() => setFilesOpen(true)}
               >
                 Files…
@@ -3040,11 +3025,7 @@ export function LiveView({
                 Dropped frames in sample:{" "}
                 {videoStats.droppedFrames ?? "Not measured"}
               </p>
-              <p>
-                Video figures describe the latest sample. Receive to decode
-                includes buffering and decoding; these times overlap. Network
-                RTT is not tap-to-picture latency.
-              </p>
+              <p>Latest sample. These times overlap.</p>
               <p>
                 {grant.source === "desktop"
                   ? "Approval received"
@@ -3066,12 +3047,7 @@ export function LiveView({
                   ? "Not measured"
                   : `${Math.round(timings.afterApproval)} ms`}
               </p>
-              <p>
-                Timings start at viewer setup. Approval time includes the
-                person's response; it does not measure when the approval dialog
-                appeared. Presented FPS can drop when this browser tab is
-                hidden.
-              </p>
+              <p>Approval time includes their answer.</p>
               <p>Connection route: {route}</p>
               <p>ICE state: {iceState}</p>
               <p>Browser ICE policy: {policy}</p>

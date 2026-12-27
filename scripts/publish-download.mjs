@@ -3,7 +3,7 @@
 //   node scripts/publish-download.mjs dist/BeaconRemoteDevelopment-<commit>[-signin-media].zip <out-dir> [key.pem] [dist/BeaconRemoteSetup-<commit>[-signin-media].exe] [dist/BeaconRemoteDevelopment-<commit>[-signin-media]-trust]
 // The last argument is the folder `scripts/Beacon-Signing.ps1 -Action Package` wrote (ADR 0035): its public certificate
 // and Trust-BeaconRemote.ps1 are published beside the installer and described in the manifest.
-// An optional seventh argument is the signed Android host APK (BeaconRemoteHost-<8 hex>.apk from scripts/Beacon-Android.ps1) and an
+// The seventh argument is the signed Android host APK of the same commit (scripts/Beacon-Android.ps1 -Action Build) and the
 // eighth its signing certificate's SHA-256, published beside the Windows build and described in the manifest.
 // Copy the zip (and the installer), then manifest.json and manifest.sig, to the server's /opt/beacon-remote/downloads
 // (manifest.json and manifest.sig last, in that order, so a signature never refers to a missing zip).
@@ -81,10 +81,17 @@ if (trustDir) {
   };
 }
 let android;
+if (keyPath) {
+  // Every release carries every app, all from one commit (owner, December 27, 2026).
+  if (!installer || !androidApk)
+    throw new Error(
+      "a release needs the Windows installer and the Android app",
+    );
+}
 if (androidApk) {
   const name = basename(androidApk);
-  if (!/^BeaconRemoteHost-[a-f0-9]{8}\.apk$/.test(name))
-    throw new Error("Android host must be BeaconRemoteHost-<8 hex>.apk");
+  if (name !== `BeaconRemoteHost-${match[1].slice(0, 8)}.apk`)
+    throw new Error("Android host must be BeaconRemoteHost-<same commit>.apk");
   const apk = readFileSync(androidApk);
   copyFileSync(androidApk, join(out, name));
   android = {

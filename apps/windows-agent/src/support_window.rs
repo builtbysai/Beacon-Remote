@@ -300,9 +300,11 @@ impl State {
             self.started = true;
             self.set_status(match status {
                 HostStatus::Connecting => "Connecting to your technician…",
-                HostStatus::Online => "Ready. You will be asked to allow each connection, and you can stop at any time.",
-                HostStatus::Retrying => "Connection interrupted · Trying again. Check your network.",
-                HostStatus::Stopped | HostStatus::Rejected | HostStatus::Removed => "Support has ended.",
+                HostStatus::Online => "Ready. You approve each connection.",
+                HostStatus::Retrying => "No connection · Trying again",
+                HostStatus::Stopped | HostStatus::Rejected | HostStatus::Removed => {
+                    "Support has ended."
+                }
             });
         }
         self.follow_session();
@@ -310,9 +312,7 @@ impl State {
         self.track_hover();
         if self.ending.is_none() {
             if support::expired() {
-                self.finish(
-                    "The time limit for this support session was reached. Removing Beacon Remote…",
-                );
+                self.finish("Time is up. Removing Beacon Remote…");
             } else if self
                 .worker
                 .as_ref()
@@ -695,7 +695,7 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
         );
         let info = child(
             "STATIC",
-            "Temporary: this does not start with Windows or give anyone lasting access. When support ends, access is revoked and the files and sign-in Beacon Remote created here are removed.",
+            "Temporary. Access ends and Beacon Remote is removed when support ends.",
             196,
             60,
             0,
@@ -790,7 +790,7 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
                     &question::Question {
                         title: "Start temporary support?",
                         body: &format!(
-                            "{who} would like to help you remotely.\n\nThey can ask to {}. Nothing is shared until you choose Allow on your screen each time, and you can stop at any time.\n\nThis is temporary. It does not start with Windows, gives no one standing access, and removes itself when support ends.",
+                            "{who} would like to help you remotely.\n\nThey can ask to {}. Nothing is shared until you choose Allow, and you can stop at any time.\n\nIt removes itself when support ends.",
                             if control { "see your screen and control it" } else { "see your screen" }
                         ),
                         accept: Some("Start support"),

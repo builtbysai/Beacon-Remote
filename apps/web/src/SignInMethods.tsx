@@ -51,7 +51,7 @@ export function googleResult(
   const messages: Record<string, string> = {
     cancelled: "Google sign-in was cancelled.",
     "connect-first":
-      "You already have an account with that address. Sign in another way, then connect Google in Settings.",
+      "You already have an account. Sign in another way, then connect Google in Settings.",
     closed: "New accounts are not open here right now.",
   };
   return {
@@ -110,7 +110,7 @@ export function SignInMethods({
     void attempt(async () => {
       await api("auth/link", { email: address });
       setSentTo(address);
-    }, "We could not send the email just now. Try again in a few minutes.");
+    }, "Email not sent. Try again in a few minutes.");
   }
 
   if (sentTo)
@@ -119,7 +119,6 @@ export function SignInMethods({
         <h1>Check your email</h1>
         <p role="status">
           If <strong>{sentTo}</strong> can sign in here, a link is on its way.
-          It works once, for 15 minutes.
         </p>
         <button className="secondary" onClick={() => setSentTo("")}>
           Use another way
@@ -324,7 +323,7 @@ export function SignInSettings() {
       if (!dismissed(failure))
         setError(
           failure instanceof ApiError && failure.status === 403
-            ? "For your safety, sign out and in again first. Then you have ten minutes to change this."
+            ? "Sign out and in again first."
             : failure instanceof ApiError && failure.status === 409
               ? "That is the only way you can sign in. Add another one first."
               : failure instanceof Error && failure.name === "InvalidStateError"

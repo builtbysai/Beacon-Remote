@@ -55,7 +55,7 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
     } catch (failure) {
       setError(
         failure instanceof ApiError && failure.status === 503
-          ? "We could not send the email just now. Try again in a few minutes."
+          ? "Email not sent. Try again in a few minutes."
           : failure instanceof ApiError &&
               (failure.status === 429 || failure.status === 422)
             ? failure.message
@@ -165,7 +165,7 @@ export function ForgotForm({ onSignIn }: { onSignIn: () => void }) {
       setError(
         failure instanceof ApiError && failure.status === 429
           ? failure.message
-          : "We could not send the email just now. Try again in a few minutes.",
+          : "Email not sent. Try again in a few minutes.",
       );
     } finally {
       setBusy(false);
@@ -176,8 +176,7 @@ export function ForgotForm({ onSignIn }: { onSignIn: () => void }) {
       <h1>Reset your password</h1>
       {sent ? (
         <p role="status">
-          If that address has an account, a reset link is on its way. It works
-          once and expires in 30 minutes.
+          If that address has an account, a reset link is on its way.
         </p>
       ) : (
         <form onSubmit={submit}>
@@ -250,10 +249,7 @@ export function VerifyEmail({
         </>
       )}
       {state === "failed" && (
-        <p role="alert">
-          The link may have expired or already been used. Sign in to ask for a
-          new one.
-        </p>
+        <p role="alert">It expired or was used. Sign in for a new one.</p>
       )}
       {state === "failed" && (
         <p className="note">

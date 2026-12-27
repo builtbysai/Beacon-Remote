@@ -13,6 +13,8 @@ import {
 
 export type SignInInputScope = SignInContext & {
   live: () => boolean;
+  /** The network is away for a moment: input is dropped, never kept for later. Absent: no. */
+  away?: () => boolean;
   /** Whether Windows takes a finger as touch on what is shown now; otherwise a tap is a click. Absent: yes. */
   fingersAsTouch?: () => boolean;
   attentionState?: (pending: boolean) => void;

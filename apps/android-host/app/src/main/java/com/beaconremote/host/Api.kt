@@ -70,7 +70,7 @@ object Api {
                 .put("publicKey", publicKey)
         val request = Request.Builder().url("$server/api/agent/enroll").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw PairingFailed("The server did not accept that code. It works once and expires after five minutes.")
+            if (!response.isSuccessful) throw PairingFailed("Code not accepted. Get a new one.")
             return JSONObject(response.body?.string() ?: "{}").getString("machineId")
         }
     }
@@ -82,7 +82,7 @@ object Api {
         val body = JSONObject().put("version", 1).put("name", name.trim()).put("publicKey", publicKey)
         val request = Request.Builder().url("$server/api/device-pairing/start").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw PairingFailed("The server could not make a code right now. Try again in a minute.")
+            if (!response.isSuccessful) throw PairingFailed("No code right now. Try again in a minute.")
             val answer = JSONObject(response.body?.string() ?: "{}")
             return DevicePairing(answer.getString("userCode"), answer.getString("pollToken"), answer.optInt("expiresInSeconds", 600))
         }

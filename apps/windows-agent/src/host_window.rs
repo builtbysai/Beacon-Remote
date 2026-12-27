@@ -571,15 +571,15 @@ impl State {
         text(
             self.unattended_status,
             &if configured && self.signin_setup_incomplete {
-                "On, but not yet at the Windows sign-in screen.".to_owned()
+                "On after you sign in to Windows. Sign-in screen not set up.".to_owned()
             } else if configured && self.signin_enabled && self.boot_on == Some(true) {
-                "On · your account can connect at any time.".to_owned()
+                "On · connect any time".to_owned()
             } else if configured {
-                "On · your account can connect after you sign in to Windows.".to_owned()
+                "On · after you sign in to Windows".to_owned()
             } else if self.access.trusted {
-                "Partly on · finish setup to allow control and starting at sign-in.".to_owned()
+                "Partly on · finish setup".to_owned()
             } else {
-                "Off · every connection asks you first.".to_owned()
+                "Off · always asks first".to_owned()
             },
         );
         let who = |level: u8| match level {
@@ -601,9 +601,9 @@ impl State {
         text(
             self.access_help,
             match access_choice(self.access) {
-                0 => "You approve every connection from your own account, each time.",
-                1 => "Your own account can see this screen without asking. Control still asks.",
-                _ => "Your own account can see and control this computer without asking.",
+                0 => "You approve every connection.",
+                1 => "Views without asking. Control still asks.",
+                _ => "Connects without asking.",
             },
         );
         text(
@@ -611,7 +611,7 @@ impl State {
             if self.boot_on.is_some() {
                 BOOT_START_LABEL
             } else {
-                "Could not check this setting · select to repair"
+                "Could not check this setting · select to fix"
             },
         );
         // Sending files without asking only makes sense once trusted access is on.
@@ -725,13 +725,26 @@ impl State {
         self.show_access();
         self.show_helpers();
     }
+    /// Says once, ever, where the window went: Windows 11 keeps new tray icons behind the arrow.
+    unsafe fn tell_tray(&self, window: HWND) {
+        let Some(folder) = clip_folder() else { return };
+        let told = folder.join("tray-told.txt");
+        if !told.exists() && std::fs::create_dir_all(&folder).is_ok() {
+            let _ = std::fs::write(told, "");
+            tray_notice(
+                window,
+                "Beacon Remote is still running",
+                "Open or quit it from its icon next to the clock.",
+            );
+        }
+    }
     // What a viewer may do with the clipboard is the person's choice, kept in a small local file that the sharing
     // helper reads afresh, so a change applies to the session in progress.
     unsafe fn show_clipboard(&self) {
         let mut help = String::from(match self.clip_mode {
-            0 => "Viewers cannot read or set this computer's clipboard.",
-            1 => "Text moves only when a viewer presses a button. Setting it asks you first.",
-            _ => "Copied text moves both ways while someone is connected.",
+            0 => "No clipboard sharing.",
+            1 => "Sent only when a viewer presses a button.",
+            _ => "Copied text is shared both ways.",
         });
         if let Some(ago) = last_clip_write_ago() {
             help.push_str(&format!("\r\nA viewer last set it {ago}."));
@@ -764,9 +777,9 @@ impl State {
         text(
             self.helper_help,
             match self.access.helpers {
-                0 => "People you remembered in your workspace must ask each time.",
-                1 => "People you remembered can view without asking. Control still asks.",
-                _ => "People you remembered can view and control without asking.",
+                0 => "They ask each time.",
+                1 => "They view without asking. Control still asks.",
+                _ => "They view and control without asking.",
             },
         );
         for &radio in &self.helper_radios {
@@ -797,9 +810,9 @@ impl State {
         }
         if level > self.access.helpers {
             let body = if level == 2 {
-                "People you chose to remember (in your workspace, under Support access) could view and control this computer without asking each time.\n\nThe sharing indicator stays visible, you can Stop at any time, and you can turn this off here or from your workspace."
+                "They can view and control this computer without asking. You always see it, and can stop it."
             } else {
-                "People you chose to remember (in your workspace, under Support access) could view this computer without asking each time.\n\nControlling it will still ask. The sharing indicator stays visible and you can Stop at any time."
+                "They can view this computer without asking. Control still asks. You always see it, and can stop it."
             };
             let accepted = self.ask(&question::Question {
                 title: if level == 2 {
@@ -838,7 +851,7 @@ impl State {
         let title = format!("Install {}?", offer.version());
         if !self.ask(&question::Question {
             title: &title,
-            body: "Beacon Remote will close and start again. Any sharing stops while it updates, and the previous version is kept in case it needs to be put back.",
+            body: "Beacon Remote restarts, and any sharing stops.",
             accept: Some("Install"),
             decline: Some("Not now"),
             caution: false,
@@ -953,7 +966,7 @@ impl State {
         }
         text(
             self.introduction,
-            "Your browser opens. Sign in there and approve this computer to add it to your account.",
+            "Sign in and approve this computer in your browser.",
         );
         ShowWindow(
             self.introduction,
@@ -1392,7 +1405,7 @@ impl State {
             text(
                 GetDlgItem(window, SIGNIN_SETTINGS as i32),
                 match self.signin_health {
-                    Some(true) => "Sign-in needs repair…",
+                    Some(true) => "Finish update…",
                     Some(false) => "Sign-in access…",
                     None => "Check sign-in access…",
                 },
@@ -1424,7 +1437,7 @@ impl State {
         }
         // Kept on the Unattended page while the services still run the previous build, so a later status report
         // does not wipe the reason the page opened (written only when it differs, so nothing flickers).
-        const UPDATED: &str = "Beacon Remote was updated. Approve once (Repair on this page) so unattended access uses the new version too.";
+        const UPDATED: &str = "One step left: Finish update, then approve the Windows prompt.";
         if self.signin_health == Some(true)
             && self.repair_offered
             && self.session_page.is_null()
@@ -1480,7 +1493,7 @@ impl State {
             self.browser_page = Some(page);
             text(
                 self.status,
-                &format!("Waiting for you to approve it in your browser. The page shows the code {code}."),
+                &format!("Approve it in your browser. Code: {code}"),
             );
             self.controls();
         }
@@ -1488,14 +1501,17 @@ impl State {
             while let Ok(status) = worker.status.try_recv() {
                 self.last_status = Some(status);
                 if !self.closing && !worker.cancel.load(Ordering::SeqCst) {
-                    text(self.status, match status {
-                        HostStatus::Connecting => "Connecting to your workspace…",
-                        HostStatus::Online => "Online · Available for locally approved requests.",
-                        HostStatus::Retrying => "Connection interrupted · Retrying. Check your network.",
-                        HostStatus::Stopped => "Stopped · This host is no longer sharing.",
-                        HostStatus::Rejected => "Host authorization rejected. Check this computer in your workspace.",
-                        HostStatus::Removed => "Removed · Your account owner removed this computer. Beacon Remote is uninstalling.",
-                    });
+                    text(
+                        self.status,
+                        match status {
+                            HostStatus::Connecting => "Connecting to your workspace…",
+                            HostStatus::Online => "Online",
+                            HostStatus::Retrying => "No connection · Trying again",
+                            HostStatus::Stopped => "Stopped",
+                            HostStatus::Rejected => "Not authorized. Add this computer again.",
+                            HostStatus::Removed => "Removed from the account. Uninstalling…",
+                        },
+                    );
                 }
             }
         }
@@ -1509,7 +1525,7 @@ impl State {
                 Ok(Ok(support)) => text(
                     self.status,
                     &format!(
-                        "Support code {} · Works once, expires in {} minutes. You still approve the connection here.",
+                        "Support code {} · Works once, for {} minutes",
                         support.code,
                         support.expires_in.as_secs() / 60
                     ),
@@ -1530,14 +1546,11 @@ impl State {
         {
             match self.update_check.take().unwrap().join() {
                 Ok(Ok(Some(offer))) => {
-                    text(
-                        self.status,
-                        &format!("{} is available. Select Install update.", offer.version()),
-                    );
+                    text(self.status, &format!("{} is available", offer.version()));
                     text(self.update_button, "Install update");
                     self.update_offer = Some(offer);
                 }
-                Ok(Ok(None)) => text(self.status, "This host is up to date."),
+                Ok(Ok(None)) => text(self.status, "Up to date"),
                 _ => text(
                     self.status,
                     "Could not check for updates. Check your network and try again.",
@@ -1627,10 +1640,7 @@ impl State {
                     self.start();
                 }
             } else if success {
-                text(
-                    self.status,
-                    "Stopped · Select Start host when you are ready.",
-                );
+                text(self.status, "Stopped");
             } else if worker.pairing && worker.cancel.load(Ordering::Acquire) {
                 text(self.status, "Cancelled. Nothing was added.");
             } else if in_browser {
@@ -1645,11 +1655,14 @@ impl State {
                     },
                 );
             } else if worker.pairing {
-                text(self.status, "Pairing failed. Check the code for a typo, or the server and network; if it still fails, ask for a new code in your workspace (each works once for five minutes).");
+                text(
+                    self.status,
+                    "Pairing failed. Check the code, or get a new one.",
+                );
             } else if self.last_status == Some(HostStatus::Rejected) {
-                text(self.status, "Host authorization rejected. Check this computer in your workspace before trying again.");
+                text(self.status, "Not authorized. Add this computer again.");
             } else {
-                text(self.status, "Host stopped. Check your network and computer authorization, then try Start host.");
+                text(self.status, "Stopped. Check your network and start again.");
             }
             self.controls();
         }
@@ -2052,7 +2065,7 @@ unsafe extern "system" fn procedure(
                         (*state).manual = true;
                         text(
                             (*state).status,
-                            "In your workspace, select Add a computer for a code. Without one, your browser asks.",
+                            "Get a code on the website under Add a computer.",
                         );
                         (*state).controls();
                         SetFocus((*state).code);
@@ -2151,6 +2164,7 @@ unsafe extern "system" fn procedure(
                 return 0;
             }
             ShowWindow(window, SW_HIDE);
+            (*state).tell_tray(window);
             return 0;
         }
         question::ASK if !state.is_null() && (*state).unattended_job.is_some() => {
@@ -2166,7 +2180,7 @@ unsafe extern "system" fn procedure(
             return 0;
         }
         TRAY_MESSAGE if !state.is_null() => {
-            if lparam as u32 == WM_LBUTTONDBLCLK {
+            if lparam as u32 == WM_LBUTTONUP {
                 restore(window);
             } else if lparam as u32 == WM_RBUTTONUP {
                 let menu = CreatePopupMenu();
@@ -2175,7 +2189,7 @@ unsafe extern "system" fn procedure(
                         menu,
                         MF_STRING,
                         TRAY_SHOW,
-                        wide("Show Beacon Remote").as_ptr(),
+                        wide("Open Beacon Remote").as_ptr(),
                     );
                     if (*state).paired {
                         AppendMenuW(
@@ -2200,7 +2214,7 @@ unsafe extern "system" fn procedure(
                             MF_STRING | if available { 0 } else { MF_GRAYED },
                             SIGNIN_SETTINGS,
                             wide(if (*state).signin_health == Some(true) {
-                                "Windows sign-in needs repair…"
+                                "Finish update…"
                             } else {
                                 "Windows sign-in access…"
                             })
@@ -2216,7 +2230,12 @@ unsafe extern "system" fn procedure(
                         TRAY_STOP,
                         wide("Stop host").as_ptr(),
                     );
-                    AppendMenuW(menu, MF_STRING, TRAY_QUIT, wide("Quit").as_ptr());
+                    AppendMenuW(
+                        menu,
+                        MF_STRING,
+                        TRAY_QUIT,
+                        wide("Quit Beacon Remote").as_ptr(),
+                    );
                     let mut point = POINT::default();
                     GetCursorPos(&mut point);
                     SetForegroundWindow(window);
@@ -2229,6 +2248,20 @@ unsafe extern "system" fn procedure(
         }
         WM_TIMER if !state.is_null() => {
             (*state).poll(window);
+            return 0;
+        }
+        // The X, Alt+F4 and the taskbar's Close put the window away; the computer stays reachable. Quit is in the tray
+        // menu, and updates and setup close with WM_CLOSE itself.
+        WM_SYSCOMMAND
+            if !state.is_null()
+                && wparam & 0xfff0 == SC_CLOSE as usize
+                && (*state).paired
+                && (*state).tray
+                && (*state).session_page.is_null()
+                && !(*state).closing =>
+        {
+            ShowWindow(window, SW_HIDE);
+            (*state).tell_tray(window);
             return 0;
         }
         WM_CLOSE if !state.is_null() && !(*state).session_page.is_null() && !(*state).closing => {
@@ -2745,7 +2778,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             )?;
             let home_hint = add(
                 "STATIC",
-                "Change these on the Access and Unattended tabs. Anyone else always asks first.",
+                "Anyone else always asks first.",
                 HOME,
                 (28, 476, 464, 40),
                 SS_NOPREFIX,
@@ -2898,9 +2931,9 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             let unattended_text = add(
                 "STATIC",
                 if cfg!(feature = "signin-media") {
-                    "Connect from your account with nobody here, also at the Windows sign-in screen. Needs one administrator approval, which also trusts Beacon Remote's certificate. Sharing always shows, with Stop."
+                    "Connect with nobody here, even at the Windows sign-in screen. Needs one administrator approval, which also trusts Beacon Remote's certificate."
                 } else {
-                    "Lets your own account connect with nobody here, once you have signed in to Windows. Sharing always shows here, with Stop."
+                    "Connect with nobody here, once you have signed in to Windows."
                 },
                 UNATT,
                 (44, 194, 432, 62),
@@ -2958,7 +2991,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             )?;
             let support_text = add(
                 "STATIC",
-                "Create a one-time code. Whoever enters it asks to view or control this computer, and you still approve it.",
+                "Share a one-time code. You approve before anyone connects.",
                 SUPPORT,
                 (28, 184, 464, 40),
                 SS_NOPREFIX,
@@ -2984,10 +3017,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             )?;
             state.version_line = add(
                 "STATIC",
-                &format!(
-                    "Beacon Remote host {}. Updates are signed and only installed when you ask.",
-                    env!("CARGO_PKG_VERSION")
-                ),
+                &format!("Version {}", env!("CARGO_PKG_VERSION")),
                 SUPPORT,
                 (28, 388, 464, 40),
                 SS_NOPREFIX,
@@ -3013,10 +3043,8 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             let identity_text = add(
                 "STATIC",
                 &match beacon_remote_agent::identity_key_code() {
-                    Some(code) => format!(
-                        "Key {code}. Your browser remembers this the first time you connect; the codes should match."
-                    ),
-                    None => "Pair this computer to see its identity key.".to_owned(),
+                    Some(code) => format!("{code} · should match the code in your browser"),
+                    None => "Shown once paired".to_owned(),
                 },
                 SUPPORT,
                 (28, 518, 464, 40),

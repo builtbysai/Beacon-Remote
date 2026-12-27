@@ -398,7 +398,12 @@ async fn checked_by<T>(
         }
     }
 }
+/// How long a working connection may be without network before it ends. A phone often comes back within seconds. What
+/// the person held is let go after 1.5 seconds of silence (`signin_input.rs`), and the permission ends by its own time.
+const NETWORK_AWAY: std::time::Duration = std::time::Duration::from_secs(8);
 struct Handler {
+    /// Counts the changes of the connection, so that a wait only ends the connection if nothing changed since.
+    changes: Arc<std::sync::atomic::AtomicU64>,
     scope: Arc<SignInScope>,
     candidates: mpsc::Sender<RTCIceCandidateInit>,
 }
@@ -503,15 +508,28 @@ impl PeerConnectionEventHandler for Handler {
         }
     }
     async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        use std::sync::atomic::Ordering;
+        let change = self.changes.fetch_add(1, Ordering::AcqRel) + 1;
         match state {
             RTCPeerConnectionState::Connected => {
+                if change > 1 {
+                    crate::signin_worker::trace("the viewer's connection: connected");
+                }
                 if self.scope.connect_peer().is_err() {
                     self.scope.stop();
                 }
             }
-            RTCPeerConnectionState::Disconnected
-            | RTCPeerConnectionState::Failed
-            | RTCPeerConnectionState::Closed => {
+            RTCPeerConnectionState::Disconnected => {
+                crate::signin_worker::trace("the viewer's connection: waiting for its network");
+                let (scope, changes) = (self.scope.clone(), self.changes.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(NETWORK_AWAY).await;
+                    if changes.load(Ordering::Acquire) == change {
+                        scope.stop_because("the viewer's connection: disconnected");
+                    }
+                });
+            }
+            RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed => {
                 self.scope
                     .stop_because(&format!("the viewer's connection: {state}"));
             }
@@ -1502,6 +1520,7 @@ async fn peer(
     let (codec, builder) = configured_peer(
         &ready,
         Arc::new(Handler {
+            changes: Arc::default(),
             scope: scope.clone(),
             candidates,
         }),

@@ -82,7 +82,7 @@ impl Snapshot {
     fn presentation(&self) -> (String, &'static str, bool) {
         if !self.paired {
             return (
-                "Pair this computer before setting up sign-in access.".into(),
+                "Pair this computer first.".into(),
                 "Set up sign-in access…",
                 false,
             );
@@ -90,37 +90,40 @@ impl Snapshot {
         let setup = self.owner_control;
         match &self.endpoint {
             Err(error) => (
-                format!("Installation could not be verified.\r\n{error}"),
+                format!("Could not check it.\r\n{error}"),
                 "Enable sign-in access…",
                 setup,
             ),
-            Ok(status) if !status.installed => (
-                "Sign-in access is not installed.".into(),
-                "Set up sign-in access…",
-                setup,
-            ),
+            Ok(status) if !status.installed => {
+                ("Not set up".into(), "Set up sign-in access…", setup)
+            }
             Ok(status) => {
                 let state = if status.locally_disabled {
-                    "Disabled on this computer."
+                    "Off"
                 } else if !status.running {
-                    "Sign-in service is stopped."
+                    "Stopped"
                 } else if !status.automatic {
-                    "Sign-in service is not set to start at boot."
+                    "Does not start with this computer."
                 } else if !status.media_supported {
-                    "Service prepared. Sign-in control is unavailable in this development build."
+                    "Unavailable in this build."
                 } else if !status.media_ready {
-                    "Service running. Sign-in access is served only at the Windows sign-in screen, so it shows as ready there. Check your workspace for its current availability."
+                    "Running · used at the Windows sign-in screen"
                 } else {
-                    "Sign-in endpoint ready. Windows authentication is still required."
+                    "On · ready now"
                 };
                 let mut message = state.to_string();
                 match status.service_matches_build {
-                    Some(false) => message.push_str("\r\nService build differs from this host. Repair service to use this build; Disable stays in effect."),
-                    None => message.push_str("\r\nService build could not be compared. Check the installed host package."),
+                    Some(false) => message.push_str(if status.locally_disabled {
+                        "\r\nOne step left: Finish update. It stays off."
+                    } else {
+                        "\r\nOne step left: Finish update."
+                    }),
+                    None => message.push_str("\r\nCould not check its version."),
                     Some(true) => (),
                 }
                 if !status.recovery_configured {
-                    message.push_str("\r\nCrash recovery settings need repair.");
+                    message
+                        .push_str("\r\nRestart after a crash is off. Finish update turns it on.");
                 }
                 (message, "Enable sign-in access…", setup)
             }
@@ -151,27 +154,21 @@ impl Action {
     fn progress(self) -> &'static str {
         match self {
             Self::Refresh => "Checking this computer…",
-            Self::Repair => {
-                "Repairing the service. Approve Windows administrator setup to continue…"
-            }
+            Self::Repair => "Approve the Windows prompt to continue…",
             Self::Approve => "Looking for new browsers in your account…",
-            Self::Setup => {
-                "Preparing sign-in access. Approve the Windows administrator prompt to continue…"
-            }
-            Self::Disable => "Stopping sign-in access and confirming local Disable…",
-            Self::Remove => {
-                "Removing sign-in access. Approve the Windows administrator prompt to continue…"
-            }
+            Self::Setup => "Approve the Windows prompt to continue…",
+            Self::Disable => "Turning off…",
+            Self::Remove => "Approve the Windows prompt to continue…",
         }
     }
     fn success(self) -> &'static str {
         match self {
             Self::Refresh => "",
-            Self::Setup => "Setup completed. See the current readiness above.",
-            Self::Approve => "Browser approved. It can connect in a few seconds.",
-            Self::Repair => "Service repaired. Existing access settings are preserved.",
-            Self::Disable => "Sign-in access is disabled on this computer.",
-            Self::Remove => "Sign-in service removed. Ordinary host pairing is preserved.",
+            Self::Setup => "Done",
+            Self::Approve => "Browser approved",
+            Self::Repair => "Updated",
+            Self::Disable => "Off on this computer",
+            Self::Remove => "Removed",
         }
     }
 }
@@ -298,15 +295,15 @@ impl Ui {
                 window,
                 DETAIL,
                 if self.snapshot.as_ref().is_some_and(|state| !state.paired) {
-                    "Open Beacon Remote Host to pair this computer. Then choose the access your account needs."
+                    "Pair it on the Home tab."
                 } else if self
                     .snapshot
                     .as_ref()
                     .is_some_and(|state| !state.owner_control)
                 {
-                    "Turn on unattended access first (Unattended tab, then Set up unattended access) so your own account may control this computer. Then set up sign-in access here."
+                    "Turn on unattended access first."
                 } else {
-                    "Windows sign-in uses a separate service. Enabling access requires administrator approval; Windows still checks your credentials."
+                    "Windows still asks for your PIN or password."
                 },
             );
         }
@@ -641,9 +638,9 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                             window,
                             "Allow control at Windows sign-in?",
                             if cfg!(feature = "signin-media") {
-                                "Your account could control this computer at the Windows sign-in screen.\n\nThis installs or repairs a separate service with Windows administrator approval. Windows still asks for your PIN or password."
+                                "Your account could control this computer at the Windows sign-in screen.\n\nNeeds administrator approval. Windows still asks for your PIN or password."
                             } else {
-                                "Your account could control this computer at the Windows sign-in screen.\n\nThis installs or repairs a separate service with Windows administrator approval. Windows still asks for your PIN or password. Sign-in media remains unavailable in this development build."
+                                "Your account could control this computer at the Windows sign-in screen.\n\nNeeds administrator approval. Windows still asks for your PIN or password. Not available in this build yet."
                             },
                             "Allow",
                             false,
@@ -659,9 +656,9 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                     let confirmed = unsafe {
                         state.ask(
                             window,
-                            "Repair the sign-in service?",
-                            "Your current settings are kept. Windows asks for administrator approval.",
-                            "Repair",
+                            "Finish the update?",
+                            "Windows asks for administrator approval.",
+                            "Finish update",
                             false,
                         )
                     };
@@ -682,7 +679,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                         state.ask(
                             window,
                             "Remove sign-in access?",
-                            "This stops and removes the sign-in service. This computer stays in your account. Windows may ask for administrator approval.",
+                            "This computer stays in your account.",
                             "Remove",
                             true,
                         )
@@ -714,9 +711,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                         state.snapshot = Some(snapshot);
                         result.map(|_| action.success().to_string())
                     }
-                    Err(_) => Err(
-                        "The operation did not finish. Refresh status before trying again.".into(),
-                    ),
+                    Err(_) => Err("Did not finish. Try again.".into()),
                 };
                 unsafe {
                     Ui::text(
@@ -816,7 +811,7 @@ pub unsafe fn embed(parent: HWND, area: RECT, scale: f32) -> Result<HWND, HostEr
             (DETAIL, ""),
             (SETUP, "Set up sign-in access…"),
             (APPROVE, "Approve a browser…"),
-            (REPAIR, "Repair service…"),
+            (REPAIR, "Finish update…"),
             (DISABLE, "Disable sign-in access"),
             (REMOVE, "Remove sign-in service…"),
             (OUTCOME, ""),
@@ -904,20 +899,20 @@ mod tests {
     #[test]
     fn prepared_service_never_claims_available_media() {
         let mut state = snapshot();
-        assert!(state.presentation().0.contains("unavailable"));
+        assert!(state.presentation().0.contains("Unavailable"));
         if let Ok(status) = &mut state.endpoint {
             status.media_supported = true;
         }
-        assert!(state.presentation().0.contains("Check your workspace"));
-        assert!(!state.presentation().0.contains("endpoint ready"));
+        assert!(state.presentation().0.starts_with("Running"));
+        assert!(!state.presentation().0.contains("ready"));
         if let Ok(status) = &mut state.endpoint {
             status.running = false;
         }
-        assert!(state.presentation().0.contains("stopped"));
+        assert!(state.presentation().0.contains("Stopped"));
         if let Ok(status) = &mut state.endpoint {
             status.locally_disabled = true;
         }
-        assert!(state.presentation().0.contains("Disabled"));
+        assert!(state.presentation().0.starts_with("Off"));
         assert_eq!(state.presentation().1, "Enable sign-in access…");
     }
     #[test]
@@ -929,14 +924,17 @@ mod tests {
             assert_eq!(status.needs_repair(), Some(true));
         }
         let message = state.presentation().0;
-        assert!(message.starts_with("Disabled on this computer."));
-        assert!(message.contains("Repair service"));
-        assert!(message.contains("Disable stays in effect"));
+        assert!(message.starts_with("Off"));
+        assert!(message.contains("Finish update"));
+        assert!(message.contains("It stays off"));
         if let Ok(status) = &mut state.endpoint {
             status.service_matches_build = None;
             assert_eq!(status.needs_repair(), None);
         }
-        assert!(state.presentation().0.contains("could not be compared"));
+        assert!(state
+            .presentation()
+            .0
+            .contains("Could not check its version"));
     }
     #[test]
     fn setup_requires_pairing_and_local_owner_control_even_during_repair() {

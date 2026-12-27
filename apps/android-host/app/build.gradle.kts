@@ -16,8 +16,9 @@ android {
         applicationId = "com.beaconremote.host"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Set by scripts/Beacon-Android.ps1, so that each release is newer than the last.
+        versionCode = (findProperty("beaconVersionCode") as String?)?.toInt() ?: 1
+        versionName = "0.1.0" + ((findProperty("beaconCommit") as String?)?.let { "-$it" } ?: "")
         testInstrumentationRunner = if (project.findProperty("beaconUiReview") == "true")
             "com.beaconremote.host.UiLayoutAcceptance" else "com.beaconremote.host.ScreenshotAcceptance"
     }

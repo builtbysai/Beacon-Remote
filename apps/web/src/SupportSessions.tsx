@@ -122,7 +122,7 @@ export function SupportSessions({
       setError(
         failure instanceof ApiError && failure.status === 409
           ? "That computer is already in a session."
-          : "Could not connect. Their support program may have closed.",
+          : "Could not connect. They may have closed it.",
       );
     } finally {
       setBusy(false);
@@ -141,10 +141,7 @@ export function SupportSessions({
         <h2>Support sessions</h2>
       </div>
       <div className="assist-panel-body">
-        <p>
-          Send a one-use link. They run a temporary app and approve the
-          connection.
-        </p>
+        <p>Send a one-use link. They approve the connection.</p>
         <form className="support-form" onSubmit={create}>
           <label>
             Who is this for? (optional)
@@ -177,8 +174,8 @@ export function SupportSessions({
               {copied ? "Copied" : "Copy link"}
             </button>
             <p className="note">
-              Works once and expires in 24 hours. Anyone with the link can start
-              the session, so send it only to the person you’re helping.
+              Works once, for 24 hours. Send it only to the person you’re
+              helping.
             </p>
           </div>
         )}

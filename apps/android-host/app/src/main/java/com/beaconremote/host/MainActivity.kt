@@ -226,7 +226,7 @@ class MainActivity : Activity() {
         val text = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
         val parsed = PairingText.parse(text)
         if (parsed == null) {
-            Toast.makeText(this, "Nothing to paste. In your workspace choose Add a computer, then Copy code or Copy link.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Nothing to paste. Copy the code first.", Toast.LENGTH_LONG).show()
             return
         }
         applyPairing(parsed, PairingText.Source.CLIPBOARD)
@@ -401,7 +401,7 @@ class MainActivity : Activity() {
     private fun renderPairing() {
         root.addView(Character(this, Character.Tone.BLUE, Character.Mood.WAVE), LinearLayout.LayoutParams(dp(84), dp(88)).apply { topMargin = dp(12); bottomMargin = dp(4) })
         root.addView(HostUi.headline(this, "Pair this phone."))
-        root.addView(HostUi.text(this, "In your workspace, choose Add a computer, then scan its QR code or copy its code and paste it here.", 15f, false, true).apply { setPadding(0, dp(4), 0, dp(14)) })
+        root.addView(HostUi.text(this, "On the website, choose Add a computer. Scan its QR code or paste the code.", 15f, false, true).apply { setPadding(0, dp(4), 0, dp(14)) })
         root.addView(HostUi.button(this, "Scan the QR code", true).apply { tag = "pair-scan"; setOnClickListener { scanPairingQr() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(HostUi.button(this, "Paste code from clipboard").apply { tag = "pair-paste"; setOnClickListener { pasteFromClipboard() } },
@@ -615,11 +615,11 @@ class MainActivity : Activity() {
             else -> "Not sharing."
         }
         val sub = when {
-            paused -> "The viewer is still connected but sees no screen updates."
+            paused -> "The viewer sees no updates."
             sharing -> if (HostState.controlling) "The viewer can see your screen and touch and type." else "The viewer can see your screen."
-            offline -> "This phone is not accepting remote connections."
-            unattended -> "Your screen is private. Your account can connect without asking; anyone else needs your approval."
-            else -> "Your screen is private. Each request needs your approval here."
+            offline -> "Not accepting connections."
+            unattended -> "Your account connects without asking. Anyone else needs your approval."
+            else -> "You approve each request here."
         }
         val foot = when {
             paused -> "Resume or Stop at any time"
@@ -695,7 +695,7 @@ class MainActivity : Activity() {
             background = HostUi.tile(this@MainActivity, color(R.color.beacon_tint_blue), 24)
         }
         card.addView(HostUi.text(this, "Smooth video is off", 18f, true).apply { setPadding(0, 0, 0, dp(4)) })
-        card.addView(HostUi.text(this, "Android asks once after each restart before Beacon can send smooth video without asking. Until then your account can still connect, with slower video and without the phone's sound.", 14f, false, true))
+        card.addView(HostUi.text(this, "Android asks once after each restart. Until then, video is slower and has no sound.", 14f, false, true))
         card.addView(HostUi.button(this, "Turn on smooth video", true).apply {
             tag = "smooth-video-start"
             setOnClickListener { fastAsked = false; resumeFastVideo() }
@@ -746,11 +746,11 @@ class MainActivity : Activity() {
     }
 
     private fun renderAccess() {
-        subhead("Access.", "Who can reach this phone from your workspace, and what it still needs.")
+        subhead("Access.", "Who can reach this phone")
         root.addView(HostUi.divider(this))
         val (accessRow, accessSwitch) = HostUi.switchRow(
             this, "Connect without asking",
-            "$UNATTENDED_SUMMARY Smooth video is included. Turn it off to approve each request on this phone instead.",
+            UNATTENDED_SUMMARY,
             "access-toggle", identity.unattended,
         )
         accessSwitch.setOnClickListener {
@@ -758,7 +758,7 @@ class MainActivity : Activity() {
             accessSwitch.isChecked = identity.unattended
             changeAccess()
         }
-        accessRow.addView(HostUi.text(this, "Needs Android 11 or later. While smooth video is on, Android shows its screen-sharing icon. After a restart, open Beacon once and accept Android's prompt to turn smooth video back on; until then video is slower and without the phone's sound. Beacon never stores your passcode.", 13f, false, true).apply { setPadding(0, dp(10), dp(24), 0) })
+        accessRow.addView(HostUi.text(this, (if (Build.VERSION.SDK_INT < 30) "Needs Android 11. " else "") + "Open Beacon once after each restart for smooth video. Your passcode is never stored.", 13f, false, true).apply { setPadding(0, dp(10), dp(24), 0) })
         accessRow.addView(HostUi.text(this, "", 14f).apply {
             tag = "access-notice"
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -793,15 +793,15 @@ class MainActivity : Activity() {
      */
     private fun readiness(steps: List<SetupStep>): String {
         val missing = steps.filter { !it.done }.map { it.title }
-        if (missing.isEmpty()) return if (identity.unattended) "Ready. Your account can connect without asking, and you can approve requests from anyone else."
-        else "Ready. People you allow can ask to see this screen, and you approve each request here."
-        if ("Notifications allowed" in missing) return "Nothing can connect yet: Android needs notifications on so Pause and Stop are always visible while sharing."
+        if (missing.isEmpty()) return if (identity.unattended) "Ready. Your account connects without asking."
+        else "Ready. You approve each request."
+        if ("Notifications allowed" in missing) return "Turn on notifications to connect."
         val parts = ArrayList<String>()
         parts += "Requests you approve work now."
-        if ("Beacon accessibility enabled" in missing) parts += "A viewer can watch but not touch or type until accessibility is on" +
+        if ("Beacon accessibility enabled" in missing) parts += "View only until accessibility is on" +
             (if (identity.unattended || identity.unattendedAfterSetup) ", and Connect without asking needs it too." else ".")
-        if ("Background running allowed" in missing) parts += "Without background running, Android may stop Beacon while the screen is off."
-        if (identity.unattendedAfterSetup && !identity.unattended) parts += "Connect without asking turns on when these are done."
+        if ("Background running allowed" in missing) parts += "Android may stop Beacon while the screen is off."
+        if (identity.unattendedAfterSetup && !identity.unattended) parts += "Turns on when these are done."
         return parts.joinToString(" ")
     }
 
@@ -810,8 +810,8 @@ class MainActivity : Activity() {
         val kind = identity.lastLockKind
         val secure = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
         val text = when {
-            !secure -> "This phone has no screen lock, so there is nothing to unlock."
-            kind.isEmpty() -> "Lock type: not seen yet. Beacon learns it the first time a viewer opens the unlock pad on the lock screen."
+            !secure -> "This phone has no screen lock."
+            kind.isEmpty() -> "Lock type: not seen yet"
             else -> "Lock type: " + when (kind) { "pin" -> "PIN"; "pattern" -> "Pattern"; else -> "Password" } +
                 " (last seen " + android.text.format.DateUtils.getRelativeTimeSpanString(identity.lastLockKindAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS) + ")"
         }
@@ -868,13 +868,13 @@ class MainActivity : Activity() {
     private fun clipboardName(mode: String) = when (mode) { "off" -> "Off"; "auto" -> "Automatic"; else -> "Button only" }
 
     private fun clipboardWords(mode: String) = when (mode) {
-        "off" -> "Nothing on the clipboard is shared with a viewer."
-        "auto" -> "Copied content moves both ways while a viewer is connected."
-        else -> "Copied content moves only when the viewer presses a button."
+        "off" -> "Never shared."
+        "auto" -> "Shared both ways while connected."
+        else -> "Sent only when the viewer presses a button."
     }
 
     private fun renderPrivacy() {
-        subhead("Privacy.", "What a connected viewer can receive from this phone.")
+        subhead("Privacy.", "What a viewer can receive")
         root.addView(HostUi.divider(this))
         root.addView(HostUi.text(this, "Clipboard", 18f, true).apply { setPadding(0, dp(16), 0, dp(10)); ViewCompat.setAccessibilityHeading(this, true) })
         // Each option grows with its text and is at least 48 dp tall, so a 200% font never clips it (review R33).
@@ -897,7 +897,7 @@ class MainActivity : Activity() {
         val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val (micRow, micSwitch) = HostUi.switchRow(
             this, "Microphone",
-            "Trusted viewers can also hear what's around the phone through its microphone, even while it's locked. Android shows when it's in use.",
+            "Trusted viewers can hear through the microphone, even while it’s locked. Android shows when it’s in use.",
             "mic-toggle", identity.shareMic && granted,
         )
         micSwitch.setOnClickListener {
@@ -912,7 +912,7 @@ class MainActivity : Activity() {
         root.addView(HostUi.divider(this))
         val (talkRow, talkSwitch) = HostUi.switchRow(
             this, "Talk through this phone",
-            "Trusted viewers can talk through your phone's speaker, only while it's unlocked. The sharing notification says when someone is talking.",
+            "Trusted viewers can talk through the speaker while it’s unlocked.",
             "talk-toggle", identity.talkIn,
         )
         talkSwitch.setOnClickListener {
@@ -921,15 +921,15 @@ class MainActivity : Activity() {
         }
         root.addView(talkRow)
         root.addView(HostUi.divider(this))
-        root.addView(HostUi.text(this, "Receiving files is approved for each attended request. Files are saved to Downloads/Beacon Remote.", 14f, false, true).apply { setPadding(0, dp(14), dp(24), 0) })
+        root.addView(HostUi.text(this, "Received files go to Downloads/Beacon Remote.", 14f, false, true).apply { setPadding(0, dp(14), dp(24), 0) })
     }
 
     /** What the phone plays (not the microphone): sent with the screen where Android allows it. */
     private fun phoneSoundWords(): String = when {
-        Build.VERSION.SDK_INT < 29 -> "Not available: sending what the phone plays needs Android 10 or later."
+        Build.VERSION.SDK_INT < 29 -> "Needs Android 10 or later."
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
-            "What the phone plays is sent with the screen once Beacon has Android's audio permission. Some apps block it."
-        else -> "What the phone plays is sent with the screen. Some apps block it. This is not the microphone." +
+            "Needs Android’s audio permission. Some apps block it."
+        else -> "What the phone plays, not the microphone. Some apps block it." +
             if (identity.unattended && !StandingScreen.active) " Without asking, it is sent only while smooth video is on." else ""
     }
 
@@ -963,7 +963,7 @@ class MainActivity : Activity() {
     private fun showDetails() {
         HostUi.sheet(this) { panel, close ->
             panel.addView(HostUi.headline(this, "Connection details", 28f))
-            panel.addView(HostUi.text(this, "This phone talks to your Beacon Remote workspace at this address.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
+            panel.addView(HostUi.text(this, "Your Beacon Remote server", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
             panel.addView(HostUi.text(this, "Server", 14f, true, true).apply { setPadding(0, 0, 0, dp(6)) })
             panel.addView(HostUi.divider(this))
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
@@ -996,7 +996,7 @@ class MainActivity : Activity() {
         HostUi.sheet(this) { panel, close ->
             panel.addView(Character(this, Character.toneFor(identity.machineId), Character.Mood.LOCKED), LinearLayout.LayoutParams(dp(64), dp(66)).apply { bottomMargin = dp(6) })
             panel.addView(HostUi.headline(this, "Remove this phone?", 28f))
-            panel.addView(HostUi.text(this, "This stops sharing and removes the pairing on this phone. Remove it from your workspace too, so it no longer appears there.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
+            panel.addView(HostUi.text(this, "Stops sharing and removes this phone. Remove it on the website too.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
             val buttons = LinearLayout(this)
             buttons.addView(HostUi.button(this, "Cancel").apply { setOnClickListener { close() } }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
             buttons.addView(HostUi.button(this, "Remove device", true).apply {
@@ -1059,19 +1059,19 @@ class MainActivity : Activity() {
         val list = ArrayList<SetupStep>()
         list += SetupStep(
             "Notifications allowed", "Allow notifications", SharingNotifications.ready(this),
-            "So Pause and Stop stay visible whenever your screen is shared.",
+            "Shows Pause and Stop while sharing.",
         ) { notificationSettings() }
         if (Build.VERSION.SDK_INT >= 30) {
             list += SetupStep(
                 "Beacon accessibility enabled", "Turn on accessibility", ControlService.enabled(this) && ControlService.instance != null,
-                "Lets a viewer touch and type. It acts only while someone is connected: a request you approved, or your own account with Connect without asking on.",
-                hint = "If Android says the setting is restricted: open App info, tap ⋮ (top right), choose Allow restricted settings, then come back.",
+                "Lets a connected viewer touch and type.",
+                hint = "Restricted? Open App info, tap ⋮, then Allow restricted settings.",
             ) { openAccessibilityPage() }
         }
         val power = getSystemService(android.os.PowerManager::class.java)
         list += SetupStep(
             "Background running allowed", "Allow background running", power.isIgnoringBatteryOptimizations(packageName),
-            "Keeps this phone reachable when the screen is off.",
+            "Reachable with the screen off.",
         ) { requestBatteryExemption() }
         return list
     }
@@ -1155,7 +1155,7 @@ class MainActivity : Activity() {
             startService(Intent(this, StandingCaptureService::class.java).setAction(StandingCaptureService.ACTION_STOP))
             if (runCatching { identity.unattended = false }.isFailure) {
                 ControlService.instance?.disableSelf()
-                AccessIntents.notice = binding to "Sharing stopped. The local setting could not be saved; accessibility was disabled. Repair storage before enabling again."
+                AccessIntents.notice = binding to "Sharing stopped: the setting could not be saved. Free up storage, then try again."
                 refreshStatus()
                 return
             }
@@ -1175,9 +1175,9 @@ class MainActivity : Activity() {
             }
             if (AccessIntents.fence.current(ticket, identity.accessBinding())) {
                 AccessIntents.notice = binding to if (result.getOrDefault(false)) {
-                    if (identity.unattended) "Unattended access is enabled on this device." else "Unattended access is off."
-                } else if (enable) "Could not enable access. Check the connection and required permissions, then retry."
-                else "Off on this device. The workspace will be updated when connected."
+                    if (identity.unattended) "" else "Unattended access is off."
+                } else if (enable) "Could not turn it on. Check the network and permissions."
+                else ""
             }
             AccessIntents.fence.finish(ticket)
             handler.post {
@@ -1227,7 +1227,7 @@ class MainActivity : Activity() {
         val pairing = AtomicBoolean(false)
         private const val REQUEST_FAST = 21
         /** The one combined unattended setting, said the same way on pairing and on Access (review R14). */
-        const val UNATTENDED_SUMMARY = "Your account can see and control this phone without a prompt each time, including unlocking it from the viewer. Pause and Stop stay on screen."
+        const val UNATTENDED_SUMMARY = "Your account can see, control and unlock this phone without asking. Pause and Stop stay on screen."
         @Volatile var pairingNotice: String? = null
         @Volatile var page = "device"
     }

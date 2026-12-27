@@ -72,8 +72,7 @@ export function SupportInvite({ token }: { token: string }) {
         <>
           <h1>Couldn't check your link</h1>
           <p>
-            Beacon Remote could not be reached just now. Your link may still be
-            fine. Nothing was installed or changed.
+            Could not reach Beacon Remote. Try again. Nothing was installed.
           </p>
           <button onClick={() => setAttempt((value) => value + 1)}>
             Try again
@@ -83,8 +82,7 @@ export function SupportInvite({ token }: { token: string }) {
         <>
           <h1>This support link can't be used</h1>
           <p>
-            It has expired, was already used, or was cancelled. Ask your
-            technician to send a new one. Nothing was installed or changed.
+            It expired or was used. Ask for a new one. Nothing was installed.
           </p>
         </>
       ) : (
@@ -121,9 +119,8 @@ export function SupportInvite({ token }: { token: string }) {
                   {installer ? (
                     <>
                       <p>
-                        A small program that runs only for this session. It
-                        doesn't install anything permanent or start with
-                        Windows, and removes itself when support ends.
+                        A small program for this session. It removes itself when
+                        support ends.
                       </p>
                       <a
                         className="button"
@@ -138,15 +135,14 @@ export function SupportInvite({ token }: { token: string }) {
                         MB · SHA-256{" "}
                         <code className="hash">{installer.sha256}</code>
                         <br />
-                        The file name carries your link, so keep it as it is.
-                        This link works once and expires if unused.
+                        Keep the file name as it is.
                       </p>
                     </>
                   ) : (
                     <p>
                       {release === undefined
                         ? "Checking for the current build…"
-                        : "The support program isn't available right now. Ask your technician to try again later."}
+                        : "Not available right now. Try again later."}
                     </p>
                   )}
                 </div>
@@ -171,19 +167,15 @@ export function SupportInvite({ token }: { token: string }) {
               <h2>What happens next</h2>
               <ol className="help-steps">
                 <li>
-                  Open the downloaded file. If Windows asks whether to run it,
-                  choose Run (More info, then Run anyway, if it says the
-                  publisher is unknown).
+                  Open the file. If Windows asks, choose More info, then Run
+                  anyway.
                 </li>
                 <li>Check who is asking, then choose Yes.</li>
                 <li>
                   When {invite.technician} connects, choose Allow to let them
                   in. You can pause or stop at any time.
                 </li>
-                <li>
-                  When support ends, the program and everything it created are
-                  removed.
-                </li>
+                <li>When support ends, it’s all removed.</li>
               </ol>
             </div>
           </div>

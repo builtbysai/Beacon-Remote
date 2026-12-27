@@ -32,8 +32,8 @@ export function NoticePage({ id }: { id: string }) {
           live &&
           setMissing(
             failure instanceof ApiError && failure.status === 404
-              ? "This change is not on the account you are signed in to. If you have another account, sign in to that one. You can still check this one below."
-              : "Could not load this change. You can still secure your account below.",
+              ? "This change is on another account."
+              : "Could not load this change.",
           ),
       );
     return () => {
@@ -97,7 +97,7 @@ export function NoticePage({ id }: { id: string }) {
       )}
       <div className="quiet-panel">
         <h2>Sign out everyone else</h2>
-        <p>Every browser except this one has to sign in again.</p>
+        <p>Every other browser signs in again.</p>
         <button
           disabled={busy}
           onClick={() =>
@@ -114,10 +114,7 @@ export function NoticePage({ id }: { id: string }) {
         <>
           <div className="quiet-panel">
             <h2>Your computers</h2>
-            <p>
-              Remove any computer you don’t know. A computer’s Sharing tab lists
-              the people who can help on it.
-            </p>
+            <p>Remove any computer you don’t know.</p>
             <a className="button secondary" href="#computers">
               Open computers
             </a>
@@ -130,10 +127,7 @@ export function NoticePage({ id }: { id: string }) {
       <MfaPanel />
       <div className="quiet-panel">
         <h2>Choose a new password</h2>
-        <p>
-          We email you a link. Using it signs out every browser, this one too,
-          so do this last.
-        </p>
+        <p>We email you a link. It signs out every browser, so do this last.</p>
         <button
           disabled={busy}
           onClick={() =>

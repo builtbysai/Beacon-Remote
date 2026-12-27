@@ -51,11 +51,14 @@ switch ($Action) {
         $commit = (git -C $root rev-parse --short=8 HEAD).Trim()
         if (git -C $root status --porcelain -- apps/android-host scripts/Beacon-Android.ps1) { throw 'Commit the Android host and packaging script first so the build matches a commit' }
         $env:JAVA_HOME = $javaHome
+        if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
         $env:BEACON_ANDROID_KEYSTORE = $keystore
         $env:BEACON_ANDROID_STORE_PASSWORD = (Get-Content -LiteralPath $passwordFile -Raw).Trim()
         try {
             Push-Location (Join-Path $root 'apps\android-host')
-            & .\gradlew.bat :app:testDebugUnitTest :app:assembleRelease
+            # The number of commits only grows, so Android takes each release as an update of the one before.
+            $number = (git -C $root rev-list --count HEAD).Trim()
+            & .\gradlew.bat :app:testDebugUnitTest :app:assembleRelease "-PbeaconVersionCode=$number" "-PbeaconCommit=$commit"
             if ($LASTEXITCODE -ne 0) { throw 'Android release build failed' }
         } finally {
             Pop-Location

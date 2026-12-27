@@ -145,6 +145,7 @@ function fixture(connectable = true) {
         tick = () => {};
       };
     },
+    now: () => mono,
     origin: "https://remote.example",
     pins: {
       get: (id) => pins.get(id),
@@ -254,7 +255,7 @@ test("scoped negotiation answers the worker and admits only the connected dedica
   f.peer.ondatachannel?.({ channel });
   assert.equal(connection.canInput(), true);
   assert.equal(f.scope?.live(), true);
-  f.peer.state("disconnected");
+  f.peer.state("failed");
   assert.equal(connection.canInput(), false);
   assert.equal(f.scope?.live(), false);
   assert.equal(f.disposed, 1);
@@ -663,4 +664,121 @@ test("a terminal opens only after this page asked, once, and takes nothing else 
     [1, 0, 1, 1],
   );
   assert.equal(connection.canInput(), true);
+});
+
+test("a network that comes back within eight seconds keeps the connection, without input in between; one that does not ends it", async () => {
+  const f = fixture();
+  const connection = await SignInConnection.start(
+    f.machine,
+    f.callbacks,
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  f.peer.state("connected");
+  f.peer.ondatachannel?.({ channel: inputChannel() });
+  f.peer.state("disconnected");
+  f.advance(7000);
+  f.tick();
+  assert.equal(connection.canInput(), false);
+  assert.equal(f.scope?.away?.(), true, "input is dropped, not kept");
+  assert.equal(f.scope?.live(), true, "and does not end the connection");
+  assert.equal(f.disposed, 0);
+  f.peer.state("connected");
+  assert.equal(connection.canInput(), true);
+  assert.equal(f.scope?.away?.(), false);
+  // The next time counts anew.
+  f.peer.state("disconnected");
+  f.advance(7900);
+  f.tick();
+  assert.equal(f.disposed, 0);
+  f.advance(100);
+  f.tick();
+  assert.equal(f.disposed, 1);
+  assert.equal(f.scope?.live(), false);
+  assert.equal(f.scope?.away?.(), false);
+});
+
+test("when this page's own decoder gives up while the network is away, the ordinary picture shows once it is back", async () => {
+  const names = [
+    "MediaStream",
+    "MediaStreamTrackGenerator",
+    "VideoDecoder",
+    "EncodedVideoChunk",
+    "RTCRtpReceiver",
+  ];
+  const before = names.map((name) =>
+    Object.getOwnPropertyDescriptor(globalThis, name),
+  );
+  let decoder!: { output: (frame: unknown) => void; error: (e: Error) => void };
+  const define = (name: string, value: unknown) =>
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  define(
+    "MediaStream",
+    class {
+      constructor(readonly tracks: unknown[]) {}
+    },
+  );
+  define(
+    "MediaStreamTrackGenerator",
+    class {
+      writable = new WritableStream();
+      stop() {}
+    },
+  );
+  define(
+    "VideoDecoder",
+    class {
+      state = "configured";
+      constructor(init: typeof decoder) {
+        decoder = init;
+      }
+      configure() {}
+      close() {}
+    },
+  );
+  define("EncodedVideoChunk", class {});
+  class Receiver {
+    createEncodedStreams() {
+      return { readable: new ReadableStream(), writable: new WritableStream() };
+    }
+  }
+  define("RTCRtpReceiver", Receiver);
+  try {
+    const f = fixture();
+    const shown: { tracks: unknown[] }[] = [];
+    f.callbacks.stream = ((stream: { tracks: unknown[] } | null) => {
+      if (stream) shown.push(stream);
+    }) as typeof f.callbacks.stream;
+    const connection = await SignInConnection.start(
+      f.machine,
+      f.callbacks,
+      new AbortController().signal,
+      f.ports,
+    );
+    await pair(f);
+    f.peer.state("connected");
+    const track = { kind: "video", stop() {} };
+    f.peer.ontrack?.({ track, receiver: new Receiver() });
+    decoder.output({ timestamp: 1, close() {} });
+    assert.equal(shown.length, 2);
+    assert.notEqual(shown[1]!.tracks[0], track, "this page's own decoder");
+    f.peer.state("disconnected");
+    decoder.error(new Error("too far behind"));
+    assert.equal(shown.length, 2);
+    f.peer.state("connected");
+    assert.equal(shown.length, 3);
+    assert.equal(shown[2]!.tracks[0], track, "the ordinary picture");
+    // Nothing changed this time, so the picture is left alone.
+    f.peer.state("disconnected");
+    f.peer.state("connected");
+    assert.equal(shown.length, 3);
+    connection.stop();
+  } finally {
+    names.forEach((name, index) => {
+      const old = before[index];
+      if (old) Object.defineProperty(globalThis, name, old);
+      else delete (globalThis as Record<string, unknown>)[name];
+    });
+  }
 });

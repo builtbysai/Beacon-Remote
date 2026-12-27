@@ -101,10 +101,7 @@ export function ApproveComputer({
           </p>
         </div>
       ) : state === "gone" ? (
-        <p role="status">
-          In Beacon Remote on the computer, select Continue in browser to ask
-          again.
-        </p>
+        <p role="status">On the computer, select Continue in browser again.</p>
       ) : state === "failed" ? (
         <>
           <p className="error" role="alert">
@@ -118,10 +115,7 @@ export function ApproveComputer({
         <p role="status">Checking…</p>
       ) : (
         <>
-          <p>
-            Add it only if Beacon Remote, on the computer in front of you, shows
-            this code:
-          </p>
+          <p>Add it only if the computer shows this code:</p>
           <div className="pairing-code-row pairing-code-big">
             <code aria-label="Code on the computer">{code}</code>
           </div>
