@@ -256,7 +256,7 @@ class ShareSession(
                                 end(if (accepted) "Sharing notifications are unavailable" else "Declined")
                                 return@post
                             }
-                            val consent = JSONObject().put("type", "consent").put("accepted", true).put("resumable", true)
+                            val consent = JSONObject().put("type", "consent").put("accepted", true).put("resumable", true).put("reattaches", unattended)
                             // Control was asked for but not allowed: the viewer is told it is view only.
                             if (grant.capability == "desktop:control" && !controlAllowed) consent.put("control", false)
                             webSocket.send(consent.toString())

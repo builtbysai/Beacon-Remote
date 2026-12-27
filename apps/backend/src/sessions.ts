@@ -55,6 +55,13 @@ type Entry = {
   frameWindow: number;
   pendingFrames: number;
   resumable?: boolean;
+  // The host said that it comes back to this same session after losing its connection.
+  reattaches?: boolean;
+  // The app that served this session was started again: its next run is offered the session, and says anew
+  // whether it accepts it (ADR 0086).
+  handOver?: "offered" | "attached";
+  // When it was handed over lately, so an app that keeps failing on this session is not given it forever.
+  handedOver?: number[];
   viewerRequest?: FastifyRequest;
   viewerTokenHash?: string;
   detachedUntil?: number;
@@ -99,6 +106,9 @@ export function viewerAttachGraceOpen(createdAt: number, now: number) {
 // An unattended host whose own connection drops may re-attach this long before the session ends.
 // Capture and input stay stopped while it is detached (docs/host-reconnect-design.md).
 const HOST_RECONNECT_MS = 120_000;
+// An app that starts again this often within this time is failing, not returning.
+const MAX_HAND_OVERS = 3;
+const HAND_OVER_SPAN_MS = 60_000;
 // True while a detached host is still inside its re-attach window.
 // A dead network sends no close. For a resumable, policy-approved (unattended) session, a host that has gone quiet
 // is treated as detached and given the re-attach window; any other session ends as before.
@@ -106,14 +116,14 @@ export function silentHostShouldDetach(
   state: {
     machineDetachedUntil: number | undefined;
     machineRenewedAt: number | undefined;
-    resumable: boolean | undefined;
+    reattaches: boolean | undefined;
     approval: string;
   },
   now: number,
 ) {
   return (
     state.machineDetachedUntil === undefined &&
-    state.resumable === true &&
+    state.reattaches === true &&
     state.approval === "policy" &&
     machineSilent(state.machineRenewedAt, now)
   );
@@ -168,6 +178,8 @@ const signal = z.discriminatedUnion("type", [
       type: z.literal("consent"),
       accepted: z.boolean(),
       resumable: z.boolean().optional(),
+      // The host returns to this session by itself after losing its connection. Left out: it does not.
+      reattaches: z.boolean().optional(),
       // False when the person at the computer approved viewing but not the control that was asked for.
       control: z.boolean().optional(),
     })
@@ -397,6 +409,13 @@ export async function registerSessions(
     entry.detachedUntil = performance.now() + entry.reconnectMs;
     entry.permissions.detach();
     send(entry.machine, { type: "viewer-detached" });
+  }
+  function detachHost(entry: Entry) {
+    entry.machine = undefined;
+    entry.machineDetachedUntil = performance.now() + HOST_RECONNECT_MS;
+    entry.permissions.detach();
+    if (entry.handOver) entry.handOver = "offered";
+    send(entry.viewer, { type: "host-away" });
   }
   async function finish(id: string, status: "ended" | "denied" = "ended") {
     const entry = entries.get(id);
@@ -1356,7 +1375,7 @@ export async function registerSessions(
         const mayReattach =
           known !== undefined &&
           !known.closed &&
-          known.resumable === true &&
+          known.reattaches === true &&
           (known.machineDetachedUntil === undefined
             ? known.machine !== undefined
             : hostReconnectOpen(known.machineDetachedUntil, performance.now()));
@@ -1425,7 +1444,7 @@ export async function registerSessions(
                 {
                   machineDetachedUntil: live.machineDetachedUntil,
                   machineRenewedAt: live.machineRenewedAt,
-                  resumable: live.resumable,
+                  reattaches: live.reattaches,
                   approval: session.approval,
                 },
                 performance.now(),
@@ -1481,7 +1500,7 @@ export async function registerSessions(
       if (
         role === "machine" &&
         entry.machine &&
-        entry.resumable &&
+        entry.reattaches &&
         session.approval === "policy"
       ) {
         // Re-attach while the old socket still looks open: drop it and treat it as a detach.
@@ -1516,6 +1535,11 @@ export async function registerSessions(
         // rebuilds the connection against the returned host; nothing is captured until a fresh lease.
         entry.machineDetachedUntil = undefined;
         entry.machineRenewedAt = undefined;
+        if (entry.handOver) {
+          entry.handOver = "attached";
+          // It has to say something soon, or it counts as gone again.
+          entry.machineRenewedAt = performance.now();
+        }
         entry.generation += 1;
         entry.permissions.resume(entry.generation);
         const staleViewer = entry.viewer;
@@ -1528,15 +1552,10 @@ export async function registerSessions(
       const hostMayReattach = (target: Entry, from: WebSocket) =>
         role === "machine" &&
         session.approval === "policy" &&
-        target.resumable === true &&
+        target.reattaches === true &&
         !target.closed &&
         target.machine === from &&
         target.machineDetachedUntil === undefined;
-      const detachHost = (target: Entry) => {
-        target.machine = undefined;
-        target.machineDetachedUntil = performance.now() + HOST_RECONNECT_MS;
-        target.permissions.detach();
-      };
       // Short relay credentials are re-issued inside lease replies, so a long session can always
       // rebuild its peer. The lease is already authenticated and checked on every renewal.
       const leaseReply = (nonce: string) => ({
@@ -1592,6 +1611,15 @@ export async function registerSessions(
               return;
             }
             const body = message.data;
+            // Nothing from the app's next run counts before it has accepted the session.
+            if (
+              role === "machine" &&
+              live.handOver === "attached" &&
+              body.type !== "consent"
+            ) {
+              await finish(session.id);
+              return;
+            }
             if (
               body.type === "permission-options" ||
               body.type === "permission-hello" ||
@@ -1709,6 +1737,16 @@ export async function registerSessions(
                 await finish(session.id);
                 return;
               }
+              if (live.handOver === "attached") {
+                // The app's next run answers for a session that was already approved by the computer's own policy,
+                // which the lookup above checked again. The viewer is on its way back and hears it on arrival.
+                live.handOver = undefined;
+                live.resumable = body.accepted && body.resumable === true;
+                live.reattaches = live.resumable && body.reattaches === true;
+                if (!live.resumable)
+                  await finish(session.id, body.accepted ? "ended" : "denied");
+                return;
+              }
               const consent = await pool.query(
                 `WITH transitioned AS (
                   UPDATE view_sessions s SET status=$2
@@ -1745,6 +1783,7 @@ export async function registerSessions(
                 return;
               }
               live.resumable = body.accepted && body.resumable === true;
+              live.reattaches = live.resumable && body.reattaches === true;
               toViewer(live, {
                 type: "consent",
                 accepted: body.accepted,
@@ -1829,6 +1868,7 @@ export async function registerSessions(
           type: "viewer-resumed",
           generation: live.generation,
         });
+        if (!live.machine) send(socket, { type: "host-away" });
       }
     },
   });
@@ -1841,9 +1881,12 @@ export async function registerSessions(
   ) {
     if (!enabled) return [];
     async function load() {
+      const offered = [...entries]
+        .filter(([, entry]) => !entry.closed && entry.handOver === "offered")
+        .map(([id]) => id);
       const result = await pool.query<Session & { controller: string }>(
-        `SELECT s.*,CASE WHEN a.guest_expires_at IS NOT NULL THEN 'Guest helper (no account)' ELSE a.email END AS controller FROM view_sessions s JOIN accounts a ON a.id=s.account_id JOIN machines m ON m.id=s.machine_id WHERE s.machine_id=$1 AND m.revoked_at IS NULL AND s.status='requested' AND ${liveDuration("s", 1)} AND s.created_at>now()-interval '119 seconds' ORDER BY s.created_at LIMIT 1`,
-        [machineId],
+        `SELECT s.*,CASE WHEN a.guest_expires_at IS NOT NULL THEN 'Guest helper (no account)' ELSE a.email END AS controller FROM view_sessions s JOIN accounts a ON a.id=s.account_id JOIN machines m ON m.id=s.machine_id WHERE s.machine_id=$1 AND m.revoked_at IS NULL AND ((s.status='requested' AND s.created_at>now()-interval '119 seconds') OR (s.status='active' AND s.approval='policy' AND s.id=ANY($2::uuid[]))) AND ${liveDuration("s", 1)} ORDER BY s.created_at LIMIT 1`,
+        [machineId, offered],
       );
       return result.rows
         .filter((session) => session.id !== options?.handled)
@@ -1878,6 +1921,32 @@ export async function registerSessions(
       return await load();
     } finally {
       waiting?.finish();
+    }
+  }
+  // The computer's app reports in as a new run, so the run that served its sessions is gone and cannot return to them.
+  // Those the computer's own policy approved are offered to the new run, and the viewer's normal reconnect brings the
+  // picture back. A person's Allow belonged to the run that asked for it, and ends with it.
+  async function hostRestarted(machineId: string) {
+    const live = await pool.query<{ id: string; approval: string }>(
+      "SELECT id,approval FROM view_sessions WHERE machine_id=$1 AND status IN ('connecting','active')",
+      [machineId],
+    );
+    for (const row of live.rows) {
+      const entry = entries.get(row.id);
+      // Only apps that return to a session know how to take one over.
+      if (!entry || entry.closed || !entry.reattaches) continue;
+      const lately = (entry.handedOver ?? []).filter(
+        (at) => performance.now() - at < HAND_OVER_SPAN_MS,
+      );
+      if (row.approval !== "policy" || lately.length >= MAX_HAND_OVERS) {
+        await finish(row.id);
+        continue;
+      }
+      entry.handedOver = [...lately, performance.now()];
+      const gone = entry.machine;
+      detachHost(entry);
+      gone?.terminate();
+      entry.handOver = "offered";
     }
   }
   // Ends sessions that relied on shares that were just revoked.
@@ -1916,6 +1985,7 @@ export async function registerSessions(
     enabled,
     endRelationshipSessions,
     endMachineSessions,
+    hostRestarted,
     stopSession: finish,
   };
 }

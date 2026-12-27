@@ -1547,6 +1547,9 @@ export function LiveView({
                 setOffer(null);
               }
               break;
+            case "host-away":
+              setStatus(`Waiting for ${name}…`);
+              break;
             case "ended":
               finish("Session ended.");
               break;
