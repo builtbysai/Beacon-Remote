@@ -146,7 +146,7 @@ test("late sign-in readiness cannot survive cancellation, expiry or permission l
         return signInReady;
       },
     }),
-    /timed out/,
+    /No answer yet/,
   );
   await assert.rejects(
     waitForRestartAccess({
@@ -263,7 +263,7 @@ test("cancellation discards late observations and the wait has a monotonic deadl
         clock += ms;
       },
     }),
-    /timed out/,
+    /No answer yet/,
   );
   clock = 0;
   await assert.rejects(
@@ -276,6 +276,6 @@ test("cancellation discards late observations and the wait has a monotonic deadl
         return [{ ...machine, hostInstanceId: "late-host" }];
       },
     }),
-    /timed out/,
+    /No answer yet/,
   );
 });
