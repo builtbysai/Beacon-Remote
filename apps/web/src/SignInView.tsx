@@ -126,6 +126,8 @@ export function SignInView({
   const desktopSaidAt = useRef(0);
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
+  /** What ended the last connection, in a word (see `SignInConnection.cause`). */
+  const lastCause = useRef("");
   // One connection throughout (ADR 0068): no handoff to a second connection; a drop reconnects the same way.
   const oneConnection = useRef(false);
   useEffect(() => {
@@ -895,7 +897,9 @@ export function SignInView({
     };
     const endForGood = () => {
       setEnded(true);
-      setStatus("Connection lost.");
+      // The word says where to look when someone reports it; nothing private.
+      const cause = lastCause.current;
+      setStatus(cause ? `Connection lost (${cause}).` : "Connection lost.");
     };
     const rewake = () => {
       if (
@@ -1117,7 +1121,7 @@ export function SignInView({
             (ready) => {
               if (!disposed) setInput(ready);
             },
-            () => connection.current?.fail(),
+            (cause) => connection.current?.fail(cause),
             () => touchModeRef.current,
             (message) => {
               if (!disposed) setStatus(message);
@@ -1133,6 +1137,7 @@ export function SignInView({
         },
         ended: (reason) => {
           if (!disposed) {
+            lastCause.current = connection.current?.cause ?? "";
             setInput(false);
             setPicture(false);
             setIdleWarning(false);
@@ -1267,7 +1272,7 @@ export function SignInView({
     document.addEventListener("fullscreenchange", fullscreenChange);
     const firstFrame = setTimeout(() => {
       if ((video.current?.readyState ?? 0) < 2) {
-        if (connection.current) connection.current.fail();
+        if (connection.current) connection.current.fail("no-picture");
         else abort.abort();
       }
     }, 10000);

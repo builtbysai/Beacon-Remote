@@ -41,6 +41,16 @@ struct Idle {
     minutes: Option<u32>,
     used: u64,
 }
+impl State {
+    /// Ends this authority. The first cause goes to the diagnostic log; everything after it only sees an ended scope.
+    fn end(&mut self, cause: std::fmt::Arguments) {
+        if !self.ended {
+            signin_worker::trace(&format!("authority: ended first by {cause}"));
+        }
+        self.ended = true;
+        self.peer = false;
+    }
+}
 pub(crate) struct ScopeOwner(pub Option<Arc<SignInScope>>);
 impl Drop for ScopeOwner {
     fn drop(&mut self) {
@@ -123,8 +133,7 @@ impl SignInScope {
             || state.console != console
             || !bounded_deadline(deadline, now)
         {
-            state.ended = true;
-            state.peer = false;
+            state.end(format_args!("a renewal that did not fit it"));
             return Err("Sign-in authority ended".into());
         }
         state.deadline = deadline;
@@ -160,10 +169,18 @@ impl SignInScope {
             allowed.saturating_sub(quiet),
         ))
     }
+    #[track_caller]
     pub fn stop(&self) {
+        let from = std::panic::Location::caller();
+        self.end(format_args!("{}:{}", from.file(), from.line()));
+    }
+    /// As `stop`, with what went wrong (states and errors only, never content).
+    pub(crate) fn stop_because(&self, cause: &str) {
+        self.end(format_args!("{cause}"));
+    }
+    fn end(&self, cause: std::fmt::Arguments) {
         if let Ok(mut state) = self.state.lock() {
-            state.ended = true;
-            state.peer = false;
+            state.end(cause);
         }
     }
     /// Somebody at the computer pressed Stop.
@@ -185,7 +202,7 @@ impl SignInScope {
             .lock()
             .map_err(|_| "Sign-in authority unavailable")?;
         if state.ended || tick() >= state.deadline || self.local_stop.load(Ordering::Acquire) {
-            state.ended = true;
+            state.end(format_args!("its end before the viewer connected"));
             return Err("Sign-in authority ended".into());
         }
         state.peer = true;
@@ -207,12 +224,12 @@ impl SignInScope {
             }
         };
         if !system || !signin_worker::on_console_desktop(console) {
-            self.stop();
-            return Err(format!(
+            let error = format!(
                 "Sign-in desktop unavailable (check {})",
                 signin_worker::DESKTOP_CHECK.load(std::sync::atomic::Ordering::Relaxed)
-            )
-            .into());
+            );
+            self.stop_because(&error);
+            return Err(error.into());
         }
         Ok(())
     }
@@ -276,8 +293,15 @@ impl SignInScope {
             .lock()
             .map_err(|_| "Sign-in authority unavailable")?;
         if state.ended || now >= state.deadline || self.local_stop.load(Ordering::Acquire) {
-            state.ended = true;
-            state.peer = false;
+            let stopped = self.local_stop.load(Ordering::Acquire);
+            state.end(format_args!(
+                "{}",
+                if stopped {
+                    "Stop at this computer, or its notice closing"
+                } else {
+                    "its deadline"
+                }
+            ));
             return Err("Sign-in authority ended".into());
         }
         if need_peer && !state.peer {
