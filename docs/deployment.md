@@ -5,9 +5,24 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 26, eighth release (backend, web and Windows downloads): `9490a9fc89513ea53cc658ddee63bda35b336759` (main after
+PR #326: all displays in one picture, ADR 0041; a terminal closed as it starts leaves no shell running) is the current
+Remote production release. All four checks passed on its content. Nobody was connected and no pairing code was waiting.
+Backup success, rollback tags `rollback-5e10441d`, no new migration, verify passed, about 23 seconds down, `/health` and
+`/ready` 200, no backend errors, ten health checks passed. Downloads last: `BeaconRemoteSetup-91c942ec.exe` (SHA-256
+`82e3337b…`) with its update zip; no Windows code changed between it and the release. The files served by the site are
+byte-identical to the built ones. Previous manifest kept as `manifest.json.497b990a`. The Android app stays `92610474`.
+This installer reports where each display is, which servers before this release refuse: going back means putting the
+previous manifest and installer back too. Not run: two real displays in one picture.
+
+December 26, seventh release (backend, web and Windows downloads): `5e10441ddc0b2d507d1040c79711e865c0cac3da` (main after
+PRs #324 and #325: restart by a person you allow, ADR 0083; a calmer viewer; Stop at the computer stays stopped; emailed
+confirmations wait for a press) was the Remote production release before. Rollback tags `rollback-c6c18620`, migration
+040, about 22 seconds down, ten health checks passed. Downloads: `BeaconRemoteSetup-497b990a.exe` (SHA-256 `9291d536…`).
+
 December 26, sixth release (backend, web and Windows downloads): `c6c186202da70c62e4c85b9932731c7b8be4426f` (main after
 PRs #321, #322 and #323: a terminal and tunnels on the owner's connection, ADR 0080 and 0082; Cancel ends a pairing code;
-the site moves smoothly, installs as an app and starts offline) is the current Remote production release. All four checks
+the site moves smoothly, installs as an app and starts offline) was the Remote production release before. All four checks
 passed on its content. Nobody was connected and no pairing code was waiting. Backup success, rollback tags
 `rollback-625dd62c`, no new migration, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend
 errors, ten health checks passed. Downloads last: `BeaconRemoteSetup-8ec0770f.exe` (SHA-256 `2e53fb5a…`) with its update
