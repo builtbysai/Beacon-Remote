@@ -6,6 +6,7 @@ import { DataPanel } from "./DataPanel.js";
 import { MfaPanel } from "./MfaPanel.js";
 import { SignInSettings } from "./SignInMethods.js";
 import { TeamPanel } from "./TeamPanel.js";
+import { when } from "./when.js";
 import { api } from "./api.js";
 import { AccountIdentity } from "./AccountIdentity.js";
 import { ThemeChoice, type Theme } from "./ThemePicker.js";
@@ -143,11 +144,11 @@ export function activityLabel(action: string) {
     case "signin.authority.locally_disabled":
       return "Sign-in screen access turned off at the computer";
     case "signin.lease.requested":
-      return "Sign-in screen opened";
+      return "Connection opened";
     case "signin.lease.stopped":
-      return "Sign-in screen closed";
+      return "Connection closed";
     case "signin.transport.ended":
-      return "Sign-in screen connection ended";
+      return "Connection closed";
     case "signin.wake.requested":
       return "Password prompt brought up";
     case "signin.handoff.ready":
@@ -342,7 +343,7 @@ export function AccountPanels({
               disabled={!visibleEvents.length}
               onClick={exportEvents}
             >
-              Export shown rows
+              Export
             </button>
           </div>
         </div>
@@ -373,7 +374,6 @@ export function AccountPanels({
                 </button>
               ))}
             </div>
-            <span>{visibleEvents.length} shown</span>
           </div>
           {loading && events === null ? (
             <p className="workspace-panel-empty" role="status">
@@ -416,8 +416,11 @@ export function AccountPanels({
                     {subject(event)}
                     {event.actor ? ` · by ${event.actor}` : ""}
                   </span>
-                  <time dateTime={event.occurredAt}>
-                    {new Date(event.occurredAt).toLocaleString()}
+                  <time
+                    dateTime={event.occurredAt}
+                    title={new Date(event.occurredAt).toLocaleString()}
+                  >
+                    {when(event.occurredAt)}
                   </time>
                 </li>
               ))}

@@ -36,6 +36,7 @@ import { ThemePicker, readTheme, saveTheme } from "./ThemePicker.js";
 import { WorkspaceIcon, workspaceItems } from "./WorkspaceIcon.js";
 import { resolveViewRequest } from "./view-request.js";
 import { readView, forgetView } from "./resume-view.js";
+import type { SharedAccess } from "./useSessionRequest.js";
 import {
   waitForRestartAccess,
   type RestartStage,
@@ -244,7 +245,11 @@ function App() {
     name: string;
     machineId?: string;
     displayId?: string;
+    // Set for a computer that somebody else shares.
+    shared?: SharedAccess;
   } | null>(null);
+  const viewNow = useRef(view);
+  viewNow.current = view;
   useEffect(() => {
     setView(null);
     setError("");
@@ -416,7 +421,12 @@ function App() {
     void resolveViewRequest(
       api<ViewGrant>(`sessions/${previous.id}/resume`, {}),
       () => context.active,
-      (grant) => setView({ grant, name: previous.name }),
+      (grant) =>
+        setView({
+          grant,
+          name: previous.name,
+          machineId: previous.machineId,
+        }),
       (unused) => api(`sessions/${unused.id}/stop`, {}),
     ).catch(() => forgetView());
   }, [page, signedIn]);
@@ -496,10 +506,63 @@ function App() {
       setSwitching(null);
     }
   }
+  // From watching to controlling a computer whose owner already allowed both.
+  async function takeControl() {
+    const machine = machines?.find((entry) => entry.id === view?.machineId);
+    if (!view || !machine) return;
+    const { displayId } = view;
+    connecting.current?.abort();
+    setSwitching({ machineId: machine.id, name: machine.name });
+    try {
+      await api(`sessions/${view.grant.id}/stop`, {}).catch(() => {});
+      forgetView();
+      setView(null);
+      if (displayId) await testVideo(machine, "desktop:control", displayId);
+      else await connect(machine, false, view.grant.id);
+    } finally {
+      setSwitching(null);
+    }
+  }
+  // The same computer, display and access once more, after the connection ended.
+  async function reconnectView() {
+    if (view?.shared) {
+      const { shared, name } = view;
+      await resolveViewRequest(
+        api<ViewGrant>(`relationships/${shared.id}/sessions`, {
+          capability: shared.capability,
+        }),
+        // Leaving the page or closing the ended session withdraws the request.
+        () => viewNow.current === view,
+        (grant) => setView({ grant, name, shared }),
+        (unused) => api(`sessions/${unused.id}/stop`, {}),
+      );
+      return;
+    }
+    const machine = machines?.find((entry) => entry.id === view?.machineId);
+    if (!view || !machine) return;
+    const { displayId } = view;
+    const capability = view.grant.capability ?? "desktop:view";
+    connecting.current?.abort();
+    setSwitching({ machineId: machine.id, name: machine.name });
+    try {
+      // The computer may be locked by now; Connect finds the way in.
+      if (capability === "desktop:control" && !displayId) {
+        forgetView();
+        setView(null);
+        await connect(machine, false, view.grant.id);
+      } else {
+        setView(null);
+        await testVideo(machine, capability, displayId);
+      }
+    } finally {
+      setSwitching(null);
+    }
+  }
   const [switching, setSwitching] = useState<{
     machineId: string;
     name: string;
-    label: string;
+    // The display it moves to; without one it connects again.
+    label?: string;
   } | null>(null);
 
   function openSignIn(
@@ -558,7 +621,12 @@ function App() {
    * sign-in screen it brings the password prompt up if needed and opens the sign-in view, which continues to the
    * desktop after signing in; otherwise it opens the desktop.
    */
-  async function connect(machine: Machine, terminal = false) {
+  async function connect(
+    machine: Machine,
+    terminal = false,
+    // The session this one takes over from, which has ended.
+    endedDesktop?: string,
+  ) {
     // One way in at a time: a second Connect while a password prompt is being brought up replaces the first, and a
     // wake that finishes after the person moved on opens nothing.
     connecting.current?.abort();
@@ -606,7 +674,7 @@ function App() {
             return;
           }
           if (ready) {
-            openSignIn(machine, undefined, terminal);
+            openSignIn(machine, endedDesktop, terminal);
             return;
           }
           // One connection throughout: no second (desktop helper) connection to fall back to; say what happened.
@@ -617,7 +685,7 @@ function App() {
             return;
           }
         } else {
-          openSignIn(machine, undefined, terminal);
+          openSignIn(machine, endedDesktop, terminal);
           return;
         }
       }
@@ -637,7 +705,7 @@ function App() {
         );
         if (attempt.signal.aborted || connecting.current !== attempt) return;
         if (ready) {
-          openSignIn(machine, undefined, terminal);
+          openSignIn(machine, endedDesktop, terminal);
           return;
         }
         setError(
@@ -990,21 +1058,27 @@ function App() {
   }
 
   const visibleMachines = favouritesFirst(
-    (machines ?? []).filter(
-      (machine) =>
-        // Temporary support computers live in Assist, not in the everyday list.
-        !machine.temporary &&
-        matchesSearch(machine, search.trim()) &&
-        inChoice(machine, groupFilter) &&
-        // Revoked computers stay out of the everyday list; they have their own filter.
-        (filter === "all"
-          ? !machine.revokedAt
-          : (machine.revokedAt
-              ? "revoked"
-              : !stale && machine.online
-                ? "online"
-                : "offline") === filter),
-    ),
+    (machines ?? [])
+      .filter(
+        (machine) =>
+          // Temporary support computers live in Assist, not in the everyday list.
+          !machine.temporary &&
+          matchesSearch(machine, search.trim()) &&
+          inChoice(machine, groupFilter) &&
+          // Revoked computers stay out of the everyday list; they have their own filter.
+          (filter === "all"
+            ? !machine.revokedAt
+            : (machine.revokedAt
+                ? "revoked"
+                : !stale && machine.online
+                  ? "online"
+                  : "offline") === filter),
+      )
+      // What can be used right now comes first; the rest keeps its order.
+      .sort(
+        (one, other) =>
+          Number(!stale && other.online) - Number(!stale && one.online),
+      ),
   );
   const tags = tagsInUse(
     (machines ?? []).filter(
@@ -1149,7 +1223,7 @@ function App() {
           <>
             <AssistPanel
               sessionActive={view !== null}
-              onClaimed={(grant, name) => {
+              onClaimed={(grant, name, shared) => {
                 if (
                   assistEpoch.current !== assistGeneration ||
                   window.location.hash !== "#assist" ||
@@ -1157,7 +1231,7 @@ function App() {
                 ) {
                   return false;
                 }
-                setView({ grant, name });
+                setView({ grant, name, shared });
                 return true;
               }}
             />
@@ -1166,6 +1240,7 @@ function App() {
                 key={view.grant.id}
                 grant={view.grant}
                 name={view.name}
+                onReconnect={view.shared && reconnectView}
                 onClose={() => setView(null)}
               />
             )}
@@ -1524,23 +1599,30 @@ function App() {
                         ["all", "Active"],
                         ["online", "Online"],
                         ["offline", "Offline"],
-                        ["revoked", "Revoked"],
+                        ["revoked", "Removed"],
                       ] as const
-                    ).map(([value, label]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        className="chip"
-                        aria-pressed={filter === value}
-                        onClick={() => {
-                          setFilter(value);
-                          setSelected(null);
-                        }}
-                      >
-                        {label}
-                        <span>{statusCounts[value]}</span>
-                      </button>
-                    ))}
+                    )
+                      .filter(
+                        ([value]) =>
+                          value !== "revoked" ||
+                          statusCounts.revoked > 0 ||
+                          filter === "revoked",
+                      )
+                      .map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className="chip"
+                          aria-pressed={filter === value}
+                          onClick={() => {
+                            setFilter(value);
+                            setSelected(null);
+                          }}
+                        >
+                          {label}
+                          <span>{statusCounts[value]}</span>
+                        </button>
+                      ))}
                   </div>
                   {groups.length + tags.length > 0 && (
                     <select
@@ -1702,12 +1784,19 @@ function App() {
                                     ? lastSeen(machine.lastSeenAt)
                                     : "Never"}
                       </span>
-                      {live ||
-                      (!machine.revokedAt &&
-                        controlEnabled &&
-                        machine.accessMode === "trusted" &&
-                        (machine.bootState === "locked" ||
-                          machine.bootState === "signed-out")) ? (
+                      {minimized && view?.machineId === machine.id ? (
+                        <button
+                          className="device-open"
+                          onClick={() => setMinimized(false)}
+                        >
+                          Return
+                        </button>
+                      ) : live ||
+                        (!machine.revokedAt &&
+                          controlEnabled &&
+                          machine.accessMode === "trusted" &&
+                          (machine.bootState === "locked" ||
+                            machine.bootState === "signed-out")) ? (
                         <button
                           className="device-open"
                           disabled={
@@ -1822,9 +1911,7 @@ function App() {
           {view && minimized && (
             <div className="live-pill" role="status">
               <span className="live-pill-dot" aria-hidden="true" />
-              <span>
-                <strong>{view.name}</strong> is connected
-              </span>
+              <strong title={`${view.name} is connected`}>{view.name}</strong>
               <button onClick={() => setMinimized(false)}>Return</button>
               <button
                 className="live-pill-end"
@@ -1847,7 +1934,11 @@ function App() {
                 <div className="viewer-identity">
                   <div className="viewer-identity-text">
                     <strong>{switching.name}</strong>
-                    <span role="status">Switching to {switching.label}…</span>
+                    <span role="status">
+                      {switching.label
+                        ? `Switching to ${switching.label}…`
+                        : "Connecting…"}
+                    </span>
                   </div>
                 </div>
               </header>
@@ -1885,6 +1976,16 @@ function App() {
               displays={viewHost?.displays ?? []}
               displayId={view.displayId}
               onSwitchDisplay={(id) => void switchDisplay(id)}
+              onReconnect={
+                viewHost && !viewHost.revokedAt ? reconnectView : undefined
+              }
+              onTakeControl={
+                controlEnabled &&
+                viewHost?.accessMode === "trusted" &&
+                viewHost.allowControl
+                  ? () => void takeControl()
+                  : undefined
+              }
               onOpenWindowsSignIn={
                 canOpenSignInFromDesktop
                   ? () => openSignInFromDesktop(viewHost, view.grant.id)

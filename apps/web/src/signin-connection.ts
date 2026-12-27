@@ -251,7 +251,7 @@ export class SignInConnection {
       )
         this.end("unavailable");
     });
-    this.callbacks.status("Connecting to Windows sign-in…");
+    this.callbacks.status("Connecting…");
   }
   private send(message: unknown) {
     if (

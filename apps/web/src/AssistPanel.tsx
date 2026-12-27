@@ -2,13 +2,17 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api.js";
 import type { ViewGrant } from "./LiveView.js";
 import { SupportSessions } from "./SupportSessions.js";
-import { useSessionRequest } from "./useSessionRequest.js";
+import { useSessionRequest, type SharedAccess } from "./useSessionRequest.js";
 
 export function AssistPanel({
   onClaimed,
   sessionActive = false,
 }: {
-  onClaimed: (grant: ViewGrant, name: string) => boolean | void;
+  onClaimed: (
+    grant: ViewGrant,
+    name: string,
+    shared?: SharedAccess,
+  ) => boolean | void;
   sessionActive?: boolean;
 }) {
   const [code, setCode] = useState("");
@@ -57,7 +61,11 @@ export function AssistPanel({
           `relationships/${id}/sessions`,
           { capability },
         );
-        return { grant, name: grant.machineName };
+        return {
+          grant,
+          name: grant.machineName,
+          shared: { id, capability },
+        };
       });
     } catch (failure) {
       setError(

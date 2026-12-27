@@ -209,6 +209,7 @@ export function ForgotForm({ onSignIn }: { onSignIn: () => void }) {
   );
 }
 
+/** Waits for a press: mail scanners open links, and must not confirm an account somebody else made with this address. */
 export function VerifyEmail({
   token,
   onDone,
@@ -216,16 +217,18 @@ export function VerifyEmail({
   token: string;
   onDone: () => void;
 }) {
-  const [state, setState] = useState<"working" | "ok" | "failed">("working");
-  useEffect(() => {
-    let live = true;
-    api("signup/verify", { token })
-      .then(() => live && setState("ok"))
-      .catch(() => live && setState("failed"));
-    return () => {
-      live = false;
-    };
-  }, [token]);
+  const [state, setState] = useState<"ready" | "working" | "ok" | "failed">(
+    "ready",
+  );
+  async function confirm() {
+    setState("working");
+    try {
+      await api("signup/verify", { token });
+      setState("ok");
+    } catch {
+      setState("failed");
+    }
+  }
   return (
     <>
       <h1>
@@ -233,9 +236,13 @@ export function VerifyEmail({
           ? "Email confirmed"
           : state === "failed"
             ? "That link did not work"
-            : "Confirming…"}
+            : "Confirm your email"}
       </h1>
-      {state === "working" && <p role="status">One moment.</p>}
+      {(state === "ready" || state === "working") && (
+        <button disabled={state === "working"} onClick={() => void confirm()}>
+          {state === "working" ? "Confirming…" : "Confirm email"}
+        </button>
+      )}
       {state === "ok" && (
         <>
           <p role="status">Your account is ready and you are signed in.</p>

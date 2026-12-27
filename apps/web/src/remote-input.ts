@@ -498,6 +498,14 @@ export function attachRemoteInput(
           x: action.x,
           y: action.y,
         };
+        element.dispatchEvent(
+          new CustomEvent("beacon-pointer", {
+            detail: {
+              x: action.x / display.width,
+              y: action.y / display.height,
+            },
+          }),
+        );
         if (!frame) frame = requestAnimationFrame(flush);
       } else {
         flush();

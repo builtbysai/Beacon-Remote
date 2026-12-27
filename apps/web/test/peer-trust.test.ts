@@ -66,7 +66,8 @@ test("a first connection to a signed computer verifies and remembers its key", a
   const again = await judgeOffer({ ...base, store });
   assert.equal(again.state === "verified" && again.firstUse, false);
   assert.equal(identityNotice(again), null);
-  assert.match(identityNotice(verdict)!, /Key [A-Z2-7-]+ is now remembered/);
+  // Nothing went wrong, so nothing is said; the session's details show the key.
+  assert.equal(identityNotice(verdict), null);
 });
 
 test("a host that sends no proof is reported as unsigned, and nothing is pinned", async () => {

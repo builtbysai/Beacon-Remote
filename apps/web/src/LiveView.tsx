@@ -28,6 +28,7 @@ import { peerLifetime } from "./peer-lifetime.js";
 import { recoverTransport } from "./recover-transport.js";
 import { networkNudge, reconnectUntil } from "./reconnect.js";
 import { attachRemoteInput } from "./remote-input.js";
+import { BarsHandle, usePictureZoom, useViewerBars } from "./viewer-bars.js";
 import type { TouchMode } from "./touch-input.js";
 import type { DisplayInfo, SessionPermission } from "@beacon-remote/protocol";
 import { api, ApiError } from "./api.js";
@@ -65,6 +66,12 @@ import {
   permissionRequests,
   type PermissionRequestView,
 } from "./permission-requests.js";
+
+// The one thing worth saying while all is well, and only to somebody with a keyboard.
+const CONTROLLING =
+  typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches
+    ? ""
+    : "Shift+Esc gives your keyboard back.";
 
 export type ViewGrant = {
   id: string;
@@ -128,6 +135,9 @@ const shortLabels: Record<string, string> = {
   Record: "Record",
   "Stop recording": "Stop",
   "Restart computer": "Restart",
+  "Take control": "Control",
+  "Zoom in": "Zoom",
+  "Whole screen": "Zoom",
   "Full screen": "Full screen",
   "Exit full screen": "Full screen",
 };
@@ -182,6 +192,8 @@ export function LiveView({
   identityKey,
   onFirstFrame,
   onOpenWindowsSignIn,
+  onReconnect,
+  onTakeControl,
 }: {
   grant: ViewGrant;
   name: string;
@@ -193,6 +205,10 @@ export function LiveView({
   // Called once, when the first frame is on screen (the sign-in view waits for it before it goes).
   onFirstFrame?: () => void;
   onOpenWindowsSignIn?: () => Promise<boolean>;
+  // Opens the same computer again after the connection ended.
+  onReconnect?: () => Promise<void>;
+  // Opens it with control at once, where no one has to be asked for that.
+  onTakeControl?: () => void;
   // Hide the viewer and show the device list while the session stays connected.
   onMinimize?: () => void;
   minimized?: boolean;
@@ -958,11 +974,11 @@ export function LiveView({
             setStatus(
               grant.source === "desktop"
                 ? controlling && controlGranted
-                  ? "Connected — you have control. Shift+Esc gives your keyboard back."
+                  ? CONTROLLING
                   : controlling
-                    ? "Connected — view only. Control was not allowed on the computer."
-                    : "Connected — view only."
-                : "Connected — synthetic video only.",
+                    ? "Control was not allowed on the computer. You are watching."
+                    : ""
+                : "",
             );
         },
         () => {
@@ -1001,21 +1017,18 @@ export function LiveView({
         (ready) => {
           setControlReady(ready);
           if (!ready) setInputRoundTripMillis(null);
-          if (upgraded && ready)
-            setStatus(
-              "Connected — you have control. Shift+Esc gives your keyboard back.",
-            );
+          if (upgraded && ready) setStatus(CONTROLLING);
         },
         () => {
           if (!upgraded) {
-            finish("Control connection ended. Request control again.");
+            finish("The connection ended.");
           } else if (!closed && inputChannel === channel) {
             const dispose = detachInput;
             detachInput = undefined;
             inputChannel = undefined;
             dispose?.();
             channel.close();
-            setStatus("Connected — view only. Added control ended.");
+            setStatus("Control ended. You are watching.");
           }
         },
         () => touchModeRef.current,
@@ -1225,7 +1238,7 @@ export function LiveView({
         !resumable &&
         ["disconnected", "failed", "closed"].includes(pc.connectionState)
       ) {
-        finish("Control connection ended. Request control again.");
+        finish("The connection ended.");
         return;
       }
       peer.update(pc.connectionState);
@@ -1233,11 +1246,11 @@ export function LiveView({
         setStatus(
           grant.source === "desktop"
             ? controlling && controlGranted
-              ? "Connected — you have control. Shift+Esc gives your keyboard back."
+              ? CONTROLLING
               : controlling
-                ? "Connected — view only. Control was not allowed on the computer."
-                : "Connected — view only."
-            : "Connected — synthetic video only.",
+                ? "Control was not allowed on the computer. You are watching."
+                : ""
+            : "",
         );
       }
     };
@@ -1387,7 +1400,7 @@ export function LiveView({
                 wasResumable.current = resumable ? grant.id : "";
                 // The person at the computer may allow viewing but not the control that was asked for.
                 if (message.control === false) controlGranted = false;
-                if (resumable) rememberView({ id: grant.id, name });
+                if (resumable) rememberView({ id: grant.id, name, machineId });
                 approvedAt ??= performance.now();
                 setTimings((current) => ({
                   ...current,
@@ -1598,10 +1611,15 @@ export function LiveView({
   // A pending transport replacement must never suppress Stop on navigation or
   // unmount. This cleanup does not run between attempts of the same grant.
   useEffect(() => () => stop.current(), [grant]);
+  // The end, a pause and the wait for the first picture are told over the picture, once.
+  const statusLine =
+    ended || peerPaused || frames === 0
+      ? ""
+      : !driving && controlling
+        ? "You are watching. Take or ask for control under the people button."
+        : status;
   const hasNotice =
-    ended ||
-    peerPaused ||
-    frames === 0 ||
+    Boolean(statusLine) ||
     Boolean(permissionView.status) ||
     Boolean(identity && identityNotice(identity)) ||
     recordingSince !== null ||
@@ -1610,6 +1628,18 @@ export function LiveView({
     Boolean(displayError) ||
     restartStep !== "" ||
     Boolean(restartError);
+  const [again, setAgain] = useState(false);
+  const zoom = usePictureZoom(stage, video);
+  const bars = useViewerBars(
+    frames > 0,
+    ended ||
+      peerPaused ||
+      menuOpen ||
+      filesOpen ||
+      Boolean(offer) ||
+      restartStep !== "" ||
+      permissionView.canCancel,
+  );
   const sendNav = (action: string) =>
     video.current?.dispatchEvent(
       new CustomEvent("beacon-nav", { detail: action }),
@@ -1626,7 +1656,8 @@ export function LiveView({
   return (
     <section
       ref={shell}
-      className={`live-view${minimized ? " minimized" : ""}`}
+      className={`live-view${minimized ? " minimized" : ""}${bars.phone ? " phone" : ""}`}
+      data-bars={bars.away ? "away" : "shown"}
       aria-hidden={minimized}
       data-session-id={grant.id}
       data-control={controlReady ? "granted" : "none"}
@@ -1676,18 +1707,11 @@ export function LiveView({
                 ? "Ended"
                 : peerPaused
                   ? "Paused"
-                  : frames > 0
-                    ? "Connected"
-                    : "Connecting"}
-              {" · "}
-              {grant.source === "desktop"
-                ? controlling || controlReady
-                  ? driving
-                    ? "Mouse and keyboard"
-                    : "Watching"
-                  : "View only"
-                : "Video test"}
-              {grant.expiresAtMillis === 0 ? " · Until stopped" : ""}
+                  : frames === 0
+                    ? "Connecting"
+                    : controlReady && driving
+                      ? "In control"
+                      : "Watching"}
             </span>
           </div>
         </div>
@@ -1727,39 +1751,8 @@ export function LiveView({
       </header>
       <div className="viewer-status" hidden={!hasNotice}>
         <span role="status" data-decoded-frames={frames}>
-          {!driving && status.startsWith("Connected — you have control")
-            ? "Connected — watching. Take or ask for control under the people button."
-            : status}
+          {statusLine}
         </span>
-        {ended && onOpenWindowsSignIn && (
-          <>
-            <button
-              type="button"
-              className="viewer-control"
-              disabled={openingSignIn}
-              onClick={async () => {
-                setOpeningSignIn(true);
-                setSignInError(false);
-                try {
-                  setSignInError(!(await onOpenWindowsSignIn()));
-                } catch {
-                  setSignInError(true);
-                } finally {
-                  setOpeningSignIn(false);
-                }
-              }}
-            >
-              {openingSignIn
-                ? "Opening Windows sign-in…"
-                : "Open Windows sign-in"}
-            </button>
-            {signInError && (
-              <span role="status">
-                Windows sign-in is unavailable. Try again.
-              </span>
-            )}
-          </>
-        )}
         {identity && identityNotice(identity) && (
           <span role="status" className="viewer-identity-notice">
             {identityNotice(identity)}
@@ -1886,6 +1879,16 @@ export function LiveView({
         {restartError && <span role="alert">{restartError}</span>}
         {fileError && <span role="alert">{fileError}</span>}
       </div>
+      {bars.phone && !ended && frames > 0 && (
+        <BarsHandle away={bars.away} onToggle={bars.toggle} />
+      )}
+      {bars.phone && menuOpen && (
+        <div
+          className="viewer-scrim"
+          aria-hidden="true"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
       <div className="v-body">
         {!ended && !minimized && frames > 0 && (
           <div
@@ -1944,6 +1947,27 @@ export function LiveView({
                     new Event("beacon-clipboard-write"),
                   )
                 }
+              />
+            )}
+            {!controlling &&
+              !controlReady &&
+              (onTakeControl || permissionView.options.includes("control")) && (
+                <RailButton
+                  icon="touch"
+                  label="Take control"
+                  disabled={permissionView.busy || peerPaused}
+                  onClick={
+                    onTakeControl ??
+                    (() => permissions.current?.request("control"))
+                  }
+                />
+              )}
+            {bars.phone && zoom.canZoom && (
+              <RailButton
+                icon="zoom"
+                label={zoom.zoomed ? "Whole screen" : "Zoom in"}
+                pressed={zoom.zoomed}
+                onClick={zoom.toggle}
               />
             )}
             {(fileReady || driveReady) && (
@@ -2028,7 +2052,7 @@ export function LiveView({
         )}
         <div
           ref={stage}
-          className={`viewer-stage ${scale === "fit" ? "fit" : "actual"}`}
+          className={`viewer-stage ${zoom.zoomed ? "zoomed" : scale === "fit" ? "fit" : "actual"}`}
           // Pinch to zoom while viewing only (review R26); while controlling, touch belongs to the remote device.
           onTouchStart={(event) => {
             if (!controlReady && event.touches.length === 2)
@@ -2090,7 +2114,7 @@ export function LiveView({
               })
             }
             style={
-              natural && (scale === "150" || scale === "200")
+              natural && !zoom.zoomed && (scale === "150" || scale === "200")
                 ? {
                     width: (natural.width * Number(scale)) / 100,
                     height: (natural.height * Number(scale)) / 100,
@@ -2116,9 +2140,54 @@ export function LiveView({
             />
           ))}
           {(frames === 0 || ended) && (
-            <p className="viewer-placeholder" aria-hidden="true">
-              {status}
-            </p>
+            <div className="viewer-placeholder" role="status">
+              <span>{status || "Connecting…"}</span>
+              {ended && onReconnect && (
+                <button
+                  type="button"
+                  disabled={again}
+                  onClick={() => {
+                    setAgain(true);
+                    void onReconnect()
+                      .catch(() =>
+                        setStatus(
+                          "Could not connect. The computer may be offline or the access may have ended.",
+                        ),
+                      )
+                      .finally(() => setAgain(false));
+                  }}
+                >
+                  {again ? "Connecting…" : "Connect again"}
+                </button>
+              )}
+              {ended && onOpenWindowsSignIn && (
+                <>
+                  <button
+                    type="button"
+                    className="viewer-control"
+                    disabled={openingSignIn}
+                    onClick={async () => {
+                      setOpeningSignIn(true);
+                      setSignInError(false);
+                      try {
+                        setSignInError(!(await onOpenWindowsSignIn()));
+                      } catch {
+                        setSignInError(true);
+                      } finally {
+                        setOpeningSignIn(false);
+                      }
+                    }}
+                  >
+                    {openingSignIn
+                      ? "Opening Windows sign-in…"
+                      : "Open Windows sign-in"}
+                  </button>
+                  {signInError && (
+                    <small>Windows sign-in is unavailable. Try again.</small>
+                  )}
+                </>
+              )}
+            </div>
           )}
           {peerPaused && !ended && (
             <p className="viewer-paused" role="status">
@@ -2128,13 +2197,12 @@ export function LiveView({
           )}
           {permissionView.canCancel && !ended && (
             <div className="viewer-sheet" role="status">
-              <strong>Waiting for the person to answer</strong>
-              <span>{permissionView.status}</span>
+              <strong>{permissionView.status}</strong>
               <button
                 className="viewer-control"
                 onClick={() => permissions.current?.cancel()}
               >
-                Cancel access request
+                Cancel
               </button>
             </div>
           )}
@@ -2190,7 +2258,7 @@ export function LiveView({
                 </dd>
               </div>
               <div>
-                <dt>Network RTT</dt>
+                <dt>Delay</dt>
                 <dd>
                   {roundTripMillis === null
                     ? "—"
@@ -2198,6 +2266,13 @@ export function LiveView({
                 </dd>
               </div>
             </dl>
+            {identity &&
+              (identity.state === "verified" ||
+                identity.state === "changed") && (
+                <p className="v-identity">
+                  Identity key <code>{identity.code}</code>
+                </p>
+              )}
           </div>
           <p className="viewer-group" data-g="view" data-label>
             View
