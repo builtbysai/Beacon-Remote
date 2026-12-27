@@ -511,7 +511,10 @@ impl PeerConnectionEventHandler for Handler {
             }
             RTCPeerConnectionState::Disconnected
             | RTCPeerConnectionState::Failed
-            | RTCPeerConnectionState::Closed => self.scope.stop(),
+            | RTCPeerConnectionState::Closed => {
+                self.scope
+                    .stop_because(&format!("the viewer's connection: {state}"));
+            }
             _ => {}
         }
     }
@@ -1164,12 +1167,15 @@ async fn input(
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
             },
-            Some(DataChannelEvent::OnClose|DataChannelEvent::OnError)|None=>return Err(rejected()),
+            Some(DataChannelEvent::OnClose|DataChannelEvent::OnError)|None=>return Err("closed by the viewer".into()),
             _=>{},
         }
     }}}.await;
     // Input's watchdog/Drop owns bounded release on the original desktop.
-    scope.stop();
+    match &result {
+        Err(error) => scope.stop_because(&format!("the input lane: {error}")),
+        Ok(()) => scope.stop(),
+    }
     if let Some(adapter) = adapter {
         let until = Instant::now() + Duration::from_millis(3100);
         while !adapter.cleanup_confirmed() && Instant::now() < until {

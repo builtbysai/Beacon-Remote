@@ -88,9 +88,14 @@ impl Banner {
         let thread = std::thread::Builder::new()
             .name("signin-banner".into())
             .spawn(move || {
-                let _ = run(&controller, &stop, &owned_close);
+                let ended = run(&controller, &stop, &owned_close);
                 // Losing the notice must not leave sharing invisible: end the scope.
                 if !owned_close.load(Ordering::Acquire) {
+                    crate::signin_worker::trace(&match ended {
+                        Err(error) => format!("notice: could not be shown: {error}"),
+                        Ok(()) if stop.load(Ordering::Acquire) => "notice: Stop".into(),
+                        Ok(()) => "notice: its window was closed".into(),
+                    });
                     stop.store(true, Ordering::Release);
                 }
             })?;
