@@ -562,7 +562,8 @@ sudo systemctl start beacon-remote-restore-drill.service   # first drill now; se
 `beacon-remote-health.timer` runs `infrastructure/oracle/beacon-remote-health.sh` every five minutes. It checks the
 site's `/ready`, the backend, web, database and relay containers, disk space (85%), the TLS certificate (14 days),
 the last database backup (36 hours) and relay quota pressure (coturn refusing allocations). A problem is mailed after
-two failures in a row, again every six hours while it lasts, and once when it clears. Mail uses the backend's Resend
+two failures in a row as one email for everything that fails, again when another check joins, once a day while it lasts,
+and once when everything passes ([0084](decisions/0084-emails-that-say-what-changed.md)). Mail uses the backend's Resend
 key and sender from `production-media.env` and goes to the address in `/etc/beacon-remote/alert-to` (mode 0600, one
 line). Install once:
 

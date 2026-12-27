@@ -89,6 +89,14 @@ try {
       "issued_at_ms",
       "signature",
     ],
+    account_notices: [
+      "id",
+      "account_id",
+      "kind",
+      "detail",
+      "browser",
+      "created_at",
+    ],
     sign_in_failures: ["account_id", "failures", "since", "warned_at"],
     account_mfa: [
       "account_id",
@@ -120,8 +128,15 @@ try {
       "created_at",
     ],
     account_invitations: ["token_hash", "expires_at", "claimed_at"],
-    accounts: ["id", "email", "password_hash", "created_at"],
-    browser_sessions: ["token_hash", "account_id", "expires_at", "viewer_key"],
+    accounts: ["id", "email", "password_hash", "created_at", "optional_mail"],
+    browser_sessions: [
+      "token_hash",
+      "account_id",
+      "expires_at",
+      "viewer_key",
+      "browser",
+      "time_zone",
+    ],
     enrollments: [
       "code_hash",
       "account_id",

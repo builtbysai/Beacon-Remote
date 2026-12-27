@@ -16,7 +16,7 @@ DECLARE
     'email_verifications','session_quality','team_members','support_links',
     'support_messages','wake_requests','machine_restarts','boot_agents',
     'signin_endpoints','signin_leases','passkeys','signin_links',
-    'viewer_browsers','viewer_approvals'
+    'viewer_browsers','viewer_approvals','account_notices'
   ];
   present text[];
   item text;

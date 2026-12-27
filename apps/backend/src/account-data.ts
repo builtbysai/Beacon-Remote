@@ -22,7 +22,11 @@ export function registerAccountData(
   sameOrigin: (request: FastifyRequest) => boolean,
   mfa: {
     enabled: (account: string) => Promise<boolean>;
-    check: (account: string, code: string) => Promise<boolean>;
+    check: (
+      account: string,
+      code: string,
+      request: FastifyRequest,
+    ) => Promise<boolean>;
   },
   clearSession: (reply: FastifyReply) => void,
   fresh: (request: FastifyRequest) => Promise<boolean>,
@@ -68,7 +72,8 @@ export function registerAccountData(
       (await passwordMatches(stored, body.password ?? ""));
     const needsCode = await mfa.enabled(account);
     const codeOk =
-      !needsCode || (!!body.code && (await mfa.check(account, body.code)));
+      !needsCode ||
+      (!!body.code && (await mfa.check(account, body.code, request)));
     if (!passwordOk || !codeOk) {
       void reply.code(401).send({ error: "Password or code did not work" });
       return null;
@@ -111,6 +116,10 @@ export function registerAccountData(
       activity: await one(
         `SELECT machine_id AS "machineId",action,occurred_at AS "occurredAt"
          FROM audit_events WHERE account_id=$1 ORDER BY id`,
+      ),
+      emailsAboutChanges: await one(
+        `SELECT kind,detail,browser,created_at AS "createdAt"
+         FROM account_notices WHERE account_id=$1 ORDER BY created_at`,
       ),
       helpers: await one(
         `SELECT r.id,r.machine_id AS "machineId",r.capability,r.expires_at AS "expiresAt",

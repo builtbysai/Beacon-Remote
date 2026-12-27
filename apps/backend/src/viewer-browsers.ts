@@ -13,6 +13,7 @@ import {
   viewerApprovalWire,
   viewerKeyWire,
 } from "../../../packages/protocol/src/index.js";
+import type { Tell } from "./account-notices.js";
 import { machinePolling } from "./machine-polling.js";
 import { consumeSigninNonce, signinValidSignature } from "./signin-shared.js";
 
@@ -40,6 +41,7 @@ export function registerViewerBrowsers(
   owner: (request: FastifyRequest) => Promise<string | null>,
   sameOrigin: (request: FastifyRequest) => boolean,
   stopLeases: (ids: string[]) => Promise<void>,
+  tell: Tell,
 ) {
   async function transaction<T>(work: (client: PoolClient) => Promise<T>) {
     const client = await pool.connect();
@@ -218,9 +220,27 @@ export function registerViewerBrowsers(
       }
       return true;
     });
-    return accepted
-      ? { ok: true }
-      : reply.code(400).send({ error: "Invalid approval" });
+    if (!accepted) return reply.code(400).send({ error: "Invalid approval" });
+    // One email for each browser, however many computers it was approved on.
+    const approved = await pool.query<{ label: string; computers: string[] }>(
+      `SELECT v.label,array_agg(m.name ORDER BY m.name) AS computers
+       FROM unnest($2::text[],$3::uuid[]) AS a(viewer_key,machine_id)
+       JOIN viewer_browsers v ON v.account_id=$1 AND v.viewer_key=a.viewer_key
+       JOIN machines m ON m.id=a.machine_id AND m.account_id=$1 GROUP BY v.id,v.label`,
+      [
+        account,
+        parsed.data.approvals.map((approval) => approval.viewerKey),
+        parsed.data.approvals.map((approval) => approval.machineId),
+      ],
+    );
+    for (const { label, computers } of approved.rows)
+      void tell(
+        account,
+        "browser-approved",
+        [`New browser: ${label}`, `Computers: ${computers.join(", ")}`],
+        request,
+      );
+    return { ok: true };
   });
 
   // Signs that browser out, ends its connections, and has every computer drop its key.

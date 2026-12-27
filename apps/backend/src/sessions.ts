@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { WebSocket } from "ws";
 import { z } from "zod";
+import type { Tell } from "./account-notices.js";
 import type { Config } from "./config.js";
 import { viewerPolling } from "./machine-polling.js";
 import {
@@ -210,6 +211,7 @@ export async function registerSessions(
     create(client: PoolClient): Promise<{ account: string; token: string }>;
     setCookie(reply: FastifyReply, token: string): void;
   },
+  tell: Tell = async () => undefined,
 ) {
   await app.register(websocket, {
     options: { maxPayload: 65536, perMessageDeflate: false },
@@ -932,8 +934,8 @@ export async function registerSessions(
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const machine = await client.query(
-        "SELECT id FROM machines WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL FOR UPDATE",
+      const machine = await client.query<{ name: string }>(
+        "SELECT name FROM machines WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL FOR UPDATE",
         [path.data.id, account],
       );
       const helper = await client.query<{ id: string }>(
@@ -982,6 +984,15 @@ export async function registerSessions(
         ],
       );
       await client.query("COMMIT");
+      void tell(
+        account,
+        "helper-added",
+        [
+          body.data.email,
+          `Can ${body.data.capability === "desktop:control" ? "see and control" : "see"} ${machine.rows[0]!.name}`,
+        ],
+        request,
+      );
       return { id, expiresAtMillis: expiresAt.getTime() };
     } catch (error) {
       await client.query("ROLLBACK");

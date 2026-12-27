@@ -20,7 +20,11 @@ export async function api<T>(
   const response = await fetch(`/api/${path}`, {
     method: body === undefined ? "GET" : "POST",
     credentials: "same-origin",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers: {
+      // So an email can give a time the way this person reads it.
+      "X-Time-Zone": Intl.DateTimeFormat().resolvedOptions().timeZone ?? "",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
   });
