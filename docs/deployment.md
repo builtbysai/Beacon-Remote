@@ -5,8 +5,15 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 27, fourth release (website): `dcf59ea54533038e25ae34c0f0f2994a3ecb5eaa` (main after PR #334: a phone keeps its
+connection through slow moments, Back returns to the page) is the current Remote production release. All four checks
+passed on its content. Nobody was connected and no pairing code was waiting. Backup success, rollback tags
+`rollback-02a78f0b`, no new migration, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend
+errors, ten health checks passed. Downloads unchanged (`a361ef89`, Android `92610474`). Before it, an Android emulator
+with Chrome 159 held one connection to the test VM for 7 minutes. Not run: a real phone.
+
 December 27, third release (backend, web and Windows downloads): `02a78f0b9c60b31cab6da51bdb59677c50d10254` (main after
-PR #333: touch, the pointer, sound, a log of errors and crashes, calmer pages) is the current Remote production release.
+PR #333: touch, the pointer, sound, a log of errors and crashes, calmer pages) came before it.
 All four checks passed on its content. Nobody was connected and no pairing code was waiting. Backup success, rollback
 tags `rollback-1ec6eb0a`, migration 042 applied, verify passed, about 22 seconds down, `/health` and `/ready` 200, no
 backend errors, ten health checks passed. Downloads last: `BeaconRemoteSetup-a361ef89.exe` (SHA-256 `c6b12354…`) with its
