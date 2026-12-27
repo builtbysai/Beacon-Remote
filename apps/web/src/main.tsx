@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { Machine } from "@beacon-remote/protocol";
+import { ALL_DISPLAYS, signinAuthorityState } from "@beacon-remote/protocol";
 import {
-  ALL_DISPLAYS,
-  canShowAllDisplays,
-  signinAuthorityState,
-} from "@beacon-remote/protocol";
-import {
-  readViewPreferences,
+  opensWithAllDisplays,
   saveViewPreferences,
-  startsWithAllDisplays,
 } from "./view-preferences.js";
 import { wakeSignIn } from "./signin-wake.js";
 import { startingLabel } from "./computer-status.js";
@@ -739,13 +734,7 @@ function App() {
     await testVideo(
       machine,
       controlEnabled ? "desktop:control" : "desktop:view",
-      // A computer that asks each time shows its main display unless all were chosen before.
-      canShowAllDisplays(machine.displays ?? []) &&
-        (machine.accessMode === "trusted"
-          ? startsWithAllDisplays(machine.id)
-          : readViewPreferences(machine.id).displays === "all")
-        ? ALL_DISPLAYS
-        : undefined,
+      opensWithAllDisplays(machine) ? ALL_DISPLAYS : undefined,
     );
   }
 

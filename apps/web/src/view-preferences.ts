@@ -2,6 +2,8 @@
  * Harmless per-computer viewer choices (review R23): how the picture is scaled and how touch drives the pointer.
  * Kept in this browser only. Never permissions, grants, trust exceptions, microphone or recording state.
  */
+import { canShowAllDisplays } from "@beacon-remote/protocol";
+
 export type ViewScale = "fit" | "actual" | "150" | "200";
 const SCALES: readonly ViewScale[] = ["fit", "actual", "150", "200"];
 export type ViewPreferences = {
@@ -62,6 +64,20 @@ export function startsWithAllDisplays(machineId: string | undefined): boolean {
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(min-width: 900px)").matches
+  );
+}
+
+/** Whether Connect shows all displays of this computer. One that asks each time does so only when that was chosen. */
+export function opensWithAllDisplays(machine: {
+  id: string;
+  accessMode?: string;
+  displays?: Parameters<typeof canShowAllDisplays>[0];
+}): boolean {
+  return (
+    canShowAllDisplays(machine.displays ?? []) &&
+    (machine.accessMode === "trusted"
+      ? startsWithAllDisplays(machine.id)
+      : readViewPreferences(machine.id).displays === "all")
   );
 }
 
