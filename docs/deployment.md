@@ -5,9 +5,21 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 27, second release (backend, web and server alerts): `1ec6eb0af1031c6aa22c980ea4f35da4c22e7eb7` (main after PR
+#331: emails that say what changed, ADR 0084) is the current Remote production release. All four checks passed on its
+content. Nobody was connected and no pairing code was waiting. Backup success, rollback tags `rollback-7558a874`,
+migration 041 applied, verify passed, about 22 seconds down, `/health` and `/ready` 200, no backend errors, ten health
+checks passed. A simulated outage on the server, with its own state folder and nothing sent, wrote one email for two
+failures and one for the recovery. Downloads unchanged. Not run: the emails in real Gmail and Outlook.
+
+December 27, first release (backend, web and Windows downloads): `7558a874` (main after PR #330: both ends record what
+first ended a connection) came before it. Downloads: `BeaconRemoteSetup-5c6cf5e4.exe` (SHA-256 `d667975e…`) with its
+update zip. The sign-in service on a computer gets the new records only when the new installer runs there. Rollback tags
+`rollback-9b8a4bf9`. Not run: a real phone; the cause of the short connections below is still open.
+
 December 26, ninth release (website): `9b8a4bf95d449b7f3a4a46cf1be32c6f725bef2d` (main after PR #328: nothing over a live
-picture, sessions can be minimized, a computer without network is waited for, an open page loads a newer one) is the
-current Remote production release. All four checks passed on its content. Nobody was connected and no pairing code was
+picture, sessions can be minimized, a computer without network is waited for, an open page loads a newer one) came
+before it. All four checks passed on its content. Nobody was connected and no pairing code was
 waiting. Backup success, rollback tags `rollback-9490a9fc`, no new migration, verify passed, about 21 seconds down,
 `/health` and `/ready` 200, no backend errors, ten health checks passed. Downloads unchanged (`91c942ec`, Android
 `92610474`). Pages opened before this release cannot update themselves: close and open them once. Not run: a real phone.
