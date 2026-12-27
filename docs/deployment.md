@@ -5,9 +5,16 @@ The server needs `REMOVAL_SIGNING_KEY` ([ADR 0081](decisions/0081-signed-removal
 `remote/signing/removal-signing-key.hex` in the private folder, which the encrypted backup holds. Never print it.
 Computers accept no other key.
 
+December 26, ninth release (website): `9b8a4bf95d449b7f3a4a46cf1be32c6f725bef2d` (main after PR #328: nothing over a live
+picture, sessions can be minimized, a computer without network is waited for, an open page loads a newer one) is the
+current Remote production release. All four checks passed on its content. Nobody was connected and no pairing code was
+waiting. Backup success, rollback tags `rollback-9490a9fc`, no new migration, verify passed, about 21 seconds down,
+`/health` and `/ready` 200, no backend errors, ten health checks passed. Downloads unchanged (`91c942ec`, Android
+`92610474`). Pages opened before this release cannot update themselves: close and open them once. Not run: a real phone.
+Open: six sign-in connections to a computer with two displays each ended after about 2.5 seconds; cause not known.
+
 December 26, eighth release (backend, web and Windows downloads): `9490a9fc89513ea53cc658ddee63bda35b336759` (main after
-PR #326: all displays in one picture, ADR 0041; a terminal closed as it starts leaves no shell running) is the current
-Remote production release. All four checks passed on its content. Nobody was connected and no pairing code was waiting.
+PR #326: all displays in one picture, ADR 0041; a terminal closed as it starts leaves no shell running) came before it. All four checks passed on its content. Nobody was connected and no pairing code was waiting.
 Backup success, rollback tags `rollback-5e10441d`, no new migration, verify passed, about 23 seconds down, `/health` and
 `/ready` 200, no backend errors, ten health checks passed. Downloads last: `BeaconRemoteSetup-91c942ec.exe` (SHA-256
 `82e3337b…`) with its update zip; no Windows code changed between it and the release. The files served by the site are
