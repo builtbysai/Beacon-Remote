@@ -76,9 +76,19 @@ try {
     `[...document.querySelectorAll('button')].find((b)=>b.textContent.trim()===${JSON.stringify(text)}&&!b.disabled&&b.offsetParent)`;
   const click = async (text) => {
     await wait(button(text));
-    const at = await browser.evaluate(
-      `(()=>{const el=${button(text)};el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
-    );
+    const place = () =>
+      browser.evaluate(
+        `(()=>{const el=${button(text)};if(!el)return null;el.scrollIntoView({block:'center',behavior:'instant'});const r=el.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+      );
+    // The page may still be loading other parts, which moves the button: click once it stands still.
+    let at = await place();
+    for (let still = 0, tries = 0; still < 3; tries++) {
+      if (tries === 100) throw new Error(`"${text}" keeps moving`);
+      await new Promise((done) => setTimeout(done, 100));
+      const now = await place();
+      still = now && at && now.x === at.x && now.y === at.y ? still + 1 : 0;
+      at = now;
+    }
     for (const type of ["mousePressed", "mouseReleased"])
       await browser.command("Input.dispatchMouseEvent", {
         type,
