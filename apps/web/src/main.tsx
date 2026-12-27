@@ -232,6 +232,13 @@ function App() {
   const [pairOpen, setPairOpen] = useState(false);
   const [pairRequest, setPairRequest] = useState(pairRequested);
   const addComputer = useRef<HTMLButtonElement>(null);
+  const pairClosed = useRef(false);
+  useEffect(() => {
+    // Once the window is gone: while it is still there, nothing behind it can take the focus.
+    if (pairOpen || !pairClosed.current) return;
+    pairClosed.current = false;
+    addComputer.current?.focus();
+  }, [pairOpen]);
   const [busy, setBusy] = useState(false);
   // The computer being woken by "Wake & connect", if any.
   const [waking, setWaking] = useState<string | null>(null);
@@ -1638,8 +1645,8 @@ function App() {
             <PairComputer
               onPaired={(id) => void paired(id)}
               onClose={() => {
+                pairClosed.current = true;
                 setPairOpen(false);
-                requestAnimationFrame(() => addComputer.current?.focus());
               }}
             />
           )}
