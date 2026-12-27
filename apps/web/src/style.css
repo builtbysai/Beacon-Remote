@@ -4064,16 +4064,54 @@ label {
   }
 }
 .approve-browser ul {
-  margin: 0.75rem 0 1rem;
-  padding-left: 1.25rem;
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
 }
-.approve-browser li + li {
-  margin-top: 0.5rem;
+.approve-browser li {
+  display: grid;
+  gap: 2px;
+  padding: 14px 18px;
+  border-radius: 20px;
+  background: var(--bg);
+}
+.approve-browser li span {
+  color: var(--muted);
 }
 .approve-browser-code code {
-  font-size: 1.25rem;
-  letter-spacing: 0.05em;
-  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  justify-content: center;
+  gap: 6px 20px;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.approve-browser-wait::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--link);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .approve-browser-wait::before {
+    animation: approve-wait 1.4s ease-in-out infinite;
+  }
+  @keyframes approve-wait {
+    50% {
+      opacity: 0.25;
+      transform: scale(0.7);
+    }
+  }
 }
 
 /* A button on a card of the button's own colour needs a shape of its own. */

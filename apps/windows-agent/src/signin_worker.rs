@@ -41,9 +41,9 @@ use windows_sys::Win32::{
             CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess,
             GetCurrentThreadId, GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcess,
             OpenProcessToken, ResumeThread, UpdateProcThreadAttribute, WaitForSingleObject,
-            CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS,
-            EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            ABOVE_NORMAL_PRIORITY_CLASS, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+            DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
+            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
             PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_JOB_LIST,
             STARTUPINFOEXW,
         },
@@ -838,6 +838,10 @@ impl LocalDisable {
                 .is_some_and(|since| now.saturating_duration_since(since) < Duration::from_secs(4))
     }
 }
+/// How long a busy computer may take to answer a probe. One late answer ends the viewer's connection, and half a second
+/// was not enough while a build used every processor. The worker allows the service's own silence five seconds, and its
+/// lease ends by its own clock, so waiting here grants nothing.
+const PROBE_REPLY: Duration = Duration::from_secs(2);
 fn fresh_ready(observed: Option<Instant>, now: Instant) -> bool {
     observed
         .and_then(|observed| now.checked_duration_since(observed))
@@ -1149,8 +1153,11 @@ impl Worker {
                 0,
                 // Detached: the worker needs no console, and a hidden console host cannot start in a job
                 // that forbids child processes (the worker then fails to initialise, status 0xC0000142).
+                // Above ordinary programs: input, picture and sound must keep up while something else uses every
+                // processor.
                 CREATE_SUSPENDED
                     | DETACHED_PROCESS
+                    | ABOVE_NORMAL_PRIORITY_CLASS
                     | CREATE_UNICODE_ENVIRONMENT
                     | EXTENDED_STARTUPINFO_PRESENT,
                 environment.as_ptr().cast(),
@@ -1277,7 +1284,7 @@ impl Worker {
             },
             Duration::from_millis(500),
         )?;
-        let reply = channel.receive(Duration::from_millis(500))?;
+        let reply = channel.receive(PROBE_REPLY)?;
         match reply {
             SignInMessage::Draining {
                 instance_id,

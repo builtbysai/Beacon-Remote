@@ -13,6 +13,8 @@ import {
 
 export type SignInInputScope = SignInContext & {
   live: () => boolean;
+  /** Whether Windows takes a finger as touch on what is shown now; otherwise a tap is a click. Absent: yes. */
+  fingersAsTouch?: () => boolean;
   attentionState?: (pending: boolean) => void;
 };
 export function signInAttentionReply(

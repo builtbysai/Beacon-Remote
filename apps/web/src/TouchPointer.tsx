@@ -39,14 +39,15 @@ export function TouchPointer({
   const mark = useRef<HTMLDivElement>(null);
   const [shape, setShape] = useState<Shape | null>(null);
   const [shown, setShown] = useState(false);
-  const at = useRef<{ x: number; y: number } | null>(null);
+  // In the middle until the first touch: that is where a trackpad slide starts from.
+  const at = useRef({ x: 0.5, y: 0.5 });
   const [scale, setScale] = useState(0);
   useEffect(() => {
     const picture = video.current;
     if (!picture) return;
     const place = () => {
       const element = mark.current;
-      if (!at.current || !element) return;
+      if (!element) return;
       const point = pointInStage(
         at.current,
         {
@@ -85,6 +86,7 @@ export function TouchPointer({
     const sizes = new ResizeObserver(place);
     sizes.observe(picture);
     if (picture.parentElement) sizes.observe(picture.parentElement);
+    place();
     picture.addEventListener("beacon-pointer", moved);
     picture.addEventListener("beacon-pointer-shape", changed);
     picture.addEventListener("beacon-pointer-press", pressed);

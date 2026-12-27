@@ -157,30 +157,31 @@ export function ApprovedBrowser({
       </h2>
       {state === "waiting" && (
         <>
-          <p>
-            {name} has not seen this browser before. Approve it once
-            {others ? ", either way" : ""}:
+          <p>Only once. Check that the code there is the same:</p>
+          <p className="approve-browser-code">
+            {/* In groups, so a narrow screen breaks it between them and never inside one. */}
+            <code aria-label={code}>
+              {code.split("-").map((group, index) => (
+                <span key={index}>{group}</span>
+              ))}
+            </code>
           </p>
           <ul>
             {others && (
               <li>
-                In a browser you already use with {name}, open{" "}
-                <strong>Settings</strong> and find{" "}
-                <strong>Approved browsers</strong>.
+                <strong>A browser you already use</strong>
+                <span>Settings › Approved browsers</span>
               </li>
             )}
             <li>
-              {others ? "Or on" : "On"} {name} itself, open Beacon Remote, then{" "}
-              <strong>Unattended</strong>, <strong>Sign-in access</strong> and{" "}
-              <strong>Approve a browser</strong>.
+              <strong>{others ? `Or ${name} itself` : `On ${name}`}</strong>
+              <span>
+                Beacon Remote › Unattended › Sign-in access › Approve a browser
+              </span>
             </li>
           </ul>
-          <p>Approve it only if that screen shows this code:</p>
-          <p className="approve-browser-code">
-            <code>{code}</code>
-          </p>
-          <p role="status">
-            Waiting. This page connects by itself once it is approved.
+          <p role="status" className="approve-browser-wait">
+            Waiting. It connects by itself.
           </p>
         </>
       )}

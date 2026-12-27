@@ -553,10 +553,22 @@ export function attachRemoteInput(
   };
   const penInUse = (event: PointerEvent) =>
     event.pointerType === "pen" && Boolean(signIn) && canPen;
+  const onScreen = new Set<number>();
+  let asTouch = false;
   const touch =
     (kind: "down" | "move" | "up" | "cancel") => (event: PointerEvent) => {
       if (event.pointerType === "mouse" || !display) return;
-      if (signIn && canTouch && touchMode() === "direct") {
+      // Decided when the first finger lands, so one gesture is never half touch and half mouse.
+      if (kind === "down") {
+        if (!onScreen.size)
+          asTouch =
+            Boolean(signIn) &&
+            canTouch &&
+            touchMode() === "direct" &&
+            signIn?.fingersAsTouch?.() !== false;
+        onScreen.add(event.pointerId);
+      } else if (kind !== "move") onScreen.delete(event.pointerId);
+      if (asTouch) {
         event.preventDefault();
         if (kind === "down") element.focus();
         const point = physicalPoint(

@@ -123,6 +123,8 @@ export function SignInView({
   desktopHandler.current = onDesktop;
   // ADR 0068: with one connection the same view goes on to show the owner's desktop after signing in.
   const [showingDesktop, setShowingDesktop] = useState(false);
+  const showingDesktopRef = useRef(showingDesktop);
+  showingDesktopRef.current = showingDesktop;
   // When the computer itself last said it shows the desktop; the server's view lags it by a few seconds.
   const desktopSaidAt = useRef(0);
   // Why the computer said it is ending the connection, if it did.
@@ -1166,6 +1168,8 @@ export function SignInView({
             () => {},
             {
               ...scope,
+              // Windows' lock screen ignores a tap by touch (it wants a swipe), but opens for a click.
+              fingersAsTouch: () => showingDesktopRef.current,
               attentionState: (pending) => {
                 if (!disposed) setAttentionPending(pending);
               },
@@ -1919,7 +1923,7 @@ export function SignInView({
               if (connection.current?.canInput()) setPicture(true);
             }}
           />
-          {hasTouch && input && picture && showingDesktop && !ended && (
+          {hasTouch && input && picture && !ended && (
             <TouchPointer video={video} />
           )}
           {(!shown || ended) && (
