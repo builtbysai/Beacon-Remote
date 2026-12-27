@@ -46,7 +46,10 @@ export function scrub(text: string): string {
 export async function recordError(pool: Pool, error: ErrorReport) {
   const message = scrub(error.message).slice(0, 300);
   const place = scrub(error.place).slice(0, 2000);
-  const build = scrub(error.build).slice(0, 60);
+  // The Windows programs send their whole commit; its start names it, and in full it would look like a secret.
+  const build = /^[0-9a-f]{40}$/.test(error.build)
+    ? error.build.slice(0, 12)
+    : scrub(error.build).slice(0, 60);
   const fingerprint = createHash("sha256")
     .update(
       [

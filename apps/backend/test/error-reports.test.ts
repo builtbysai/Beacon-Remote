@@ -80,10 +80,15 @@ test(
       await recordError(pool, {
         source: "server",
         kind: "error",
-        build: "",
+        build: "a".repeat(40),
         message: mark,
         place: "",
       });
+      const stored = await pool.query(
+        "SELECT build FROM error_reports WHERE message=$1 AND source='server'",
+        [mark],
+      );
+      assert.equal(stored.rows[0].build, "a".repeat(12));
     } finally {
       await pool.query("DELETE FROM error_reports WHERE message=$1", [mark]);
       await app.close();

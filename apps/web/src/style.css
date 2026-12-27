@@ -4100,7 +4100,7 @@ label {
   height: 10px;
   margin-right: 10px;
   border-radius: 50%;
-  background: var(--link);
+  background: var(--accent);
 }
 @media (prefers-reduced-motion: no-preference) {
   .approve-browser-wait::before {
