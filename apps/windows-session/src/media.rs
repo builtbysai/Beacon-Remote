@@ -1652,7 +1652,20 @@ async fn media_cycle(
                 fps,
             ))
         };
-        let mut tier = crate::adapt::TIERS[worker_quality.load(Ordering::Acquire)];
+        // All displays in one picture get a picture of their own shape. A changed layout ends the connection (below).
+        let whole = if worker_display.as_deref() == Some(crate::capture::ALL_DISPLAYS) {
+            let desktop = crate::capture::display(worker_display.as_deref())?;
+            Some((desktop.width, desktop.height))
+        } else {
+            None
+        };
+        let wanted_tier = || {
+            let tier = crate::adapt::TIERS[worker_quality.load(Ordering::Acquire)];
+            whole.map_or(tier, |desktop| {
+                crate::adapt::for_all_displays(tier, desktop)
+            })
+        };
+        let mut tier = wanted_tier();
         let (mut encoder, mut fps) = open(tier)?;
         worker_fps.store(fps, Ordering::Release);
         println!(
@@ -1668,7 +1681,7 @@ async fn media_cycle(
         let mut nv12 = vec![128; (tier.width * tier.height * 3 / 2) as usize];
         let mut index = 0;
         let mut busy = 0.0_f64;
-        let mut capture = None::<crate::capture::DesktopCapture>;
+        let mut capture = None::<crate::capture::Screens>;
         // Since when the network sender has had no room for another frame (None while it keeps up).
         let mut backed_up = None::<Instant>;
         // Where the host's share of the delay goes, summarised every 10 seconds (counts and milliseconds only).
@@ -1694,7 +1707,7 @@ async fn media_cycle(
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
-            let wanted = crate::adapt::TIERS[worker_quality.load(Ordering::Acquire)];
+            let wanted = wanted_tier();
             if wanted != tier {
                 // A new encoder starts with a keyframe, so the viewer recovers at once.
                 tier = wanted;
@@ -1720,24 +1733,19 @@ async fn media_cycle(
             let started = Instant::now();
             if desktop {
                 if capture.is_none() {
-                    capture = Some(crate::capture::DesktopCapture::start_with_session(
-                        Arc::new(AtomicBool::new(true)),
-                        worker_session_active.clone(),
+                    capture = Some(crate::capture::Screens::start(
+                        &worker_session_active,
                         worker_display.as_deref(),
                     )?);
                 }
-                let Some(frame) = capture.as_mut().ok_or("Capture unavailable")?.snapshot()? else {
+                if !capture
+                    .as_mut()
+                    .ok_or("Capture unavailable")?
+                    .draw(&mut nv12, (tier.width, tier.height))?
+                {
                     std::thread::sleep(Duration::from_millis(10));
                     continue;
-                };
-                crate::pixels::nv12(
-                    &frame.bgra,
-                    frame.width,
-                    frame.height,
-                    &mut nv12,
-                    tier.width,
-                    tier.height,
-                )?;
+                }
             } else {
                 let row = tier.width as usize;
                 for (offset, pixel) in nv12[..row * tier.height as usize].iter_mut().enumerate() {

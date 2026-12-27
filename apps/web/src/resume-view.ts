@@ -5,6 +5,8 @@ export type RememberedView = {
   name: string;
   // Which of the owner's computers it is, so its identity can be checked again after a reload.
   machineId?: string;
+  /** The display it shows, when one (or all of them) was chosen. */
+  displayId?: string;
 };
 export function readView(): RememberedView | null {
   try {
@@ -18,7 +20,9 @@ export function readView(): RememberedView | null {
       ) &&
       typeof record.name === "string" &&
       record.name.length <= 254 &&
-      (record.machineId === undefined || typeof record.machineId === "string")
+      (record.machineId === undefined ||
+        typeof record.machineId === "string") &&
+      (record.displayId === undefined || typeof record.displayId === "string")
       ? record
       : null;
   } catch {

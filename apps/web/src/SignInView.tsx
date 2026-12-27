@@ -36,6 +36,7 @@ import type { TouchMode } from "./touch-input.js";
 import {
   readViewPreferences,
   saveViewPreferences,
+  startsWithAllDisplays,
 } from "./view-preferences.js";
 import {
   ClipboardClient,
@@ -740,6 +741,18 @@ export function SignInView({
   // Windows puts an idle password prompt away after a short while; the view raises it again and reconnects, as a
   // person at the keyboard would by pressing a key, a few times per opening.
   const [attempt, setAttempt] = useState(0);
+  // Every monitor at once from the start, where that is how this computer is viewed. Asked once per connection, after
+  // its first picture; the button changes it afterwards.
+  const askedForAll = useRef(-1);
+  useEffect(() => {
+    if (!picture || monitors.count < 2 || !monitors.canShowAll) return;
+    if (askedForAll.current === attempt) return;
+    askedForAll.current = attempt;
+    if (!monitors.all && startsWithAllDisplays(machineId))
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-monitor", { detail: "all" }),
+      );
+  }, [picture, monitors, attempt, machineId]);
   // The last picture of this computer, shown while a stream is being replaced instead of a black screen.
   const [still, setStill] = useState<string | undefined>(() =>
     lastFrame(machineId),
@@ -1513,13 +1526,15 @@ export function SignInView({
                     type="button"
                     className="rail-button"
                     title="Show the computer's next monitor, or all of them at once"
-                    onClick={() =>
+                    onClick={() => {
+                      const next = nextMonitor(monitors);
+                      saveViewPreferences(machineId, {
+                        displays: next === "all" ? "all" : "one",
+                      });
                       video.current?.dispatchEvent(
-                        new CustomEvent("beacon-monitor", {
-                          detail: nextMonitor(monitors),
-                        }),
-                      )
-                    }
+                        new CustomEvent("beacon-monitor", { detail: next }),
+                      );
+                    }}
                   >
                     <ViewerIcon name="recents" />
                     <span>{monitorLabel(monitors)}</span>

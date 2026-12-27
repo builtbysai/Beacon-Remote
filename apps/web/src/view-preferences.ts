@@ -7,6 +7,8 @@ const SCALES: readonly ViewScale[] = ["fit", "actual", "150", "200"];
 export type ViewPreferences = {
   scale?: ViewScale;
   touch?: "trackpad" | "direct";
+  /** With several displays: all of them in one picture, or one at a time. */
+  displays?: "all" | "one";
 };
 
 const key = (machineId: string) => `beacon-remote:view:${machineId}`;
@@ -26,6 +28,8 @@ export function readViewPreferences(
       choices.scale = value.scale as ViewScale;
     if (value.touch === "trackpad" || value.touch === "direct")
       choices.touch = value.touch;
+    if (value.displays === "all" || value.displays === "one")
+      choices.displays = value.displays;
     return choices;
   } catch {
     return {};
@@ -45,6 +49,20 @@ export function saveViewPreferences(
   } catch {
     // Storage full or blocked: the choice simply is not remembered.
   }
+}
+
+/**
+ * Whether to open with every display in one picture: what was chosen last for this computer, and before any choice
+ * only on a screen wide enough to read them side by side.
+ */
+export function startsWithAllDisplays(machineId: string | undefined): boolean {
+  const chosen = readViewPreferences(machineId).displays;
+  if (chosen) return chosen === "all";
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(min-width: 900px)").matches
+  );
 }
 
 const STEPS: readonly ViewScale[] = ["fit", "actual", "150", "200"];

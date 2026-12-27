@@ -89,9 +89,23 @@ export const displayInfo = z
     width: z.number().int().min(1).max(32768),
     height: z.number().int().min(1).max(32768),
     primary: z.boolean(),
+    // Where Windows places it, in the same pixels. A computer that reports this can show all displays at once.
+    x: z.number().int().min(-131072).max(131072).optional(),
+    y: z.number().int().min(-131072).max(131072).optional(),
   })
   .strict();
 export type DisplayInfo = z.infer<typeof displayInfo>;
+/** Asks for every display in one picture, laid out as Windows arranges them, where one display's id would be. */
+export const ALL_DISPLAYS = "all";
+/** Whether a computer that reports these displays can show them all in one picture. */
+export function canShowAllDisplays(
+  displays: readonly Pick<DisplayInfo, "x" | "y">[],
+): boolean {
+  return (
+    displays.length > 1 &&
+    displays.every((entry) => entry.x !== undefined && entry.y !== undefined)
+  );
+}
 
 export const heartbeat = z
   .object({

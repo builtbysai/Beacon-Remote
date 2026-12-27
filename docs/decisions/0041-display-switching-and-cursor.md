@@ -24,8 +24,28 @@ widen what the person agreed to.
 - Coordinates stay in the display's physical pixels with its origin, as before, which covers scaling and displays left of or
   above the main one.
 
+## All displays at once (December 27, 2026)
+
+The owner asked to see several displays together, each where it stands on the desk. **All displays** is one more entry in
+the Display menu, for a computer that reports where each display is placed (`x` and `y`; older versions do not).
+
+- It is a session of its own, like any other choice: the consent window says "All displays", and an approval for one
+  display never becomes one for all.
+- The computer captures each display and draws them into one picture, placed as Windows places them. Space that no
+  display covers is black. The picture has the shape of the whole desktop and twice the pixels of the quality step in
+  use (at most 3840x2160 and never more than the displays have), with one and a half times its data; the same controller
+  lowers it when the network or the processor cannot keep up.
+- The pointer uses the whole desktop as its area, so it crosses from one display to the next.
+- The viewer remembers all or one for each computer. Before any choice, a trusted computer opens with all displays on a
+  screen at least 900 pixels wide, and with its main display on a smaller one; a computer that asks each time opens with
+  its main display. The one-connection viewer ([0068](0068-one-continuous-console-connection.md)) follows the same rule.
+- Adding, removing or moving a display ends the connection, as before; the viewer connects again with the new layout.
+
+The server must know this before a computer reports positions: an older server refuses the whole heartbeat. Going back to
+an older server therefore needs the older Windows version too.
+
 ## Not done
 
-Choosing several displays at once in the consent window ("allow all"), a live preview of each display in the menu, and
+A live preview of each display in the menu, and
 switching without the brief gap while the new session is set up. Rotation and hot-plug behaviour need a computer with
 a second monitor to verify.

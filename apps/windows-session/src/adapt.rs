@@ -48,6 +48,26 @@ pub const TIERS: [Tier; 5] = [
 ];
 pub const START: usize = 1;
 
+/// The same tier for all displays in one picture: shaped like the desktop, so no part of the picture is spent on black
+/// bars, and with twice the pixels, because each display gets only a share of them. Never larger than the desktop
+/// itself or than what the encoder takes.
+pub fn for_all_displays(tier: Tier, (width, height): (u32, u32)) -> Tier {
+    let (w, h) = (f64::from(width.max(2)), f64::from(height.max(2)));
+    let wanted = f64::from(tier.width) * f64::from(tier.height) * 2.0;
+    let scale = (wanted / (w * h))
+        .sqrt()
+        .min(3840.0 / w)
+        .min(2160.0 / h)
+        .min(1.0);
+    let even = |value: f64| ((value * scale) as u32 & !1).max(2);
+    Tier {
+        width: even(w),
+        height: even(h),
+        fps: tier.fps,
+        bitrate: tier.bitrate / 2 * 3,
+    }
+}
+
 /// The frame rate actually encoded for a tier. A graphics-card encoder runs the 30 fps tiers at 60 fps, which halves
 /// how old the picture is before it is encoded and makes pointer movement follow the hand more closely; a software
 /// encoder keeps the tier's rate so the computer is not overloaded. The cost controller still steps down if even the
@@ -202,6 +222,24 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_displays_get_a_picture_shaped_like_the_desktop() {
+        // A wide display beside an upright one.
+        let desktop = (3000, 1920);
+        for tier in TIERS {
+            let shaped = for_all_displays(tier, desktop);
+            assert!(shaped.width.is_multiple_of(2) && shaped.height.is_multiple_of(2));
+            assert!(shaped.width <= 3000 && shaped.height <= 1920);
+            let ratio = f64::from(shaped.width) / f64::from(shaped.height);
+            assert!((ratio - 3000.0 / 1920.0).abs() < 0.02, "{shaped:?}");
+            assert!(shaped.width * shaped.height > tier.width * tier.height);
+        }
+        // Never larger than the desktop, nor than the encoder takes.
+        assert_eq!(for_all_displays(TIERS[0], (1600, 600)).width, 1600);
+        let huge = for_all_displays(TIERS[0], (32000, 2160));
+        assert!(huge.width <= 3840 && huge.height >= 2);
+    }
 
     fn at(start: Instant, seconds: u64) -> Instant {
         start + Duration::from_secs(seconds)

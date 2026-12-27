@@ -2,6 +2,8 @@ import { when, withoutRepeats } from "./when.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMediaQuery, useModalSheet } from "./modal-sheet.js";
 import {
+  ALL_DISPLAYS,
+  canShowAllDisplays,
   fromBase64url,
   IDLE_MINUTES,
   keyFingerprint,
@@ -115,9 +117,11 @@ export function ComputerInspector({
   const [display, setDisplay] = useState("");
   const displays = machine.displays ?? [];
   // Only a display this computer reported can be chosen; otherwise the primary display is shared.
-  const displayId = displays.some((entry) => entry.id === display)
-    ? display
-    : undefined;
+  const displayId =
+    displays.some((entry) => entry.id === display) ||
+    (display === ALL_DISPLAYS && canShowAllDisplays(displays))
+      ? display
+      : undefined;
   const [editing, setEditing] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -492,7 +496,14 @@ export function ComputerInspector({
             value={displayId ?? ""}
             onChange={(event) => setDisplay(event.target.value)}
           >
-            <option value="">Primary display</option>
+            <option value="">
+              {canShowAllDisplays(displays)
+                ? "As last time"
+                : "Primary display"}
+            </option>
+            {canShowAllDisplays(displays) && (
+              <option value={ALL_DISPLAYS}>All displays</option>
+            )}
             {displays.map((entry, index) => (
               <option key={entry.id} value={entry.id}>
                 Display {index + 1} · {entry.width}×{entry.height}

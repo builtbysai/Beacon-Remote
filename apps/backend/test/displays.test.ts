@@ -99,11 +99,30 @@ test(
       assert.deepEqual(listed, displays);
 
       assert.equal((await create("\\\\.\\DISPLAY9")).statusCode, 400);
+      // All displays at once only from a computer that says where each one is.
+      assert.equal((await create("all")).statusCode, 400);
       const chosen = await create(displays[1]!.id);
       assert.equal(chosen.statusCode, 200);
       const granted = (await beat()).json().sessions[0];
       assert.equal(granted.id, chosen.json().id);
       assert.equal(granted.displayId, displays[1]!.id);
+
+      const placed = displays.map((entry, index) => ({
+        ...entry,
+        x: index * -1280,
+        y: 0,
+      }));
+      assert.equal((await beat({ displays: placed })).statusCode, 200);
+      await pool.query(
+        "UPDATE view_sessions SET status='ended' WHERE machine_id=$1",
+        [machine],
+      );
+      const all = await create("all");
+      assert.equal(all.statusCode, 200);
+      const shown = (await beat())
+        .json()
+        .sessions.find((entry: { id: string }) => entry.id === all.json().id);
+      assert.equal(shown.displayId, "all");
     } finally {
       await app.close();
       await pool.query("DELETE FROM accounts WHERE id=$1", [account]);

@@ -138,10 +138,33 @@ fn displays() -> Result<Vec<Display>, Error> {
         .collect()
 }
 
+/// Stands for every display at once, laid out as Windows arranges them, where one display's name would be.
+pub(crate) const ALL_DISPLAYS: &str = "all";
+
+/// The rectangle around all displays, as one display. The pointer moves over it like over a single one.
+fn around(displays: &[Display]) -> Option<Display> {
+    let left = displays.iter().map(|d| d.origin_x).min()?;
+    let top = displays.iter().map(|d| d.origin_y).min()?;
+    let far = |origin: i32, size: u32| i64::from(origin) + i64::from(size);
+    let right = displays.iter().map(|d| far(d.origin_x, d.width)).max()?;
+    let bottom = displays.iter().map(|d| far(d.origin_y, d.height)).max()?;
+    Some(Display {
+        id: ALL_DISPLAYS.into(),
+        width: u32::try_from(right - i64::from(left)).ok()?,
+        height: u32::try_from(bottom - i64::from(top)).ok()?,
+        origin_x: left,
+        origin_y: top,
+        scale: 1.0,
+    })
+}
+
 // The display a session was requested for; no id means the primary display.
 pub(crate) fn display(id: Option<&str>) -> Result<Display, Error> {
     match id {
         None => primary_display(),
+        Some(ALL_DISPLAYS) => {
+            around(&displays()?).ok_or_else(|| "Selected display unavailable".into())
+        }
         Some(id) => displays()?
             .into_iter()
             .find(|display| display.id == id)
@@ -155,6 +178,7 @@ pub(crate) fn display_label(id: Option<&str>) -> String {
         .ok()
         .and_then(|monitor| monitor.device_name().ok());
     match id {
+        Some(ALL_DISPLAYS) => "All displays".into(),
         Some(id) if primary.as_deref() != Some(id) => {
             format!("Display {}", id.trim_start_matches(r"\\.\DISPLAY"))
         }
@@ -373,6 +397,83 @@ impl DesktopCapture {
         }
     }
 }
+/// What a session shows: one display, or all of them in one picture.
+pub(crate) struct Screens {
+    displays: Vec<(DesktopCapture, Display)>,
+    /// Set when all displays are shown: the rectangle around them.
+    desktop: Option<Display>,
+}
+impl Screens {
+    pub(crate) fn start(
+        session_active: &Arc<AtomicBool>,
+        display_id: Option<&str>,
+    ) -> Result<Self, Error> {
+        let all = display_id == Some(ALL_DISPLAYS);
+        let (shown, desktop) = if all {
+            let shown = displays()?;
+            let desktop = around(&shown).ok_or("Selected display unavailable")?;
+            (shown, Some(desktop))
+        } else {
+            (vec![display(display_id)?], None)
+        };
+        let displays = shown
+            .into_iter()
+            .map(|display| {
+                let capture = DesktopCapture::start_with_session(
+                    Arc::new(AtomicBool::new(true)),
+                    session_active.clone(),
+                    Some(&display.id),
+                )?;
+                Ok((capture, display))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        Ok(Self { displays, desktop })
+    }
+
+    /// Draws the newest picture into `nv12` of the given size. False while a display has not given its first one.
+    pub(crate) fn draw(&mut self, nv12: &mut [u8], size: (u32, u32)) -> Result<bool, Error> {
+        let mut frames = Vec::with_capacity(self.displays.len());
+        for (capture, _) in &mut self.displays {
+            match capture.snapshot()? {
+                Some(frame) => frames.push(frame),
+                None => return Ok(false),
+            }
+        }
+        let Some(desktop) = &self.desktop else {
+            let frame = frames.first().ok_or("Selected display unavailable")?;
+            crate::pixels::nv12(&frame.bgra, frame.width, frame.height, nv12, size.0, size.1)?;
+            return Ok(true);
+        };
+        crate::pixels::blank(nv12);
+        for (frame, (_, display)) in frames.iter().zip(&self.displays) {
+            crate::pixels::nv12_at(
+                &frame.bgra,
+                frame.width,
+                frame.height,
+                nv12,
+                size,
+                place(display, desktop, size),
+            )?;
+        }
+        Ok(true)
+    }
+}
+
+/// Where a display goes in a picture of the whole desktop, on even pixels. Neighbours share their edge, because each
+/// edge is rounded by itself.
+fn place(display: &Display, desktop: &Display, size: (u32, u32)) -> (u32, u32, u32, u32) {
+    let edge = |at: i64, whole: u32, pixels: u32| {
+        ((at.max(0) as u64 * u64::from(pixels) / u64::from(whole.max(1))) as u32 & !1).min(pixels)
+    };
+    let x = i64::from(display.origin_x) - i64::from(desktop.origin_x);
+    let y = i64::from(display.origin_y) - i64::from(desktop.origin_y);
+    let left = edge(x, desktop.width, size.0).min(size.0 - 2);
+    let top = edge(y, desktop.height, size.1).min(size.1 - 2);
+    let right = edge(x + i64::from(display.width), desktop.width, size.0).max(left + 2);
+    let bottom = edge(y + i64::from(display.height), desktop.height, size.1).max(top + 2);
+    (left, top, right - left, bottom - top)
+}
+
 impl Drop for DesktopCapture {
     fn drop(&mut self) {
         self.source.flags.active.store(false, Ordering::Release);
@@ -536,6 +637,37 @@ pub(crate) fn layout_snapshot() -> Option<Vec<beacon_remote_session::display_lay
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_displays_keep_the_places_windows_gives_them() {
+        let one = |id: &str, x, y, width, height| Display {
+            id: id.into(),
+            width,
+            height,
+            origin_x: x,
+            origin_y: y,
+            scale: 1.0,
+        };
+        // An upright display to the left of the main one and reaching above it.
+        let list = [
+            one("main", 0, 0, 1920, 1080),
+            one("upright", -1080, -420, 1080, 1920),
+        ];
+        let desktop = around(&list).unwrap();
+        assert_eq!(
+            (
+                desktop.origin_x,
+                desktop.origin_y,
+                desktop.width,
+                desktop.height
+            ),
+            (-1080, -420, 3000, 1920)
+        );
+        let size = (1500, 960);
+        assert_eq!(place(&list[1], &desktop, size), (0, 0, 540, 960));
+        assert_eq!(place(&list[0], &desktop, size), (540, 210, 960, 540));
+        assert!(around(&[]).is_none());
+    }
     #[test]
     fn local_stop_denies_cached_pixels_even_when_transport_token_is_live() {
         let state = Arc::new(Mutex::new(FrameState {

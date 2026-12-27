@@ -30,7 +30,12 @@ import { networkNudge, reconnectUntil } from "./reconnect.js";
 import { attachRemoteInput } from "./remote-input.js";
 import { BarsHandle, usePictureZoom, useViewerBars } from "./viewer-bars.js";
 import type { TouchMode } from "./touch-input.js";
-import type { DisplayInfo, SessionPermission } from "@beacon-remote/protocol";
+import {
+  ALL_DISPLAYS,
+  canShowAllDisplays,
+  type DisplayInfo,
+  type SessionPermission,
+} from "@beacon-remote/protocol";
 import { api, ApiError } from "./api.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
@@ -116,6 +121,15 @@ export function transferLine(transfer: Transfer): string {
 }
 
 // A short name for a display the computer reported: "Display 2 · 2560×1440", with "main" for the primary one.
+/** What the display list calls one display, or all of them at once. */
+export function displayChoiceName(
+  id: string,
+  displays: readonly DisplayInfo[],
+): string {
+  if (id === ALL_DISPLAYS) return "all displays";
+  const chosen = displays.find((entry) => entry.id === id);
+  return chosen ? displayName(chosen) : "the other display";
+}
 export function displayName(display: DisplayInfo): string {
   const number = display.id.replace(/^\\\\\.\\DISPLAY/, "");
   return `Display ${number} · ${display.width}×${display.height}${display.primary ? " · main" : ""}`;
@@ -1400,7 +1414,13 @@ export function LiveView({
                 wasResumable.current = resumable ? grant.id : "";
                 // The person at the computer may allow viewing but not the control that was asked for.
                 if (message.control === false) controlGranted = false;
-                if (resumable) rememberView({ id: grant.id, name, machineId });
+                if (resumable)
+                  rememberView({
+                    id: grant.id,
+                    name,
+                    machineId,
+                    ...(displayId ? { displayId } : {}),
+                  });
                 approvedAt ??= performance.now();
                 setTimings((current) => ({
                   ...current,
@@ -2322,6 +2342,9 @@ export function LiveView({
                 }
                 onChange={(event) => onSwitchDisplay(event.target.value)}
               >
+                {canShowAllDisplays(displays) && (
+                  <option value={ALL_DISPLAYS}>All displays</option>
+                )}
                 {displays.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {displayName(entry)}
