@@ -221,11 +221,6 @@ const server = await createServer({
                   return;
                 }
                 if (req.url.endsWith("cancel")) {
-                  if (pairingMode === "cancel-error") {
-                    res.statusCode = 503;
-                    res.end("{}");
-                    return;
-                  }
                   pairingCancels++;
                   if (pairingMode === "claim-on-cancel") {
                     item.state = "claimed";
@@ -247,6 +242,14 @@ const server = await createServer({
                     return;
                   }
                   if (pairingMode === "expired") item.state = "expired";
+                  if (pairingMode === "claim") {
+                    item.state = "claimed";
+                    item.machine = {
+                      id: pairingMachine.id,
+                      name: pairingMachine.name,
+                    };
+                    pairedMachine = true;
+                  }
                 }
                 result = item;
               } else if (req.url === "/api/device-pairing/lookup") {
@@ -413,6 +416,10 @@ try {
     });
   }
   async function click(selector) {
+    // A window still moving in is not where it will be pressed.
+    await waitFor(
+      "!document.querySelector('dialog')?.getAnimations().some((a)=>a.playState==='running')",
+    );
     const point = await browser.evaluate(
       `(() => { const el=document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({block:'center'}); const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`,
     );
@@ -838,6 +845,8 @@ try {
   );
   console.log(`Appearance browser review passed. Artifacts: ${output}`);
 } catch (error) {
+  // First: closing the browser can fail too, and would hide it.
+  console.error(error);
   console.error(
     await browser?.evaluate(
       "({url:location.href,text:document.body.innerText.slice(0,1600)})",

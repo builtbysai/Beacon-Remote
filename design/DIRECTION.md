@@ -42,6 +42,15 @@ inspector, empty states and sign-in, so state is told by shape and expression, n
 - **Viewer:** same palette and pill controls as the workspace; the toolbar shows the computer's character, waving while it
   connects, awake once the picture arrives, asleep when it ends.
 
+## Windows over the page and moving between pages
+
+- **One short task is a window** (`Dialog.tsx`): in the middle on a computer, a sheet from the bottom on a phone. It has an X, and
+  Escape, Back and a press beside it close it. Adding a computer is one: it used to push the list out of sight. Settings and
+  details are not; they are places of their own.
+- **It starts with the device in the person's hands** and shows that one way; the other ways are one press away.
+- **Pages turn** in the direction of the bar (`page-turn.ts`, View Transitions), the bars stay still, and nothing moves while a
+  connection is on the screen or when less movement is asked for.
+
 ## System
 
 - Tokens at the top of `apps/web/src/style.css`. Fonts are self-hosted in `apps/web/public/fonts/` (OFL, see its README).

@@ -4,6 +4,7 @@
 // arrives unevenly makes the player wait longer before it starts again; sound that piles up is left out until the queue
 // is short again. Two frames never play at once. A phone that stops the sound (a call, another app, the screen locked)
 // gets it back as soon as it allows it, and a decoder that fails is replaced.
+import { reportError } from "./error-reports.js";
 
 /** How far ahead of now sound starts (absorbs arrival jitter), and how far that grows on an uneven connection. */
 export const LEAD_SECONDS = 0.06;
@@ -97,7 +98,7 @@ export class SoundPlayer {
     try {
       this.decoder = new AudioDecoder({
         output: (data) => this.play(data),
-        error: () => this.recover(),
+        error: (error) => this.recover(error),
       });
       this.decoder.configure({
         codec: "opus",
@@ -109,8 +110,9 @@ export class SoundPlayer {
     }
   }
 
-  private recover() {
+  private recover(error: unknown) {
     if (this.closed) return;
+    reportError(error);
     const now = performance.now();
     this.failures = this.failures.filter((at) => now - at < 10_000);
     this.failures.push(now);
@@ -146,8 +148,8 @@ export class SoundPlayer {
           data,
         }),
       );
-    } catch {
-      this.recover();
+    } catch (error) {
+      this.recover(error);
     }
   }
 
@@ -173,8 +175,8 @@ export class SoundPlayer {
       source.buffer = buffer;
       source.connect(this.context.destination);
       source.start(start);
-    } catch {
-      this.recover();
+    } catch (error) {
+      this.recover(error);
     } finally {
       data.close();
     }

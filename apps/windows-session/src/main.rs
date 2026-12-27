@@ -58,6 +58,9 @@ mod ui_bridge;
 mod ui_tree_transport;
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(folder) = beacon_remote_core::failures::user_folder() {
+        beacon_remote_core::failures::watch("sharing", folder);
+    }
     // The owner's one-time folder choice for drive mapping runs on its own and exits.
     #[cfg(windows)]
     if std::env::args().any(|arg| arg == "--choose-printers") {

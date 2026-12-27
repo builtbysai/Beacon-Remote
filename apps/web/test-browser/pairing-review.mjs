@@ -25,13 +25,13 @@ export async function reviewPairing({
   );
   await click(".heading > button");
   await waitFor(
-    "document.querySelector('.pairing-code-row [aria-label]')?.textContent.length===32",
+    "document.querySelector('.pairing-code-copy [aria-label]')?.textContent.length===32",
   );
   assert.equal(
     await browser.evaluate("document.activeElement.id"),
     "pairing-title",
   );
-  await click(".pairing-field:has([aria-label='Pairing code']) button");
+  await click(".pairing-code-copy:has([aria-label='Pairing code'])");
   assert.equal(
     await browser.evaluate("window.fixtureClipboard"),
     await browser.evaluate(
@@ -61,23 +61,12 @@ export async function reviewPairing({
       true,
       `Pairing overflow ${width}x${height}`,
     );
-    await click(".pairing-heading h2");
+    await click(".dialog-top h2");
     if (width === 1440 || width === 320)
       await screenshot(`pairing-waiting-${width}`);
   }
-  setMode("cancel-error");
-  await click(".pairing-heading button");
-  await waitFor(
-    "document.querySelector('.pairing-panel [role=alert]')?.textContent.includes('Couldn’t cancel')",
-  );
-  assert.equal(
-    await browser.evaluate(
-      "!!document.querySelector('[aria-label=\"Pairing code\"]')",
-    ),
-    true,
-  );
   setMode("waiting");
-  await click(".pairing-heading button");
+  await click(".dialog-close");
   await waitFor("!document.querySelector('.pairing-panel')");
   setMode("unavailable");
   await click(".heading > button");
@@ -90,7 +79,7 @@ export async function reviewPairing({
     ),
     false,
   );
-  await click(".pairing-heading button");
+  await click(".dialog-close");
   await waitFor("!document.querySelector('.pairing-panel')");
   setMode("waiting");
   await waitFor(
@@ -109,33 +98,33 @@ export async function reviewPairing({
     false,
   );
   setMode("hold-status");
-  await click(".pairing-panel > button");
+  await click(".pairing-again");
   await waitFixture((state) => state.heldStatuses > 0);
   setMode("claim-on-cancel");
-  await click(".pairing-heading button");
-  await waitFor(
-    "document.querySelector('#pairing-title')?.textContent==='Computer paired'",
-  );
-  releaseStatus();
-  await new Promise((done) => setTimeout(done, 150));
-  assert.equal(
-    await browser.evaluate(
-      "document.querySelector('#pairing-title').textContent",
-    ),
-    "Computer paired",
-  );
+  await click(".dialog-close");
+  await waitFor("!document.querySelector('.pairing-panel')");
+  // The computer used the code just before the window was closed: it is in the list all the same.
   await waitFor(
     "document.querySelector('.device-name')?.textContent.includes('New fixture computer')",
   );
+  releaseStatus();
+
+  setMode("claim");
+  await click(".heading > button");
+  await waitFor(
+    "document.querySelector('#pairing-title')?.textContent==='It’s paired'",
+  );
   await screenshot("pairing-completed");
-  await click(".pairing-heading button");
+  // The phone's Back closes the window and stays on the page.
+  await browser.evaluate("history.back()");
   await waitFor("!document.querySelector('.pairing-panel')");
+  assert.equal(await browser.evaluate("location.hash"), "#computers");
 
   setMode("late-create");
   const before = fixture().pairingCancels;
   await click(".heading > button");
   await waitFixture((state) => state.heldCreates > 0);
-  await click(".pairing-heading button");
+  await click(".dialog-close");
   await waitFor("!document.querySelector('.pairing-panel')");
   setMode("waiting");
   releaseCreate();
@@ -152,9 +141,7 @@ export async function reviewPairing({
   );
   setMode("waiting");
   await waitFor("!document.querySelector('.pairing-panel [role=alert]')");
-  await browser.evaluate(
-    "document.querySelector('.pairing-heading button').focus()",
-  );
+  await browser.evaluate("document.querySelector('.dialog-close').focus()");
   await key(" ", "Space");
   await waitFor("!document.querySelector('.pairing-panel')");
 

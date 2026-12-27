@@ -15,6 +15,7 @@ import {
 import { answerProof, viewerKey } from "./viewer-key.js";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
+import { reportEnded } from "./error-reports.js";
 import { SoundPlayer } from "./sound-player.js";
 import { FolderShare, type FolderStatus } from "./folder-share.js";
 import { CameraSender } from "./camera-sender.js";
@@ -726,6 +727,7 @@ export class SignInConnection {
     if (this.ended) return;
     this.ended = true;
     this.cause = cause;
+    if (reason !== "stopped") reportEnded(cause || reason);
     this.abort.abort();
     this.cancelTimer?.();
     if (reason === "unavailable") this.lease.suspend();

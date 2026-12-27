@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { turnPage } from "./page-turn.js";
 import { createRoot } from "react-dom/client";
 import type { Machine } from "@beacon-remote/protocol";
 import { ALL_DISPLAYS, signinAuthorityState } from "@beacon-remote/protocol";
@@ -15,6 +16,8 @@ import {
   matchesSearch,
   tagsInUse,
 } from "./address-book.js";
+import { ErrorBoundary } from "./ErrorBoundary.js";
+import { watchForErrors } from "./error-reports.js";
 import "./style.css";
 import "./viewer.css";
 import { LiveView, displayChoiceName, type ViewGrant } from "./LiveView.js";
@@ -185,8 +188,9 @@ function App() {
       setUnconfirmed(false);
       setShowPassword(false);
     };
-    window.addEventListener("hashchange", change);
-    return () => window.removeEventListener("hashchange", change);
+    const turn = () => turnPage(change, viewNow.current !== null);
+    window.addEventListener("hashchange", turn);
+    return () => window.removeEventListener("hashchange", turn);
   }, []);
   useEffect(() => {
     saveTheme(theme);
@@ -1199,8 +1203,17 @@ function App() {
     viewHost.allowControl &&
     (viewHost.bootState === "locked" || viewHost.bootState === "signed-out");
 
+  const methodsShown =
+    !invite &&
+    !recoverToken &&
+    !challenge &&
+    !usePassword &&
+    entryConfig.state === "ready";
   return (
-    <main className={workspaceOpen ? "app-shell" : "public-shell"}>
+    <main
+      className={workspaceOpen ? "app-shell" : "public-shell"}
+      data-page={page}
+    >
       {workspaceOpen ? (
         <header className="workspace-topbar">
           <Brand />
@@ -1388,15 +1401,19 @@ function App() {
           ) : null}
           {!verifyToken && !loginToken && !entry && (
             <>
-              <h1>
-                {recoverToken
-                  ? "New password"
-                  : invite
-                    ? "Create account"
-                    : "Sign in"}
-              </h1>
+              {!methodsShown && (
+                <h1>
+                  {recoverToken
+                    ? "New password"
+                    : invite
+                      ? "Create account"
+                      : challenge
+                        ? "Enter your code"
+                        : "Sign in"}
+                </h1>
+              )}
               {pairRequest && !recoverToken && !recovered && !invite && (
-                <p>Sign in, or create an account, to add your computer.</p>
+                <p>Sign in to add your computer.</p>
               )}
               {(recoverToken || recovered || invite) && (
                 <p>
@@ -1515,52 +1532,46 @@ function App() {
               )}
               {entryConfig.state === "unavailable" ? (
                 <p className="note" role="alert">
-                  Couldn’t check whether this server offers sign-up and email
-                  recovery.{" "}
-                  <button className="secondary" onClick={entryConfig.retry}>
+                  Couldn’t load the other ways to sign in.{" "}
+                  <button className="link-button" onClick={entryConfig.retry}>
                     Try again
                   </button>
                 </p>
-              ) : !invite && !recoverToken && !challenge && !usePassword ? (
-                entryConfig.state === "ready" &&
+              ) : methodsShown ? (
                 !entryConfig.open && (
                   <p className="note">Accounts are by invitation.</p>
                 )
               ) : (
-                <p className="note">
-                  {!invite && !recoverToken && !challenge && (
-                    <>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => {
-                          setUsePassword(false);
-                          setError("");
-                        }}
-                      >
-                        Other ways to sign in
-                      </button>
-                      <br />
-                    </>
-                  )}
-                  {entryConfig.open ? (
-                    <>
-                      <a href="#signup" onClick={() => setEntry("signup")}>
-                        Create account
+                !invite &&
+                !recoverToken &&
+                !challenge &&
+                entryConfig.state === "ready" && (
+                  <div className="note login-links">
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => {
+                        setUsePassword(false);
+                        setError("");
+                      }}
+                    >
+                      Other ways to sign in
+                    </button>
+                    {entryConfig.emailRecovery && (
+                      <a href="#forgot" onClick={() => setEntry("forgot")}>
+                        Forgot password?
                       </a>
-                      {" · "}
-                    </>
-                  ) : (
-                    "Accounts are by invitation. "
-                  )}
-                  {entryConfig.emailRecovery ? (
-                    <a href="#forgot" onClick={() => setEntry("forgot")}>
-                      Forgot password?
-                    </a>
-                  ) : (
-                    "Forgot your password? Ask the operator for a recovery link."
-                  )}
-                </p>
+                    )}
+                    {entryConfig.open && (
+                      <span>
+                        New here?{" "}
+                        <a href="#signup" onClick={() => setEntry("signup")}>
+                          Create account
+                        </a>
+                      </span>
+                    )}
+                  </div>
+                )
               )}
             </>
           )}
@@ -1581,7 +1592,7 @@ function App() {
             <button
               ref={addComputer}
               onClick={() => setPairOpen(true)}
-              disabled={busy || pairOpen || Boolean(pairRequest)}
+              disabled={busy || Boolean(pairRequest)}
             >
               Add a computer
             </button>
@@ -1632,7 +1643,7 @@ function App() {
               }}
             />
           )}
-          {(machines.length > 0 || (!pairOpen && !pairRequest)) && (
+          {(machines.length > 0 || !pairRequest) && (
             <div
               className={
                 selected
@@ -2173,5 +2184,10 @@ function App() {
   );
 }
 
+watchForErrors();
 startApp();
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
+);

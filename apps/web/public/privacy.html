@@ -8,17 +8,24 @@
       name="description"
       content="What Beacon Remote stores, who receives it and how to delete it."
     />
+    <script src="/appearance.js"></script>
     <link rel="stylesheet" href="/legal.css" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
-    <nav>
-      <a href="/">Beacon Remote</a> · <a href="/privacy">Privacy</a> ·
-      <a href="/terms">Terms</a>
-    </nav>
+    <header>
+      <a class="brand" href="/"
+        ><img src="/beacon-mark.svg" alt="" width="34" height="34" />
+        <span><strong>Beacon</strong> Remote</span></a
+      >
+      <nav aria-label="Legal">
+        <a href="/privacy" aria-current="page">Privacy</a>
+        <a href="/terms">Terms</a>
+      </nav>
+    </header>
     <main>
       <h1>Privacy policy</h1>
-      <p>In effect from December 25, 2026.</p>
+      <p class="date">In effect from December 27, 2026.</p>
       <p>
         Beacon Remote lets you open your own computers from a browser and help
         other people with theirs. It is run by Hans Sai. For anything about
@@ -27,7 +34,47 @@
           >contact details on builtbysai.com</a
         >.
       </p>
-      <h2>What is stored</h2>
+      <section class="short" aria-labelledby="in-short">
+        <h2 id="in-short">In short</h2>
+        <ul>
+          <li>
+            Your screen, sound, keystrokes and files are never recorded by the
+            service.
+          </li>
+          <li>
+            There is no advertising, analytics or tracking, and nothing is sold.
+          </li>
+          <li>
+            In Settings you can download your account information or delete your
+            account.
+          </li>
+        </ul>
+      </section>
+      <nav class="contents" aria-label="On this page">
+        <ol>
+          <li><a href="#what-is-stored">What is stored</a></li>
+          <li><a href="#what-is-not-stored">What is not stored</a></li>
+          <li><a href="#signing-in-with-google">Signing in with Google</a></li>
+          <li>
+            <a href="#who-else-receives-information"
+              >Who else receives information</a
+            >
+          </li>
+          <li>
+            <a href="#cookies-and-browser-storage"
+              >Cookies and browser storage</a
+            >
+          </li>
+          <li>
+            <a href="#how-long-it-is-kept-and-deleting-it"
+              >How long it is kept, and deleting it</a
+            >
+          </li>
+          <li><a href="#security">Security</a></li>
+          <li><a href="#changes">Changes</a></li>
+        </ol>
+      </nav>
+      <h2 id="what-is-stored">What is stored</h2>
       <ul>
         <li>
           <strong>Your account:</strong> your email address and when the account
@@ -66,8 +113,15 @@
           internet address they came from. Logs are limited in size and the
           oldest entries are overwritten.
         </li>
+        <li>
+          <strong>Errors:</strong> when the website or the Windows app fails,
+          what failed, where in the program, its version and how often. When a
+          connection ends, the app also reports the reason. These reports do not
+          contain your account, your computer, your internet address or anything
+          on your screen, and go 30 days after the error last happened.
+        </li>
       </ul>
-      <h2>What is not stored</h2>
+      <h2 id="what-is-not-stored">What is not stored</h2>
       <p>
         The service does not record your screen, sound, camera, keystrokes,
         clipboard or the files you send. They go between the two computers,
@@ -76,7 +130,7 @@
         person taking part can record a session on their own device when that
         has been allowed on the shared computer.
       </p>
-      <h2>Signing in with Google</h2>
+      <h2 id="signing-in-with-google">Signing in with Google</h2>
       <p>
         If you choose Google, Beacon Remote asks Google only who you are. It
         receives your email address, whether Google has verified it, and an
@@ -86,7 +140,7 @@
         not keep a Google access token. This information is not sold, used for
         advertising or used to train AI models.
       </p>
-      <h2>Who else receives information</h2>
+      <h2 id="who-else-receives-information">Who else receives information</h2>
       <ul>
         <li>
           <strong>Oracle Cloud</strong> hosts the service, its relay and its
@@ -114,13 +168,15 @@
         or tracking service. Information may be disclosed if the law requires
         it.
       </p>
-      <h2>Cookies and browser storage</h2>
+      <h2 id="cookies-and-browser-storage">Cookies and browser storage</h2>
       <p>
         Cookies are used only for signing in. Your browser also remembers
         settings such as the theme, your favourites and the identity keys of
         your computers.
       </p>
-      <h2>How long it is kept, and deleting it</h2>
+      <h2 id="how-long-it-is-kept-and-deleting-it">
+        How long it is kept, and deleting it
+      </h2>
       <p>
         Account information, computers and activity are kept until you delete
         your account. In Settings you can download a copy of your account
@@ -129,17 +185,20 @@
         backups made earlier are removed on a schedule, the last of them after
         about three months.
       </p>
-      <h2>Security</h2>
+      <h2 id="security">Security</h2>
       <p>
         Connections to the service are encrypted. Passwords and sign-in tokens
         are stored only as hashes. No system is perfectly secure, so use a
         passkey or two-step sign-in where you can.
       </p>
-      <h2>Changes</h2>
+      <h2 id="changes">Changes</h2>
       <p>
         When this policy changes, the new version and its date appear on this
         page.
       </p>
     </main>
+    <footer>
+      <a href="/">Back to Beacon Remote</a>
+    </footer>
   </body>
 </html>

@@ -1634,6 +1634,7 @@ static STAGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0
 pub(crate) fn run(arguments: &[String]) -> Result<(), HostError> {
     let result = run_worker(arguments);
     if let (Err(error), Some(machine)) = (&result, arguments.get(2)) {
+        beacon_remote_core::failures::failed(&format!("worker stopped: {error}"), "");
         signin_endpoint::diag(machine, &format!("worker stopped: {error}"));
     }
     result
@@ -1726,6 +1727,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
     system()?;
     step(&arguments[2], "started as SYSTEM");
     let machine = &arguments[2];
+    signin_endpoint::watch_failures(machine);
     let _ = WORKER_MACHINE.set(machine.clone());
     let console = arguments[3].parse::<u32>()?;
     mark();

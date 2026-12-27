@@ -1,5 +1,6 @@
 //! Transport-independent, fail-closed desktop capabilities.
 //! No HTTP, browser, or future automation dependency belongs here.
+pub mod failures;
 pub mod peer_identity;
 
 use serde::{Deserialize, Serialize};

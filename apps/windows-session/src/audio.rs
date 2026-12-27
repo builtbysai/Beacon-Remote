@@ -72,6 +72,7 @@ pub fn keep_running(
         if let Err(error) = result {
             if !told {
                 println!("Sound sharing interrupted, trying again: {error}");
+                beacon_remote_core::failures::failed(&format!("sound interrupted: {error}"), "");
                 told = true;
             }
             for _ in 0..10 {

@@ -21,6 +21,8 @@ mod credentials;
 #[cfg(windows)]
 mod elevation;
 #[cfg(windows)]
+pub mod failures;
+#[cfg(windows)]
 mod helper_lifetime;
 #[cfg(windows)]
 mod host_start;
@@ -898,6 +900,9 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
     let mut handled_request: Option<String> = None;
     let mut server_key = kept_server_key(&identity.machine_id);
     let instance = uuid::Uuid::new_v4().to_string();
+    if let Some(folder) = beacon_remote_core::failures::user_folder() {
+        crate::failures::keep_sending(server.clone(), folder, cancel.clone());
+    }
     println!("Beacon Remote is reporting presence. No desktop capture or remote control is active. Ctrl+C stops this process.");
     while !cancel.load(Ordering::Acquire) {
         helpers.feature_relay();

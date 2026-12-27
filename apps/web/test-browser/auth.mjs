@@ -129,6 +129,8 @@ try {
     throw new Error(`Timed out: ${expression}`);
   }
   async function click(selector) {
+    // Quicker than any person: the page is still turning.
+    await wait("!document.documentElement.dataset.turn");
     const point = await browser.evaluate(
       `(()=>{const el=document.querySelector(${JSON.stringify(selector)});el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();if(!r.width||!r.height)throw Error('Hidden target');return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
     );
