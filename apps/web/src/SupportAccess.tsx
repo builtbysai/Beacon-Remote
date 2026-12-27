@@ -79,7 +79,7 @@ export function SupportAccess({
     } catch (caught) {
       setError(
         caught instanceof ApiError && caught.status === 409
-          ? "This computer is already shared with the most helpers it allows. Remove one first."
+          ? "Too many helpers. Remove one first."
           : "Could not share with that account. Check the email address.",
       );
     } finally {
@@ -103,8 +103,8 @@ export function SupportAccess({
     <div className="inspector-detail-group">
       <h3>Support access</h3>
       <p className="note">
-        People you name can ask to connect until the date shown. You approve
-        each connection on the computer unless helpers are remembered there.
+        They can ask to connect until the date shown. You approve each time,
+        unless you remember them.
       </p>
       {list?.length ? (
         <ul className="support-list">

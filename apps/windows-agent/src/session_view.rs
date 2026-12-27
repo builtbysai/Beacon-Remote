@@ -408,10 +408,7 @@ unsafe fn paint(window: HWND, page: &Page) {
             );
             let left = session_hub::time_left(first.unwrap());
             canvas.text(
-                &format!(
-                    "No answer in {} declines this request. Nothing is shared until you allow it.",
-                    clock(left.as_millis() as u64)
-                ),
+                &format!("Declines by itself in {}", clock(left.as_millis() as u64)),
                 (28.0, 352.0, 464.0, 38.0),
                 12.5,
                 400,

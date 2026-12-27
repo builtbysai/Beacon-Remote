@@ -81,7 +81,7 @@ export function TeamPanel() {
       setError(
         caught instanceof ApiError && caught.status === 409
           ? "The team is full. Remove someone first."
-          : "Could not add that account. They need a Beacon Remote account of their own.",
+          : "They need a Beacon Remote account first.",
       );
     } finally {
       setBusy(false);
@@ -218,10 +218,7 @@ export function TeamPanel() {
         >
           {busy ? "Saving…" : "Add to team"}
         </button>
-        <p className="note">
-          Adding an existing member updates their role, group and tools, and
-          ends their open connections.
-        </p>
+        <p className="note">Changing a member ends their open connections.</p>
       </form>
     </div>
   );

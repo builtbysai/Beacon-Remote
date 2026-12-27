@@ -54,7 +54,7 @@ class StandingCaptureService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_beacon)
             .setContentTitle("Fast screen sharing is on")
-            .setContentText("Smooth video for approved viewers. Nothing is sent until someone connects.")
+            .setContentText("Nothing is sent until someone connects.")
             .setOngoing(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, "Turn off", stop)

@@ -47,10 +47,7 @@ function MailChoice() {
   return (
     <div className="quiet-panel settings-strict-identity">
       <h2>Emails</h2>
-      <p>
-        Changes to how you sign in are always emailed to you. Reset and sign-in
-        links are sent when asked for.
-      </p>
+      <p>Security changes are always emailed.</p>
       <label>
         <input
           type="checkbox"
@@ -90,7 +87,7 @@ export function activityLabel(action: string) {
     case "account.signin.password-failed":
       return "Repeated wrong passwords for your account";
     case "account.signin.code-failed":
-      return "Repeated wrong sign-in codes. If this was not you, change your password";
+      return "Repeated wrong codes. Not you? Change your password";
     case "machine.enrolled":
       return "Computer paired";
     case "machine.boot.enabled":
@@ -241,10 +238,7 @@ function StrictIdentityChoice() {
         Only connect to computers that prove who they are
       </label>
       <p className="muted">
-        Unattended access to a Windows computer always requires this proof, on
-        or off. Turn this on to also refuse computers that send no proof when
-        someone there approves the connection, and phones. A wrong proof is
-        always refused, and a changed key always asks you first. Applies to this
+        Also refuse phones and computers that can’t prove who they are. This
         browser only.
       </p>
       {!kept && (
@@ -443,7 +437,7 @@ export function AccountPanels({
               tone="mint"
             >
               {warningsOnly
-                ? "Repeated failed sign-ins and declined connections are listed here."
+                ? "Failed sign-ins and declined connections show here."
                 : events?.length
                   ? "Try a different filter."
                   : "Pairing, approvals and sessions are listed here."}
@@ -579,10 +573,7 @@ export function AccountPanels({
               <div className="settings-section-heading">
                 <h2>Appearance</h2>
               </div>
-              <p>
-                Light or dark can also be switched from the button in the
-                header. System follows your device and changes with it.
-              </p>
+              <p>System follows your device.</p>
               <ThemeChoice theme={theme} onChange={onTheme} />
             </div>
           </section>

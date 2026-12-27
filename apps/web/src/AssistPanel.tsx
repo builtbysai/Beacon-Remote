@@ -70,10 +70,10 @@ export function AssistPanel({
     } catch (failure) {
       setError(
         failure instanceof ApiError && failure.status === 409
-          ? "That computer already has as many people connected as it can take."
+          ? "That computer is full right now."
           : failure instanceof ApiError && failure.status === 412
-            ? "The owner limits what you may use, and that computer needs a newer Beacon Remote to keep to it."
-            : "Could not connect. The computer may be offline or access may have ended.",
+            ? "That computer needs to update Beacon Remote first."
+            : "Could not connect. It may be offline.",
       );
     } finally {
       setBusy(false);
@@ -99,7 +99,7 @@ export function AssistPanel({
         failure instanceof ApiError && failure.status === 404
           ? "That code didn’t work. Check it or ask for a new one."
           : failure instanceof ApiError && failure.status === 409
-            ? "That computer already has as many people connected as it can take."
+            ? "That computer is full right now."
             : failure instanceof ApiError
               ? failure.message
               : "Could not connect. Try again.",
@@ -124,10 +124,7 @@ export function AssistPanel({
             <h2>Connect using a code</h2>
           </div>
           <form className="assist-panel-body" onSubmit={connect}>
-            <p>
-              Enter the code they read to you. They still approve on their
-              screen.
-            </p>
+            <p>Enter their code. They approve on their screen.</p>
             <label className="assist-code">
               Support code
               <input
@@ -165,10 +162,7 @@ export function AssistPanel({
               <h2>Shared with you</h2>
             </div>
             <div className="assist-panel-body">
-              <p>
-                Computers whose owners let you ask for support. They still
-                approve each connection.
-              </p>
+              <p>They approve each connection.</p>
               {sharedError && (
                 <p className="error" role="alert">
                   Could not load shared computers.{" "}
@@ -241,10 +235,8 @@ export function AssistPanel({
           </div>
           <div className="assist-panel-body">
             <p>
-              Open Beacon Remote on the Windows computer and choose Support
-              code. Read the code to the person helping you. It works once and
-              expires in 15 minutes. You approve the connection and can stop at
-              any time.
+              In Beacon Remote on the computer, choose Support code and read it
+              out. You approve the connection.
             </p>
             <a className="button secondary" href="#downloads">
               Windows setup

@@ -42,10 +42,7 @@ function Hash({ label, value }: { label: string; value: string }) {
           {copied === "done" ? "Copied" : "Copy"}
         </button>
         {copied === "failed" && (
-          <small role="status">
-            Couldn’t copy here. The full fingerprint is shown; select it to
-            copy.
-          </small>
+          <small role="status">Couldn’t copy. Select it to copy.</small>
         )}
       </dd>
     </div>
@@ -74,8 +71,7 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
         <div>
           <h1>Downloads</h1>
           <p>
-            Install on the device you want to reach. The device you connect from
-            needs only a browser.
+            Install on the device you want to reach. Connect from any browser.
           </p>
         </div>
         <a className="button secondary" href={workspace}>
@@ -122,7 +118,7 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
                     ? "Run the installer."
                     : "Extract the ZIP and run Install.ps1.",
                   "Your browser opens: sign in and add the computer.",
-                  "On the computer, choose whether you can connect when nobody is there.",
+                  "Choose if you can connect when nobody is there.",
                 ]}
               </Steps>
               {/* Fingerprints and trust files are for people who check them; the steps above are the default path. */}
@@ -165,8 +161,7 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
               </details>
               {release.signing && (
                 <p className="download-trust">
-                  Beacon Remote is signed with its own certificate, so Windows
-                  may warn about an unknown publisher the first time.
+                  Windows may warn about an unknown publisher the first time.
                 </p>
               )}
             </>
@@ -223,8 +218,8 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
             <h2>This site as an app</h2>
             <p>
               {install === "ask"
-                ? "Opens your computers from your home screen or taskbar, in its own window."
-                : "In Safari, tap Share, then Add to Home Screen. Your computers then open like any other app."}
+                ? "Your computers, one tap away."
+                : "In Safari, tap Share, then Add to Home Screen."}
             </p>
           </div>
           {install === "ask" && (

@@ -86,9 +86,7 @@ export async function waitForRestartAccess(
       machine.accessMode !== "trusted" ||
       (options.capability === "desktop:control" && !machine.allowControl)
     )
-      throw new Error(
-        "Reconnect stopped because unattended permission changed.",
-      );
+      throw new Error("Stopped. Unattended access changed.");
     if (!machine.online) wentOffline = true;
     const newHost = Boolean(
       options.previousInstance &&

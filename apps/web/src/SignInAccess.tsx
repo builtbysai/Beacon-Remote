@@ -114,10 +114,7 @@ export function SignInAccess({
     <div className="signin-access">
       <p>Windows sign-in · {status}</p>
       {wakeFailed && (
-        <p className="signin-access-note">
-          The password prompt did not come up. Try again, or press a key at the
-          computer.
-        </p>
+        <p className="signin-access-note">No password prompt. Try again.</p>
       )}
       {wakeable || waking !== null ? (
         <button

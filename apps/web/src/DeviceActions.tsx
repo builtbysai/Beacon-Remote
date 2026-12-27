@@ -39,8 +39,7 @@ export function DeviceActions({
   if (machine.uninstallPending)
     return (
       <p className="note inspector-revoke">
-        Removal requested. This computer can no longer be connected to. Beacon
-        Remote removes itself from it as soon as it is online.
+        Access ended. Beacon Remote uninstalls when the computer is online.
       </p>
     );
   if (machine.temporary) return null;
@@ -60,12 +59,12 @@ export function DeviceActions({
           onRestart?.(result.hostInstanceId ?? null);
         setNote(
           action === "restart"
-            ? "Restart requested. The person at the computer can cancel Windows’ 30-second countdown."
+            ? "Restarting in 30 seconds. It can be cancelled at the computer."
             : action === "disconnect"
-              ? "Any active session was ended. The computer stays available."
+              ? "Session ended"
               : result.online
                 ? "Removal started. Beacon Remote is uninstalling itself."
-                : "Access revoked now. Beacon Remote removes itself as soon as this computer is online.",
+                : "Access ended. Beacon Remote uninstalls when the computer is online.",
         );
         await onChanged();
       }
@@ -80,22 +79,22 @@ export function DeviceActions({
   const copy: Record<Action, { label: string; text: string; go: string }> = {
     disconnect: {
       label: "Disconnect now",
-      text: "End any session on this computer. It stays available for future connections.",
+      text: "End any session on this computer.",
       go: "Disconnect",
     },
     revoke: {
       label: "Revoke access…",
-      text: "Revoke access? The computer must be paired again before another session. Beacon Remote stays installed.",
+      text: "Revoke access? You must add the computer again to connect.",
       go: "Revoke access",
     },
     restart: {
       label: "Restart computer…",
-      text: "Restart in 30 seconds? Active sessions end and unsaved work can be lost. The person at the computer can cancel the countdown.",
+      text: "Restart in 30 seconds? Unsaved work can be lost.",
       go: "Restart",
     },
     uninstall: {
       label: "Uninstall and remove…",
-      text: "Revoke access and remove Beacon Remote? If the computer is online it uninstalls itself and says so on screen. If not, access ends now and it uninstalls itself the next time it is online.",
+      text: "Revoke access and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
       go: "Uninstall and remove",
     },
   };
@@ -109,7 +108,7 @@ export function DeviceActions({
         {},
       );
       setNote(
-        `Asked ${result.via ?? "another computer on its network"} to send a wake signal. It can take up to a minute.`,
+        `Asked ${result.via ?? "another computer on its network"} to wake it. It can take a minute.`,
       );
     } catch {
       setError("Could not send the wake signal. Try again in a moment.");

@@ -23,12 +23,15 @@ test("a good connection says nothing; a poor one says what to try, most useful f
   );
   assert.equal(diagnosis(quality({})), null);
   assert.equal(diagnosis(quality({ route: "Unavailable" })), null);
-  assert.match(diagnosis(quality({ lossPct: 4, rttP95Ms: 400 }))!, /lost/);
-  assert.match(diagnosis(quality({ rttP95Ms: 400 }))!, /delay/);
+  assert.match(
+    diagnosis(quality({ lossPct: 4, rttP95Ms: 400 }))!,
+    /Weak network/,
+  );
+  assert.match(diagnosis(quality({ rttP95Ms: 400 }))!, /Slow network/);
   assert.match(
     diagnosis(quality({ route: "Relayed", rttP95Ms: 400 }))!,
     /relay/,
   );
-  assert.match(diagnosis(quality({ fps: 4 }))!, /slowly/);
+  assert.match(diagnosis(quality({ fps: 4 }))!, /stutters/);
   assert.equal(diagnosis(quality({ route: "Relayed" })), null);
 });

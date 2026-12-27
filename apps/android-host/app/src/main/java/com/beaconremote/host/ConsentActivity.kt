@@ -136,7 +136,7 @@ class ConsentActivity : Activity() {
         layout.addView(
             TextView(this).apply {
                 text =
-                    "Android will ask you to confirm screen capture. Pause and Stop stay visible while sharing."
+                    "Android asks next. Pause and Stop stay visible."
                 textSize = 14f
                 typeface = HostUi.font(this@ConsentActivity, 400)
                 setTextColor(getColor(R.color.beacon_muted))
@@ -262,7 +262,7 @@ class ConsentActivity : Activity() {
     /** Control needs the accessibility service the person turns on in Settings; until then the box stays off. */
     private fun refreshControl() {
         val notifications = SharingNotifications.ready(this)
-        notificationNote.text = if (!notifications) "Enable notifications so Pause and Stop stay available while sharing." else if (awaitingCapture) "Waiting for Android’s screen-capture permission…" else ""
+        notificationNote.text = if (!notifications) "Turn on notifications for Pause and Stop." else if (awaitingCapture) "Waiting for Android’s screen-capture permission…" else ""
         notificationNote.visibility = if (notificationNote.text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         notificationSettings.visibility = if (notifications) android.view.View.GONE else android.view.View.VISIBLE
         allowButton.isEnabled = !answered && !awaitingCapture && notifications
@@ -276,8 +276,8 @@ class ConsentActivity : Activity() {
         // at startup, and clearing on that moment would leave control unticked after the service connects.
         if (!ControlService.enabled(this)) box.isChecked = false
         controlNote?.text =
-            if (on) "Off unless you tick it. You can pause or stop at any time."
-            else "Control needs Beacon Remote's accessibility service. Turn it on once in Settings; it does nothing outside a session you approve."
+            if (on) "Off unless you tick it."
+            else "Needs Beacon Remote’s accessibility service. Turn it on once in Settings."
         controlSettings?.visibility = if (on) android.view.View.GONE else android.view.View.VISIBLE
         controlSettings?.isEnabled = !awaitingCapture
     }
@@ -312,7 +312,7 @@ class ConsentActivity : Activity() {
         } catch (_: Exception) {
             awaitingCapture = false
             refreshControl()
-            notificationNote.text = "Android could not open screen-capture permission. Retry or decline."
+            notificationNote.text = "Android could not ask. Retry or decline."
             notificationNote.visibility = android.view.View.VISIBLE
         }
     }

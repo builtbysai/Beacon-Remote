@@ -187,8 +187,8 @@ export function ApprovedBrowser({
       )}
       {state === "error" && (
         <p role="alert" className="error">
-          This browser could not be checked. Trying again. A private window may
-          not be able to keep the key it needs.
+          Could not check this browser. Trying again. Private windows may not
+          work.
         </p>
       )}
       {state === "old" && (
@@ -258,8 +258,8 @@ export function BrowserApprovals() {
       if (good.length) await api("browsers/approvals", { approvals: good });
       setNote(
         good.length === wanted.length
-          ? "Approved. Each computer that is on picks it up in a few seconds."
-          : "Some computers were not approved: connect to them from this browser once, then approve again.",
+          ? "Approved"
+          : "Some were not approved. Connect to them once from this browser, then try again.",
       );
       await load();
     } catch {
@@ -273,7 +273,7 @@ export function BrowserApprovals() {
     const status = await change("DELETE", `browsers/${id}`).catch(() => 0);
     setNote(
       status === 200
-        ? "Removed and signed out. Each computer that is on drops it in a few seconds."
+        ? "Removed and signed out"
         : "That did not work. Please try again.",
     );
     await load().catch(() => setFailed(true));
@@ -282,10 +282,7 @@ export function BrowserApprovals() {
   return (
     <div className="quiet-panel">
       <h2>Approved browsers</h2>
-      <p>
-        Your computers let in only browsers approved here or on the computer
-        itself. Approve one only if its screen shows the same code.
-      </p>
+      <p>Approve a browser only if its screen shows the same code.</p>
       {note && (
         <p role="status" className="notice">
           {note}

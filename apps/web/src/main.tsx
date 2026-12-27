@@ -438,9 +438,7 @@ function App() {
         (unused) => api(`sessions/${unused.id}/stop`, {}),
       );
       if (isCurrent() && grant.approval !== "policy")
-        throw new Error(
-          "Reconnect stopped because unattended permission changed.",
-        );
+        throw new Error("Stopped. Unattended access changed.");
     } catch (failure) {
       if (isCurrent())
         setError(
@@ -727,7 +725,7 @@ function App() {
       // Someone other than the owner is signed in at the computer: nothing of the owner's to connect to now.
       if (state?.success && state.data.state === "other-user") {
         setError(
-          `Someone else is signed in on ${machine.name}. Connect again once they have signed out or locked it.`,
+          `Someone else is signed in on ${machine.name}. Try again once they sign out or lock it.`,
         );
         return;
       }
@@ -863,7 +861,7 @@ function App() {
   ) {
     connecting.current?.abort();
     if (signInContext.current) {
-      setError("End Windows sign-in control before opening another session.");
+      setError("End the open session first.");
       return;
     }
     cancelRestart();
@@ -892,7 +890,7 @@ function App() {
       if (context.active)
         setError(
           failure instanceof ApiError && failure.status === 409
-            ? "This computer is already in use from another browser or by another person. End that session first, then connect again."
+            ? "Already in use. End that session first."
             : "Could not start video. Check that your computer is online.",
         );
     } finally {
@@ -998,9 +996,9 @@ function App() {
           (failure.status === 429 || failure.status === 422)
           ? failure.message
           : failure instanceof ApiError && failure.status === 403
-            ? "Confirm your email first. We sent you a link when you signed up."
+            ? "Confirm your email first. We sent you a link."
             : invite
-              ? "Account setup failed. Check your details and invitation, then try again."
+              ? "That did not work. Check your details and invitation."
               : "Sign-in failed. Check your details and try again.",
       );
     } finally {
@@ -1025,9 +1023,7 @@ function App() {
       if (epoch !== assistEpoch.current) return;
       if (failure instanceof ApiError && failure.status === 422)
         return setError(failure.message);
-      setError(
-        "That recovery link did not work. It may have expired or been used; ask for a new one.",
-      );
+      setError("That link expired or was used. Ask for a new one.");
     } finally {
       setBusy(false);
     }
@@ -1101,9 +1097,7 @@ function App() {
         setSelected(id);
     } catch {
       if (!controller.signal.aborted)
-        setError(
-          "Computer paired, but the list could not refresh. Try refreshing the page.",
-        );
+        setError("Added. Refresh the page to see it.");
     }
   }
 
@@ -1363,9 +1357,9 @@ function App() {
             {firstAnswer === "awaited" ? (
               <span className="starting-late">Opening your computers…</span>
             ) : online ? (
-              "Beacon Remote can’t be reached right now. Trying again by itself."
+              "Can’t reach Beacon Remote. Trying again…"
             ) : (
-              "You’re offline. Your computers show up here once you’re back."
+              "You’re offline."
             )}
           </p>
         </section>
@@ -1433,7 +1427,7 @@ function App() {
                     ? "This link works once and expires in 30 minutes."
                     : recovered
                       ? "Password changed. Other browsers were signed out."
-                      : "Use at least 8 characters. The invitation expires in 30 minutes."}
+                      : "Use at least 8 characters."}
                 </p>
               )}
               {recoverToken ? (
@@ -1629,7 +1623,7 @@ function App() {
             <p role="status" className="notice warn">
               {online
                 ? "Connection lost. Status may be out of date."
-                : "You’re offline. This updates by itself once you’re back."}
+                : "You’re offline."}
             </p>
           )}
           {pairRequest && (
@@ -1903,7 +1897,7 @@ function App() {
                               ? "Desktop access is unavailable on this server"
                               : controlEnabled
                                 ? machine.accessMode === "trusted"
-                                  ? "View and control; this computer is set to trusted access"
+                                  ? "View and control"
                                   : "View and control; requires approval on this device"
                                 : "View only; requires approval on this device"
                           }
@@ -1918,7 +1912,7 @@ function App() {
                           className="device-open"
                           disabled={busy || waking !== null}
                           onClick={() => void wakeAndConnect(machine)}
-                          title="Wakes this computer through another of your devices on its network, then connects"
+                          title="Wake it, then connect"
                         >
                           {waking === machine.id ? "Waking…" : "Wake & connect"}
                         </button>

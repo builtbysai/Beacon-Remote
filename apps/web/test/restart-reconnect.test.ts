@@ -75,7 +75,7 @@ test("control restart wakes the lock picture and rechecks policy before opening 
         assert.fail("A successful wake should recheck at once"),
     });
     if (allowControl) assert.equal((await recovered)?.kind, "sign-in");
-    else await assert.rejects(recovered, /permission changed/);
+    else await assert.rejects(recovered, /access changed/);
     assert.equal(wakes, 1);
   }
 });
@@ -154,7 +154,7 @@ test("late sign-in readiness cannot survive cancellation, expiry or permission l
       observe: async () => [{ ...machine, online: false, allowControl: false }],
       observeSignIn: async () => signInReady,
     }),
-    /permission changed/,
+    /access changed/,
   );
   await assert.rejects(
     waitForRestartAccess({
@@ -212,7 +212,7 @@ test("revocation, removal and policy lowering stop automatic reconnection", asyn
   ]) {
     await assert.rejects(
       waitForRestart({ ...base, observe: async () => observed }),
-      /Reconnect stopped/,
+      /Unattended access changed/,
     );
   }
 });

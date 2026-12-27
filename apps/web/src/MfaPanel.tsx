@@ -53,9 +53,7 @@ export function MfaPanel() {
       setSecret(null);
       await load();
     } catch {
-      setError(
-        "That code did not work. Check the time on your phone and try again.",
-      );
+      setError("That code did not work. Try again.");
     } finally {
       setBusy(false);
     }
@@ -93,8 +91,8 @@ export function MfaPanel() {
       ) : codes ? (
         <>
           <p>
-            Two-step sign-in is on. Save these recovery codes. Each works once
-            if you lose your authenticator, and they won’t be shown again.
+            Save these recovery codes. Each works once, and they won’t be shown
+            again.
           </p>
           <pre className="recovery-codes">{codes.join("\n")}</pre>
           <button onClick={() => setCodes(null)}>I saved them</button>
@@ -120,10 +118,7 @@ export function MfaPanel() {
         </form>
       ) : secret ? (
         <form onSubmit={enable} className="mfa-form">
-          <p>
-            Add this key in your authenticator app, then enter the six-digit
-            code it shows.
-          </p>
+          <p>Add this key to your authenticator app, then enter its code.</p>
           <p>
             <code className="mfa-key">{secret.key}</code>
           </p>
@@ -144,10 +139,7 @@ export function MfaPanel() {
         </form>
       ) : (
         <>
-          <p>
-            Ask for an authenticator code after your password, an emailed link
-            or Google. A passkey needs no code.
-          </p>
+          <p>Ask for an authenticator code when you sign in.</p>
           <button disabled={busy} onClick={() => void begin()}>
             {busy ? "Starting setup…" : "Set up two-step sign-in"}
           </button>

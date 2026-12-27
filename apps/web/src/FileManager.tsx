@@ -245,9 +245,7 @@ export function FileManager({
         setRows(null);
         if (onAskForFolder) {
           onAskForFolder();
-          setError(
-            "Asked the computer. Once a folder is chosen there, open it here.",
-          );
+          setError("Asked. Open it here once they choose a folder.");
           return;
         }
       }
@@ -390,13 +388,13 @@ export function FileManager({
             </>
           ) : onAskToSend ? (
             <>
-              <p>The computer has not allowed sending files yet.</p>
+              <p>Not allowed yet.</p>
               <button type="button" onClick={onAskToSend}>
                 Ask to send files
               </button>
             </>
           ) : (
-            <p>Sending files is not allowed for this connection.</p>
+            <p>Not allowed for this connection.</p>
           )}
           {here && (
             <>
@@ -448,7 +446,7 @@ export function FileManager({
             <h3>Computer’s shared folder</h3>
             {rows === null ? (
               <>
-                <p>The person at the computer picks which folder you see.</p>
+                <p>They pick which folder you see.</p>
                 <button
                   type="button"
                   disabled={busy}
@@ -490,8 +488,8 @@ export function FileManager({
                 {folderChosen && !here && (
                   <p>
                     {picker
-                      ? "To save a whole folder, first show one of your folders under This device."
-                      : "This browser can save single files only. Use Chrome or Edge to save whole folders."}
+                      ? "Choose a folder under This device first."
+                      : "Use Chrome or Edge to save whole folders."}
                   </p>
                 )}
                 {mayChange && asking === null && (

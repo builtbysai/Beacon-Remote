@@ -54,6 +54,7 @@ const SAVED: &[&str] = &[
     "removal.server",
     "clipboard-mode.txt",
     "clipboard-last-write.txt",
+    "tray-told.txt",
     "drive-folder.txt",
     "print-printers.txt",
     "updates",

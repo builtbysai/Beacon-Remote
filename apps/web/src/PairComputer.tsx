@@ -64,9 +64,7 @@ function DeviceCodeApproval({
         }),
       );
     } catch {
-      setMessage(
-        "That code was not found. Check it on the device; codes last ten minutes.",
-      );
+      setMessage("Code not found. Check it on the device.");
     } finally {
       setBusy(false);
     }
@@ -359,7 +357,7 @@ export function PairComputer({
           <Character tone="mint" mood="wow" className="pairing-done-char" />
           <p>
             <strong>{progress.machine?.name ?? "Your device"}</strong> is in
-            your list. Choose on the device what it shares.
+            your list.
           </p>
         </div>
       ) : (
@@ -403,9 +401,7 @@ export function PairComputer({
               <>
                 {onWindows ? (
                   <>
-                    <p>
-                      Install it on this PC. It comes back here to be added.
-                    </p>
+                    <p>Install it on this PC.</p>
                     {installer && (
                       <a
                         className="button pairing-main"
@@ -418,10 +414,7 @@ export function PairComputer({
                   </>
                 ) : (
                   <>
-                    <p>
-                      On the PC, open this address and choose Download. The PC
-                      then asks to be added.
-                    </p>
+                    <p>On the PC, open this address.</p>
                     <button
                       type="button"
                       className="pairing-code-copy pairing-address"

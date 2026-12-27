@@ -4,11 +4,11 @@ import { validTarget, type Tunnel } from "./port-tunnels.js";
 function status(tunnel: Tunnel, ready: boolean) {
   const target = `${tunnel.host}:${tunnel.port}`;
   if (tunnel.state === "opening")
-    return "Opening Beacon Remote on this PC. Your browser may ask you to allow it.";
+    return "Opening Beacon Remote. Allow it if your browser asks.";
   if (tunnel.state === "slow")
-    return "Beacon Remote on this PC has not answered yet. It must be installed here too, and your browser must be allowed to open it.";
+    return "No answer yet. Beacon Remote must be installed on this PC too.";
   if (tunnel.state === "ended")
-    return "Closed: Beacon Remote on this PC did not answer or was stopped.";
+    return "Closed. Beacon Remote on this PC did not answer.";
   if (!ready) return "Waiting for the computer.";
   if (tunnel.problem === "refused")
     return `The computer could not reach ${target}.`;
@@ -50,9 +50,8 @@ export function TunnelPanel({
       {windows ? (
         <>
           <p>
-            Use a program on this PC with a port on the computer or on another
-            device in its network. While a tunnel is open, every program and
-            Windows user on this PC can use it; other devices cannot.
+            Reach a port on the computer’s network. While it’s open, anyone
+            using this PC can use it.
           </p>
           <form
             onSubmit={(event) => {
@@ -90,10 +89,7 @@ export function TunnelPanel({
           </form>
         </>
       ) : (
-        <p>
-          A tunnel needs Beacon Remote installed on the device in front of you.
-          That works on a Windows PC.
-        </p>
+        <p>Tunnels need Beacon Remote on this device, on Windows.</p>
       )}
       <ul>
         {tunnels.map((tunnel) => {

@@ -234,7 +234,7 @@ export function SignInView({
       askFor(
         "clipboard",
         "Approved on the computer. Try again in a moment.",
-        "The computer's owner has not allowed clipboard sharing for this connection.",
+        "Clipboard not allowed for this connection.",
       );
       return;
     }
@@ -254,9 +254,7 @@ export function SignInView({
     try {
       const name = (await client.printers())[0];
       if (!name) {
-        setClipStatus(
-          "No printer was chosen on the computer. Ask for Printing access again.",
-        );
+        setClipStatus("No printer chosen. Ask again.");
         return;
       }
       printTo.current = name;
@@ -265,8 +263,8 @@ export function SignInView({
       if (error instanceof PrintRefused && error.reason === "not-permitted") {
         askFor(
           "print",
-          "Approved. The computer's owner is choosing a printer; try again once they have.",
-          "The computer's owner has not allowed printing for this connection.",
+          "Approved. They are choosing a printer.",
+          "Printing not allowed for this connection.",
         );
         return;
       }
@@ -401,7 +399,7 @@ export function SignInView({
       }
       setClipStatus(
         truncated
-          ? "Copied the start of the computer's clipboard (it was too long to copy in full)."
+          ? "Too long: copied only the start."
           : "Copied the computer's clipboard.",
       );
     } catch (error) {
@@ -432,8 +430,8 @@ export function SignInView({
       .then(() =>
         setClipStatus(
           sent.length === 1
-            ? "Sent. The file is on the computer's clipboard: paste it in a folder there."
-            : `Sent. The ${sent.length} files are on the computer's clipboard: paste them in a folder there.`,
+            ? "Sent. Paste it in a folder there."
+            : `Sent. The ${sent.length} files sent. Paste them in a folder there.`,
         ),
       )
       .catch(() => undefined);
@@ -525,8 +523,8 @@ export function SignInView({
     }
     const hint =
       touchModeRef.current === "trackpad"
-        ? "Slide to move the pointer. Tap to click. Two fingers scroll."
-        : "Tap where you want to click. Hold for right-click. Trackpad is below.";
+        ? "Slide to move. Tap to click. Two fingers scroll."
+        : "Tap to click. Hold for right-click.";
     setClipStatus(hint);
     const timer = setTimeout(
       () => setClipStatus((now) => (now === hint ? "" : now)),
@@ -704,9 +702,7 @@ export function SignInView({
           setSharedFolder(null);
           setStatus("Your folder is no longer on the computer.");
         } else if (status === "paused")
-          setStatus(
-            `Your folder "${root.name}" is away while the computer is locked. It comes back after signing in.`,
-          );
+          setStatus(`Your folder "${root.name}" comes back after signing in.`);
         else
           setStatus(
             `Your folder "${root.name}" is on the computer as ${status.letter ?? "a drive"} (${kind}).`,
@@ -875,9 +871,7 @@ export function SignInView({
       setInput(false);
       setPicture(false);
       setEnded(true);
-      setStatus(
-        "Someone else signed in on this computer, so the connection ended.",
-      );
+      setStatus("Someone else signed in on this computer.");
     };
     void look();
     const timer = setInterval(() => void look(), 2000);
@@ -1024,17 +1018,13 @@ export function SignInView({
         if (disposed) return;
         if (gone) {
           setEnded(true);
-          setStatus(
-            "Access to this computer was removed, so the connection ended.",
-          );
+          setStatus("Access to this computer was removed.");
           return;
         }
         if (now?.success && now.data.state === "other-user") {
           endedReason.current = "another-user";
           setEnded(true);
-          setStatus(
-            "Someone else signed in on this computer, so the connection ended.",
-          );
+          setStatus("Someone else signed in on this computer.");
           return;
         }
         endForGood();
@@ -1235,9 +1225,7 @@ export function SignInView({
             if (endedReason.current === "another-user") {
               connection.current?.stop();
               setEnded(true);
-              setStatus(
-                "Someone else signed in on this computer, so the connection ended.",
-              );
+              setStatus("Someone else signed in on this computer.");
               return;
             }
             // Not proven to be the computer that was chosen: nothing was answered, and it does not try again itself.
@@ -1338,9 +1326,7 @@ export function SignInView({
         if (!disposed && reconnects.current > 0) rewake();
         else if (!disposed) {
           setEnded(true);
-          setStatus(
-            "Windows sign-in is unavailable. Check this computer’s access and try again.",
-          );
+          setStatus("Windows sign-in is unavailable. Try again.");
         }
       });
     const pagehide = () => abort.abort();
@@ -1613,7 +1599,7 @@ export function SignInView({
                     type="button"
                     className="rail-button"
                     aria-label={`Touch: ${touchMode === "trackpad" ? "trackpad" : "direct"}`}
-                    title="Trackpad moves the pointer like a laptop touchpad. Direct acts where you tap."
+                    title="Trackpad, or tap where you want to click"
                     onClick={() => {
                       const next =
                         touchMode === "trackpad" ? "direct" : "trackpad";
@@ -1644,7 +1630,7 @@ export function SignInView({
                     type="button"
                     className="rail-button"
                     aria-pressed={filesOpen}
-                    title="Send files and folders, and open the computer's shared folder"
+                    title="Files and folders"
                     onClick={() => setFilesOpen((open) => !open)}
                   >
                     <ViewerIcon name="file" />
@@ -1655,7 +1641,7 @@ export function SignInView({
                   <button
                     type="button"
                     className="rail-button"
-                    title="Show the computer's next monitor, or all of them at once"
+                    title="Switch monitor"
                     onClick={() => {
                       const next = nextMonitor(monitors);
                       saveViewPreferences(machineId, {
@@ -1677,7 +1663,7 @@ export function SignInView({
                       className="rail-button"
                       aria-expanded={windowPicker}
                       aria-pressed={appWindows.shown !== null}
-                      title="Show one window of the computer instead of the whole screen"
+                      title="Show one window"
                       onClick={() => {
                         const opening = !windowPicker;
                         setWindowPicker(opening);
@@ -1736,7 +1722,7 @@ export function SignInView({
                     type="button"
                     className="rail-button"
                     aria-pressed={privacy}
-                    title="Blank this computer's own screen and block its keyboard and mouse while you work (Ctrl+Alt+Del there takes control back)"
+                    title="Blank its screen and block its keyboard and mouse. Ctrl+Alt+Del there undoes it."
                     onClick={() => {
                       const next = !privacy;
                       video.current?.dispatchEvent(
@@ -1776,7 +1762,7 @@ export function SignInView({
                   <button
                     type="button"
                     className="rail-button"
-                    title="Send what you copied on this device. Your browser asks once, then it goes by itself."
+                    title="Send what you copied"
                     onClick={() => void sendClipboard()}
                   >
                     <ViewerIcon name="sendTo" />
@@ -1817,8 +1803,8 @@ export function SignInView({
                   sharedFolder !== null
                     ? `Stop sharing "${sharedFolder}"`
                     : allowFolderChanges && folderWriteOffered
-                      ? "Show a folder of this device as a drive on the computer, which can change files in it"
-                      : "Show a folder of this device as a drive on the computer (read-only)"
+                      ? "Share a folder. The computer can change files in it."
+                      : "Share a folder, read-only"
                 }
                 onClick={() => void toggleFolder()}
               >
@@ -1884,7 +1870,7 @@ export function SignInView({
                 type="button"
                 className="rail-button"
                 aria-pressed={terminalInFront}
-                title="A PowerShell terminal on this computer, without the picture"
+                title="PowerShell on this computer"
                 onClick={() => {
                   setTerminalShown(!terminalInFront);
                   setTerminalOpen(true);
@@ -1899,7 +1885,7 @@ export function SignInView({
                 type="button"
                 className="rail-button"
                 aria-pressed={tunnelsShown}
-                title="Use a port on this computer or its network from a program on your PC"
+                title="Use a port on this computer’s network"
                 onClick={() => setTunnelsShown(!tunnelsShown)}
               >
                 <ViewerIcon name="tunnel" />
@@ -1911,7 +1897,7 @@ export function SignInView({
                 type="button"
                 className="rail-button"
                 aria-pressed={pointerLocked}
-                title="Hold the pointer in the picture for games and 3D programs. Esc lets it go."
+                title="Lock the pointer for games. Esc lets go."
                 onClick={() =>
                   video.current?.dispatchEvent(
                     new CustomEvent("beacon-pointer-lock", {

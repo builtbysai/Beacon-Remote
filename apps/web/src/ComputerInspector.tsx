@@ -62,22 +62,20 @@ function IdentityKeyRow({
     <>
       <div
         className="inspector-id"
-        title="Compare this with the identity code in the Beacon Remote window on the computer"
+        title="Should match the code in Beacon Remote on the computer"
       >
         <span>Identity key</span>
         <code>{code}</code>
       </div>
       {replacement && !removed && (
         <p className="inspector-note">
-          This computer replaces a removed one with the same name, so its key
-          code is new. That is expected, not a changed key; compare the code
-          with the one in the Beacon Remote window on the computer.
+          Added again, so its key code is new. It should match the one on the
+          computer.
         </p>
       )}
       {removed && (
         <p className="inspector-note">
-          This computer was removed. Setting it up again makes a new entry with
-          a new key code; that is expected, not a changed key.
+          Removed. Adding it again gives it a new key code.
         </p>
       )}
     </>
@@ -177,12 +175,12 @@ export function ComputerInspector({
       ? "Status unavailable. Refresh before connecting."
       : !machine.online
         ? machine.bootState === "signed-out"
-          ? "Sign in to Windows on this computer to make its desktop available."
+          ? "Sign in to Windows to use the desktop."
           : machine.bootState === "locked"
             ? "Locked. The desktop is available after unlock."
             : machine.bootState === "starting"
               ? hostReturning(machine.lastSeenAt)
-                ? "Reconnecting. The desktop host lost its network a moment ago."
+                ? "Reconnecting…"
                 : "Waiting for the desktop host to start."
               : "Offline. Check its power, network and host app."
         : sessionActive
@@ -743,9 +741,7 @@ export function ComputerInspector({
                   </label>
                 )}
               {!trusted && !machine.revokedAt && (
-                <p className="note">
-                  Trusted access is turned on from the computer itself.
-                </p>
+                <p className="note">Turned on from the computer itself.</p>
               )}
             </div>
           )}

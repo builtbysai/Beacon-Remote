@@ -311,6 +311,10 @@ In this order; each needs its own decision record first.
 - Relay speed adapts to how many devices are connected through the relay (owner, December 26, 2026).
 - Every release ships every app from one commit: website, Windows and Android (owner, December 27, 2026). There are no
   users yet, so nothing is kept for older versions.
+- Screens say only what a person needs: a label, and at most one line (owner, December 27, 2026). What is shared, what is
+  lost and what cannot be undone is always said.
+- Closing the Windows window sends it to the tray and the computer stays reachable; Quit is in the tray menu (owner,
+  December 27, 2026).
 
 ## Working boundaries
 

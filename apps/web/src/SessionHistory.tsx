@@ -48,14 +48,14 @@ export function diagnosis(quality: SessionRecord["quality"]): string | null {
   if (!quality || quality.samples < 3 || quality.route === "Unavailable")
     return null;
   if (quality.lossPct !== null && quality.lossPct >= 2)
-    return "Packets were lost. Try a wired connection or stronger Wi-Fi on either device.";
+    return "Weak network. Try a cable or stronger Wi-Fi.";
   const slow = quality.rttP95Ms ?? quality.rttMs;
   if (slow !== null && slow >= 250)
     return quality.route === "Relayed"
-      ? "High delay over a relay. Try another network to check whether a direct connection is available."
-      : "High network delay. Try a more stable network on either device.";
+      ? "Slow relay route. Try another network."
+      : "Slow network. Try another one.";
   if (quality.fps !== null && quality.fps > 0 && quality.fps < 10)
-    return "The picture updated slowly. A quiet screen needs few updates; if motion stutters, try lower picture quality.";
+    return "If motion stutters, lower the picture quality.";
   return null;
 }
 
@@ -143,9 +143,7 @@ export function SessionHistory() {
       await api(`sessions/${id}/stop`, {});
       setRefresh((value) => value + 1);
     } catch {
-      setError(
-        "Could not stop this session. Refresh its status and try again.",
-      );
+      setError("Could not stop it. Try again.");
     } finally {
       setStopping(null);
     }
