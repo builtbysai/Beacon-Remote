@@ -267,6 +267,12 @@ export function LiveView({
     "" | "asking" | "sending" | "requested"
   >("");
   const [restartError, setRestartError] = useState("");
+  // Someone at the computer may have cancelled the countdown; still connected well after it, the note is out of date.
+  useEffect(() => {
+    if (restartStep !== "requested") return;
+    const timer = setTimeout(() => setRestartStep(""), 60_000);
+    return () => clearTimeout(timer);
+  }, [restartStep]);
   // The computer is sharing its sound (the person ticked it), and whether this viewer is listening.
   const [hasSound, setHasSound] = useState(false);
   // Talking through the phone's speaker (ADR 0058): the line exists only when the owner allowed it.
