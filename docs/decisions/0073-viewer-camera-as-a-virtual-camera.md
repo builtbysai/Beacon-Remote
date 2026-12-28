@@ -4,7 +4,7 @@ Status: accepted December 23, 2026. Built so far: the browser's camera, encoder 
 `beacon-camera-v1` lane, putting frames together and decoding them on the computer, and the line in the notice. The
 virtual camera and its DLL (`apps/windows-camera`) are written and tested inside one program, never yet by Windows'
 camera service. The one-time elevated setup registers it (`camera_setup.rs`). Still to do: the Windows 11 run. Until a computer has the DLL registered it does not offer the camera, so nobody sees the button. H.264 Baseline only; the VP8 fallback is left out until a browser needs it. The owner approved device redirection in the parity plan
-("Webcam ... Build first", [rdp-vnc-parity-roadmap.md](../rdp-vnc-parity-roadmap.md)); this record says how, so the
+("Webcam ... Build first", the parity plan of that month); this record says how, so the
 build can start from an agreed design. Points marked **verify** must be confirmed on Windows 11 before code depends
 on them.
 

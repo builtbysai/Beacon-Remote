@@ -1,6 +1,6 @@
 # 0077: Permissions per person
 
-Status: accepted. The owner asked on December 25, 2026 for roles, and overnight for the [checklist](../rustdesk-gap.md) to
+Status: accepted. The owner asked on December 25, 2026 for roles, and overnight for the RustDesk comparison to
 be worked through; this is its first item.
 
 ## Decision

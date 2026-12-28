@@ -70,7 +70,8 @@ flags; do not infer that removing an invalid flag configures secure TLS.
 
 ## Migration and evidence gates
 
-Follow [the coordinated relay runbook](../relay-separation.md). Starting an
+Done: each product runs its own relay, and Remote's is described in
+[its guide](../../infrastructure/oracle/remote-turn/README.md). The plan was: Starting an
 independent Remote instance need not restart View. Changing View's mounted file
 or recreating the shared instance requires an agreed maintenance window and
 checks of both products until Remote is proven independent.

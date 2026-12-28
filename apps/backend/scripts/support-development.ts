@@ -4,7 +4,7 @@ import {
 } from "../../../scripts/local-database.mjs";
 // Isolated, loopback-only fixture for trying one-click temporary support by hand (ADR 0038). It starts the backend on
 // 3011 and the web app on 5175 in a throwaway schema, signs a technician in, creates a support link and prints it.
-// Run the support program against it with BEACON_SERVER=http://127.0.0.1:3011 (see docs/input-development.md).
+// Run the support program against it with BEACON_SERVER=http://127.0.0.1:3011 (see docs/local-development.md).
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";

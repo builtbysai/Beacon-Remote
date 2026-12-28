@@ -10,7 +10,7 @@ replaces the earlier "no port tunnel" in [0001](0001-native-core-and-isolated-co
    connected computer itself locks its desktop, and with it the tunnel.)
 2. **The page's connection carries it.** There is no second connection, no new sign-in and no new key. The traffic runs in a
    lane of its own, `beacon-ports-v1`, inside the connection that the computer has already checked and approved
-   ([0061](0061-computer-identity.md), [0078](0078-approve-each-browser.md)). The server never sees it.
+   ([0061](0061-peer-authentication-above-signaling.md), [0078](0078-approve-each-browser.md)). The server never sees it.
 3. **Beacon Remote opens the port on the PC in front.** A web page cannot. The page opens a `beaconremote://tunnel` link; the
    installed app listens on `127.0.0.1` only, never on the network, and passes the bytes to the page through a WebSocket on
    `127.0.0.1`. Without the app (a phone, a borrowed PC) the page says that it needs it.

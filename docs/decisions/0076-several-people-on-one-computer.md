@@ -1,7 +1,7 @@
 # 0076: Several people on one computer
 
 Status: accepted by the owner on December 25, 2026 ("Build the rust desk features with roles"). Being built; progress is
-in [the checklist](../rustdesk-gap.md).
+in the RustDesk comparison of that month.
 
 ## Decision
 
