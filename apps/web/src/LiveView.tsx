@@ -458,6 +458,11 @@ export function LiveView({
   const { queue, jobs } = useFileQueue();
   const [filesOpen, setFilesOpen] = useState(false);
   const [fileError, setFileError] = useState("");
+  useEffect(() => {
+    if (!fileError) return;
+    const timer = setTimeout(() => setFileError(""), 8_000);
+    return () => clearTimeout(timer);
+  }, [fileError]);
   function sendDropped(data: DataTransfer) {
     setFileError("");
     droppedFiles(data)
@@ -1738,6 +1743,7 @@ export function LiveView({
     Boolean(offer) ||
     Boolean(transfer) ||
     Boolean(displayError) ||
+    Boolean(fileError) ||
     Boolean(told) ||
     restartStep !== "" ||
     Boolean(restartError);
