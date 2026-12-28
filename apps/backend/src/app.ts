@@ -217,13 +217,15 @@ export async function createApp(
     message: string,
     signature: string,
     // To say that it is gone: a device that is still listed, or one the owner asked to uninstall (already revoked).
-    leaving = false,
+    leaving: boolean | "receipt" = false,
   ): Promise<boolean> {
     const result = await pool.query<{ public_key: Buffer }>(
-      leaving
-        ? `SELECT public_key FROM machines WHERE id=$1 AND uninstalled_at IS NULL
+      leaving === "receipt"
+        ? "SELECT public_key FROM machines WHERE id=$1 AND uninstall_requested_at IS NOT NULL AND revoked_at IS NOT NULL"
+        : leaving
+          ? `SELECT public_key FROM machines WHERE id=$1 AND uninstalled_at IS NULL
            AND (revoked_at IS NULL OR uninstall_requested_at IS NOT NULL)`
-        : "SELECT public_key FROM machines WHERE id=$1 AND revoked_at IS NULL",
+          : "SELECT public_key FROM machines WHERE id=$1 AND revoked_at IS NULL",
       [machineId],
     );
     const rawKey = result.rows[0]?.public_key;
@@ -616,7 +618,8 @@ export async function createApp(
          OR ($2 AND m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
            AND EXISTS (SELECT 1 FROM push_registrations p WHERE p.machine_id=m.id))) AS "canWake",
        (m.uninstall_requested_at IS NOT NULL AND m.uninstalled_at IS NULL) AS "uninstallPending",
-       m.uninstalled_at AS "uninstalledAt",
+       m.uninstalled_at AS "uninstalledAt", CASE WHEN m.removal_stage='finalizing' AND m.removal_deadline<=now()
+         THEN 'unknown' ELSE m.removal_stage END AS "removalStage",
        CASE WHEN m.revoked_at IS NULL AND b.last_seen_at>now()-interval '45 seconds'
          THEN b.state ELSE NULL END AS "bootState"
        FROM machines m LEFT JOIN machine_access a ON a.machine_id=m.id

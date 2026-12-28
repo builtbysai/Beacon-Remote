@@ -93,8 +93,8 @@ try {
     Set-Content "$install\keep.txt" 'not ours'
     $saved = "$profileRoot\Local\BeaconRemote"
     Set-Content "$saved\keep.txt" 'not ours'
-    New-Item -ItemType Directory -Force "$saved\updates\staged" | Out-Null
-    foreach ($name in 'access.dpapi', 'presence.lock', 'removal.server', 'clipboard-mode.txt', 'clipboard-last-write.txt', 'tray-told.txt', 'drive-folder.txt', 'print-printers.txt', 'updates\staged\package.zip') { Set-Content "$saved\$name" 'ours' }
+    New-Item -ItemType Directory -Force "$saved\updates\abcdef12" | Out-Null
+    foreach ($name in 'access.dpapi', 'presence.lock', 'removal.server', 'clipboard-mode.txt', 'clipboard-last-write.txt', 'tray-told.txt', 'drive-folder.txt', 'print-printers.txt', 'updates\abcdef12\package.zip') { Set-Content "$saved\$name" 'ours' }
     $running = Start-StandIn
     Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--silent' -WindowStyle Hidden -Wait
     $running.Refresh()
@@ -115,13 +115,30 @@ try {
     Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
     Check (Test-Path "$install\Uninstall Beacon Remote.exe") 'a second install puts the uninstaller back'
     $running = Start-StandIn
+    $originalLink = [IO.File]::ReadAllBytes($link)
+    try {
+        Set-Content $link 'different application'
+        $changed = Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall','--removed-by-owner','--silent' -PassThru -Wait
+        Check ($changed.ExitCode -ne 0 -and (Test-Path $link)) 'a changed shortcut blocks owner cleanup'
+    } finally { [IO.File]::WriteAllBytes($link,$originalLink) }
+    Set-Content "$install\update.log" 'update diagnostic'
+    $agent = "$install\beacon-remote-agent.exe"
+    Move-Item $agent "$agent.held"
+    try {
+        $missing = Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--removed-by-owner', '--silent' -PassThru -Wait
+        Check ($missing.ExitCode -ne 0) 'missing agent cannot confirm removal'
+        Check (Test-Path "$saved\identity.dpapi") 'missing agent preserves the pairing for repair'
+    } finally { Move-Item "$agent.held" $agent }
     $received = "$profileRoot\Local\Downloads\Beacon Remote"
     New-Item -ItemType Directory -Force $received | Out-Null
-    foreach ($name in 'whole.txt', 'cut off.bin.beaconpart') { Set-Content "$received\$name" 'received' }
+    $partial = 'BeaconRemote-part-' + ('a' * 64) + '.beaconpart'
+    foreach ($name in 'whole.txt', 'mine.beaconpart', $partial) { Set-Content "$received\$name" 'received' }
     Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--removed-by-owner', '--silent' -WindowStyle Hidden -Wait
     $running.Refresh()
-    Check ((Get-ChildItem $received).Name -eq 'whole.txt') 'removal by the owner deletes a half-received file and keeps whole ones'
+    Check (-not (Test-Path "$received\$partial")) 'the Beacon partial was removed'
+    Check ((Test-Path "$received\whole.txt") -and (Test-Path "$received\mine.beaconpart")) 'personal files including ambiguous suffixes stay'
     Check $running.HasExited 'removal by the owner stops the host that was running'
+    Check (-not (Test-Path "$install\update.log")) 'owner cleanup removes the update log'
     Start-Sleep 5
     Check (-not (Test-Path "$profileRoot\Local\BeaconRemote")) 'removal by the owner removes the saved sign-in'
     Check (-not (Test-Path $link)) 'removal by the owner removes the shortcut'
@@ -157,20 +174,19 @@ try {
     Check (-not (Get-RunValue BeaconRemoteRemoval)) 'a finished removal does not start again'
     Check (Test-Path "$install\keep.txt") 'a repeated removal leaves files it did not create'
 
-    # Installing again while the uninstaller still shows its last message: its delayed deletion must not take the new
-    # uninstaller.
+    # Owner removal exits without a modal. Delayed deletion must not take a fresh installation.
     Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
     $last = Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--removed-by-owner' -PassThru
     for ($i = 0; $i -lt 60 -and (Test-Path "$key\Uninstall"); $i++) { Start-Sleep -Milliseconds 500 }
     Start-Sleep 2
-    Check (-not $last.HasExited) 'the uninstaller still shows its last message'
-    Check (-not (Get-ChildItem $install -Filter '*Beacon*')) 'nothing waits in the program folder for that message to be closed'
+    Check ($last.WaitForExit(10000)) 'owner removal has no blocking success dialog'
+    Check (-not (Get-ChildItem $install -Filter '*Beacon*')) 'no Beacon programs remain in the install folder'
     Start-Process $setupNext -ArgumentList '--silent' -WindowStyle Hidden -Wait
     Start-Sleep 5
     Check (Test-Path "$install\Uninstall Beacon Remote.exe") 'installing again keeps its own uninstaller'
-    if (-not $last.HasExited) { $last | Stop-Process -Force }
+
     Start-Sleep 5
-    Check (-not (Test-Path (Join-Path $env:TEMP "Uninstall Beacon Remote.$($last.Id).old"))) 'the finished uninstaller is gone once its message is closed'
+    Check (-not (Test-Path (Join-Path $install "Uninstall Beacon Remote.$($last.Id).old"))) 'the finished uninstaller is gone after exit'
     Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--silent' -WindowStyle Hidden -Wait
     Start-Sleep 5
 

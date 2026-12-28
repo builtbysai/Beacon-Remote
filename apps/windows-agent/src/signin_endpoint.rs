@@ -612,6 +612,23 @@ fn uninstall(machine: &str, owner: &str) -> Result<(), HostError> {
     restore_shared(false)
 }
 
+pub(crate) fn removal_complete(machine: &str) -> Result<bool, HostError> {
+    let (programs, data) = paths(machine)?;
+    if availability::service_exists(&name(machine))
+        || programs.try_exists()?
+        || data.try_exists()?
+    {
+        return Ok(false);
+    }
+    let (root, private) = roots()?;
+    if others_installed(&root)? {
+        return Ok(true);
+    }
+    Ok(!private.join(crate::sas_policy::RECORD).try_exists()?
+        && crate::camera_setup::removed()?
+        && beacon_remote_trust::withdrawal_complete().map_err(|e| e.to_string())?)
+}
+
 /// Whether anything of this computer's sign-in service is still installed.
 pub(crate) fn installed(machine: &str) -> bool {
     paths(machine).is_ok_and(|(programs, _)| programs.join("public.json").exists())
@@ -709,7 +726,7 @@ fn others_installed(program_root: &Path) -> Result<bool, HostError> {
         Ok(entries) => {
             for entry in entries {
                 // The binding goes last of all, so without it there are only leftovers.
-                if entry?.path().join("public.json").exists() {
+                if entry?.path().join("public.json").try_exists()? {
                     return Ok(true);
                 }
             }
@@ -732,9 +749,7 @@ fn remove_self(machine: &str) -> Result<(), HostError> {
     if only_installation(&programs, machine)? {
         crate::sas_policy::restore(&data)?;
         crate::camera_setup::remove()?;
-        // With the last installation go the abandoned files of earlier ones. They never hold up this removal.
-        let _ = remove_abandoned(&programs, &data);
-        let _ = availability::remove_abandoned();
+        // An owner order covers only this pairing. Leave older installations to local maintenance.
         if beacon_remote_trust::trusted() {
             beacon_remote_trust::withdraw_now().map_err(|error| error.to_string())?;
         }
@@ -755,7 +770,7 @@ fn remove_self(machine: &str) -> Result<(), HostError> {
 fn only_installation(program_root: &Path, machine: &str) -> Result<bool, HostError> {
     for entry in fs::read_dir(program_root)? {
         let entry = entry?;
-        if entry.file_name() != machine && entry.path().join("public.json").exists() {
+        if entry.file_name() != machine && entry.path().join("public.json").try_exists()? {
             return Ok(false);
         }
     }

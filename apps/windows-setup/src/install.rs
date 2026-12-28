@@ -43,22 +43,7 @@ pub(crate) fn unpack(packed: &[u8]) -> io::Result<Vec<u8>> {
 
 const UNINSTALLER: &str = "Uninstall Beacon Remote.exe";
 const RUN_VALUE: &str = "BeaconRemoteHost";
-/// What the programs keep in `BeaconRemote` of the person's local data folder, besides `REMOVAL_ORDERED`: the pairing, the
-/// access choices, the settings and downloaded updates. Anything else there is not ours and stays.
-const SAVED: &[&str] = &[
-    "identity.dpapi",
-    "identity.tmp",
-    "access.dpapi",
-    "access.tmp",
-    "presence.lock",
-    "removal.server",
-    "clipboard-mode.txt",
-    "clipboard-last-write.txt",
-    "tray-told.txt",
-    "drive-folder.txt",
-    "print-printers.txt",
-    "updates",
-];
+use crate::inventory::{final_paths, staged_commit, EXTRA, LOGS, SAVED};
 /// The name of an uninstaller that has done its work and waits to be deleted, followed by its process id.
 const ASIDE: &str = "Uninstall Beacon Remote.";
 /// Starts the uninstaller again at the next sign-in while a removal by the owner is unfinished (ADR 0081).
@@ -176,7 +161,7 @@ pub fn run() {
     let by_owner = arguments
         .iter()
         .any(|argument| argument == "--removed-by-owner");
-    let context = match Context::new(silent) {
+    let context = match Context::new(silent || (uninstall && by_owner)) {
         Ok(context) => context,
         Err(error) => {
             if silent {
@@ -184,6 +169,14 @@ pub fn run() {
                 std::process::exit(1);
             }
             return fail(None, &error);
+        }
+    };
+    // Serialize setup and removal for this profile. Windows releases the handle on process exit.
+    let _guard = match setup_guard(&context.install) {
+        Ok(guard) => guard,
+        Err(error) => {
+            fail(Some(&context), &error);
+            return;
         }
     };
     let result = if uninstall {
@@ -195,6 +188,27 @@ pub fn run() {
         Ok(()) => {}
         Err(error) => fail(Some(&context), &error),
     }
+}
+
+fn setup_guard(path: &Path) -> Result<std::os::windows::io::OwnedHandle, Error> {
+    use sha2::{Digest, Sha256};
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+        System::Threading::CreateMutexW,
+    };
+    let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    let name = HSTRING::from(format!(r"Local\BeaconRemoteSetup-{hash:?}"));
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    let status = unsafe { GetLastError() };
+    if handle.is_null() {
+        return Err(io::Error::from_raw_os_error(status as i32).into());
+    }
+    let guard = unsafe { OwnedHandle::from_raw_handle(handle) };
+    if status == ERROR_ALREADY_EXISTS {
+        return Err("Another setup or removal is running".into());
+    }
+    Ok(guard)
 }
 
 /// Says what went wrong in the window already open, or in a new one when nothing had opened yet.
@@ -319,6 +333,74 @@ fn lay_down(context: &Context, autostart: bool) -> Result<(), Error> {
     Ok(())
 }
 
+// Never take another installation's startup command or protocol registration.
+fn check_registration(key: &str, name: &str, expected: &str, optional: bool) -> Result<(), Error> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let mut value = vec![0u16; 32768];
+    let mut size = (value.len() * 2) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            value.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if optional && status == 2 {
+        return Ok(());
+    }
+    if status != 0 || value.get(..size as usize / 2) != Some(wide(expected).as_slice()) {
+        return Err("Installation registration changed".into());
+    }
+    Ok(())
+}
+
+fn shortcut_digest(path: &Path) -> Result<String, Error> {
+    use sha2::{Digest, Sha256};
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() > 1024 * 1024 {
+        return Err("Unexpected shortcut".into());
+    }
+    Ok(Sha256::digest(fs::read(path)?)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+fn check_installation(context: &Context) -> Result<(), Error> {
+    if context.shortcut.try_exists()? {
+        check_registration(
+            context.uninstall_key(),
+            "BeaconShortcutHash",
+            &shortcut_digest(&context.shortcut)?,
+            false,
+        )?;
+    }
+    let host = context.install.join("beacon-remote-host.exe");
+    check_registration(
+        context.uninstall_key(),
+        "InstallLocation",
+        &context.install.display().to_string(),
+        false,
+    )?;
+    check_registration(
+        context.run_key(),
+        RUN_VALUE,
+        &format!("\"{}\" --background", host.display()),
+        true,
+    )?;
+    check_registration(
+        &format!(r"{}\shell\open\command", context.protocol_key()),
+        "",
+        &format!("\"{}\" \"%1\"", host.display()),
+        true,
+    )
+}
+
 fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
     if !by_owner
         && !context.ask(
@@ -361,8 +443,53 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
             }
         }
     }
+    let agent = context.install.join(AGENT_FILE);
+    let mut pairing = None;
+    let mut identity_guard = None;
     if by_owner {
-        // From here on a restart, a crash or no network only delays it: the next sign-in carries on.
+        if env::current_exe()? != context.install.join(UNINSTALLER) || !agent.is_file() {
+            return Err("Installed removal programs missing".into());
+        }
+        plain_folder(&context.install)?;
+        check_installation(context)?;
+        for folder in [
+            Some(&context.credentials),
+            context.received.as_ref(),
+            context
+                .credentials
+                .parent()
+                .map(|p| p.join("Beacon Remote"))
+                .as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if folder.try_exists()? {
+                plain_folder(folder)?;
+            }
+        }
+        if !context.sandbox {
+            plain_folder(&context.credentials)?;
+            use std::os::windows::fs::OpenOptionsExt;
+            let identity = context.credentials.join("identity.dpapi");
+            identity_guard = Some(
+                fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(1)
+                    .open(&identity)?,
+            );
+            pairing = Some(fs::read(identity)?);
+            if !Command::new(&agent)
+                .arg("removal-check")
+                .creation_flags(NO_WINDOW)
+                .status()?
+                .success()
+            {
+                return Err("Removal order could not be verified".into());
+            }
+            powershell()?.arg(include_str!("removing.ps1")).spawn()?;
+        }
+        // Retry while the signed pairing and installed agent remain available.
         set_string(
             context.run_key(),
             REMOVAL_VALUE,
@@ -373,8 +500,12 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
         )?;
     }
     stop_running(&context.install);
+    if let Some(original) = &pairing {
+        if &fs::read(context.credentials.join("identity.dpapi"))? != original {
+            return Err("Pairing changed".into());
+        }
+    }
     // While the saved sign-in is still there to prove which computer this is. The sandbox tells nobody.
-    let agent = context.install.join(AGENT_FILE);
     let told = by_owner
         || context.sandbox
         || !agent.exists()
@@ -384,23 +515,31 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
             .status()
             .is_ok_and(|status| status.success());
     let left = clean(context, true, by_owner);
-    if by_owner {
-        let finished = left.is_empty()
-            && (!agent.exists()
-                || Command::new(&agent)
-                    .arg("removal-finish")
-                    .creation_flags(NO_WINDOW)
-                    .status()
-                    .is_ok_and(|status| status.success()));
-        if !finished {
-            context.say(
-                "Beacon Remote is being removed",
-                "The owner of this computer removed it in their account. Nobody can connect any more. The last files go when you next sign in to Windows.",
-            );
-            return Ok(());
-        }
-    }
+    let mut envelope = serde_json::Value::Null;
     let left = if by_owner {
+        if !left.is_empty() {
+            return Err("Cleanup incomplete".into());
+        }
+        if let Some(original) = pairing {
+            let output = Command::new(&agent)
+                .arg("removal-prepare")
+                .creation_flags(NO_WINDOW)
+                .output()?;
+            if !output.status.success()
+                || fs::read(context.credentials.join("identity.dpapi"))? != original
+            {
+                return Err("Removal pending or pairing changed".into());
+            }
+            envelope = serde_json::from_slice(&output.stdout)?;
+            if envelope["receipt"]["stage"] != "verified"
+                || envelope["receipt"]["machineId"]
+                    != fs::read_to_string(context.credentials.join(REMOVAL_ORDERED))?
+            {
+                return Err("No matching removal receipt".into());
+            }
+        }
+        check_installation(context)?;
+        drop(identity_guard);
         clean(context, true, false)
     } else {
         left
@@ -412,13 +551,14 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
         )
         .into());
     }
+    if by_owner {
+        return finish_owner(context, envelope);
+    }
     delete_value(context.run_key(), REMOVAL_VALUE)?;
     remove_own_program(context);
     context.say(
         "Beacon Remote was removed",
-        if by_owner {
-            "The owner of this computer removed it in their account.\n\nNothing else on this computer was changed."
-        } else if told {
+        if told {
             "Nothing else on this computer was changed."
         } else {
             "There was no connection, so remove this computer on the website too."
@@ -449,19 +589,37 @@ fn remove_file(path: &Path) -> io::Result<()> {
 /// removal by the owner still needs.
 fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
     let mut left = Vec::new();
+    if delete_value(context.run_key(), RUN_VALUE).is_err() {
+        left.push(RUN_VALUE.to_owned());
+    }
+    if delete_registration(context.protocol_key()).is_err() {
+        left.push(context.protocol_key().to_owned());
+    }
+    if credentials {
+        if let Some(folder) = context.received.as_ref() {
+            match fs::read_dir(folder) {
+                Ok(mut entries) => {
+                    if entries.any(|entry| entry.is_err()) {
+                        left.push(folder.display().to_string());
+                    }
+                }
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    left.push(folder.display().to_string())
+                }
+                _ => {}
+            }
+        }
+    }
     let mut check = |path: &Path, result: io::Result<()>| {
-        if result.is_err() && path.exists() {
+        if result.is_err()
+            || !matches!(fs::symlink_metadata(path),Err(e) if e.kind()==io::ErrorKind::NotFound)
+        {
             left.push(path.display().to_string());
         }
     };
-    let _ = delete_value(context.run_key(), RUN_VALUE);
     check(&context.shortcut, remove_file(&context.shortcut));
-    unsafe {
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(context.protocol_key()));
-    }
     // A fixed child of the profile's local data folder; never a computed or user-supplied path.
     if credentials
-        && !to_finish
         && context
             .credentials
             .file_name()
@@ -469,12 +627,19 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
     {
         // Everything but the marker first, so that an interruption here is still recognised as an unfinished removal.
         for name in SAVED {
+            if matches!(*name, "identity.dpapi" | "removal.server") {
+                continue;
+            }
             let path = context.credentials.join(name);
-            check(&path, remove_tree(&path));
+            check(
+                &path,
+                if *name == "updates" {
+                    remove_updates(&path)
+                } else {
+                    remove_file(&path)
+                },
+            );
         }
-        let marker = context.credentials.join(REMOVAL_ORDERED);
-        check(&marker, remove_file(&marker));
-        let _ = fs::remove_dir(&context.credentials);
         // The started part of a file whose sending was cut off, which nothing can finish any more. Whole files stay.
         for entry in context
             .received
@@ -484,21 +649,18 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
             .flatten()
         {
             let path = entry.path();
-            if path.extension().is_some_and(|name| name == "beaconpart") && path.is_file() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(crate::partial_name::is_partial)
+            {
                 check(&path, remove_file(&path));
             }
         }
         // The relay's log, in a folder the person may keep other things in.
         if let Some(local) = context.credentials.parent() {
             let logs = local.join("Beacon Remote");
-            // The last four are the crash and error log (crates/remote-core/src/failures.rs).
-            for name in [
-                "feature-relay.log",
-                "errors.log",
-                "errors.old.log",
-                "errors.new",
-                "errors.sending",
-            ] {
+            for name in LOGS {
                 let log = logs.join(name);
                 check(&log, remove_file(&log));
             }
@@ -506,12 +668,19 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
         }
     }
     let own = env::current_exe().ok();
-    for name in OWNED {
+    for name in OWNED.into_iter().chain(EXTRA) {
         let path = context.install.join(name);
-        if own.as_deref() == Some(path.as_path()) || (to_finish && name == AGENT_FILE) {
+        if own.as_deref() == Some(path.as_path()) || (credentials && name == AGENT_FILE) {
             continue;
         }
-        check(&path, remove_tree(&path));
+        check(
+            &path,
+            if name == "previous" {
+                remove_payload(&path)
+            } else {
+                remove_file(&path)
+            },
+        );
     }
     for entry in fs::read_dir(&context.install)
         .into_iter()
@@ -524,25 +693,120 @@ fn clean(context: &Context, credentials: bool, to_finish: bool) -> Vec<String> {
             .and_then(|name| name.strip_prefix(ASIDE)?.strip_suffix(".old"))
             .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()));
         if set_aside {
-            let _ = fs::remove_file(entry.path());
+            check(&entry.path(), remove_file(&entry.path()));
         }
+    }
+    // Preserve the retry authority until the disposable payload is gone.
+    if credentials && !to_finish && left.is_empty() {
+        for path in [
+            context.credentials.join("identity.dpapi"),
+            context.credentials.join("removal.server"),
+            context.credentials.join(REMOVAL_ORDERED),
+            context.install.join(AGENT_FILE),
+        ] {
+            if remove_file(&path).is_err() || path.try_exists().unwrap_or(true) {
+                left.push(path.display().to_string());
+                break;
+            }
+        }
+        let _ = fs::remove_dir(&context.credentials);
     }
     left
 }
 
-/// One of our own files or folders. A link is removed itself; what it points to is left alone.
-fn remove_tree(path: &Path) -> io::Result<()> {
+fn plain_folder(path: &Path) -> io::Result<()> {
     use std::os::windows::fs::MetadataExt;
-    const REPARSE_POINT: u32 = 0x400;
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-        Ok(meta) if meta.file_attributes() & REPARSE_POINT != 0 && meta.file_type().is_dir() => {
-            fs::remove_dir(path)
-        }
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => remove_file(path).or_else(|_| fs::remove_dir(path)),
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return Err(io::Error::other("Unexpected directory or reparse point"));
     }
+    Ok(())
+}
+
+fn remove_payload(path: &Path) -> io::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    plain_folder(path)?;
+    for file in [
+        AGENT_FILE,
+        "beacon-remote-session.exe",
+        "beacon-remote-host.exe",
+        "manifest.json",
+        "Uninstall.ps1",
+        "package.zip",
+    ] {
+        remove_file(&path.join(file))?;
+    }
+    fs::remove_dir(path)
+}
+
+fn remove_updates(path: &Path) -> io::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    plain_folder(path)?;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if staged_commit(&name) {
+            remove_payload(&entry.path())?;
+        }
+    }
+    fs::remove_dir(path)
+}
+
+fn delete_registration(key: &str) -> Result<(), Error> {
+    let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)) };
+    if status.0 != 2 {
+        status.ok()?;
+    }
+    Ok(())
+}
+
+fn powershell() -> io::Result<Command> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return Err(io::Error::last_os_error());
+    }
+    let system = PathBuf::from(String::from_utf16(&buf[..n]).map_err(io::Error::other)?);
+    let mut cmd = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
+    cmd.creation_flags(NO_WINDOW)
+        .args(["-NoProfile", "-NonInteractive", "-Command"]);
+    Ok(cmd)
+}
+
+fn finish_owner(context: &Context, envelope: serde_json::Value) -> Result<(), Error> {
+    use std::{io::Write, process::Stdio};
+    let exe = env::current_exe()?;
+    let aside = context
+        .install
+        .join(format!("{ASIDE}{}.old", std::process::id()));
+    if exe != context.install.join(UNINSTALLER) || aside.try_exists()? {
+        return Err("Uninstaller changed".into());
+    }
+    let input = serde_json::to_vec(&serde_json::json!({
+        "pid":std::process::id(),"aside":aside,"folder":context.install,"envelope":envelope,
+        "paths":final_paths(&context.install,&context.credentials,&context.shortcut),
+        "run":context.run_key(),"values":[RUN_VALUE,REMOVAL_VALUE],
+        "registrations":[context.uninstall_key(),context.protocol_key()],"sandbox":context.sandbox
+    }))?;
+    let mut child = powershell()?
+        .arg(include_str!("finish-owner.ps1"))
+        .stdin(Stdio::piped())
+        .spawn()?;
+    delete_value(context.run_key(), REMOVAL_VALUE)?;
+    delete_registration(context.uninstall_key())?;
+    fs::rename(exe, aside)?;
+    child
+        .stdin
+        .take()
+        .ok_or("Missing cleanup pipe")?
+        .write_all(&input)?;
+    Ok(())
 }
 
 /// Last of all: this program, if it is the installed copy, and the folder when nothing else is in it.
@@ -601,14 +865,11 @@ fn self_delete_script(pid: u32, exe: &Path, folder: &Path) -> String {
 fn stop_running(install: &Path) {
     // Only processes started from the install folder; another copy elsewhere is left alone.
     let script = format!(
-        "Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -ne {} -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith('{}\\', [StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
+        "Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -ne {} -and $_.ExecutablePath -and [IO.Path]::GetDirectoryName($_.ExecutablePath) -eq '{}' -and $_.Name -in 'beacon-remote-agent.exe','beacon-remote-session.exe','beacon-remote-host.exe' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
         std::process::id(),
         install.display().to_string().replace('\'', "''")
     );
-    let _ = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(NO_WINDOW)
-        .status();
+    let _ = powershell().and_then(|mut cmd| cmd.arg(script).status());
     std::thread::sleep(std::time::Duration::from_millis(500));
 }
 
@@ -651,7 +912,13 @@ fn register(context: &Context, host: &Path, uninstaller: &Path) -> Result<(), Er
         "UninstallString",
         &format!("\"{}\" --uninstall", uninstaller.display()),
     )?;
-    // Tells the host that this uninstaller ends a removal by the owner with `removal-finish` (ADR 0081).
+    // Keep the legacy flag for old hosts and advertise the new finalizer separately.
+    set_string(
+        key,
+        "BeaconShortcutHash",
+        &shortcut_digest(&context.shortcut)?,
+    )?;
+    set_string(key, "BeaconReceiptVersion", "2")?;
     set_string(key, "BeaconRemovalStep", "1")?;
     set_dword(key, "NoModify", 1)?;
     set_dword(key, "NoRepair", 1)?;
