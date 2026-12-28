@@ -454,7 +454,9 @@ export function SignInView({
   const [windowList, setWindowList] = useState<
     { id: number; title: string }[] | null
   >(null);
-  const [panel, setPanel] = useState<"display" | "more" | null>(null);
+  const [panel, setPanel] = useState<"display" | "more" | "tunnels" | null>(
+    null,
+  );
   const closePanel = () => {
     setPanel(null);
     video.current?.focus({ preventScroll: true });
@@ -535,7 +537,6 @@ export function SignInView({
   }, [input, showingDesktop]);
   const [portsOffered, setPortsOffered] = useState(false);
   const [portsReady, setPortsReady] = useState(false);
-  const [tunnelsShown, setTunnelsShown] = useState(false);
   const [tunnels, setTunnels] = useState<Tunnel[]>([]);
   const [ports] = useState(() => new PortTunnels());
   const tunnelsWanted = tunnels.some(({ state }) => state !== "ended");
@@ -1413,7 +1414,7 @@ export function SignInView({
       idleWarning ||
       filesOpen ||
       terminalInFront ||
-      tunnelsShown ||
+      panel === "tunnels" ||
       Boolean(offer) ||
       permissionView.canCancel,
   );
@@ -1424,7 +1425,7 @@ export function SignInView({
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${minimized ? " minimized" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${terminalInFront && !ended ? " terminal-front" : ""}${minimized ? " minimized" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
       data-state={state}
       aria-hidden={minimized}
@@ -1580,6 +1581,7 @@ export function SignInView({
                 <button
                   type="button"
                   className="rail-button"
+                  data-rail="secure"
                   disabled={attentionPending}
                   onClick={() =>
                     video.current?.dispatchEvent(
@@ -1596,16 +1598,18 @@ export function SignInView({
                     Delete
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="rail-button"
-                  onClick={() =>
-                    video.current?.dispatchEvent(new Event("beacon-keyboard"))
-                  }
-                >
-                  <ViewerIcon name="keyboard" />
-                  <span>Keyboard</span>
-                </button>
+                {hasTouch && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    onClick={() =>
+                      video.current?.dispatchEvent(new Event("beacon-keyboard"))
+                    }
+                  >
+                    <ViewerIcon name="keyboard" />
+                    <span>Keyboard</span>
+                  </button>
+                )}
                 {showingDesktop &&
                   (monitors.count > 1 || appWindows.offered) && (
                     <button
@@ -1654,9 +1658,11 @@ export function SignInView({
               <button
                 type="button"
                 className="rail-button"
+                data-rail="late"
                 aria-pressed={terminalInFront}
                 title="PowerShell on this computer"
                 onClick={() => {
+                  setPanel(null);
                   setTerminalShown(!terminalInFront);
                   setTerminalOpen(true);
                 }}
@@ -1668,6 +1674,7 @@ export function SignInView({
             <button
               type="button"
               className="rail-button"
+              data-rail="late"
               aria-pressed={fullscreen}
               onClick={() => {
                 if (document.fullscreenElement === shell.current) {
@@ -1693,6 +1700,7 @@ export function SignInView({
               <button
                 type="button"
                 className="rail-button"
+                data-rail="more"
                 aria-expanded={panel === "more"}
                 onClick={() => setPanel(panel === "more" ? null : "more")}
               >
@@ -1714,9 +1722,25 @@ export function SignInView({
               video.current?.dispatchEvent(
                 new CustomEvent("beacon-monitor", { detail: next }),
               );
+              closePanel();
             }}
-            onWindow={chooseWindow}
+            // The choice is made: what was chosen should not lie under the panel.
+            onWindow={(next) => {
+              chooseWindow(next);
+              closePanel();
+            }}
             onClose={closePanel}
+          />
+        )}
+        {panel === "tunnels" && !ended && showingDesktop && (
+          <TunnelPanel
+            tunnels={tunnels}
+            ready={portsReady}
+            onOpen={(host, port) => ports.open(host, port)}
+            onCloseTunnel={(slot) => ports.close(slot)}
+            onHide={() => {
+              closePanel();
+            }}
           />
         )}
         {panel === "more" && !ended && input && picture && (
@@ -1860,10 +1884,7 @@ export function SignInView({
                 icon="tunnel"
                 label="Tunnels"
                 note="Use a port on its network"
-                onClick={() => {
-                  setTunnelsShown(true);
-                  closePanel();
-                }}
+                onClick={() => setPanel("tunnels")}
               />
             )}
           </ViewerPanel>
@@ -1923,15 +1944,6 @@ export function SignInView({
             >
               Show screen
             </button>
-          )}
-          {tunnelsShown && !ended && showingDesktop && (
-            <TunnelPanel
-              tunnels={tunnels}
-              ready={portsReady}
-              onOpen={(host, port) => ports.open(host, port)}
-              onCloseTunnel={(slot) => ports.close(slot)}
-              onHide={() => setTunnelsShown(false)}
-            />
           )}
           {terminalOpen && !ended && (
             <Suspense fallback={null}>

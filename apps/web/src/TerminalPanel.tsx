@@ -72,6 +72,27 @@ export function TerminalPanel({
   const current = useRef(client);
   current.current = client;
   const [state, setState] = useState<TerminalState | "opening">("opening");
+  const panel = useRef<HTMLElement>(null);
+  // A phone's keyboard lies over the page: the terminal ends where it begins, so the last line and the keys stay in view.
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view || !matchMedia("(any-pointer: coarse)").matches) return;
+    const fit = () => {
+      const covered = window.innerHeight - view.height - view.offsetTop;
+      panel.current?.style.setProperty(
+        "bottom",
+        // Less than this is a browser bar, not a keyboard. While zoomed in, the height says nothing about one.
+        view.scale === 1 && covered > 100 ? `${Math.round(covered)}px` : "0px",
+      );
+    };
+    view.addEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+    fit();
+    return () => {
+      view.removeEventListener("resize", fit);
+      view.removeEventListener("scroll", fit);
+    };
+  }, []);
   useEffect(() => {
     const element = host.current!;
     const term = new Terminal({
@@ -152,6 +173,7 @@ export function TerminalPanel({
     typeof state === "object" || state === "failed" || state === "closed";
   return (
     <section
+      ref={panel}
       className="terminal-panel"
       aria-label="Terminal"
       hidden={hidden}

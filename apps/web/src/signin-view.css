@@ -90,28 +90,29 @@
 .tunnel-panel button:hover {
   background: var(--v-hover);
 }
-/* ADR 0082: the tunnels, a card over the picture's corner. */
-.live-view .tunnel-panel {
-  position: absolute;
-  inset: 12px auto auto 12px;
-  z-index: 3;
-  width: min(440px, calc(100% - 24px));
-  max-height: calc(100% - 24px);
-  overflow-y: auto;
-  padding: 12px 16px;
-  border: 1px solid var(--v-line);
-  border-radius: 14px;
-  background: var(--v-bg);
-  color: var(--v-text);
+/* ADR 0082: the tunnels. */
+.live-view .viewer-panel:has(.tunnel-panel) {
+  width: min(420px, 100%);
+}
+.tunnel-panel {
+  padding: 0 6px 4px;
   text-align: left;
 }
-.tunnel-panel > header,
+.tunnel-panel p {
+  margin: 0 0 14px;
+}
+.live-view .tunnel-panel label {
+  margin: 0;
+}
+.live-view .tunnel-panel form button {
+  min-height: 40px;
+  margin: 0;
+}
 .tunnel-panel li {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.tunnel-panel > header > strong,
 .tunnel-panel li > div {
   flex: 1;
   min-width: 0;
@@ -140,9 +141,9 @@
 .tunnel-panel label:first-child {
   flex: 1 1 140px;
 }
-.tunnel-panel input {
+.live-view .tunnel-panel input {
   width: 100%;
-  min-height: 36px;
+  min-height: 40px;
   padding: 6px 10px;
   border: 1px solid var(--v-line);
   border-radius: 10px;
@@ -158,4 +159,44 @@
 .tunnel-panel li {
   padding-block: 8px;
   border-top: 1px solid var(--v-line);
+}
+
+/* A phone shows five buttons at once: what is used most, then More; the rest is a swipe away. */
+.live-view.phone .rail-button[data-rail="more"] {
+  order: 1;
+}
+.live-view.phone .rail-button[data-rail="late"] {
+  order: 2;
+}
+.live-view.phone .rail-button[data-rail="secure"] {
+  order: 3;
+}
+.live-view .files-panel button.viewer-panel-close {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--v-muted);
+}
+.live-view .files-panel button.viewer-panel-close svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+/* On a phone the bars lie over the picture, and would lie over the terminal's own buttons and keys. */
+.live-view.phone.terminal-front .viewer-toolbar,
+.live-view.phone.terminal-front .viewer-rail,
+.live-view.phone.terminal-front .viewer-handle {
+  display: none;
+}
+.live-view.phone .terminal-panel {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.live-view.phone .terminal-panel button {
+  min-height: 44px;
 }

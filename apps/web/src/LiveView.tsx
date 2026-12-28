@@ -88,6 +88,11 @@ const CONTROLLING =
     ? ""
     : "Shift+Esc gives your keyboard back.";
 
+/** The Keyboard button opens the keyboard on the screen; with real keys there is nothing to open. */
+const hasTouch =
+  typeof matchMedia === "function" &&
+  matchMedia("(any-pointer: coarse)").matches;
+
 export type ViewGrant = {
   id: string;
   machineId?: string;
@@ -1973,7 +1978,7 @@ export function LiveView({
                 <span className="rail-rule" aria-hidden="true" />
               </>
             )}
-            {controlReady && (
+            {controlReady && hasTouch && (
               <RailButton
                 icon="keyboard"
                 label="Keyboard"
@@ -2413,7 +2418,7 @@ export function LiveView({
               {soundOn ? "Sound on" : "Sound off"}
             </button>
           )}
-          {controlReady && (
+          {controlReady && hasTouch && (
             <button
               data-dup
               data-g="nav"
