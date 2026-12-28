@@ -567,6 +567,8 @@ fn install(machine: &str, server: &str, owner: &str, enable: bool) -> Result<(),
         diag(machine, &format!("could not register the camera: {error}"));
     }
     service.start::<&str>(&[])?;
+    // Nothing runs the earlier versions any more. One that is still held goes with the next update.
+    let _ = remove_versions(&programs, Some(&version));
     Ok(())
 }
 
@@ -664,21 +666,25 @@ fn remove_programs(programs: &Path, running: bool) -> Result<(), HostError> {
     if running {
         step_aside(programs)?;
     }
-    for entry in fs::read_dir(programs)? {
-        let entry = entry?;
-        let version = entry.path();
-        if !entry.file_name().to_str().is_some_and(version_name)
-            || (!running && current.starts_with(&version))
-        {
-            continue;
-        }
-        delete(&version.join("beacon-remote-agent.exe"))?;
-        delete_if_empty(&version)?;
-    }
+    remove_versions(programs, current.parent().filter(|_| !running))?;
     if running {
         for marker in ["enabled.marker", "disabled.latch"] {
             delete(&programs.join(marker))?;
         }
+    }
+    Ok(())
+}
+
+/// The service program's versions, each in a folder named after its content, except `keep`.
+fn remove_versions(programs: &Path, keep: Option<&Path>) -> Result<(), HostError> {
+    for entry in fs::read_dir(programs)? {
+        let entry = entry?;
+        let version = entry.path();
+        if !entry.file_name().to_str().is_some_and(version_name) || keep == Some(&version) {
+            continue;
+        }
+        delete(&version.join("beacon-remote-agent.exe"))?;
+        delete_if_empty(&version)?;
     }
     Ok(())
 }
@@ -1041,9 +1047,12 @@ pub fn cleanup_local() -> Result<(), HostError> {
         Some(false) => {
             Err("Some Beacon Remote services could not be removed; run uninstall again".into())
         }
-        None => Err("Windows administrator approval was cancelled".into()),
+        // The uninstaller tells "nothing happened" from "it did not finish" by this code.
+        None => std::process::exit(NOT_APPROVED),
     }
 }
+/// Windows' own code for "the operation was cancelled by the user".
+const NOT_APPROVED: i32 = 1223;
 
 /// This user's protected copy of the installed agent, if there is one of exactly the same version.
 fn protected_agent(
@@ -1061,7 +1070,7 @@ fn protected_agent(
                 let path = entry.path().join(&version).join(crate::elevation::AGENT);
                 (binding.owner_sid == owner && path.is_file()).then_some(())?;
                 validate_binary(&machine, &path).ok()?;
-                crate::elevation::Program::open(&path).ok()
+                crate::elevation::Program::open_protected(&path).ok()
             })
     };
     find(&mut installed).ok_or(installed)

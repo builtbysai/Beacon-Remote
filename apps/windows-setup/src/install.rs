@@ -349,10 +349,15 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
                 // too) and the certificate trust, so nothing else is asked.
                 command.arg("cleanup-local");
             }
-            if !command.status()?.success() {
-                return Err(
-                    "Nothing was removed. Try again and choose Yes when Windows asks.".into(),
-                );
+            let status = command.status()?;
+            if !status.success() {
+                // 1223: Windows' own code for a prompt that was not approved.
+                return Err(if status.code() == Some(1223) {
+                    "Nothing was removed. Try again and choose Yes when Windows asks."
+                } else {
+                    "Not everything could be removed. Run uninstall again."
+                }
+                .into());
             }
         }
     }
