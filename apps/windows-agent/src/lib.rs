@@ -22,6 +22,7 @@ mod credentials;
 mod elevation;
 #[cfg(windows)]
 pub mod failures;
+mod health;
 #[cfg(windows)]
 mod helper_lifetime;
 #[cfg(windows)]
@@ -30,6 +31,7 @@ pub mod incoming;
 #[cfg(windows)]
 pub mod native_ui;
 pub mod network;
+mod power;
 #[cfg(windows)]
 pub mod question;
 mod removal;
@@ -902,6 +904,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
     let mut handled_request: Option<String> = None;
     let mut server_key = kept_server_key(&identity.machine_id);
     let instance = uuid::Uuid::new_v4().to_string();
+    let health = health::Latest::watch();
     if let Some(folder) = beacon_remote_core::failures::user_folder() {
         crate::failures::keep_sending(server.clone(), folder, cancel.clone());
     }
@@ -914,7 +917,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
         let message = presence_message(&identity.machine_id, timestamp, &nonce, &instance, console);
         let (waited, request) =
             polling.request(&client, &server, failures, handled_request.as_deref())?;
-        let response = request.json(&serde_json::json!({
+        let mut report = serde_json::json!({
             "version": 1, "machineId": identity.machine_id, "timestamp": timestamp,
             "nonce": nonce, "instanceId": instance, "signature": STANDARD.encode(key.sign(message.as_bytes()).to_bytes()),
             "consoleSessionId":console,
@@ -923,7 +926,11 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             "personTools": true,
             "idleEnd": cfg!(feature = "signin-media"),
             "network": network_report(),
-        })).send();
+        });
+        if let Some(health) = health.get() {
+            report["health"] = serde_json::to_value(health)?;
+        }
+        let response = request.json(&report).send();
         match response {
             Ok(response) if response.status().is_success() => {
                 let body: serde_json::Value = response.json()?;
@@ -959,6 +966,13 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
                     let local = local_access();
                     if local.trusted && local.allow_control {
                         restart_this_computer(body["restart"]["byHelper"] == true);
+                    }
+                }
+                // Lock, sleep or sign out (ADR 0102), under the same condition.
+                if let Some(action) = body["power"]["action"].as_str() {
+                    let local = local_access();
+                    if local.trusted && local.allow_control {
+                        power::act(action);
                     }
                 }
                 // Asked by the server to wake a neighbour of this account on this network (ADR 0042).

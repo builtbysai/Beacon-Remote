@@ -288,6 +288,9 @@ enum Incoming {
         sdp: String,
         /// Which browser answers, and its signature (ADR 0078).
         peer: ViewerProof,
+        /// False when it opens with the terminal in front (ADR 0080). Only a hint about how much to send.
+        #[serde(default)]
+        picture: Option<bool>,
     },
     Candidate(Candidate),
     PermissionPrompt {
@@ -463,7 +466,7 @@ impl Protocol {
                 self.paired = true;
                 Ok(Event::PeerReady)
             }
-            Incoming::Answer { sdp, peer }
+            Incoming::Answer { sdp, peer, picture }
                 if self.paired
                     && self.offered
                     && !self.answered
@@ -477,6 +480,10 @@ impl Protocol {
                     return Err(rejected());
                 }
                 self.answered = true;
+                // Before the first picture, which alone can fill a weak connection for seconds.
+                if picture == Some(false) {
+                    crate::signin_media::show_picture(false);
+                }
                 Ok(Event::Answer(sdp))
             }
             Incoming::Candidate(candidate) if self.paired && candidate.valid() => {
@@ -991,6 +998,10 @@ mod tests {
         };
         let good = answer(&browser(), &binding.lease, NONCE, ANSWER, ANSWER);
         assert!(offered().receive(&good).is_ok());
+        // One that opens with a terminal in front says so beside its answer.
+        let behind = good.replacen('{', r#"{"picture":false,"#, 1);
+        assert!(offered().receive(&behind).is_ok());
+        crate::signin_media::show_picture(true);
         let stranger = SigningKey::from_bytes(&[92; 32]);
         let another = uuid::Uuid::new_v4().to_string();
         let replaced = ANSWER.replace("21:02", "22:02");

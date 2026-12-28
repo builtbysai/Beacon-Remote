@@ -23,6 +23,8 @@ import { WorkspaceIcon } from "./WorkspaceIcon.js";
 import { PhoneAlerts } from "./PhoneAlerts.js";
 import { SupportAccess } from "./SupportAccess.js";
 import { DeviceActions } from "./DeviceActions.js";
+import { Health } from "./Health.js";
+import { PowerActions } from "./PowerActions.js";
 import { SignInAccess } from "./SignInAccess.js";
 import { Character, toneFor } from "./Characters.js";
 import { hostReturning } from "./computer-status.js";
@@ -655,6 +657,21 @@ export function ComputerInspector({
                 aria-labelledby="inspector-tab-overview"
                 className="inspector-panel"
               >
+                {!machine.revokedAt && (
+                  <Health machine={machine} live={online} />
+                )}
+                {!machine.revokedAt &&
+                  !machine.phone &&
+                  !machine.temporary &&
+                  trusted &&
+                  machine.allowControl &&
+                  (online || machine.bootState === "locked") && (
+                    <PowerActions
+                      machine={machine}
+                      disabled={stale || busy}
+                      onRestart={onRestart}
+                    />
+                  )}
                 <div className="access-rows">
                   {!machine.revokedAt && (
                     <AccessChoice
@@ -865,7 +882,6 @@ export function ComputerInspector({
                     machine={machine}
                     onRevoke={onRevoke}
                     onChanged={onUpdated}
-                    onRestart={onRestart}
                     onClear={onClear}
                   />
                 </div>

@@ -155,8 +155,21 @@ fn bitrate_for(bitrate: u32, size: (u32, u32)) -> u32 {
 }
 /// The most the picture may use while the connection goes through the relay (ADR 0079); 0 on a direct connection.
 static RELAY_RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-fn within_relay(bitrate: u32) -> u32 {
-    match RELAY_RATE.load(Ordering::Acquire) {
+/// `PICTURE_HIDDEN` on the owner's desktop: at the lock and sign-in screens the picture is always there to be seen.
+static UNSEEN: AtomicBool = AtomicBool::new(false);
+/// What a picture nobody sees may use, so that a terminal works on a weak connection (ADR 0080).
+const UNSEEN_RATE: u32 = 100_000;
+/// The most the picture may use now, or 0 for no limit.
+fn picture_limit() -> u32 {
+    let relay = RELAY_RATE.load(Ordering::Acquire);
+    match (UNSEEN.load(Ordering::Acquire), relay) {
+        (true, 0) => UNSEEN_RATE,
+        (true, _) => UNSEEN_RATE.min(relay),
+        (false, _) => relay,
+    }
+}
+fn within_limit(bitrate: u32) -> u32 {
+    match picture_limit() {
         0 => bitrate,
         limit => bitrate.min(limit),
     }
@@ -639,7 +652,7 @@ static NOT_ON_CARD: AtomicBool = AtomicBool::new(false);
 /// An encoder for this connection: one that takes the picture where it is, on the graphics card, when there is one
 /// (ADR 0071), otherwise one that takes it from memory.
 fn open_encoder(size: (u32, u32), fps: u32, bitrate: u32) -> Result<Encoder, HostError> {
-    let bitrate = within_relay(bitrate);
+    let bitrate = within_limit(bitrate);
     if crate::signin_worker::switched_on(crate::signin_endpoint::ON_CARD_SWITCH)
         && !NOT_ON_CARD.load(Ordering::Acquire)
     {
@@ -792,17 +805,30 @@ fn frames(
     let mut keyframe_sent = None::<Instant>;
     let mut keyframes_asked = 0u32;
     let mut pacer = Pacer::default();
-    let mut relay_rate = RELAY_RATE.load(Ordering::Acquire);
+    let mut unseen = desktop && PICTURE_HIDDEN.load(Ordering::Acquire);
+    UNSEEN.store(unseen, Ordering::Release);
+    let mut rate_limit = picture_limit();
     let mut budget = Budget::default();
     loop {
         scope.authorize()?;
-        // The relay's share changed: the same encoder goes on at the new rate if it can, without a large keyframe.
-        let limit = RELAY_RATE.load(Ordering::Acquire);
-        if limit != relay_rate {
-            relay_rate = limit;
+        let hidden = desktop && PICTURE_HIDDEN.load(Ordering::Acquire);
+        if hidden != unseen {
+            unseen = hidden;
+            UNSEEN.store(unseen, Ordering::Release);
+            // Seen again: a sharp picture at once, whatever the unseen one still owed.
+            budget = Budget::default();
+            if !unseen {
+                KEYFRAME_WANTED.store(true, Ordering::Release);
+            }
+        }
+        // The relay's share changed, or the picture is no longer seen: the same encoder goes on at the new rate if it
+        // can, without a large keyframe.
+        let limit = picture_limit();
+        if limit != rate_limit {
+            rate_limit = limit;
             let (fps, bitrate, _) = tier(smooth);
             let bitrate = bitrate_for(bitrate, size);
-            if !encoder.set_bitrate(within_relay(bitrate)) {
+            if !encoder.set_bitrate(within_limit(bitrate)) {
                 let fresh = open_encoder(size, fps, bitrate)?;
                 replace_encoder(encoder, retired_encoder, fresh);
                 if index > 0 {
@@ -841,15 +867,12 @@ fn frames(
                 }
             }
         }
-        // Through the relay, a picture that weighed more than its time is paid for before the next one is taken.
-        if relay_rate > 0 && budget.spent(Instant::now()) {
+        // Within a limit, a picture that weighed more than its time is paid for before the next one is taken.
+        if rate_limit > 0 && budget.spent(Instant::now()) {
             thread::sleep(Duration::from_millis(5));
             continue;
         }
-        if PICTURE_HIDDEN.load(Ordering::Acquire)
-            && index > 0
-            && last_encoded.elapsed() < HIDDEN_INTERVAL
-        {
+        if unseen && index > 0 && last_encoded.elapsed() < HIDDEN_INTERVAL {
             thread::sleep(Duration::from_millis(20));
             continue;
         }
@@ -974,7 +997,7 @@ fn frames(
                 ));
                 scope.authorize()?;
                 let software =
-                    Encoder::software_on_request(WIDTH, HEIGHT, FPS, within_relay(BITRATE))?;
+                    Encoder::software_on_request(WIDTH, HEIGHT, FPS, within_limit(BITRATE))?;
                 // Release the failed transform after capture teardown so a slow
                 // driver cannot block acknowledgement of the desktop handoff.
                 *retired_encoder = Some(std::mem::replace(encoder, software));
@@ -1040,9 +1063,9 @@ fn frames(
             ));
             encode_ms.clear();
         }
-        if relay_rate > 0 {
+        if rate_limit > 0 {
             let bytes = encoded.iter().map(|frame| frame.bytes.len()).sum();
-            budget.sent(bytes, relay_rate, Instant::now());
+            budget.sent(bytes, rate_limit, Instant::now());
         }
         // Own every packet in zeroizing memory before rechecking authority.
         let encoded = encoded
