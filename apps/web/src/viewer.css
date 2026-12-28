@@ -628,6 +628,9 @@
   font-weight: 650;
   letter-spacing: -0.01em;
 }
+.live-view .viewer-actions > [data-g="session"] {
+  order: 1;
+}
 .live-view .viewer-actions > [data-g="view"] {
   order: 11;
 }

@@ -19,9 +19,9 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-        DeleteObject, EndPaint, FillRect, GetStockObject, InvalidateRect, MapWindowPoints,
-        ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, HFONT, NULL_BRUSH,
-        PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+        DeleteObject, EndPaint, ExcludeClipRect, FillRect, GetStockObject, InvalidateRect,
+        MapWindowPoints, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, HFONT,
+        NULL_BRUSH, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
     },
     System::{
         LibraryLoader::GetModuleHandleW, Registry::*, SystemServices::SS_NOPREFIX,
@@ -1771,6 +1771,19 @@ impl State {
 unsafe fn paint(window: HWND, state: &State) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let hdc = BeginPaint(window, &mut ps);
+    // A page open over this one keeps its own picture: what changes underneath is not drawn through it.
+    for page in [
+        question::open_in(window),
+        state.session_page,
+        state.signin_page,
+    ] {
+        if !page.is_null() {
+            let mut area = RECT::default();
+            GetWindowRect(page, &mut area);
+            MapWindowPoints(null_mut(), window, std::ptr::addr_of_mut!(area).cast(), 2);
+            ExcludeClipRect(hdc, area.left, area.top, area.right, area.bottom);
+        }
+    }
     let mut client = RECT::default();
     GetClientRect(window, &mut client);
     let (w, h) = (client.right, client.bottom);

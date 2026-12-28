@@ -55,22 +55,64 @@ impl Authority {
                 crate::capture::desktop_receives_input()
             }
     }
-    /// Whether it is over for good; when neither live nor ended, the desktop is locked and nothing is served.
+    /// Whether it is over for good; when neither live nor ended, nothing is served for now: the desktop is locked, or
+    /// the one connection has not been renewed for a moment (a busy computer) and goes on once it is.
     pub fn ended(&self) -> bool {
-        !self.live() && !(self.waits_for_unlock && self.holds())
+        if self.waits_for_unlock {
+            let silent = (self.epoch.elapsed().as_millis() as u64)
+                .saturating_sub(self.lease.load(Ordering::Acquire));
+            !self.stands() || silent >= LONGEST_SILENCE_MS
+        } else {
+            !self.live()
+        }
     }
     fn holds(&self) -> bool {
-        self.session_active.load(Ordering::Acquire)
-            && self.peer_active.load(Ordering::Acquire)
-            && self.connected.load(Ordering::Acquire)
-            && self.viewer_generation.load(Ordering::Acquire) == self.generation
-            && self.deadline.is_none_or(|end| Instant::now() < end)
+        self.stands()
             && remaining(
                 self.lease.load(Ordering::Acquire),
                 self.epoch.elapsed().as_millis() as u64,
             )
             .is_some()
     }
+    fn stands(&self) -> bool {
+        self.session_active.load(Ordering::Acquire)
+            && self.peer_active.load(Ordering::Acquire)
+            && self.connected.load(Ordering::Acquire)
+            && self.viewer_generation.load(Ordering::Acquire) == self.generation
+            && self.deadline.is_none_or(|end| Instant::now() < end)
+    }
+}
+/// How long the one console connection may go without a renewal before its tools end instead of waiting.
+const LONGEST_SILENCE_MS: u64 = 20_000;
+#[cfg(test)]
+#[test]
+fn a_moment_without_renewal_stops_the_tools_but_does_not_end_them() {
+    let authority = |silent: u64, waits_for_unlock| Authority {
+        last_activity: Arc::default(),
+        session: "test".into(),
+        display_id: None,
+        deadline: None,
+        epoch: Instant::now() - Duration::from_millis(silent + 1),
+        lease: Arc::new(AtomicU64::new(1)),
+        session_active: Arc::new(AtomicBool::new(true)),
+        peer_active: Arc::new(AtomicBool::new(true)),
+        connected: Arc::new(AtomicBool::new(true)),
+        viewer_generation: Arc::new(AtomicU64::new(1)),
+        generation: 1,
+        end_session_on_input_loss: false,
+        waits_for_unlock,
+    };
+    let stalled = authority(5_000, true);
+    assert!(!stalled.live() && !stalled.ended());
+    stalled.lease.store(5_000, Ordering::Release);
+    assert!(!stalled.ended());
+    assert!(authority(LONGEST_SILENCE_MS, true).ended());
+    // Everywhere else a lapse ends them.
+    assert!(authority(5_000, false).ended());
+    // The connection itself being over ends them at once.
+    let over = authority(0, true);
+    over.session_active.store(false, Ordering::Release);
+    assert!(over.ended());
 }
 struct EndAuthority<'a>(&'a Authority);
 impl Drop for EndAuthority<'_> {

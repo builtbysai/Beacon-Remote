@@ -174,10 +174,10 @@ class CaptureService : Service() {
 
     private class PromptWords(val title: String, val text: String, val allow: String)
     private fun promptWords(scope: LivePermission) = when (scope) {
-        LivePermission.CONTROL -> PromptWords("Allow this viewer to control the phone?", "They can touch and type until this connection ends.", "Allow control")
-        LivePermission.RECORDING -> PromptWords("Allow this viewer to record your screen?", "Saved in their browser. Stops when this connection ends.", "Allow recording")
-        LivePermission.FILES -> PromptWords("Allow this viewer to send files?", "Files are saved in Downloads/Beacon Remote during this connection.", "Allow files")
-        LivePermission.UI_TREE -> PromptWords("Allow this viewer to read what is on your screen?", "Names of buttons and fields, never what you type or passwords.", "Allow reading")
+        LivePermission.CONTROL -> PromptWords("Let them control this phone?", "Touch and type, until they disconnect.", "Allow control")
+        LivePermission.RECORDING -> PromptWords("Let them record the screen?", "The video is saved on their device.", "Allow recording")
+        LivePermission.FILES -> PromptWords("Let them send files?", "They go to Downloads/Beacon Remote.", "Allow files")
+        LivePermission.UI_TREE -> PromptWords("Let them read screen text?", "Buttons and labels, never what you type.", "Allow reading")
     }
 
     /** The owner allowed trusted viewers to hear the microphone and Android allows this app to record. */

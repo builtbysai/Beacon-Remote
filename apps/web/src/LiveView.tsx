@@ -2641,7 +2641,7 @@ export function LiveView({
               Touch: {touchMode === "trackpad" ? "Trackpad" : "Direct"}
             </button>
           )}
-          <details className="viewer-diagnostics">
+          <details className="viewer-diagnostics" data-g="session">
             <summary>
               Connection ·{" "}
               {connectionAdvice(route, iceState, roundTripMillis, lossPct)}
