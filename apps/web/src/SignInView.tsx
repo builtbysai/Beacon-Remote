@@ -1610,8 +1610,16 @@ export function SignInView({
             </button>
           </p>
         )}
-        {offer && googleError && <p role="alert">{googleError}</p>}
-        {!filesOpen && <DriveWaiting drive={google} />}
+        {offer && googleError && (
+          <p className="viewer-status" role="alert">
+            {googleError}
+          </p>
+        )}
+        {google.connecting && !filesOpen && (
+          <div className="viewer-status">
+            <DriveWaiting drive={google} message />
+          </div>
+        )}
       </div>
       {bars.phone && !ended && picture && (
         <BarsHandle away={bars.away} onToggle={bars.toggle} />

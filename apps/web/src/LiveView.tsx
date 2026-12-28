@@ -488,6 +488,11 @@ export function LiveView({
     });
   };
   const [fileError, setFileError] = useState("");
+  useEffect(() => {
+    if (!fileError) return;
+    const timer = setTimeout(() => setFileError(""), 8_000);
+    return () => clearTimeout(timer);
+  }, [fileError]);
   function sendDropped(data: DataTransfer) {
     setFileError("");
     droppedFiles(data)
@@ -1769,6 +1774,8 @@ export function LiveView({
     Boolean(offer) ||
     Boolean(transfer) ||
     Boolean(displayError) ||
+    Boolean(fileError) ||
+    (google.connecting && !filesOpen) ||
     Boolean(told) ||
     restartStep !== "" ||
     Boolean(restartError);
@@ -2051,7 +2058,7 @@ export function LiveView({
         )}
         {restartError && <span role="alert">{restartError}</span>}
         {fileError && <span role="alert">{fileError}</span>}
-        <DriveWaiting drive={google} />
+        {!filesOpen && <DriveWaiting drive={google} message />}
       </div>
       {bars.phone && !ended && frames > 0 && (
         <BarsHandle away={bars.away} onToggle={bars.toggle} />

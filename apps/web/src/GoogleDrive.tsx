@@ -50,17 +50,27 @@ export function useGoogleDrive() {
 }
 export type DriveLink = ReturnType<typeof useGoogleDrive>;
 
-/** Shown while Google's own window is open. */
-export function DriveWaiting({ drive }: { drive: DriveLink }) {
+/** Shown while Google's own window is open: in a panel, or as one of the viewer's messages. */
+export function DriveWaiting({
+  drive,
+  message = false,
+}: {
+  drive: DriveLink;
+  message?: boolean;
+}) {
+  if (!drive.connecting) return null;
+  const Line = message ? "span" : "p";
   return (
-    drive.connecting && (
-      <p role="status">
-        Finish in the Google window.{" "}
-        <button type="button" className="secondary" onClick={drive.cancel}>
-          Cancel
-        </button>
-      </p>
-    )
+    <Line role="status">
+      Finish in the Google window.{" "}
+      <button
+        type="button"
+        className={message ? "viewer-control" : "secondary"}
+        onClick={drive.cancel}
+      >
+        Cancel
+      </button>
+    </Line>
   );
 }
 
