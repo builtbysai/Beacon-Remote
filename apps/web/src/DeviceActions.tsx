@@ -90,51 +90,23 @@ export function DeviceActions({
       go: "Disconnect",
     },
     revoke: {
-      label: "Revoke access…",
-      text: "Remove access? You must add the device again to connect.",
-      go: "Revoke access",
+      label: "Remove…",
+      text: "Remove it from your account? You must add it again to connect.",
+      go: "Remove",
     },
     restart: {
-      label: "Restart computer…",
+      label: "Restart…",
       text: "Restart in 30 seconds? Unsaved work can be lost.",
       go: "Restart",
     },
     uninstall: {
-      label: "Uninstall and remove…",
-      text: "Revoke access and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
-      go: "Uninstall and remove",
+      label: "Remove and uninstall…",
+      text: "Remove it and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
+      go: "Remove and uninstall",
     },
   };
-  async function wakeUp() {
-    setBusy(true);
-    setError("");
-    setNote("");
-    try {
-      const result = await api<{ via?: string | null }>(
-        `machines/${machine.id}/wake`,
-        {},
-      );
-      setNote(
-        result.via
-          ? `Asked ${result.via} to wake it. It can take a minute.`
-          : "Asked it to wake. It can take a minute.",
-      );
-    } catch {
-      setError("Could not send the wake signal. Try again in a moment.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="inspector-revoke">
-      {machine.canWake && !machine.online && !machine.revokedAt && (
-        <div className="actions">
-          <button disabled={busy} onClick={() => void wakeUp()}>
-            Wake this device
-          </button>
-        </div>
-      )}
       {asking ? (
         <>
           <p>{copy[asking].text}</p>
@@ -175,8 +147,9 @@ export function DeviceActions({
           {(machine.revokedAt
             ? (["uninstall"] as Action[])
             : ([
-                "disconnect",
+                ...(machine.online ? ["disconnect"] : []),
                 ...(machine.online &&
+                !machine.phone &&
                 machine.accessMode === "trusted" &&
                 machine.allowControl
                   ? ["restart"]

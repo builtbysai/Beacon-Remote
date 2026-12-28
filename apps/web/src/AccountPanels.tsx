@@ -124,7 +124,7 @@ export function activityLabel(action: string) {
     case "machine.boot.disabled":
       return "Availability before Windows sign-in disabled";
     case "machine.revoked":
-      return "Access revoked";
+      return "Device removed";
     case "machine.renamed":
       return "Device renamed";
     case "desktop.left":

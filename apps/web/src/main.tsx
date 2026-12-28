@@ -1143,8 +1143,8 @@ function App() {
       const result = await api<{ machines: Machine[] }>("machines");
       setMachines(result.machines);
     } catch {
-      setError("Could not revoke this computer.");
-      throw new Error("Could not revoke this computer.");
+      setError("Could not remove this device.");
+      throw new Error("Could not remove this device.");
     } finally {
       setBusy(false);
     }
@@ -1455,7 +1455,7 @@ function App() {
                 </h1>
               )}
               {pairRequest && !recoverToken && !recovered && !invite && (
-                <p>Sign in to add your computer.</p>
+                <p>Sign in to add your devices.</p>
               )}
               {(recoverToken || recovered || invite) && (
                 <p>
@@ -1993,6 +1993,20 @@ function App() {
                         displayId,
                       );
                     }}
+                    waking={waking === selected}
+                    onWake={(() => {
+                      const machine = machines.find(
+                        (entry) => entry.id === selected,
+                      );
+                      return machine &&
+                        !machine.online &&
+                        !machine.revokedAt &&
+                        !stale &&
+                        machine.canWake &&
+                        mediaEnabled
+                        ? () => void wakeAndConnect(machine)
+                        : undefined;
+                    })()}
                     onRequestTerminal={() => {
                       const machine = machines.find(
                         (entry) => entry.id === selected,

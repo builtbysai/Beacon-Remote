@@ -93,6 +93,8 @@ export function ComputerInspector({
   onRequestView,
   onRequestControl,
   onRequestTerminal,
+  onWake,
+  waking = false,
   viewEnabled = false,
   controlEnabled = false,
   requesting = false,
@@ -110,6 +112,9 @@ export function ComputerInspector({
   onRequestView?: (displayId?: string) => void;
   onRequestControl?: (displayId?: string) => void;
   onRequestTerminal?: () => void;
+  /** Wakes it and then connects; given only when something can wake it. */
+  onWake?: () => void;
+  waking?: boolean;
   viewEnabled?: boolean;
   controlEnabled?: boolean;
   requesting?: boolean;
@@ -496,359 +501,373 @@ export function ComputerInspector({
           {error}
         </p>
       )}
-      {displays.length > 1 && (
-        <label className="inspector-display">
-          Display
-          <select
-            value={displayId ?? ""}
-            onChange={(event) => {
-              setDisplay(event.target.value);
-              saveViewPreferences(machine.id, {
-                displays: event.target.value === ALL_DISPLAYS ? "all" : "one",
-              });
-            }}
-          >
-            {canShowAll && <option value={ALL_DISPLAYS}>All displays</option>}
-            {displays.map((entry, index) => (
-              <option key={entry.id} value={entry.primary ? "" : entry.id}>
-                Display {index + 1} · {entry.width}×{entry.height}
-                {entry.primary ? " · Primary" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <div className="inspector-command">
-        <button
-          disabled={cannotConnect || !controlEnabled || !onRequestControl}
-          onClick={() =>
-            connecting(() =>
-              // Connect itself shows all displays when that is the choice, and also finds the way in when locked.
-              onRequestControl?.(
-                displayId === ALL_DISPLAYS ? undefined : displayId,
-              ),
-            )
-          }
-          title={
-            !controlEnabled
-              ? "Control is off on this server"
-              : trusted && machine.allowControl
-                ? "Connect with control, no prompt"
-                : "Request control; approve on the device"
-          }
-        >
-          <WorkspaceIcon name="computers" /> Connect
-        </button>
-        <button
-          className="secondary"
-          disabled={cannotConnect || !onRequestView}
-          onClick={() => connecting(() => onRequestView?.(displayId))}
-        >
-          {requesting ? "Requesting…" : "View only"}
-        </button>
-        {trusted &&
-          machine.allowControl &&
-          controlEnabled &&
-          !machine.phone && (
-            <button
-              className="secondary"
-              disabled={cannotConnect || !onRequestTerminal}
-              onClick={() => connecting(onRequestTerminal)}
-              title="Open PowerShell on this computer without its desktop"
+      <div className="inspector-rest" hidden={editing}>
+        {displays.length > 1 && (
+          <label className="inspector-display">
+            Display
+            <select
+              value={displayId ?? ""}
+              onChange={(event) => {
+                setDisplay(event.target.value);
+                saveViewPreferences(machine.id, {
+                  displays: event.target.value === ALL_DISPLAYS ? "all" : "one",
+                });
+              }}
             >
-              Terminal
+              {canShowAll && <option value={ALL_DISPLAYS}>All displays</option>}
+              {displays.map((entry, index) => (
+                <option key={entry.id} value={entry.primary ? "" : entry.id}>
+                  Display {index + 1} · {entry.width}×{entry.height}
+                  {entry.primary ? " · Primary" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="inspector-command">
+          {onWake ? (
+            <button
+              disabled={busy || waking}
+              onClick={() => connecting(onWake)}
+              title="Wake it, then connect"
+            >
+              {waking ? "Waking…" : "Wake & connect"}
+            </button>
+          ) : (
+            <button
+              disabled={cannotConnect || !controlEnabled || !onRequestControl}
+              onClick={() =>
+                connecting(() =>
+                  // Connect itself shows all displays when that is the choice, and also finds the way in when locked.
+                  onRequestControl?.(
+                    displayId === ALL_DISPLAYS ? undefined : displayId,
+                  ),
+                )
+              }
+              title={
+                !controlEnabled
+                  ? "Control is off on this server"
+                  : trusted && machine.allowControl
+                    ? "Connect with control, no prompt"
+                    : "Request control; approve on the device"
+              }
+            >
+              <WorkspaceIcon name="computers" /> Connect
             </button>
           )}
-      </div>
-      {unavailable && (
-        <p className="inspector-availability" role="status">
-          {unavailable}
-        </p>
-      )}
-      {onRequestSignIn && !machine.revokedAt && (
-        <SignInAccess
-          machineId={machine.id}
-          disabled={stale || requesting || busy || sessionActive}
-          onOpen={onRequestSignIn}
-        />
-      )}
-      <div
-        className="inspector-tabs slides"
-        ref={tabRow}
-        role="tablist"
-        aria-label="Details"
-      >
-        {TABS.map(([id, label]) => (
           <button
-            key={id}
-            role="tab"
-            id={`inspector-tab-${id}`}
-            aria-selected={tab === id}
-            aria-controls={`inspector-panel-${id}`}
-            tabIndex={tab === id ? 0 : -1}
-            className={tab === id ? "is-active" : undefined}
-            onClick={() => choose(id)}
-            onKeyDown={(event) => {
-              const move =
-                event.key === "ArrowRight"
-                  ? 1
-                  : event.key === "ArrowLeft"
-                    ? -1
-                    : 0;
-              if (!move) return;
-              event.preventDefault();
-              const at = TABS.findIndex(([one]) => one === id);
-              const next = TABS[(at + move + TABS.length) % TABS.length]![0];
-              choose(next);
-              setWay(move);
-              document.getElementById(`inspector-tab-${next}`)?.focus();
-            }}
+            className="secondary"
+            disabled={cannotConnect || !onRequestView}
+            onClick={() => connecting(() => onRequestView?.(displayId))}
           >
-            {label}
+            {requesting ? "Requesting…" : "View only"}
           </button>
-        ))}
-      </div>
-      <div
-        ref={panels}
-        onTouchStart={({ touches, target }) => {
-          const touch = touches[0]!;
-          // Not where a finger already means something else.
-          swipe.current =
-            touches.length > 1 ||
-            (target as Element).closest("input, textarea, pre, table")
-              ? null
-              : { x: touch.clientX, y: touch.clientY };
-        }}
-        onTouchEnd={({ changedTouches }) => {
-          const from = swipe.current;
-          swipe.current = null;
-          if (!from) return;
-          const x = changedTouches[0]!.clientX - from.x;
-          const y = changedTouches[0]!.clientY - from.y;
-          if (Math.abs(x) < 60 || Math.abs(x) < 2 * Math.abs(y)) return;
-          const at = TABS.findIndex(([one]) => one === tab) - Math.sign(x);
-          if (TABS[at]) choose(TABS[at][0]);
-        }}
-      >
-        <div className="inspector-panels" data-way={way}>
-          {tab === "overview" && (
-            <div
-              role="tabpanel"
-              id="inspector-panel-overview"
-              aria-labelledby="inspector-tab-overview"
-              className="inspector-panel"
+          {trusted &&
+            machine.allowControl &&
+            controlEnabled &&
+            !machine.phone && (
+              <button
+                className="secondary"
+                disabled={cannotConnect || !onRequestTerminal}
+                onClick={() => connecting(onRequestTerminal)}
+                title="Open PowerShell there without its desktop"
+              >
+                Terminal
+              </button>
+            )}
+        </div>
+        {unavailable && (
+          <p className="inspector-availability" role="status">
+            {unavailable}
+          </p>
+        )}
+        {onRequestSignIn && !machine.revokedAt && (
+          <SignInAccess
+            machineId={machine.id}
+            disabled={stale || requesting || busy || sessionActive}
+            onOpen={onRequestSignIn}
+          />
+        )}
+        <div
+          className="inspector-tabs slides"
+          ref={tabRow}
+          role="tablist"
+          aria-label="Details"
+        >
+          {TABS.map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              id={`inspector-tab-${id}`}
+              aria-selected={tab === id}
+              aria-controls={`inspector-panel-${id}`}
+              tabIndex={tab === id ? 0 : -1}
+              className={tab === id ? "is-active" : undefined}
+              onClick={() => choose(id)}
+              onKeyDown={(event) => {
+                const move =
+                  event.key === "ArrowRight"
+                    ? 1
+                    : event.key === "ArrowLeft"
+                      ? -1
+                      : 0;
+                if (!move) return;
+                event.preventDefault();
+                const at = TABS.findIndex(([one]) => one === id);
+                const next = TABS[(at + move + TABS.length) % TABS.length]![0];
+                choose(next);
+                setWay(move);
+                document.getElementById(`inspector-tab-${next}`)?.focus();
+              }}
             >
-              <div className="access-rows">
-                {!machine.revokedAt && (
-                  <AccessChoice
-                    label="When you connect"
-                    level={
-                      !trusted
-                        ? "ask"
-                        : machine.allowControl
-                          ? "control"
-                          : "view"
-                    }
-                    disabled={busy}
-                    onLower={(level) =>
-                      void lower(
-                        level === "ask"
-                          ? { mode: "attended" }
-                          : { allowControl: false },
-                      )
-                    }
-                  />
-                )}
-                {!machine.revokedAt && helpersShown && (
-                  <AccessChoice
-                    label="When helpers connect"
-                    level={
-                      machine.helpersUnattended === "off"
-                        ? "ask"
-                        : machine.helpersUnattended
-                    }
-                    disabled={busy}
-                    onLower={(level) =>
-                      void lower({ helpers: level === "ask" ? "off" : "view" })
-                    }
-                  />
-                )}
-                {!online && (
-                  <div>
-                    <p>
-                      <span>Last seen</span>
-                      <strong>
-                        {machine.lastSeenAt
-                          ? new Date(machine.lastSeenAt).toLocaleString([], {
-                              dateStyle: "medium",
-                              timeStyle: "short",
-                            })
-                          : "Never"}
-                      </strong>
-                    </p>
-                  </div>
-                )}
-              </div>
-              {trusted &&
-                machine.allowControl &&
-                !machine.revokedAt &&
-                (machine.canEndIdle || machine.idleMinutes) && (
-                  <label className="idle-end">
-                    <span>Disconnect me when I stop using it</span>
-                    <select
-                      value={machine.idleMinutes ?? ""}
+              {label}
+            </button>
+          ))}
+        </div>
+        <div
+          ref={panels}
+          onTouchStart={({ touches, target }) => {
+            const touch = touches[0]!;
+            // Not where a finger already means something else.
+            swipe.current =
+              touches.length > 1 ||
+              (target as Element).closest("input, textarea, pre, table")
+                ? null
+                : { x: touch.clientX, y: touch.clientY };
+          }}
+          onTouchEnd={({ changedTouches }) => {
+            const from = swipe.current;
+            swipe.current = null;
+            if (!from) return;
+            const x = changedTouches[0]!.clientX - from.x;
+            const y = changedTouches[0]!.clientY - from.y;
+            if (Math.abs(x) < 60 || Math.abs(x) < 2 * Math.abs(y)) return;
+            const at = TABS.findIndex(([one]) => one === tab) - Math.sign(x);
+            if (TABS[at]) choose(TABS[at][0]);
+          }}
+        >
+          <div className="inspector-panels" data-way={way}>
+            {tab === "overview" && (
+              <div
+                role="tabpanel"
+                id="inspector-panel-overview"
+                aria-labelledby="inspector-tab-overview"
+                className="inspector-panel"
+              >
+                <div className="access-rows">
+                  {!machine.revokedAt && (
+                    <AccessChoice
+                      label="When you connect"
+                      level={
+                        !trusted
+                          ? "ask"
+                          : machine.allowControl
+                            ? "control"
+                            : "view"
+                      }
                       disabled={busy}
-                      onChange={(event) =>
-                        void endWhenIdle(
-                          event.target.value
-                            ? Number(event.target.value)
-                            : null,
+                      onLower={(level) =>
+                        void lower(
+                          level === "ask"
+                            ? { mode: "attended" }
+                            : { allowControl: false },
                         )
                       }
-                    >
-                      <option value="">Never</option>
-                      {IDLE_MINUTES.map((minutes) => (
-                        <option key={minutes} value={minutes}>
-                          {minutes === 60
-                            ? "After 1 hour"
-                            : `After ${minutes} minutes`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                    />
+                  )}
+                  {!machine.revokedAt && helpersShown && (
+                    <AccessChoice
+                      label="When helpers connect"
+                      level={
+                        machine.helpersUnattended === "off"
+                          ? "ask"
+                          : machine.helpersUnattended
+                      }
+                      disabled={busy}
+                      onLower={(level) =>
+                        void lower({
+                          helpers: level === "ask" ? "off" : "view",
+                        })
+                      }
+                    />
+                  )}
+                  {!online && (
+                    <div>
+                      <p>
+                        <span>Last seen</span>
+                        <strong>
+                          {machine.lastSeenAt
+                            ? new Date(machine.lastSeenAt).toLocaleString([], {
+                                dateStyle: "medium",
+                                timeStyle: "short",
+                              })
+                            : "Never"}
+                        </strong>
+                      </p>
+                    </div>
+                  )}
+                </div>
+                {trusted &&
+                  machine.allowControl &&
+                  !machine.revokedAt &&
+                  (machine.canEndIdle || machine.idleMinutes) && (
+                    <label className="idle-end">
+                      <span>Disconnect me when I stop using it</span>
+                      <select
+                        value={machine.idleMinutes ?? ""}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void endWhenIdle(
+                            event.target.value
+                              ? Number(event.target.value)
+                              : null,
+                          )
+                        }
+                      >
+                        <option value="">Never</option>
+                        {IDLE_MINUTES.map((minutes) => (
+                          <option key={minutes} value={minutes}>
+                            {minutes === 60
+                              ? "After 1 hour"
+                              : `After ${minutes} minutes`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                {!trusted && !machine.revokedAt && (
+                  <p className="note">
+                    {machine.phone
+                      ? "Turn on more in the app on the phone."
+                      : "Turn on more in the Beacon Remote app there."}
+                  </p>
                 )}
-              {!trusted && !machine.revokedAt && (
-                <p className="note">
-                  {machine.phone
-                    ? "Turn on more in the app on the phone."
-                    : "Turn on more in the Beacon Remote app there."}
-                </p>
-              )}
-            </div>
-          )}
-          {tab === "sharing" && (
-            <div
-              role="tabpanel"
-              id="inspector-panel-sharing"
-              aria-labelledby="inspector-tab-sharing"
-              className="inspector-panel"
-            >
-              <SupportAccess
-                machineId={machine.id}
-                controlEnabled={controlEnabled}
-                disabled={Boolean(machine.revokedAt)}
-              />
-            </div>
-          )}
-          {tab === "history" && (
-            <div
-              role="tabpanel"
-              id="inspector-panel-history"
-              aria-labelledby="inspector-tab-history"
-              className="inspector-panel"
-            >
-              <div className="inspector-history-bar">
-                <h3>Recent activity</h3>
-                <button
-                  className="secondary"
-                  disabled={historyLoading}
-                  onClick={() => setHistoryRefresh((value) => value + 1)}
-                >
-                  {historyLoading ? "Refreshing…" : "Refresh"}
-                </button>
               </div>
-              {historyError && (
-                <p role="alert" className="error">
-                  {historyError}
-                </p>
-              )}
-              {historyLoading && !history && <p role="status">Loading…</p>}
-              {history && (
-                <>
-                  {history.events.length ? (
-                    <ul className="timeline">
-                      {withoutRepeats(history.events, ({ action }) =>
-                        activityLabel(action),
-                      )
-                        .slice(0, 6)
-                        .map((event) => (
-                          <li key={event.id}>
-                            <strong>{activityLabel(event.action)}</strong>
-                            <time dateTime={event.occurredAt}>
-                              {when(event.occurredAt)}
+            )}
+            {tab === "sharing" && (
+              <div
+                role="tabpanel"
+                id="inspector-panel-sharing"
+                aria-labelledby="inspector-tab-sharing"
+                className="inspector-panel"
+              >
+                <SupportAccess
+                  machineId={machine.id}
+                  controlEnabled={controlEnabled}
+                  disabled={Boolean(machine.revokedAt)}
+                />
+              </div>
+            )}
+            {tab === "history" && (
+              <div
+                role="tabpanel"
+                id="inspector-panel-history"
+                aria-labelledby="inspector-tab-history"
+                className="inspector-panel"
+              >
+                <div className="inspector-history-bar">
+                  <h3>Recent activity</h3>
+                  <button
+                    className="secondary"
+                    disabled={historyLoading}
+                    onClick={() => setHistoryRefresh((value) => value + 1)}
+                  >
+                    {historyLoading ? "Refreshing…" : "Refresh"}
+                  </button>
+                </div>
+                {historyError && (
+                  <p role="alert" className="error">
+                    {historyError}
+                  </p>
+                )}
+                {historyLoading && !history && <p role="status">Loading…</p>}
+                {history && (
+                  <>
+                    {history.events.length ? (
+                      <ul className="timeline">
+                        {withoutRepeats(history.events, ({ action }) =>
+                          activityLabel(action),
+                        )
+                          .slice(0, 6)
+                          .map((event) => (
+                            <li key={event.id}>
+                              <strong>{activityLabel(event.action)}</strong>
+                              <time dateTime={event.occurredAt}>
+                                {when(event.occurredAt)}
+                              </time>
+                            </li>
+                          ))}
+                      </ul>
+                    ) : (
+                      <p className="note">No activity yet.</p>
+                    )}
+                    <h3>Recent sessions</h3>
+                    {!history.sessionsAvailable ? (
+                      <p className="note">
+                        Session history is off on this server.
+                      </p>
+                    ) : history.sessions.length ? (
+                      <ul className="timeline">
+                        {history.sessions.slice(0, 6).map((session) => (
+                          <li key={session.id}>
+                            <strong>
+                              {session.capability === "desktop:control"
+                                ? "Control"
+                                : "View only"}
+                              {" · "}
+                              {(session.status === "ended" &&
+                                lasted(session.createdAt, session.endedAt)) ||
+                                sessionState(session.status)}
+                            </strong>
+                            <time dateTime={session.createdAt}>
+                              {when(session.createdAt)}
                             </time>
                           </li>
                         ))}
-                    </ul>
-                  ) : (
-                    <p className="note">No activity yet.</p>
-                  )}
-                  <h3>Recent sessions</h3>
-                  {!history.sessionsAvailable ? (
-                    <p className="note">
-                      Session history is off on this server.
-                    </p>
-                  ) : history.sessions.length ? (
-                    <ul className="timeline">
-                      {history.sessions.slice(0, 6).map((session) => (
-                        <li key={session.id}>
-                          <strong>
-                            {session.capability === "desktop:control"
-                              ? "Control"
-                              : "View only"}
-                            {" · "}
-                            {(session.status === "ended" &&
-                              lasted(session.createdAt, session.endedAt)) ||
-                              sessionState(session.status)}
-                          </strong>
-                          <time dateTime={session.createdAt}>
-                            {when(session.createdAt)}
-                          </time>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="note">No sessions yet.</p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-          {tab === "more" && (
-            <div
-              role="tabpanel"
-              id="inspector-panel-more"
-              aria-labelledby="inspector-tab-more"
-              className="inspector-panel"
-            >
-              <div className="inspector-id">
-                <span>Device ID</span>
-                <code>{machine.id}</code>
-                <button className="secondary" onClick={() => void copyId()}>
-                  <span
-                    key={String(copied)}
-                    className={copied ? "pop" : undefined}
-                  >
-                    {copied ? "Copied" : "Copy"}
-                  </span>
-                </button>
+                      </ul>
+                    ) : (
+                      <p className="note">No sessions yet.</p>
+                    )}
+                  </>
+                )}
               </div>
-              <IdentityKeyRow
-                identityKey={machine.identityKey}
-                removed={Boolean(machine.revokedAt)}
-                replacement={replacesRemoved}
-              />
-              <div className="inspector-manage">
-                <DeviceActions
-                  machine={machine}
-                  onRevoke={onRevoke}
-                  onChanged={onUpdated}
-                  onRestart={onRestart}
-                  onClear={onClear}
+            )}
+            {tab === "more" && (
+              <div
+                role="tabpanel"
+                id="inspector-panel-more"
+                aria-labelledby="inspector-tab-more"
+                className="inspector-panel"
+              >
+                <div className="inspector-id">
+                  <span>Device ID</span>
+                  <code>{machine.id}</code>
+                  <button className="secondary" onClick={() => void copyId()}>
+                    <span
+                      key={String(copied)}
+                      className={copied ? "pop" : undefined}
+                    >
+                      {copied ? "Copied" : "Copy"}
+                    </span>
+                  </button>
+                </div>
+                <IdentityKeyRow
+                  identityKey={machine.identityKey}
+                  removed={Boolean(machine.revokedAt)}
+                  replacement={replacesRemoved}
                 />
+                <div className="inspector-manage">
+                  <DeviceActions
+                    machine={machine}
+                    onRevoke={onRevoke}
+                    onChanged={onUpdated}
+                    onRestart={onRestart}
+                    onClear={onClear}
+                  />
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </aside>
