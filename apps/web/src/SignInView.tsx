@@ -1762,7 +1762,7 @@ export function SignInView({
                     setAllowFolderChanges(event.currentTarget.checked)
                   }
                 />
-                <span>The computer may change files in it</span>
+                <span>Let it change the files</span>
               </label>
             )}
             {(clipMode === "button" || (clipMode === "auto" && clipAsks)) && (
