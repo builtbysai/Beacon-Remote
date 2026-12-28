@@ -23,7 +23,7 @@ const question = (action: Action, machine: Machine) =>
       : "Sleep now? You can’t wake it from here: no other device of yours is on in its network."
     : action === "signout"
       ? "Sign out of Windows? This closes the programs there."
-      : "Restart in 30 seconds? Unsaved work can be lost.";
+      : "Restart in 30 seconds? Unsaved work is lost.";
 
 /** Lock, sleep, sign out or restart a computer without connecting to it (ADR 0102). */
 export function PowerActions({
@@ -68,15 +68,12 @@ export function PowerActions({
     }
   }
 
+  // An app that reports its health can do all of these. Windows signs nobody out while it is locked.
+  const unlocked = machine.health && machine.online;
   const actions: Action[] = [
-    // Known only from an app that can do them.
-    ...(machine.health
-      ? ([
-          "lock",
-          ...(machine.health.canSleep ? ["sleep"] : []),
-          "signout",
-        ] as Action[])
-      : []),
+    ...(unlocked ? (["lock"] as const) : []),
+    ...(machine.health?.canSleep ? (["sleep"] as const) : []),
+    ...(unlocked ? (["signout"] as const) : []),
     "restart",
   ];
   return (

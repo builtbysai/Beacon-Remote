@@ -10,7 +10,8 @@ Status: accepted. The owner asked on December 28, 2026 for quick actions without
 - **Same way there.** One request at a time, valid two minutes, delivered once with the computer's signed presence, and
   recorded in the activity. It has a field of its own, so an app that does not know it does nothing.
 - **Lock** happens at the first press: it loses nothing. Sleep, sign out and restart ask first.
-- **Nothing is forced.** A program with unsaved work can hold up signing out, as it can for a person there.
+- **Signing out is not forced.** A program with unsaved work can hold it up, as it can for a person there. Windows refuses
+  it while the computer is locked, so then only sleep and restart are offered.
 - **Sleep says whether waking will work:** only with another device of the owner's on, in the same network
   ([0042](0042-wake-on-lan.md)). It is offered only where Windows can sleep.
 - **Computers with Modern Standby** sleep when their screen goes off, so that is what the app asks for there; the direct

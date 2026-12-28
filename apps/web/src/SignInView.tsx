@@ -83,10 +83,9 @@ const hasMouse = has("(any-pointer: fine)");
 /** The program at this end of a tunnel is Beacon Remote for Windows. */
 const onWindows = /Windows/.test(navigator.userAgent);
 const TOUCH_HINT = "beacon-remote:touch-explained-2";
+const loadTerminal = () => import("./TerminalPanel.js");
 const TerminalPanel = lazy(() =>
-  import("./TerminalPanel.js").then((module) => ({
-    default: module.TerminalPanel,
-  })),
+  loadTerminal().then((module) => ({ default: module.TerminalPanel })),
 );
 
 export function SignInView({
@@ -513,6 +512,10 @@ export function SignInView({
   // connection.
   const [terminalOffered, setTerminalOffered] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(startWithTerminal);
+  // While it connects, so that a slow connection does not wait for one after the other.
+  useEffect(() => {
+    if (startWithTerminal) void loadTerminal().catch(() => undefined);
+  }, [startWithTerminal]);
   const [terminalShown, setTerminalShown] = useState(true);
   const [terminalClient, setTerminalClient] = useState<TerminalClient | null>(
     null,
