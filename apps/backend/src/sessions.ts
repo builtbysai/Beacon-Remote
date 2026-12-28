@@ -65,6 +65,9 @@ type Entry = {
   viewerRequest?: FastifyRequest;
   viewerTokenHash?: string;
   detachedUntil?: number;
+  // When the attached viewer last answered or said something. A lost network or power cut sends no close.
+  viewerHeardAt?: number;
+  viewerPingedAt?: number;
   // Set while an unattended host's connection is lost; it may re-attach once until this deadline.
   machineDetachedUntil?: number;
   relayRefreshAt?: number;
@@ -91,6 +94,11 @@ const MAX_GENERATIONS = 1024;
 // A sharing host that has asked for a lease and then goes quiet this long is gone; end the session
 // so the viewer is told instead of waiting out its reconnect window.
 const MACHINE_SILENCE_MS = 15_000;
+// The server asks an attached viewer this often whether it is still there.
+const VIEWER_PING_MS = 4_000;
+// A viewer quiet for this long may be replaced by its own account's next request. Nothing else changes: a slow line
+// that comes back keeps its session as long as nobody asked for a new one.
+export const VIEWER_SILENCE_MS = 12_000;
 // True once a host that had been renewing its lease has been quiet longer than the allowance.
 export function machineSilent(renewedAt: number | undefined, now: number) {
   return renewedAt !== undefined && now - renewedAt > MACHINE_SILENCE_MS;
@@ -543,7 +551,7 @@ export async function registerSessions(
     );
     // A session whose viewer has gone keeps its place for the reconnect window. The account that
     // owns it may already stop it, so its own fresh request ends it instead of waiting. A viewer
-    // that is still attached, or anyone else's session, is never displaced.
+    // that still answers, or anyone else's session, is never displaced.
     const replaced = live.rows
       .filter(
         (row) =>
@@ -662,8 +670,9 @@ export async function registerSessions(
     return (
       entry !== undefined &&
       !entry.closed &&
-      !entry.viewer &&
-      entry.detachedUntil !== undefined
+      (entry.viewer
+        ? performance.now() - (entry.viewerHeardAt ?? 0) >= VIEWER_SILENCE_MS
+        : entry.detachedUntil !== undefined)
     );
   }
   // Called once the replacement is committed, and before the computer is told about it.
@@ -1463,7 +1472,16 @@ export async function registerSessions(
         const live = entry;
         let checking = false;
         entry.timer = setInterval(() => {
-          if (checking || live.closed) return;
+          if (live.closed) return;
+          const watching = live.viewer;
+          if (
+            watching?.readyState === 1 &&
+            performance.now() - (live.viewerPingedAt ?? 0) >= VIEWER_PING_MS
+          ) {
+            live.viewerPingedAt = performance.now();
+            watching.ping(undefined, undefined, () => {});
+          }
+          if (checking) return;
           live.permissions.expire();
           checking = true;
           void (async () => {
@@ -1558,6 +1576,7 @@ export async function registerSessions(
           entry.permissions.resume(entry.generation);
         }
         entry.viewerEverAttached = true;
+        entry.viewerHeardAt = performance.now();
         entry.viewerRequest = request;
         entry.viewerTokenHash = browserHash(request);
         entry.detachedUntil = undefined;
@@ -1608,8 +1627,14 @@ export async function registerSessions(
             }
           : {}),
       });
+      if (role === "viewer")
+        socket.on("pong", () => {
+          if (live.viewer === socket) live.viewerHeardAt = performance.now();
+        });
       // Attach synchronously: upgrade clients may send immediately.
       socket.on("message", (data, binary) => {
+        if (role === "viewer" && live.viewer === socket)
+          live.viewerHeardAt = performance.now();
         if (live.closed) return;
         if (performance.now() - live.frameWindow >= 60000) {
           live.frames = 0;
