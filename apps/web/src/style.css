@@ -2605,16 +2605,13 @@ code.hash {
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  #settings-account:not([hidden]) {
+  #settings-account:not([hidden]),
+  #settings-security:not([hidden]) {
     column-count: 2;
     column-gap: 16px;
   }
-  #settings-account > *,
-  #settings-account .quiet-panel {
+  .settings-section > * {
     break-inside: avoid;
-  }
-  #settings-account #settings-security {
-    display: contents;
   }
 }
 .settings-page .quiet-panel {
@@ -2656,6 +2653,14 @@ code.hash {
   font-family: var(--font-ui);
   font-weight: 650;
   overflow-wrap: anywhere;
+}
+.settings-strict-identity label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.settings-strict-identity input {
+  flex: none;
 }
 .settings-danger {
   margin-top: 28px;
@@ -4363,39 +4368,21 @@ button.link-button:hover {
 .dialog.pairing-panel p {
   margin: 0;
 }
-.pairing-ways {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-  box-shadow: none;
-}
-.pairing-ways button {
-  min-height: 44px;
-  padding: 0 10px;
-  background: none;
-  color: var(--text);
-}
-.pairing-ways button[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--on-ink);
-}
 .pairing-way {
   display: grid;
   gap: 14px;
-  min-height: 252px;
   align-content: start;
   animation: settle-in 0.24s ease-out;
 }
-.pairing-main {
+.pairing-more {
   display: flex;
-  justify-content: center;
-  width: 100%;
-  min-height: 52px;
+  flex-wrap: wrap;
+  gap: 10px;
 }
-.pairing-way .pairing-or {
-  margin-top: 6px;
-  font-size: 15px;
-  color: var(--muted);
+.pairing-more > * {
+  flex: 1;
+  justify-content: center;
+  text-align: center;
 }
 button.pairing-code-copy {
   display: flex;
@@ -4459,6 +4446,46 @@ button.pairing-code-copy:hover {
 }
 .pairing-device-code {
   justify-items: stretch;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+/* The page a new device opens (/add#code). */
+.add-device {
+  display: grid;
+  gap: 20px;
+  justify-items: center;
+  align-content: center;
+  width: min(440px, 100%);
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 32px 20px;
+  text-align: center;
+}
+.add-device-char {
+  width: 128px;
+  height: auto;
+}
+.add-device h1,
+.add-device p {
+  margin: 0;
+}
+.add-device ol {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.add-device li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 14px 14px 22px;
+  border-radius: 24px;
+  background: var(--surface);
+  font-weight: 650;
 }
 .pairing-device-code input {
   flex: 1;

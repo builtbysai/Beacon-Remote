@@ -13,7 +13,7 @@ do not substitute an old hosted installer. Uninstall from Apps and features; tha
 ## 1. Install and pair
 
 - [ ] Double-click the installer. The Beacon Remote window opens; the Start menu has a shortcut.
-- [ ] Pair with Add a computer in the workspace. The computer shows online within a few seconds.
+- [ ] Pair with Add a device in the workspace. The computer shows online within a few seconds.
 - [ ] Restart Windows. The host starts at sign-in and the computer comes back online without opening anything.
 - [ ] Uninstall, then check the computer is gone from Apps and features and `%LOCALAPPDATA%\BeaconRemote` is empty.
 
@@ -78,7 +78,7 @@ Build a matching signed APK with scripts/Beacon-Android.ps1, or deliberately sel
 install. Release packaging and its Downloads entry were merged in PR #104; use the current refreshed signer,
 not the historical hosted APK. Attended and unattended paths have separate acceptance in unattended-access.md.
 
-- [ ] In the workspace choose Add a computer; in the app enter the server, a name and the code. The phone appears
+- [ ] In the workspace choose Add a device; in the app enter the server, a name and the code. The phone appears
       online in Computers.
 - [ ] View it from the web: the phone shows "Request to see your screen" naming who is asking. Decline works.
 - [ ] Allow once, then accept Android's own prompt: the picture appears in the viewer, Android shows its sharing

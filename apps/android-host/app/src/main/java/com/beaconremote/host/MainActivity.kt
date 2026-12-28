@@ -176,7 +176,7 @@ class MainActivity : Activity() {
         root.addView(Character(this, Character.Tone.BLUE, Character.Mood.WAVE), LinearLayout.LayoutParams(dp(84), dp(88)).apply { topMargin = dp(12) })
         root.addView(HostUi.kicker(this, "Type this code in your workspace"))
         root.addView(HostUi.headline(this, code.userCode).apply { typeface = HostUi.mono(context); letterSpacing = 0.02f })
-        root.addView(HostUi.text(this, "On a computer, open ${origin.removePrefix("https://")}, sign in, choose Add a computer, and type this code. Then approve $deviceName.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(16)) })
+        root.addView(HostUi.text(this, "On a computer, open ${origin.removePrefix("https://")}, sign in, choose Add a device, and type this code. Then approve $deviceName.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(16)) })
         root.addView(HostUi.text(this, "Waiting for you to approve it…", 15f, true).apply { tag = "device-code-status"; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
         root.addView(HostUi.button(this, "Cancel").apply {
             setOnClickListener { stopDeviceCode(); render() }
@@ -401,7 +401,7 @@ class MainActivity : Activity() {
     private fun renderPairing() {
         root.addView(Character(this, Character.Tone.BLUE, Character.Mood.WAVE), LinearLayout.LayoutParams(dp(84), dp(88)).apply { topMargin = dp(12); bottomMargin = dp(4) })
         root.addView(HostUi.headline(this, "Pair this phone."))
-        root.addView(HostUi.text(this, "On the website, choose Add a computer. Scan its QR code or paste the code.", 15f, false, true).apply { setPadding(0, dp(4), 0, dp(14)) })
+        root.addView(HostUi.text(this, "On the website, choose Add a device. Scan its QR code or paste the code.", 15f, false, true).apply { setPadding(0, dp(4), 0, dp(14)) })
         root.addView(HostUi.button(this, "Scan the QR code", true).apply { tag = "pair-scan"; setOnClickListener { scanPairingQr() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(HostUi.button(this, "Paste code from clipboard").apply { tag = "pair-paste"; setOnClickListener { pasteFromClipboard() } },

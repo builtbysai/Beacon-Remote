@@ -170,6 +170,7 @@ export function DisplayPanel({
                 key={window.id}
                 type="button"
                 className="panel-row"
+                data-private="window list"
                 aria-pressed={shownWindow === window.id}
                 onClick={() => onWindow(window.id)}
               >

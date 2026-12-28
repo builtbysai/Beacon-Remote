@@ -14,9 +14,8 @@ import { setStrictIdentity, strictIdentity } from "./peer-trust.js";
 
 const settingsSections = [
   { id: "account", label: "Account" },
-  { id: "appearance", label: "Appearance" },
+  { id: "security", label: "Security" },
   { id: "team", label: "Team" },
-  { id: "data", label: "Data" },
 ] as const;
 
 type BrowserSession = {
@@ -47,17 +46,16 @@ function MailChoice() {
   return (
     <div className="quiet-panel settings-strict-identity">
       <h2>Emails</h2>
-      <p>Security changes are always emailed.</p>
       <label>
         <input
           type="checkbox"
           checked={optional ?? true}
           disabled={optional === null}
           onChange={(event) => void change(event.target.checked)}
-        />{" "}
-        Also email me when a computer is added or removed, or someone is given
-        access
+        />
+        A computer is added or removed, or someone gets access
       </label>
+      <p>Security changes are always emailed.</p>
       {error && (
         <p role="alert" className="error">
           That did not work. Please try again.
@@ -234,7 +232,7 @@ function StrictIdentityChoice() {
             setKept(setStrictIdentity(next));
             setOn(next);
           }}
-        />{" "}
+        />
         Only connect to computers that prove who they are
       </label>
       <p className="muted">
@@ -323,7 +321,7 @@ export function AccountPanels({
         "account/sessions",
       );
       setSessions(result.sessions);
-      setNotice("Other browser sessions ended.");
+      setNotice("Other browsers are signed out.");
     } catch (failure) {
       setError(
         failure instanceof Error ? failure.message : "Could not end sessions.",
@@ -495,86 +493,79 @@ export function AccountPanels({
           <section
             className="settings-section"
             id="settings-account"
-            aria-label="Account and security"
+            aria-label="Account"
             hidden={section !== "account"}
           >
             <AccountIdentity />
-            <SignInSettings />
-            <div id="settings-security">
-              <BrowserApprovals />
-              <MfaPanel />
-              <div className="quiet-panel">
-                <div className="settings-section-heading">
-                  <h2>Signed-in browsers</h2>
-                  <button
-                    className="secondary"
-                    disabled={loading || busy}
-                    onClick={() => setRefresh((value) => value + 1)}
-                  >
-                    {loading ? "Refreshing…" : "Refresh"}
-                  </button>
-                </div>
-                {error && (
-                  <p role="alert" className="error">
-                    {error}
-                  </p>
-                )}
-                {notice && (
-                  <p role="status" className="notice">
-                    {notice}
-                  </p>
-                )}
-                {sessions === null && !error ? (
-                  <p role="status">Loading browser sessions…</p>
-                ) : (
-                  <ul className="history-list">
-                    {sessions?.map((session, index) => (
-                      <li key={`${session.expiresAt}-${index}`}>
-                        <strong>
-                          {session.browser ??
-                            (session.current
-                              ? "This browser"
-                              : "Another browser")}
-                          {session.current && session.browser
-                            ? " (this one)"
-                            : ""}
-                        </strong>
-                        <span>
-                          Signed in {when(session.signedInAt)}, until{" "}
-                          {when(session.expiresAt)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <button
-                  disabled={
-                    busy || !sessions?.some((session) => !session.current)
-                  }
-                  onClick={() => {
-                    void endOthers();
-                  }}
-                >
-                  {busy ? "Ending sessions…" : "End other browser sessions"}
-                </button>
-                <StrictIdentityChoice />
-              </div>
-              <MailChoice />
+            <div className="quiet-panel">
+              <h2>Appearance</h2>
+              <ThemeChoice theme={theme} onChange={onTheme} />
             </div>
+            <MailChoice />
+            <DataPanel />
           </section>
           <section
             className="settings-section"
-            id="settings-appearance"
-            aria-label="Appearance"
-            hidden={section !== "appearance"}
+            id="settings-security"
+            aria-label="Security"
+            hidden={section !== "security"}
           >
-            <div className="quiet-panel">
+            <SignInSettings />
+            <MfaPanel />
+            <div className="quiet-panel browser-sessions">
               <div className="settings-section-heading">
-                <h2>Appearance</h2>
+                <h2>Signed-in browsers</h2>
+                <button
+                  className="secondary"
+                  disabled={loading || busy}
+                  onClick={() => setRefresh((value) => value + 1)}
+                >
+                  {loading ? "Refreshing…" : "Refresh"}
+                </button>
               </div>
-              <p>System follows your device.</p>
-              <ThemeChoice theme={theme} onChange={onTheme} />
+              {error && (
+                <p role="alert" className="error">
+                  {error}
+                </p>
+              )}
+              {notice && (
+                <p role="status" className="notice">
+                  {notice}
+                </p>
+              )}
+              {sessions === null && !error ? (
+                <p role="status">Loading…</p>
+              ) : (
+                <ul className="history-list">
+                  {sessions?.map((session, index) => (
+                    <li key={`${session.expiresAt}-${index}`}>
+                      <strong>
+                        {session.browser ??
+                          (session.current
+                            ? "This browser"
+                            : "Another browser")}
+                        {session.current && session.browser
+                          ? " (this one)"
+                          : ""}
+                      </strong>
+                      <span>Signed in {when(session.signedInAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                disabled={
+                  busy || !sessions?.some((session) => !session.current)
+                }
+                onClick={() => {
+                  void endOthers();
+                }}
+              >
+                {busy ? "Signing out…" : "Sign out other browsers"}
+              </button>
+              <StrictIdentityChoice />
             </div>
+            <BrowserApprovals />
           </section>
           <section
             className="settings-section"
@@ -583,14 +574,6 @@ export function AccountPanels({
             hidden={section !== "team"}
           >
             <TeamPanel />
-          </section>
-          <section
-            className="settings-section"
-            id="settings-data"
-            aria-label="Data and deletion"
-            hidden={section !== "data"}
-          >
-            <DataPanel />
           </section>
         </div>
       </div>

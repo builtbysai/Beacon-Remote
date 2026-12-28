@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { addAddress, addCode } from "../src/AddDevice.js";
 import { pairingLink } from "../src/PairComputer.js";
 
 test("the phone pairing link carries the code and workspace address, encoded", () => {
@@ -8,4 +9,19 @@ test("the phone pairing link carries the code and workspace address, encoded", (
   assert.equal(link.host, "pair");
   assert.equal(link.searchParams.get("code"), "a-b_C+/9");
   assert.equal(link.searchParams.get("server"), "https://remote.example.com");
+});
+
+test("the address for a new device keeps its code in the fragment and reads it back", () => {
+  const address = new URL(
+    `https://${addAddress("remote.example.com", "AB3K-9PQ2")}`,
+  );
+  assert.equal(address.pathname + address.search, "/add");
+  assert.equal(addCode(address.pathname, address.hash), "AB3K-9PQ2");
+  assert.equal(addCode("/add/", "#ab3k9pq2"), "AB3K-9PQ2");
+  for (const [path, hash] of [
+    ["/", "#AB3K-9PQ2"],
+    ["/add", ""],
+    ["/add", "#login=abcdefgh"],
+  ] as const)
+    assert.equal(addCode(path, hash), null);
 });

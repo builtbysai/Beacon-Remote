@@ -10,6 +10,7 @@ export async function purgeStale(pool: Pool): Promise<void> {
   await pool.query(
     "DELETE FROM error_reports WHERE last_at<now()-interval '30 days'",
   );
+  await pool.query("DELETE FROM event_log WHERE at<now()-interval '14 days'");
   await pool.query("DELETE FROM signin_links WHERE expires_at<now()");
   await pool.query(
     "DELETE FROM enrollments WHERE expires_at<now()-interval '1 day'",

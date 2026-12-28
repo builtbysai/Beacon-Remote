@@ -11,6 +11,7 @@ export function MfaPanel() {
     null,
   );
   const [codes, setCodes] = useState<string[] | null>(null);
+  const [turningOff, setTurningOff] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -77,8 +78,8 @@ export function MfaPanel() {
   }
 
   return (
-    <div className="quiet-panel">
-      <h2>Authenticator and recovery</h2>
+    <div className="quiet-panel mfa-panel">
+      <h2>Two-step sign-in</h2>
       {error && (
         <p role="alert" className="error">
           {error}
@@ -97,9 +98,15 @@ export function MfaPanel() {
           <pre className="recovery-codes">{codes.join("\n")}</pre>
           <button onClick={() => setCodes(null)}>I saved them</button>
         </>
+      ) : state.enabled && !turningOff ? (
+        <>
+          <p>On. Your authenticator app gives the code.</p>
+          <button className="secondary" onClick={() => setTurningOff(true)}>
+            Turn off…
+          </button>
+        </>
       ) : state.enabled ? (
         <form onSubmit={disable} className="mfa-form">
-          <p>Two-step sign-in is on.</p>
           <label>
             Password, if you have one
             <input
@@ -112,8 +119,14 @@ export function MfaPanel() {
             Authenticator or recovery code
             <input name="code" autoComplete="one-time-code" required />
           </label>
-          <button disabled={busy}>
-            {busy ? "Turning off…" : "Turn off two-step sign-in"}
+          <button disabled={busy}>{busy ? "Turning off…" : "Turn off"}</button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => setTurningOff(false)}
+          >
+            Cancel
           </button>
         </form>
       ) : secret ? (
@@ -141,7 +154,7 @@ export function MfaPanel() {
         <>
           <p>Ask for an authenticator code when you sign in.</p>
           <button disabled={busy} onClick={() => void begin()}>
-            {busy ? "Starting setup…" : "Set up two-step sign-in"}
+            {busy ? "Starting…" : "Set up"}
           </button>
         </>
       )}

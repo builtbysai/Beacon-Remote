@@ -33,6 +33,8 @@ import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
 import { ApprovedBrowser } from "./ApprovedBrowsers.js";
+import { startEventLog, watchEvents } from "./event-log.js";
+import { AddDevice, isAddPage } from "./AddDevice.js";
 import { PairComputer } from "./PairComputer.js";
 import { ApproveComputer } from "./ApproveComputer.js";
 import { clearPairRequest, takePairRequest } from "./pair-request.js";
@@ -304,6 +306,9 @@ function App() {
   useEffect(() => keepPageFresh((moved) => nothingToLose.current(moved)), []);
   useEffect(() => setError(""), [page]);
   const signedIn = machines !== null;
+  useEffect(() => {
+    if (signedIn) startEventLog();
+  }, [signedIn]);
   // A signed-in visitor who opens the bare site goes straight to their computers; the product page stays one click
   // away (the brand link, #home).
   useEffect(() => {
@@ -1625,7 +1630,7 @@ function App() {
               onClick={() => setPairOpen(true)}
               disabled={busy || Boolean(pairRequest)}
             >
-              Add a computer
+              Add a device
             </button>
           </div>
           {restarting && (
@@ -2227,9 +2232,10 @@ function App() {
 }
 
 watchForErrors();
+watchEvents();
 startApp();
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
-    <App />
+    {isAddPage(window.location.pathname) ? <AddDevice /> : <App />}
   </ErrorBoundary>,
 );

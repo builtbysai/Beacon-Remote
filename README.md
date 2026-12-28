@@ -47,7 +47,7 @@ pnpm --filter @beacon-remote/web dev
 cargo build --workspace
 ```
 
-Open `http://127.0.0.1:5174`, sign in, choose Add a computer, and pair with `target/debug/beacon-remote-agent.exe pair`.
+Open `http://127.0.0.1:5174`, sign in, choose Add a device, and pair with `target/debug/beacon-remote-agent.exe pair`.
 The lab tools for the end-to-end runs (tunnel, test server, `e2e.mjs`) are in `scripts/lab/`.
 
 ## Validate

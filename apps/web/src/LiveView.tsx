@@ -45,6 +45,7 @@ import {
   type DisplayInfo,
   type SessionPermission,
 } from "@beacon-remote/protocol";
+import { logPeer, logSocket } from "./event-log.js";
 import { api, ApiError } from "./api.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
@@ -855,21 +856,23 @@ export function LiveView({
     setFileReady(false);
     setOffer(null);
     if (transportAttempt > 0) setStatus("Reconnecting video…");
-    const pc = new RTCPeerConnection({
-      iceServers: ice.current.servers,
-      iceTransportPolicy: grant.iceTransportPolicy,
-      // Keep video and control/files on one transport. Pre-gathering a pool
-      // before the host approves can reserve unnecessary bounded TURN slots.
-      bundlePolicy: "max-bundle",
-      iceCandidatePoolSize: 0,
-    });
+    const pc = logPeer(
+      new RTCPeerConnection({
+        iceServers: ice.current.servers,
+        iceTransportPolicy: grant.iceTransportPolicy,
+        // Keep video and control/files on one transport. Pre-gathering a pool
+        // before the host approves can reserve unnecessary bounded TURN slots.
+        bundlePolicy: "max-bundle",
+        iceCandidatePoolSize: 0,
+      }),
+    );
     setPolicy(pc.getConfiguration().iceTransportPolicy ?? "all");
     const url = new URL(
       `/api/sessions/${grant.id}/signal?role=viewer`,
       window.location.origin,
     );
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(url);
+    const ws = logSocket(new WebSocket(url));
     let closed = false;
     let detachInput: (() => void) | undefined;
     let inputChannel: RTCDataChannel | undefined;

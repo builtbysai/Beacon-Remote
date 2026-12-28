@@ -3,18 +3,23 @@ package com.beaconremote.host
 import java.net.URLDecoder
 
 /**
- * What a person might copy in the workspace to pair a phone: the whole pairing link
- * (beaconremote://pair?code=...&server=...) or only the one-use code. This reads either and returns the code and,
- * when the link carries one, the workspace address. It never pairs: the person still taps Pair.
+ * What a person might copy or scan in the workspace to pair a phone: the address for a new device
+ * (https://server/add#AB3K-9PQ2, ADR 0088), the pairing link (beaconremote://pair?code=...&server=...) or only the
+ * one-use code. This reads any of them and returns the code and, when it names one, the workspace address. It never pairs: the person still taps Pair.
  */
 object PairingText {
     data class Parsed(val code: String, val server: String?)
 
+    private val address = Regex("^(?:(https?)://)?([^/\\s#?@]+)/add#([A-Za-z0-9]{4}-[A-Za-z0-9]{4})$", RegexOption.IGNORE_CASE)
     private val bareCode = Regex("^[A-Za-z0-9_-]{8,32}$")
 
     fun parse(raw: String?): Parsed? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty() || text.length > 2048) return null
+        address.matchEntire(text)?.let { match ->
+            val (scheme, host, code) = match.destructured
+            return Parsed(code, "${scheme.ifEmpty { "https" }.lowercase()}://$host")
+        }
         if (text.startsWith("beaconremote://pair", ignoreCase = true)) {
             val query = text.substringAfter('?', "")
             val parts = query.split('&').mapNotNull {

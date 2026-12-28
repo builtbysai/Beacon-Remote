@@ -51,6 +51,7 @@ import { createTell, registerAccountNotices } from "./account-notices.js";
 import { askedFrom } from "./asked-from.js";
 import { registerSessionPeople } from "./session-people.js";
 import { registerContact } from "./contact.js";
+import { registerEventLog } from "./event-log.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
 import { createGoogle, type Google } from "./google.js";
@@ -256,6 +257,7 @@ export async function createApp(
     ),
   );
   registerAccountNotices(app, pool, owner, sameOrigin);
+  registerEventLog(app, pool, owner, sameOrigin);
   registerContact(app, mailer, config.CONTACT_TO, sameOrigin);
   const signup = registerSignup(
     app,
@@ -732,11 +734,11 @@ export async function createApp(
       ).join("");
       const code = `${symbols.slice(0, 4)}-${symbols.slice(4)}`;
       await pool.query(
-        "INSERT INTO enrollments(code_hash,account_id,expires_at) VALUES ($1,$2,now()+interval '5 minutes')",
+        "INSERT INTO enrollments(code_hash,account_id,expires_at) VALUES ($1,$2,now()+interval '15 minutes')",
         [digest(code), account],
       );
       reply.header("Cache-Control", "no-store");
-      return { code, expiresInSeconds: 300, version: 1 };
+      return { code, expiresInSeconds: 900, version: 1 };
     },
   );
 

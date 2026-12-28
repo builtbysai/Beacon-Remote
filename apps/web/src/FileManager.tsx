@@ -325,6 +325,7 @@ export function FileManager({
   return (
     <section
       className="files-panel"
+      data-private="files"
       role="dialog"
       aria-label="Files"
       onKeyDown={(event) => {

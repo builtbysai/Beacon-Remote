@@ -64,7 +64,7 @@ test(
         const response = await post("enrollments", {}, cookies[0]);
         assert.equal(response.statusCode, 200);
         assert.equal(response.headers["cache-control"], "no-store");
-        assert.equal(response.json().expiresInSeconds, 300);
+        assert.equal(response.json().expiresInSeconds, 900);
         const code = response.json().code as string;
         assert.match(
           code,

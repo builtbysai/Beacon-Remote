@@ -81,22 +81,12 @@ impl Snapshot {
     }
     fn presentation(&self) -> (String, &'static str, bool) {
         if !self.paired {
-            return (
-                "Pair this computer first.".into(),
-                "Set up sign-in access…",
-                false,
-            );
+            return ("Pair this computer first.".into(), "Set up…", false);
         }
         let setup = self.owner_control;
         match &self.endpoint {
-            Err(error) => (
-                format!("Could not check it.\r\n{error}"),
-                "Enable sign-in access…",
-                setup,
-            ),
-            Ok(status) if !status.installed => {
-                ("Not set up".into(), "Set up sign-in access…", setup)
-            }
+            Err(error) => (format!("Could not check it.\r\n{error}"), "Turn on…", setup),
+            Ok(status) if !status.installed => ("Not set up".into(), "Set up…", setup),
             Ok(status) => {
                 let state = if status.locally_disabled {
                     "Off"
@@ -107,9 +97,9 @@ impl Snapshot {
                 } else if !status.media_supported {
                     "Unavailable in this build."
                 } else if !status.media_ready {
-                    "Running · used at the Windows sign-in screen"
+                    "On"
                 } else {
-                    "On · ready now"
+                    "On · in use now"
                 };
                 let mut message = state.to_string();
                 match status.service_matches_build {
@@ -122,12 +112,44 @@ impl Snapshot {
                     Some(true) => (),
                 }
                 if !status.recovery_configured {
-                    message
-                        .push_str("\r\nRestart after a crash is off. Finish update turns it on.");
+                    message.push_str("\r\nIt does not restart after a crash yet: Finish update.");
                 }
-                (message, "Enable sign-in access…", setup)
+                (message, "Turn on…", setup)
             }
         }
+    }
+    /// The buttons that do something in this state, the leading one first. Turning off and removing stay available
+    /// whenever anything is installed or its state could not be read.
+    fn offers(&self) -> Vec<usize> {
+        if !self.paired {
+            return Vec::new();
+        }
+        let mut offers = Vec::new();
+        match &self.endpoint {
+            Err(_) => offers.extend([REPAIR, DISABLE, REMOVE]),
+            Ok(status) if !status.installed => {
+                if self.owner_control {
+                    offers.push(SETUP);
+                }
+            }
+            Ok(status) => {
+                if status.service_matches_build != Some(true) || !status.recovery_configured {
+                    offers.push(REPAIR);
+                }
+                let on = !status.locally_disabled && status.running && status.automatic;
+                if !on && self.owner_control {
+                    offers.push(SETUP);
+                }
+                if on {
+                    offers.push(APPROVE);
+                }
+                if !status.locally_disabled {
+                    offers.push(DISABLE);
+                }
+                offers.push(REMOVE);
+            }
+        }
+        offers
     }
 }
 #[derive(Clone, Copy)]
@@ -232,15 +254,10 @@ impl Ui {
     unsafe fn update(&self, window: HWND) {
         let busy = self.job.is_some();
         let (label, setup, can_setup) = self.snapshot.as_ref().map_or(
-            (
-                "Checking installation…".into(),
-                "Set up sign-in access…",
-                false,
-            ),
+            ("Checking…".into(), "Set up…", false),
             Snapshot::presentation,
         );
         unsafe {
-            Self::text(window, LABEL, &label);
             Self::text(window, SETUP, setup);
             Self::text(
                 window,
@@ -252,35 +269,40 @@ impl Ui {
                 {
                     "Checking…"
                 } else {
-                    "Refresh status"
+                    "Try again"
                 },
             );
-            EnableWindow(
-                GetDlgItem(window, SETUP as i32),
-                i32::from(!busy && can_setup),
-            );
-            let paired = self.snapshot.as_ref().is_some_and(|state| {
-                state.paired
-                    && state
-                        .endpoint
-                        .as_ref()
-                        .map_or(true, |endpoint| endpoint.installed)
-            });
+            // Only what does something now is on the page: no row of buttons that change nothing.
+            let offers = self
+                .snapshot
+                .as_ref()
+                .map(Snapshot::offers)
+                .unwrap_or_default();
+            for id in [SETUP, APPROVE, REPAIR, DISABLE, REMOVE] {
+                let button = GetDlgItem(window, id as i32);
+                ShowWindow(
+                    button,
+                    if offers.contains(&id) {
+                        SW_SHOW
+                    } else {
+                        SW_HIDE
+                    },
+                );
+                EnableWindow(button, i32::from(!busy && (id != SETUP || can_setup)));
+            }
+            // The page reads the state by itself; asking again only helps when that failed.
             ShowWindow(
-                GetDlgItem(window, SETUP as i32),
-                if self.snapshot.as_ref().is_some_and(|state| state.paired) {
+                GetDlgItem(window, REFRESH as i32),
+                if self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|state| state.paired && state.endpoint.is_err())
+                {
                     SW_SHOW
                 } else {
                     SW_HIDE
                 },
             );
-            for id in [APPROVE, REPAIR, DISABLE, REMOVE] {
-                ShowWindow(
-                    GetDlgItem(window, id as i32),
-                    if paired { SW_SHOW } else { SW_HIDE },
-                );
-                EnableWindow(GetDlgItem(window, id as i32), i32::from(!busy && paired));
-            }
             EnableWindow(GetDlgItem(window, REFRESH as i32), i32::from(!busy));
             EnableWindow(GetDlgItem(window, CLOSE as i32), i32::from(!busy));
             ShowWindow(
@@ -291,19 +313,17 @@ impl Ui {
                     SW_HIDE
                 },
             );
+            let blocked = self
+                .snapshot
+                .as_ref()
+                .is_some_and(|state| state.paired && !state.owner_control);
             Self::text(
                 window,
                 DETAIL,
-                if self.snapshot.as_ref().is_some_and(|state| !state.paired) {
-                    "Pair it on the Home tab."
-                } else if self
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|state| !state.owner_control)
-                {
-                    "Turn on unattended access first."
+                &if blocked {
+                    format!("{label}\r\nTurn on unattended access first.")
                 } else {
-                    "Windows still asks for your PIN or password."
+                    label
                 },
             );
         }
@@ -427,7 +447,10 @@ impl Ui {
             rows.push((id, y, height));
             y += height + unit(12);
         }
-        rows.push((REFRESH, y, unit(44)));
+        let retry = unsafe { IsWindowVisible(GetDlgItem(window, REFRESH as i32)) } != 0;
+        if retry {
+            rows.push((REFRESH, y, unit(44)));
+        }
         rows.push((CLOSE, y, unit(44)));
         let content = y + unit(64);
         self.content_height = content;
@@ -448,7 +471,7 @@ impl Ui {
         for (id, y, height) in rows {
             let (x, width) = match id {
                 REFRESH => (unit(20), (rect.right - unit(48)) / 2),
-                CLOSE => (rect.right / 2 + unit(4), (rect.right - unit(48)) / 2),
+                CLOSE if retry => (rect.right / 2 + unit(4), (rect.right - unit(48)) / 2),
                 _ => (unit(20), rect.right - unit(40)),
             };
             unsafe {
@@ -552,7 +575,13 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                             (item.rcItem.bottom - item.rcItem.top) as f32 / state.scale,
                         ),
                         &String::from_utf16_lossy(&label[..length]),
-                        if item.CtlID == SETUP as u32 {
+                        if item.CtlID == REPAIR as u32
+                            || item.CtlID == SETUP as u32
+                                && !state
+                                    .snapshot
+                                    .as_ref()
+                                    .is_some_and(|state| state.offers().contains(&REPAIR))
+                        {
                             ui::Role::Primary
                         } else if item.CtlID == DISABLE as u32 {
                             ui::Role::Danger
@@ -807,15 +836,15 @@ pub unsafe fn embed(parent: HWND, area: RECT, scale: f32) -> Result<HWND, HostEr
         }
         let ui = &mut *state;
         for (id, label) in [
-            (LABEL, "Checking installation…"),
-            (DETAIL, ""),
-            (SETUP, "Set up sign-in access…"),
+            (LABEL, "Windows sign-in screen"),
+            (DETAIL, "Checking…"),
+            (SETUP, "Set up…"),
             (APPROVE, "Approve a browser…"),
             (REPAIR, "Finish update…"),
-            (DISABLE, "Disable sign-in access"),
-            (REMOVE, "Remove sign-in service…"),
+            (DISABLE, "Turn off"),
+            (REMOVE, "Remove from this computer…"),
             (OUTCOME, ""),
-            (REFRESH, "Refresh status"),
+            (REFRESH, "Try again"),
             (CLOSE, "Back"),
         ] {
             let button = matches!(
@@ -903,7 +932,7 @@ mod tests {
         if let Ok(status) = &mut state.endpoint {
             status.media_supported = true;
         }
-        assert!(state.presentation().0.starts_with("Running"));
+        assert_eq!(state.presentation().0, "On");
         assert!(!state.presentation().0.contains("ready"));
         if let Ok(status) = &mut state.endpoint {
             status.running = false;
@@ -913,7 +942,7 @@ mod tests {
             status.locally_disabled = true;
         }
         assert!(state.presentation().0.starts_with("Off"));
-        assert_eq!(state.presentation().1, "Enable sign-in access…");
+        assert_eq!(state.presentation().1, "Turn on…");
     }
     #[test]
     fn maintenance_notice_preserves_disable_and_unknown_is_not_healthy() {
@@ -947,6 +976,37 @@ mod tests {
         assert!(state.presentation().2);
         state.paired = false;
         assert!(!state.presentation().2);
+    }
+
+    #[test]
+    fn only_buttons_that_do_something_are_offered_and_turning_off_is_never_missing() {
+        let mut state = snapshot();
+        assert_eq!(state.offers(), [APPROVE, DISABLE, REMOVE]);
+        let change = |state: &mut Snapshot, change: fn(&mut signin_endpoint::Status)| {
+            if let Ok(status) = &mut state.endpoint {
+                change(status);
+            }
+        };
+        change(&mut state, |status| status.running = false);
+        assert_eq!(state.offers(), [SETUP, DISABLE, REMOVE]);
+        change(&mut state, |status| status.service_matches_build = None);
+        assert_eq!(state.offers(), [REPAIR, SETUP, DISABLE, REMOVE]);
+        // Without the owner's control nothing can be raised, but everything can still be lowered.
+        state.owner_control = false;
+        assert_eq!(state.offers(), [REPAIR, DISABLE, REMOVE]);
+        change(&mut state, |status| {
+            status.service_matches_build = Some(true);
+            status.locally_disabled = true;
+        });
+        assert_eq!(state.offers(), [REMOVE]);
+        change(&mut state, |status| status.installed = false);
+        assert!(state.offers().is_empty());
+        state.owner_control = true;
+        assert_eq!(state.offers(), [SETUP]);
+        state.endpoint = Err("Unverified service".into());
+        assert_eq!(state.offers(), [REPAIR, DISABLE, REMOVE]);
+        state.paired = false;
+        assert!(state.offers().is_empty());
     }
 
     #[test]

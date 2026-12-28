@@ -89,6 +89,7 @@ try {
       "issued_at_ms",
       "signature",
     ],
+    event_log: ["id", "account_id", "visit", "at", "name", "detail", "times"],
     error_reports: [
       "fingerprint",
       "source",
