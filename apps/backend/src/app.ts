@@ -213,13 +213,13 @@ export async function createApp(
     machineId: string,
     message: string,
     signature: string,
-    // A computer the owner asked to uninstall is revoked, but may still prove who it is while the instruction is live.
-    pendingUninstall = false,
+    // To say that it is gone: a device that is still listed, or one the owner asked to uninstall (already revoked).
+    leaving = false,
   ): Promise<boolean> {
     const result = await pool.query<{ public_key: Buffer }>(
-      pendingUninstall
+      leaving
         ? `SELECT public_key FROM machines WHERE id=$1 AND uninstalled_at IS NULL
-           AND uninstall_requested_at IS NOT NULL`
+           AND (revoked_at IS NULL OR uninstall_requested_at IS NOT NULL)`
         : "SELECT public_key FROM machines WHERE id=$1 AND revoked_at IS NULL",
       [machineId],
     );

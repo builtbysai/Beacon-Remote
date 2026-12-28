@@ -179,6 +179,22 @@ test(
       assert.equal(row.uninstallPending, false);
       assert.notEqual(row.uninstalledAt, null);
 
+      // Removed at the device itself: it leaves the list, its sessions are over, and saying it twice changes nothing.
+      await pool.query(
+        "UPDATE machines SET revoked_at=NULL,uninstalled_at=NULL,uninstall_requested_at=NULL WHERE id=$1",
+        [machine],
+      );
+      assert.equal((await beat()).statusCode, 200);
+      assert.equal((await done(other.privateKey)).statusCode, 401);
+      assert.equal((await done()).statusCode, 200);
+      assert.equal((await beat()).statusCode, 401);
+      assert.equal((await done()).statusCode, 401);
+      const gone = await pool.query(
+        "SELECT revoked_at IS NOT NULL AND uninstalled_at IS NOT NULL AS gone FROM machines WHERE id=$1",
+        [machine],
+      );
+      assert.equal(gone.rows[0].gone, true);
+
       // A computer that was off for months still gets its order; one that was only revoked never does.
       const stale = randomUUID();
       const staleKeys = generateKeyPairSync("ed25519");

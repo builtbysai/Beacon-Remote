@@ -974,10 +974,9 @@ class MainActivity : Activity() {
     }
 
     private fun showDetails() {
-        HostUi.sheet(this) { panel, close ->
+        HostUi.sheet(this) { panel, _ ->
             panel.addView(HostUi.headline(this, "Connection details", 28f))
-            panel.addView(HostUi.text(this, "Your Beacon Remote server", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
-            panel.addView(HostUi.text(this, "Server", 14f, true, true).apply { setPadding(0, 0, 0, dp(6)) })
+            panel.addView(HostUi.text(this, "Version ${BuildConfig.VERSION_NAME}", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(12)) })
             panel.addView(HostUi.divider(this))
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
             row.addView(TextView(this).apply { text = identity.server; textSize = 15f; typeface = HostUi.mono(context); setTextColor(color(R.color.beacon_text)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -988,20 +987,6 @@ class MainActivity : Activity() {
                 }
             })
             panel.addView(row)
-            panel.addView(HostUi.divider(this))
-            panel.addView(TextView(this).apply {
-                text = "Remove device"
-                textSize = 15f
-                typeface = HostUi.bold(context)
-                gravity = Gravity.CENTER_VERTICAL
-                minHeight = dp(48)
-                setTextColor(color(R.color.beacon_danger))
-                setPadding(0, dp(10), 0, 0)
-                isClickable = true
-                isFocusable = true
-                HostUi.role(this, Button::class.java.name)
-                setOnClickListener { close(); confirmRemove() }
-            })
         }.show()
     }
 
@@ -1009,7 +994,7 @@ class MainActivity : Activity() {
         HostUi.sheet(this) { panel, close ->
             panel.addView(Character(this, Character.toneFor(identity.machineId), Character.Mood.LOCKED), LinearLayout.LayoutParams(dp(64), dp(66)).apply { bottomMargin = dp(6) })
             panel.addView(HostUi.headline(this, "Remove this phone?", 28f))
-            panel.addView(HostUi.text(this, "Stops sharing and removes this phone. Remove it on the website too.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
+            panel.addView(HostUi.text(this, "It stops sharing and leaves your device list.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
             val buttons = LinearLayout(this)
             buttons.addView(HostUi.button(this, "Cancel").apply { setOnClickListener { close() } }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
             buttons.addView(HostUi.button(this, "Remove device", true).apply {
@@ -1229,6 +1214,11 @@ class MainActivity : Activity() {
     }
 
     private fun unpair() {
+        val leave = Api.leaving(identity)
+        val app = applicationContext
+        Thread {
+            if (!leave()) handler.post { Toast.makeText(app, "No connection. Remove it on the website too.", Toast.LENGTH_LONG).show() }
+        }.start()
         stopCapture()
         startService(Intent(this, AvailabilityService::class.java).setAction(AvailabilityService.ACTION_STOP))
         identity.clear()

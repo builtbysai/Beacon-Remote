@@ -314,6 +314,13 @@ object HostUi {
             addView(panel, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         dialog.setContentView(scroll)
+        // Down to the edge of the screen: the sheet's own colour lies behind the navigation bar.
+        dialog.window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, dp(activity, 26) + bars.bottom)
+            insets
+        }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setGravity(Gravity.BOTTOM)

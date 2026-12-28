@@ -181,6 +181,21 @@ object Api {
         }
     }
 
+    /**
+     * Prepared while the phone still has its key: says that its person removed it, so it leaves the list on the website
+     * too. Run it off the main thread; false when the server could not be told.
+     */
+    fun leaving(identity: Identity): () -> Boolean {
+        val binding = identity.accessBinding()
+        val timestamp = System.currentTimeMillis()
+        val nonce = UUID.randomUUID().toString()
+        val body = JSONObject().put("version", 1).put("machineId", binding.machineId).put("timestamp", timestamp).put("nonce", nonce)
+            .put("signature", identity.sign("beacon-remote:uninstall:v1\n${binding.machineId}\n$timestamp\n$nonce"))
+        val request = Request.Builder().url("${binding.server}/api/agent/uninstall-done").post(body.toString().toRequestBody(json)).build()
+        // 401: the website removed it already.
+        return { runCatching { http.newCall(request).execute().use { it.isSuccessful || it.code == 401 } }.getOrDefault(false) }
+    }
+
     /** Something the account's owner wants this phone to show (ADR 0094). */
     class Alert(val id: String, val category: String, val title: String, val text: String, val at: Long)
 

@@ -323,8 +323,7 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
     if !by_owner
         && !context.ask(
         "Remove Beacon Remote?",
-        "This stops Beacon Remote and deletes the sign-in it saved here. The computer stays in your \
-         account until you remove it on the Beacon Remote website.",
+        "It stops, deletes the sign-in it saved here, and this computer leaves your device list.",
         "Remove",
         true,
     ) {
@@ -367,9 +366,18 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
         )?;
     }
     stop_running(&context.install);
+    // While the saved sign-in is still there to prove which computer this is. The sandbox tells nobody.
+    let agent = context.install.join(AGENT_FILE);
+    let told = by_owner
+        || context.sandbox
+        || !agent.exists()
+        || Command::new(&agent)
+            .arg("leave")
+            .creation_flags(NO_WINDOW)
+            .status()
+            .is_ok_and(|status| status.success());
     let left = clean(context, true, by_owner);
     if by_owner {
-        let agent = context.install.join(AGENT_FILE);
         let finished = left.is_empty()
             && (!agent.exists()
                 || Command::new(&agent)
@@ -403,8 +411,10 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
         "Beacon Remote was removed",
         if by_owner {
             "The owner of this computer removed it in their account.\n\nNothing else on this computer was changed."
-        } else {
+        } else if told {
             "Nothing else on this computer was changed."
+        } else {
+            "There was no connection, so remove this computer on the website too."
         },
     );
     Ok(())
