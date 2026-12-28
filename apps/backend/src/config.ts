@@ -15,6 +15,9 @@ const schema = z.object({
   // Google sign-in (ADR 0075): Remote's own OAuth client, never Beacon View's.
   GOOGLE_CLIENT_ID: z.string().min(10).max(256).optional(),
   GOOGLE_CLIENT_SECRET: z.string().min(10).max(256).optional(),
+  // Saving to the person's own Google Drive (ADR 0099). On only once the same OAuth client has the Drive API, the
+  // drive.file permission and the second redirect address.
+  GOOGLE_DRIVE_ENABLED: z.literal("true").optional(),
   // Waking phones (ADR 0091): the Firebase sending account's key file, base64. Without it phones are only reached while
   // their app is awake.
   PUSH_KEY: z.string().min(100).max(8000).optional(),

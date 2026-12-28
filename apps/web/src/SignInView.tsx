@@ -29,6 +29,8 @@ import {
   cancelSignInHandoff,
   signedIn,
 } from "./signin-handoff.js";
+import { driveCopy } from "./google-drive.js";
+import { DriveWaiting, useGoogleDrive } from "./GoogleDrive.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
 import { transferLine, type ViewGrant } from "./LiveView.js";
@@ -36,6 +38,7 @@ import { SessionPeople } from "./SessionPeople.js";
 import {
   DownloadResume,
   FileSender,
+  MAX_RECEIVE,
   type Offer,
   type Transfer,
 } from "./file-transfer.js";
@@ -190,6 +193,8 @@ export function SignInView({
   const [fileReady, setFileReady] = useState(false);
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
+  const google = useGoogleDrive();
+  const [googleError, setGoogleError] = useState("");
   // The clipboard over the same connection, with the live permission the computer asks its owner for.
   const clipboard = useRef<ClipboardClient | null>(null);
   const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
@@ -1573,6 +1578,29 @@ export function SignInView({
             <button type="button" onClick={() => files.current?.accept(offer)}>
               Save
             </button>{" "}
+            {google.available && offer.size <= MAX_RECEIVE && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={google.connecting}
+                onClick={() => {
+                  setGoogleError("");
+                  google.ready().then(
+                    () =>
+                      files.current?.accept(offer, (file, name) => {
+                        queue.current?.add([driveCopy(file, name)]);
+                        setFilesOpen(true);
+                      }),
+                    (failure: Error) => {
+                      if (failure.name !== "AbortError")
+                        setGoogleError(failure.message);
+                    },
+                  );
+                }}
+              >
+                Save to Google Drive
+              </button>
+            )}{" "}
             <button
               type="button"
               className="secondary"
@@ -1582,6 +1610,8 @@ export function SignInView({
             </button>
           </p>
         )}
+        {offer && googleError && <p role="alert">{googleError}</p>}
+        {!filesOpen && <DriveWaiting drive={google} />}
       </div>
       {bars.phone && !ended && picture && (
         <BarsHandle away={bars.away} onToggle={bars.toggle} />
@@ -1997,6 +2027,7 @@ export function SignInView({
             }
             drive={() => drive.current}
             hasDrive={driveReady}
+            google={google}
             onAskForFolder={
               permissionView.options.includes("drive")
                 ? () => permissions.current?.request("drive")

@@ -2662,6 +2662,9 @@ code.hash {
 .settings-strict-identity input {
   flex: none;
 }
+.settings-drive {
+  margin-top: 28px;
+}
 .settings-danger {
   margin-top: 28px;
   padding-top: 24px;

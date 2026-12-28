@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api } from "./api.js";
+import { DriveSettings } from "./GoogleDrive.js";
 import { ProofFields, proofFailure, proofOf, useProof } from "./Proof.js";
 
 // Export and deletion of the account's own data. Both ask for the password again, and the authenticator
@@ -107,6 +108,7 @@ export function DataPanel() {
           {notice}
         </p>
       )}
+      <DriveSettings />
       <div className="settings-danger">
         <h2>Delete account</h2>
         {deleting ? (

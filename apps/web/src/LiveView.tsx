@@ -23,6 +23,7 @@ import {
 import {
   FileSender,
   DownloadResume,
+  MAX_RECEIVE,
   type Offer,
   type Transfer,
 } from "./file-transfer.js";
@@ -56,6 +57,8 @@ import { api, ApiError } from "./api.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
 import { DriveClient } from "./drive-client.js";
+import { driveCopy } from "./google-drive.js";
+import { DriveWaiting, useGoogleDrive } from "./GoogleDrive.js";
 import type { LockScreen } from "./lock-screen.js";
 import { UnlockPad } from "./UnlockPad.js";
 import {
@@ -446,7 +449,7 @@ export function LiveView({
       if (lastRecordingUrl.current)
         URL.revokeObjectURL(lastRecordingUrl.current);
       lastRecordingUrl.current = url;
-      setLastRecording({ url, name });
+      setLastRecording({ url, name, file: new Blob(chunks, { type }) });
     };
     // The computer is told first, so it never records unannounced.
     sender.current?.announceRecording(true);
@@ -457,6 +460,33 @@ export function LiveView({
   // Everything copied, both ways, one file at a time. It waits while the connection is away and then carries on.
   const { queue, jobs } = useFileQueue();
   const [filesOpen, setFilesOpen] = useState(false);
+  const google = useGoogleDrive();
+  /** Into the list of files, which is opened so it can be seen going. */
+  const toGoogle = (file: Blob, name: string) => {
+    queue.current?.add([driveCopy(file, name)]);
+    setFilesOpen(true);
+  };
+  // The connection's numbers as they stand on the screen: no name, address, picture or id is among them.
+  const details = useRef<HTMLDivElement>(null);
+  const saveDetails = () => {
+    const now = new Date().toISOString().slice(0, 16);
+    const lines = Array.from(
+      details.current?.querySelectorAll("p") ?? [],
+      (line) => line.textContent,
+    );
+    toGoogle(
+      new Blob([
+        ["Beacon Remote connection", `${now}Z`, ...lines, ""].join("\n"),
+      ]),
+      `beacon-connection-${now.replace(/[:T]/g, "-")}.txt`,
+    );
+  };
+  const withGoogle = (work: () => void) => {
+    setFileError("");
+    google.ready().then(work, (failure: Error) => {
+      if (failure.name !== "AbortError") setFileError(failure.message);
+    });
+  };
   const [fileError, setFileError] = useState("");
   function sendDropped(data: DataTransfer) {
     setFileError("");
@@ -550,10 +580,11 @@ export function LiveView({
   // The phone's PIN screen cannot be captured, so this pad stands in for it. Nothing typed here is kept.
   const [padOpen, setPadOpen] = useState(false);
   const [padNote, setPadNote] = useState("");
-  // The most recent recording of this session, played back in the page. Never uploaded.
+  // The most recent recording of this session, played back in the page. Goes to Google Drive only when asked.
   const [lastRecording, setLastRecording] = useState<{
     url: string;
     name: string;
+    file: Blob;
   } | null>(null);
   const [playback, setPlayback] = useState(false);
   const lastRecordingUrl = useRef<string | null>(null);
@@ -1937,6 +1968,17 @@ export function LiveView({
             >
               {downloads.current.has(offer) ? "Resume download" : "Save"}
             </button>{" "}
+            {google.available && offer.size <= MAX_RECEIVE && (
+              <button
+                className="viewer-control"
+                disabled={google.connecting}
+                onClick={() =>
+                  withGoogle(() => void sender.current?.accept(offer, toGoogle))
+                }
+              >
+                Save to Google Drive
+              </button>
+            )}{" "}
             <button
               className="viewer-control"
               onClick={() => sender.current?.decline(offer)}
@@ -2009,6 +2051,7 @@ export function LiveView({
         )}
         {restartError && <span role="alert">{restartError}</span>}
         {fileError && <span role="alert">{fileError}</span>}
+        <DriveWaiting drive={google} />
       </div>
       {bars.phone && !ended && frames > 0 && (
         <BarsHandle away={bars.away} onToggle={bars.toggle} />
@@ -2389,6 +2432,7 @@ export function LiveView({
             }
             drive={() => drive.current}
             hasDrive={driveReady}
+            google={google}
             onAskForFolder={
               permissionView.options.includes("drive")
                 ? () => permissions.current?.request("drive")
@@ -2596,6 +2640,19 @@ export function LiveView({
               >
                 Save again
               </a>
+              {google.available && (
+                <button
+                  className="viewer-control"
+                  disabled={google.connecting}
+                  onClick={() =>
+                    withGoogle(() =>
+                      toGoogle(lastRecording.file, lastRecording.name),
+                    )
+                  }
+                >
+                  Save to Google Drive
+                </button>
+              )}
             </div>
           )}
           {permissionLog.length > 0 && (
@@ -2678,7 +2735,7 @@ export function LiveView({
               Connection ·{" "}
               {connectionAdvice(route, iceState, roundTripMillis, lossPct)}
             </summary>
-            <div className="viewer-diagnostics-panel">
+            <div className="viewer-diagnostics-panel" ref={details}>
               <p>Decoded frames: {frames}</p>
               <p>
                 Presented FPS:{" "}
@@ -2757,6 +2814,15 @@ export function LiveView({
                 Relay candidates: browser {localRelays}, device {remoteRelays}
               </p>
               {iceError !== null && <p>ICE server error code: {iceError}</p>}
+              {google.available && (
+                <button
+                  className="viewer-control"
+                  disabled={google.connecting}
+                  onClick={() => withGoogle(saveDetails)}
+                >
+                  Save this to Google Drive
+                </button>
+              )}
             </div>
           </details>
         </div>
