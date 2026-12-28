@@ -275,12 +275,6 @@ export function LiveView({
     busy: false,
     canCancel: false,
   });
-  const [requestedScope, setRequestedScope] = useState<SessionPermission | "">(
-    "",
-  );
-  const selectedScope = permissionView.options.find(
-    (scope) => scope === requestedScope,
-  );
   const stage = useRef<HTMLDivElement>(null);
   const pinch = useRef<number | null>(null);
   const changeScale = (value: ViewScale) => {
@@ -951,7 +945,6 @@ export function LiveView({
       closed = true;
       clearTimeout(inputLoss);
       permissions.current = null;
-      setRequestedScope("");
       requestedPermissions.reset();
       upgradedInput.dispose();
       detachInput?.();
@@ -2433,14 +2426,14 @@ export function LiveView({
               Message
             </p>
           )}
-          {(printReady || permissionView.options.includes("files")) && (
+          {printReady && (
             <p className="viewer-group" data-g="files" data-label>
               Files
             </p>
           )}
           {!ended && frames > 0 && permissionView.options.length > 0 && (
             <p className="viewer-group" data-g="access" data-label>
-              Access
+              Ask for
             </p>
           )}
           <label data-g="view" className="viewer-scale">
@@ -2479,92 +2472,17 @@ export function LiveView({
               </select>
             </label>
           )}
-          {hasSound && (
-            <button
-              data-dup
-              data-g="view"
-              className="viewer-control"
-              aria-pressed={soundOn}
-              title="Hear what is playing on the remote computer"
-              onClick={() => {
-                const next = !soundOn;
-                if (video.current) video.current.muted = !next;
-                setSoundOn(next);
-              }}
-            >
-              {soundOn ? "Sound on" : "Sound off"}
-            </button>
-          )}
-          {controlReady && hasTouch && (
-            <button
-              data-dup
-              data-g="nav"
-              className="viewer-control"
-              title="Open your keyboard to type on the remote computer"
-              onClick={() =>
-                video.current?.dispatchEvent(new Event("beacon-keyboard"))
-              }
-            >
-              Keyboard
-            </button>
-          )}
-          {!ended && frames > 0 && permissionView.options.length > 0 && (
-            <div data-g="access" className="viewer-scale">
-              <select
-                aria-label="Access to request"
-                value={selectedScope ?? ""}
+          {!ended &&
+            frames > 0 &&
+            permissionView.options.map((scope) => (
+              <button
+                key={scope}
+                data-g="access"
+                className="viewer-control"
                 disabled={permissionView.busy || peerPaused}
-                onChange={(event) => {
-                  const scope = permissionView.options.find(
-                    (option) => option === event.target.value,
-                  );
-                  setRequestedScope(scope ?? "");
-                }}
+                onClick={() => permissions.current?.request(scope)}
               >
-                <option value="" disabled>
-                  Choose access
-                </option>
-                {permissionView.options.map((scope) => (
-                  <option key={scope} value={scope}>
-                    {permissionNames[scope]}
-                  </option>
-                ))}
-              </select>
-              <button
-                className="viewer-control"
-                disabled={!selectedScope || permissionView.busy || peerPaused}
-                onClick={() => {
-                  if (selectedScope)
-                    permissions.current?.request(selectedScope);
-                  setRequestedScope("");
-                }}
-              >
-                Request access
-              </button>
-            </div>
-          )}
-          {controlReady &&
-            phoneHost &&
-            (
-              [
-                ["back", "Back", "The phone's Back button"],
-                ["home", "Home", "The phone's Home button"],
-                ["recents", "Recents", "The phone's recent apps"],
-              ] as const
-            ).map(([action, label, title]) => (
-              <button
-                key={action}
-                data-g="nav"
-                data-dup
-                className="viewer-control"
-                title={title}
-                onClick={() =>
-                  video.current?.dispatchEvent(
-                    new CustomEvent("beacon-nav", { detail: action }),
-                  )
-                }
-              >
-                {label}
+                {permissionNames[scope]}
               </button>
             ))}
           {clipMode !== null && !ended && frames > 0 && (
@@ -2631,46 +2549,6 @@ export function LiveView({
             </button>
           )}
           {printStatus && <p role="status">{printStatus}</p>}
-          {controlReady && (
-            <button
-              data-dup
-              data-g="clip"
-              className="viewer-control"
-              disabled={clipboardMode === "off"}
-              title={
-                clipboardMode === "off"
-                  ? "Clipboard sharing is turned off on the device"
-                  : phoneHost
-                    ? "Copy the phone's clipboard text to this browser"
-                    : "Copy the computer's clipboard text to this device"
-              }
-              onClick={() =>
-                video.current?.dispatchEvent(new Event("beacon-clipboard-read"))
-              }
-            >
-              {phoneHost ? "Copy from phone" : "Copy from computer"}
-            </button>
-          )}
-          {controlReady && phoneHost && (
-            <button
-              data-dup
-              data-g="clip"
-              className="viewer-control"
-              disabled={clipboardMode === "off"}
-              title={
-                clipboardMode === "off"
-                  ? "Clipboard sharing is turned off on the phone"
-                  : "Put this browser's clipboard text on the phone's clipboard"
-              }
-              onClick={() =>
-                video.current?.dispatchEvent(
-                  new Event("beacon-clipboard-write"),
-                )
-              }
-            >
-              Paste into phone
-            </button>
-          )}
           {lastRecording && (
             <button
               className="viewer-control"
@@ -2735,22 +2613,6 @@ export function LiveView({
               </button>
             </form>
           )}
-          {controlReady && phoneHost && talkReady && (
-            <button
-              data-dup
-              data-g="chat"
-              className="viewer-control"
-              aria-pressed={talkState === "on"}
-              title="Talk through the phone’s speaker while it’s unlocked"
-              onClick={() => void toggleTalk()}
-            >
-              {talkState === "on"
-                ? "Stop talking"
-                : talkState === "asking"
-                  ? "Starting…"
-                  : "Talk through phone"}
-            </button>
-          )}
           {controlReady && phoneHost && talkReady && talkState !== "off" && (
             <p data-g="chat" className="note" role="status">
               {talkState === "on"
@@ -2763,11 +2625,6 @@ export function LiveView({
                       ? "This browser could not use your microphone."
                       : ""}
             </p>
-          )}
-          {controlReady && phoneHost && clipboardMode === "auto" && (
-            <span data-dup data-g="clip" className="viewer-note">
-              Clipboard syncs automatically.
-            </span>
           )}
           {controlReady && !phoneHost && (
             <button
@@ -2784,100 +2641,6 @@ export function LiveView({
               Touch: {touchMode === "trackpad" ? "Trackpad" : "Direct"}
             </button>
           )}
-          <button
-            data-dup
-            data-g="view"
-            className="viewer-control"
-            onClick={async () => {
-              try {
-                if (isFullscreen) await document.exitFullscreen();
-                else await shell.current?.requestFullscreen();
-                setDisplayError("");
-              } catch {
-                setDisplayError("Full screen is unavailable in this browser.");
-              }
-            }}
-          >
-            {isFullscreen ? "Exit full screen" : "Full screen"}
-          </button>
-          {recordingAllowed && (
-            <button
-              data-dup
-              data-g="view"
-              className="viewer-control"
-              title="Record in your browser. They are told."
-              onClick={() =>
-                recordingSince === null ? startRecording() : stopRecording()
-              }
-            >
-              {recordingSince === null ? "Record" : "Stop recording"}
-            </button>
-          )}
-          {/* The other tasks ask for what they need the same way (review R22): each requests only its own access. */}
-          {!ended &&
-            frames > 0 &&
-            (
-              [
-                [
-                  "audio",
-                  !hasSound,
-                  "Sound…",
-                  "Ask to hear what is playing on the device",
-                ],
-                [
-                  "recording",
-                  !recordingAllowed,
-                  "Record…",
-                  "Ask to record. They are told.",
-                ],
-                [
-                  "drive",
-                  !driveReady,
-                  "Shared folder…",
-                  "Ask to open the folder the owner shares",
-                ],
-                [
-                  "print",
-                  !printReady,
-                  "Print…",
-                  "Ask to print on the device's printers",
-                ],
-              ] as const
-            )
-              .filter(
-                ([scope, missing]) =>
-                  missing && permissionView.options.includes(scope),
-              )
-              .map(([scope, , label, title]) => (
-                <button
-                  key={scope}
-                  className="viewer-control"
-                  title={title}
-                  disabled={permissionView.busy || peerPaused}
-                  onClick={() => permissions.current?.request(scope)}
-                >
-                  {label}
-                </button>
-              ))}
-          {/* The task asks for what it needs (review R22): Send file requests file transfer alone, then is ready. */}
-          {!ended &&
-            frames > 0 &&
-            (fileReady ||
-              driveReady ||
-              permissionView.options.includes("files")) && (
-              <button
-                data-dup={fileReady || driveReady || undefined}
-                data-g="files"
-                className="viewer-control"
-                title="Files and folders"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setFilesOpen(true);
-                }}
-              >
-                Files…
-              </button>
-            )}
           <details className="viewer-diagnostics">
             <summary>
               Connection ·{" "}

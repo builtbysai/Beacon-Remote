@@ -1,3 +1,6 @@
+import type { SessionPermission } from "@beacon-remote/protocol";
+import { permissionNames } from "./permission-requests.js";
+
 // A short record, in this browser only, of what the device allowed or refused during one session.
 export type PermissionLogEntry = {
   at: number;
@@ -6,25 +9,18 @@ export type PermissionLogEntry = {
 };
 
 const words: Record<PermissionLogEntry["outcome"], string> = {
-  approved: "allowed on the device",
-  denied: "declined on the device",
+  approved: "allowed",
+  denied: "declined",
   cancelled: "cancelled",
-  expired: "expired",
-};
-
-const names: Record<string, string> = {
-  files: "Files",
-  control: "Control",
-  recording: "Recording",
+  expired: "no answer",
 };
 
 export function permissionLogLine(
   entry: PermissionLogEntry,
-  clock = (at: number) => new Date(at).toLocaleTimeString(),
+  clock = (at: number) =>
+    new Date(at).toLocaleTimeString([], { timeStyle: "short" }),
 ): string {
-  const name =
-    names[entry.scope] ??
-    entry.scope.charAt(0).toUpperCase() + entry.scope.slice(1);
+  const name = permissionNames[entry.scope as SessionPermission] ?? entry.scope;
   return `${clock(entry.at)} ${name}: ${words[entry.outcome]}`;
 }
 

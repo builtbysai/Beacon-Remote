@@ -5,14 +5,14 @@ import {
 } from "@beacon-remote/protocol";
 
 export const permissionNames: Record<SessionPermission, string> = {
-  control: "Control",
-  files: "File transfer",
-  audio: "Device sound",
+  control: "Mouse and keyboard",
+  files: "Files",
+  audio: "Sound",
   recording: "Recording",
   drive: "Shared folder",
   print: "Printing",
   clipboard: "Clipboard",
-  ui_tree: "Screen structure (for assistants)",
+  ui_tree: "Screen text",
 };
 
 export type PermissionRequestView = {

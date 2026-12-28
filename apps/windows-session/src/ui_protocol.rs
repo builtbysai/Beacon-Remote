@@ -58,6 +58,9 @@ pub struct SessionState {
     pub audio: bool,
     pub paused: bool,
     pub muted: bool,
+    /// What else was allowed for this connection, in words: "shared folder", "printing"…
+    #[serde(default)]
+    pub more: Vec<String>,
     /// The viewer is recording right now.
     pub recording_active: bool,
     /// A short note about a file in flight.

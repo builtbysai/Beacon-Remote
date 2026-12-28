@@ -229,7 +229,10 @@ export function FileManager({
     if (!current) throw new Error("The shared folder is not connected.");
     return current;
   };
+  // Asked for the folder: it opens by itself once they have chosen it, which is when it can no longer be asked for.
+  const asked = useRef(false);
   const open = async (to: string[]) => {
+    asked.current = false;
     try {
       const list = await client().list(to);
       setPath(to);
@@ -245,7 +248,7 @@ export function FileManager({
         setRows(null);
         if (onAskForFolder) {
           onAskForFolder();
-          setError("Asked. Open it here once they choose a folder.");
+          asked.current = true;
           return;
         }
       }
@@ -276,6 +279,13 @@ export function FileManager({
       await work();
       await open(path);
     });
+
+  const openTop = useRef(() => {});
+  openTop.current = () => void attempt(() => open([]));
+  const mayAsk = Boolean(onAskForFolder);
+  useEffect(() => {
+    if (asked.current && !mayAsk) openTop.current();
+  }, [mayAsk]);
 
   // Files that arrived in the folder shown here appear in it.
   const saved = jobs.filter(

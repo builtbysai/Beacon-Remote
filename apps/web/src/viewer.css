@@ -657,9 +657,6 @@
 .live-view .viewer-actions > .viewer-group[data-g="access"] {
   order: 70;
 }
-.live-view .viewer-actions [data-dup] {
-  display: none;
-}
 
 /* Controls inside the panel */
 .live-view .viewer-control,
@@ -682,6 +679,7 @@
 .live-view .viewer-status .viewer-control,
 .live-view .viewer-sheet .viewer-control {
   width: auto;
+  background: var(--v-hover);
   min-height: 30px;
 }
 .live-view .viewer-control:hover,

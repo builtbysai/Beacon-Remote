@@ -6,15 +6,15 @@ test("a permission line says what was asked and what the device did", () => {
   const clock = () => "12:00:00";
   assert.equal(
     permissionLogLine({ at: 0, scope: "control", outcome: "approved" }, clock),
-    "12:00:00 Control: allowed on the device",
+    "12:00:00 Mouse and keyboard: allowed",
   );
   assert.equal(
     permissionLogLine({ at: 0, scope: "recording", outcome: "denied" }, clock),
-    "12:00:00 Recording: declined on the device",
+    "12:00:00 Recording: declined",
   );
   assert.equal(
     permissionLogLine({ at: 0, scope: "audio", outcome: "expired" }, clock),
-    "12:00:00 Audio: expired",
+    "12:00:00 Sound: no answer",
   );
 });
 

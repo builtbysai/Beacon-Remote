@@ -11,7 +11,7 @@ test("the list of people says what each one may not use", () => {
     withheldText(
       allTools.filter((tool) => tool !== "files" && tool !== "ui_tree"),
     ),
-    "without file transfer, screen structure",
+    "without files, screen text",
   );
 });
 

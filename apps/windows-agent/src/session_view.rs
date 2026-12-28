@@ -281,7 +281,7 @@ unsafe fn arrange(window: HWND, page: &mut Page) {
         320,
         226,
         40,
-        sharing && session.is_some_and(|s| s.files || s.recording),
+        sharing && session.is_some_and(|s| !allowed(s).is_empty()),
     );
     if let Some(session) = session {
         set_label(
@@ -298,17 +298,29 @@ unsafe fn arrange(window: HWND, page: &mut Page) {
                 "Mute sound"
             },
         );
-        set_label(
-            window,
-            REVOKE,
-            if session.files && session.recording {
-                "Turn off files and recording"
-            } else if session.files {
-                "Turn off files"
-            } else {
-                "Turn off recording"
-            },
-        );
+        set_label(window, REVOKE, &turn_off(&allowed(session)));
+    }
+}
+
+/// What the person allowed besides seeing and control, in words.
+fn allowed(session: &beacon_remote_session::ui_protocol::SessionState) -> Vec<&str> {
+    let mut words = Vec::new();
+    if session.files {
+        words.push("files");
+    }
+    if session.recording {
+        words.push("recording");
+    }
+    words.extend(session.more.iter().map(String::as_str));
+    words
+}
+
+/// The one button that takes all of it back.
+fn turn_off(words: &[&str]) -> String {
+    match words {
+        [only] => format!("Turn off {only}"),
+        ["files", "recording"] => "Turn off files and recording".into(),
+        _ => "Turn off all extras".into(),
     }
 }
 
@@ -469,16 +481,11 @@ unsafe fn paint(window: HWND, page: &Page) {
                 ui::Align::Left,
                 true,
             );
-            let mut extras = Vec::new();
-            if session.files {
-                extras.push("files");
-            }
-            if session.recording {
-                extras.push(if session.recording_active {
-                    "recording now"
-                } else {
-                    "recording allowed"
-                });
+            let mut extras = allowed(session);
+            if session.recording_active {
+                if let Some(word) = extras.iter_mut().find(|word| **word == "recording") {
+                    *word = "recording now";
+                }
             }
             if session.audio && !session.muted {
                 extras.push("sound");
@@ -772,6 +779,16 @@ mod preview {
             who(&[person("a@x", false), person("b@x", true)], "b@x"),
             "2 people: b@x (in control), a@x"
         );
+    }
+    #[test]
+    fn everything_allowed_is_listed_and_can_be_turned_off() {
+        let mut session = state();
+        assert_eq!(turn_off(&allowed(&session)), "Turn off files");
+        session.more = vec!["shared folder".into()];
+        assert_eq!(allowed(&session), ["files", "shared folder"]);
+        assert_eq!(turn_off(&allowed(&session)), "Turn off all extras");
+        session.files = false;
+        assert_eq!(turn_off(&allowed(&session)), "Turn off shared folder");
     }
     fn state() -> SessionState {
         SessionState {

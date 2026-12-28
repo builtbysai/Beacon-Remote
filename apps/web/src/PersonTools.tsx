@@ -10,11 +10,7 @@ export function withheldText(tools: readonly PersonTool[] | null | undefined) {
   if (withheld.length === 0) return "";
   if (withheld.length === allTools.length) return "screen only, no tools";
   return `without ${withheld
-    .map((tool) =>
-      tool === "ui_tree"
-        ? "screen structure"
-        : permissionNames[tool].toLowerCase(),
-    )
+    .map((tool) => permissionNames[tool].toLowerCase())
     .join(", ")}`;
 }
 

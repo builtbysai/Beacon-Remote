@@ -116,6 +116,8 @@ pub fn pick() -> windows::core::Result<Option<PathBuf>> {
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            dialog.SetTitle(windows::core::w!("Choose a folder to share"))?;
+            dialog.SetOkButtonLabel(windows::core::w!("Share"))?;
             let anchor = Anchor::new();
             let owner = (!anchor.0.is_null()).then_some(windows::Win32::Foundation::HWND(anchor.0));
             if dialog.Show(owner).is_err() {

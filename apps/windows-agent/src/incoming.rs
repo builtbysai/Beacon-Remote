@@ -65,16 +65,11 @@ pub fn notice(request: &Incoming) -> (String, String) {
     };
     let name = display_name(&request.controller);
     if request.needs_approval {
-        (
-            "Request to connect".into(),
-            format!(
-                "{name} is asking {what}. Allow or decline in the Beacon Remote request window."
-            ),
-        )
+        ("Request to connect".into(), format!("{name} wants {what}."))
     } else {
         (
             "Connecting by trusted access".into(),
-            format!("{name} is connecting {what}. No approval is needed because of your trusted access setting. You can stop sharing in the Beacon Remote window."),
+            format!("{name} is connecting {what}."),
         )
     }
 }
@@ -109,13 +104,8 @@ mod tests {
                 && body.contains("owner@example.test")
                 && body.contains("control")
         );
-        assert!(body.contains("Allow or decline"));
         let (title, body) = notice(&request(false, false));
-        assert!(
-            title.contains("trusted")
-                && !body.contains("control this")
-                && body.contains("trusted access")
-        );
+        assert!(title.contains("trusted") && !body.contains("control this"));
         assert!(title.chars().count() <= 63 && body.chars().count() <= 255);
     }
 

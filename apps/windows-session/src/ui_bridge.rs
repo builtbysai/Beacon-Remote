@@ -62,17 +62,13 @@ pub enum LivePermission {
 impl LivePermission {
     fn detail(self) -> &'static str {
         match self {
-            Self::Control => "Allow mouse and keyboard for this connection",
-            Self::Files => "Allow sending and receiving files for this connection",
-            Self::Recording => "Allow the viewer to record the shared stream",
-            Self::Drive => "Allow the viewer to use the shared folder for this connection",
-            Self::Print => "Allow the viewer to print on the selected printers for this connection",
-            Self::Clipboard => {
-                "Allow the viewer to set this computer's clipboard for this connection"
-            }
-            Self::UiTree => {
-                "Allow the viewer to read the names of buttons and fields on this screen (never typed text or passwords) for this connection"
-            }
+            Self::Control => "Use the mouse and keyboard",
+            Self::Files => "Send and receive files",
+            Self::Recording => "Record this session",
+            Self::Drive => "Open a folder you choose",
+            Self::Print => "Print on a printer you choose",
+            Self::Clipboard => "Set this computer's clipboard",
+            Self::UiTree => "Read names of buttons and fields, never what is typed",
         }
     }
 }
@@ -205,7 +201,8 @@ impl Link {
             ToHelper::Mute { on } => crate::audio::set_muted(on),
             ToHelper::RevokeExtras => {
                 if let Some(shared) = self.session.lock().ok().and_then(|s| s.clone()) {
-                    crate::files_transport::Permissions::default().publish(&shared.extras);
+                    // Everything that was allowed besides seeing and control, whatever it was.
+                    shared.extras.store(0, Ordering::Release);
                 }
             }
             ToHelper::SendFile { path } => {
@@ -331,6 +328,7 @@ impl Link {
             audio: shared.audio.load(Ordering::Acquire),
             paused: crate::pause::is_paused(),
             muted: crate::audio::muted(),
+            more: crate::files_transport::other_extras(shared.extras.load(Ordering::Acquire)),
             recording_active: crate::files::recording(),
             note: wire::clean(&crate::files::note(), 160),
             remaining_ms: shared
@@ -775,6 +773,31 @@ mod tests {
             recording: false,
             audio: false,
         })
+    }
+
+    #[test]
+    fn turning_off_takes_back_everything_that_was_allowed() {
+        let (link, _, active) = linked();
+        let shared = Arc::new(Shared {
+            active,
+            connected: Arc::new(AtomicBool::new(true)),
+            control: Arc::new(AtomicBool::new(true)),
+            extras: Arc::new(AtomicU8::new(u8::MAX)),
+            desktop: true,
+            controller: "viewer@example.test".into(),
+            session: "S-0000".into(),
+            audio: AtomicBool::new(false),
+            deadline: Mutex::new(None),
+            shown: AtomicBool::new(true),
+        });
+        *link.session.lock().unwrap() = Some(shared.clone());
+        assert_eq!(
+            link.snapshot(&shared).more,
+            ["shared folder", "printing", "clipboard", "screen text"]
+        );
+        link.handle(&wire::encode(&ToHelper::RevokeExtras));
+        let after = link.snapshot(&shared);
+        assert!(!after.files && !after.recording && after.more.is_empty());
     }
 
     #[test]
