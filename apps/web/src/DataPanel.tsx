@@ -13,6 +13,7 @@ export function DataPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [errorAction, setErrorAction] = useState<"export" | "delete">("export");
 
@@ -28,8 +29,7 @@ export function DataPanel() {
 
   async function download(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = event.currentTarget;
-    const { password, code } = fields(form);
+    const { password, code } = fields(event.currentTarget);
     setBusy(true);
     setError("");
     setErrorAction("export");
@@ -45,7 +45,7 @@ export function DataPanel() {
       link.click();
       URL.revokeObjectURL(url);
       setNotice("Your export is ready.");
-      form.reset();
+      setExporting(false);
     } catch (failure) {
       setError(signInAgain(failure) ?? "The password or code did not work.");
     } finally {
@@ -73,28 +73,50 @@ export function DataPanel() {
   }
 
   return (
-    <div className="quiet-panel">
+    <div className="quiet-panel" id="settings-data">
       <h2>Your data</h2>
-      <p>Computers, session history and activity. No passwords or keys.</p>
-      <form onSubmit={download} className="mfa-form">
-        <label>
-          Password, if you have one
-          <input
-            name="password"
-            type="password"
-            autoComplete="current-password"
-          />
-        </label>
-        <label>
-          Authenticator code (if two-step is on)
-          <input name="code" autoComplete="one-time-code" />
-        </label>
-        <button disabled={busy}>
-          {busy && errorAction === "export"
-            ? "Preparing download…"
-            : "Download my data"}
+      {exporting ? (
+        <form onSubmit={download} className="mfa-form">
+          <label>
+            Password, if you have one
+            <input
+              name="password"
+              type="password"
+              autoComplete="current-password"
+            />
+          </label>
+          <label>
+            Authenticator code (if two-step is on)
+            <input name="code" autoComplete="one-time-code" />
+          </label>
+          <button disabled={busy}>
+            {busy && errorAction === "export"
+              ? "Preparing download…"
+              : "Download"}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => {
+              setExporting(false);
+              setError("");
+            }}
+          >
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <button
+          className="secondary data-export"
+          onClick={() => {
+            setNotice("");
+            setExporting(true);
+          }}
+        >
+          Download my data…
         </button>
-      </form>
+      )}
       {error && errorAction === "export" && (
         <p role="alert" className="error">
           {error}

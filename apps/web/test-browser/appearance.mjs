@@ -456,7 +456,7 @@ try {
   // The header switch is light or dark only; following the system is chosen in Settings.
   const chooseSystem = async () => {
     await browser.evaluate(
-      `[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent.trim()==='Appearance').click()`,
+      `[...document.querySelectorAll('.settings-nav button')].find(b=>b.textContent.trim()==='Account').click()`,
     );
     await waitFor("document.querySelector('.theme-choice')");
     await browser.evaluate(

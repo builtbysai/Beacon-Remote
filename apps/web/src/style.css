@@ -2605,16 +2605,13 @@ code.hash {
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  #settings-account:not([hidden]) {
+  #settings-account:not([hidden]),
+  #settings-security:not([hidden]) {
     column-count: 2;
     column-gap: 16px;
   }
-  #settings-account > *,
-  #settings-account .quiet-panel {
+  .settings-section > * {
     break-inside: avoid;
-  }
-  #settings-account #settings-security {
-    display: contents;
   }
 }
 .settings-page .quiet-panel {
@@ -2656,6 +2653,14 @@ code.hash {
   font-family: var(--font-ui);
   font-weight: 650;
   overflow-wrap: anywhere;
+}
+.settings-strict-identity label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.settings-strict-identity input {
+  flex: none;
 }
 .settings-danger {
   margin-top: 28px;

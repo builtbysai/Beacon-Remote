@@ -27,37 +27,50 @@ export async function reviewSettings({
     ),
     1,
   );
-  await nav("account");
-  await click("#settings-security .quiet-panel > button");
+  await nav("security");
+  await click("#settings-security .mfa-panel > button");
   await waitFor("document.querySelector('.mfa-key')");
-  await nav("data");
   await nav("account");
+  await nav("security");
   assert.equal(
     await browser.evaluate("document.querySelector('.mfa-key').textContent"),
     "JBSWY3DPEHPK3PXP",
   );
   await fill("#settings-security input[name=code]", "000000");
-  await click("#settings-security form button");
-  await waitFor("document.querySelector('#settings-security [role=alert]')");
+  await click("#settings-security .mfa-panel form button");
+  await waitFor(
+    "document.querySelector('#settings-security .mfa-panel [role=alert]')",
+  );
   await fill("#settings-security input[name=code]", "123456");
-  await click("#settings-security form button");
+  await click("#settings-security .mfa-panel form button");
   await waitFor("document.querySelector('.recovery-codes')");
   await nav("team");
-  await nav("account");
+  await nav("security");
   assert.match(
     await browser.evaluate(
       "document.querySelector('.recovery-codes').textContent",
     ),
     /fixture-recovery-one/,
   );
-  await click("#settings-security .quiet-panel > button");
+  await click("#settings-security .mfa-panel > button");
+  await waitFor(
+    "document.querySelector('#settings-security .mfa-panel > button')?.textContent==='Turn off…'",
+  );
+  // The form to turn it off is there only once asked for.
+  assert.equal(
+    await browser.evaluate(
+      "!!document.querySelector('#settings-security input[name=password]')",
+    ),
+    false,
+  );
+  await click("#settings-security .mfa-panel > button");
   await waitFor(
     "document.querySelector('#settings-security input[name=password]')",
   );
   setFailure("/api/account/sessions/end-others");
-  await click("#settings-security .quiet-panel + .quiet-panel > button");
+  await click("#settings-security .browser-sessions > button");
   await waitFor(
-    "document.querySelector('#settings-security .quiet-panel + .quiet-panel [role=alert]')",
+    "document.querySelector('#settings-security .browser-sessions [role=alert]')",
   );
   assert.equal(
     await browser.evaluate(
@@ -66,14 +79,14 @@ export async function reviewSettings({
     2,
   );
   setFailure("");
-  await click("#settings-security .quiet-panel + .quiet-panel > button");
+  await click("#settings-security .browser-sessions > button");
   await waitFor(
     "document.querySelectorAll('#settings-security .history-list li').length===1",
   );
   await screenshot("settings-security-desktop");
   await fill("#settings-security input[name=password]", "fixture-password");
   await fill("#settings-security input[name=code]", "123456");
-  await click("#settings-security form button");
+  await click("#settings-security .mfa-panel form button");
   await waitFor(
     "!document.querySelector('#settings-security input[name=password]')",
   );
@@ -90,18 +103,19 @@ export async function reviewSettings({
   await waitFor("document.querySelector('#settings-team [role=alert]')");
   setFailure("");
 
-  await nav("data");
+  await nav("account");
+  await screenshot("settings-account-desktop");
+  await click("#settings-data .data-export");
   await browser.command("Browser.setDownloadBehavior", { behavior: "deny" });
   await fill("#settings-data form input[name=password]", "fixture-password");
   await click("#settings-data form button");
   await waitFor(
     "document.querySelector('#settings-data [role=status]')?.textContent==='Your export is ready.'",
   );
+  // Done: the form with the password is gone.
   assert.equal(
-    await browser.evaluate(
-      "document.querySelector('#settings-data form input[name=password]').value",
-    ),
-    "",
+    await browser.evaluate("!!document.querySelector('#settings-data form')"),
+    false,
   );
   assert.equal(
     await browser.evaluate(
@@ -139,7 +153,7 @@ export async function reviewSettings({
       deviceScaleFactor: 1,
       mobile: false,
     });
-    for (const section of ["account", "appearance", "team", "data"]) {
+    for (const section of ["account", "security", "team"]) {
       await nav(section);
       assert.equal(
         await browser.evaluate(
@@ -162,7 +176,7 @@ export async function reviewSettings({
   await browser.evaluate(
     "document.querySelector('.settings-nav button').focus()",
   );
-  for (const section of ["appearance", "team"]) {
+  for (const section of ["security", "team"]) {
     await key("Tab");
     assert.equal(
       await browser.evaluate(
