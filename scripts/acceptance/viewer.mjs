@@ -215,7 +215,9 @@ export async function openViewer({
         returnByValue: true,
       });
       if (result.result?.exceptionDetails)
-        throw Error("Browser evaluation failed");
+        throw Error(
+          `Browser evaluation failed: ${result.result.exceptionDetails.exception?.description ?? result.result.exceptionDetails.text}`,
+        );
       return result.result?.result?.value;
     };
     return {

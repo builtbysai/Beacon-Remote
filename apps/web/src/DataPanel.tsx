@@ -5,12 +5,12 @@ import { ProofFields, proofFailure, proofOf, useProof } from "./Proof.js";
 // Export and deletion of the account's own data. Both ask for the password again, and the authenticator
 // code when two-step sign-in is on, so a borrowed browser session cannot take or erase the account.
 export function DataPanel() {
-  const proof = useProof();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const proof = useProof(exporting || deleting);
   const [errorAction, setErrorAction] = useState<"export" | "delete">("export");
 
   async function download(event: FormEvent<HTMLFormElement>) {

@@ -8,13 +8,13 @@ type State = { available: boolean; enabled: boolean };
 // Two-step sign-in with an authenticator app (ADR 0025). The QR code is drawn here, so the key
 // goes nowhere else; it can also be typed.
 export function MfaPanel() {
-  const proof = useProof();
   const [state, setState] = useState<State | null>(null);
   const [secret, setSecret] = useState<{ key: string; url: string } | null>(
     null,
   );
   const [codes, setCodes] = useState<string[] | null>(null);
   const [turningOff, setTurningOff] = useState(false);
+  const proof = useProof(turningOff);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 

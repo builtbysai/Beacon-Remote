@@ -67,21 +67,21 @@ export async function reviewSettings({
   await waitFor(
     "document.querySelector('#settings-security input[name=password]')",
   );
-  setFailure("/api/account/sessions/end-others");
-  await click("#settings-security .browser-sessions > button");
+  setFailure("/api/account/sessions/end");
+  await click("#settings-security .browser-sessions .history-list button");
   await waitFor(
     "document.querySelector('#settings-security .browser-sessions [role=alert]')",
   );
   assert.equal(
     await browser.evaluate(
-      "document.querySelectorAll('#settings-security .history-list li').length",
+      "document.querySelectorAll('#settings-security .browser-sessions .history-list li').length",
     ),
     2,
   );
   setFailure("");
-  await click("#settings-security .browser-sessions > button");
+  await click("#settings-security .browser-sessions .history-list button");
   await waitFor(
-    "document.querySelectorAll('#settings-security .history-list li').length===1",
+    "document.querySelectorAll('#settings-security .browser-sessions .history-list li').length===1",
   );
   await screenshot("settings-security-desktop");
   await fill("#settings-security input[name=password]", "fixture-password");
@@ -107,6 +107,9 @@ export async function reviewSettings({
   await screenshot("settings-account-desktop");
   await click("#settings-data .data-export");
   await browser.command("Browser.setDownloadBehavior", { behavior: "deny" });
+  await waitFor(
+    "document.querySelector('#settings-data form input[name=password]')",
+  );
   await fill("#settings-data form input[name=password]", "fixture-password");
   await click("#settings-data form button");
   await waitFor(
@@ -124,6 +127,9 @@ export async function reviewSettings({
     false,
   );
   await click(".settings-danger > button");
+  await waitFor(
+    "document.querySelector('.settings-danger input[name=password]')",
+  );
   await fill(".settings-danger input[name=password]", "fixture-password");
   await fill(".settings-danger input[name=confirm]", "WRONG");
   assert.equal(

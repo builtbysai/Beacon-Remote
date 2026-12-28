@@ -3,11 +3,16 @@ import { api, ApiError } from "./api.js";
 
 export type Proof = { password: boolean; code: boolean; recent: boolean };
 
-/** What this account has to show before something that a borrowed browser must not do. */
-export function useProof(): Proof | null {
+/**
+ * What this account has to show before something that a borrowed browser must not do. Asked afresh each time the form
+ * opens: a password or two-step sign-in may have been changed since.
+ */
+export function useProof(open = true): Proof | null {
   const [proof, setProof] = useState<Proof | null>(null);
   useEffect(() => {
+    if (!open) return;
     let live = true;
+    setProof(null);
     void Promise.all([
       api<{ password: boolean; recent: boolean }>("auth/methods"),
       api<{ enabled: boolean }>("mfa"),
@@ -22,7 +27,7 @@ export function useProof(): Proof | null {
     return () => {
       live = false;
     };
-  }, []);
+  }, [open]);
   return proof;
 }
 
