@@ -251,6 +251,59 @@ test("Keyboard mode emits the local composition once before the next Enter", (t)
   );
 });
 
+test("the key row: Ctrl waits for the next letter, also one the phone still composes, and text keeps its order", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const f = channelFixture(t);
+  f.video.dispatchEvent(new Event("beacon-keyboard"));
+  const press = (code: string) =>
+    f.video.dispatchEvent(
+      new CustomEvent("beacon-screen-key", { detail: code }),
+    );
+  const type = (name: string, properties = {}) =>
+    f.sink.dispatchEvent(
+      Object.assign(new Event(name, { cancelable: true }), properties),
+    );
+  const key = (scanCode: number, down: boolean, extended = false) => ({
+    type: "key",
+    scanCode,
+    extended,
+    down,
+  });
+  const start = f.sent.length;
+  type("beforeinput", { inputType: "insertText", data: "x" });
+  press("ControlLeft");
+  type("beforeinput", { inputType: "insertText", data: "c" });
+  type("beforeinput", { inputType: "insertText", data: "y" });
+  type("compositionstart");
+  type("compositionupdate", { data: "a" });
+  press("AltLeft");
+  type("compositionupdate", { data: "ab" });
+  type("compositionend", { data: "ab" });
+  press("ArrowUp");
+  for (let i = 0; i < 20; i++) t.mock.timers.tick(25);
+  assert.deepEqual(
+    f.sent
+      .slice(start)
+      .map(({ input }) => input)
+      .filter((input) => input.type !== "keep_alive"),
+    [
+      { type: "type_text", text: "x" },
+      key(0x1d, true),
+      key(0x2e, true),
+      key(0x2e, false),
+      key(0x1d, false),
+      { type: "type_text", text: "y" },
+      { type: "type_text", text: "a" },
+      key(0x38, true),
+      key(0x30, true),
+      key(0x30, false),
+      key(0x38, false),
+      key(0x48, true, true),
+      key(0x48, false, true),
+    ],
+  );
+});
+
 test("Keyboard mode uses local AltGraph text and Shift+Escape discards a late composition", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const f = channelFixture(t);
@@ -492,15 +545,18 @@ test("a message type this page does not know yet is ignored, not fatal", (t) => 
   assert.equal(f.failures(), 1);
 });
 
-test("the phone tells the page when it is locked", (t) => {
+test("the phone tells the page when it is locked or its screen is off", (t) => {
   const f = channelFixture(t);
-  const states: boolean[] = [];
+  const states: unknown[] = [];
   f.video.addEventListener("beacon-lock", (event) =>
-    states.push((event as CustomEvent).detail === true),
+    states.push((event as CustomEvent).detail),
   );
-  f.message({ type: "lock", locked: true });
+  f.message({ type: "lock", locked: true, dark: true });
   f.message({ type: "lock", locked: false });
-  assert.deepEqual(states, [true, false]);
+  assert.deepEqual(states, [
+    { locked: true, dark: true },
+    { locked: false, dark: false },
+  ]);
   assert.equal(f.failures(), 0);
   f.message({ type: "lock", locked: "yes" });
   assert.equal(f.failures(), 1);
@@ -825,4 +881,49 @@ test("after a switch, input waits for the new picture and names it", (t) => {
   later(30);
   assert.deepEqual(moves(), ["signin-primary-1", "signin-primary-2"]);
   assert.equal(failures(), 0);
+});
+
+test("a pointer change or a latency answer that arrives before the Ctrl+Alt+Delete reply does not end the connection", (t) => {
+  const scope = {
+    leaseId: "11111111-1111-4111-8111-111111111111",
+    instanceId: "22222222-2222-4222-8222-222222222222",
+    consoleSessionId: 1,
+  };
+  const pending: boolean[] = [];
+  const f = channelFixture(t, false, {
+    ...scope,
+    live: () => true,
+    attentionState: (now: boolean) => pending.push(now),
+  } as SignInInputScope);
+  Object.assign(f.video, { videoWidth: 1920, videoHeight: 1080 });
+  const common = { ...scope, version: 1, scope: "windows:sign-in" };
+  f.message({
+    ...common,
+    type: "display",
+    id: "signin-primary",
+    width: 1920,
+    height: 1080,
+    encodedWidth: 1920,
+    encodedHeight: 1080,
+    cursorComposited: true,
+  });
+  assert.equal(f.failures(), 0);
+  f.video.dispatchEvent(new Event("beacon-secure-attention"));
+  const asked = f.sent.find(
+    ({ input }) => input.type === "secure_attention",
+  ) as unknown as { sequence: number };
+  assert.ok(asked);
+  f.message({ ...common, type: "idle", seconds: 60 });
+  assert.equal(f.failures(), 0);
+  const reply = {
+    ...common,
+    type: "secure-attention",
+    sequence: asked.sequence,
+    status: "requested",
+  };
+  f.message(reply);
+  assert.equal(f.failures(), 0);
+  // One that comes after the wait is over is only late.
+  f.message(reply);
+  assert.equal(f.failures(), 0);
 });

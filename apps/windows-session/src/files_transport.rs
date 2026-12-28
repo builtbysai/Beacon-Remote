@@ -469,6 +469,20 @@ pub const CLIPBOARD_BIT: u8 = 16;
 /// Reading the screen's interface tree approved for this connection (ADR 0064), its own bit like the others.
 pub const UI_TREE_BIT: u8 = 32;
 
+/// The other approvals in the words the sharing window uses.
+pub fn other_extras(bits: u8) -> Vec<String> {
+    [
+        (DRIVE_BIT, "shared folder"),
+        (PRINT_BIT, "printing"),
+        (CLIPBOARD_BIT, "clipboard"),
+        (UI_TREE_BIT, "screen text"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| bits & bit != 0)
+    .map(|(_, word)| word.to_owned())
+    .collect()
+}
+
 impl Permissions {
     pub fn from_bits(bits: u8) -> Self {
         Self {
@@ -845,7 +859,6 @@ mod tests {
         }
         .publish(&flags);
         assert_eq!(flags.load(Ordering::Acquire), FILES_BIT | RECORDING_BIT);
-        // The sharing window's revoke publishes the default; nothing else remains granted.
         Permissions::default().publish(&flags);
         assert_eq!(Permissions::read(&flags), Permissions::default());
     }
@@ -870,13 +883,11 @@ mod tests {
     }
 
     fn folder() -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!(
             "beacon-ft-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&path).unwrap();
         path

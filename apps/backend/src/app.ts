@@ -53,6 +53,11 @@ import { registerSessionPeople } from "./session-people.js";
 import { registerContact } from "./contact.js";
 import { registerEventLog } from "./event-log.js";
 import { createPush, readPushKey, registerPush, type Push } from "./push.js";
+import {
+  alertPhones,
+  alertsWait,
+  registerPhoneAlerts,
+} from "./phone-alerts.js";
 import { registerNotifications, reportAvailability } from "./notifications.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
@@ -208,13 +213,13 @@ export async function createApp(
     machineId: string,
     message: string,
     signature: string,
-    // A computer the owner asked to uninstall is revoked, but may still prove who it is while the instruction is live.
-    pendingUninstall = false,
+    // To say that it is gone: a device that is still listed, or one the owner asked to uninstall (already revoked).
+    leaving = false,
   ): Promise<boolean> {
     const result = await pool.query<{ public_key: Buffer }>(
-      pendingUninstall
+      leaving
         ? `SELECT public_key FROM machines WHERE id=$1 AND uninstalled_at IS NULL
-           AND uninstall_requested_at IS NOT NULL`
+           AND (revoked_at IS NULL OR uninstall_requested_at IS NOT NULL)`
         : "SELECT public_key FROM machines WHERE id=$1 AND revoked_at IS NULL",
       [machineId],
     );
@@ -253,12 +258,25 @@ export async function createApp(
       maxAge: 8 * 3600,
     });
   }
-  const tell = createTell(pool, mailer, config.WEB_ORIGIN, (error) =>
-    app.log.error(
-      { reason: error instanceof Error ? error.message : "unknown" },
-      "Could not tell an owner about a change",
-    ),
+  const push =
+    options.push ??
+    (config.PUSH_KEY
+      ? createPush(pool, readPushKey(config.PUSH_KEY), (reason) =>
+          app.log.warn({ reason }, "A phone could not be woken"),
+        )
+      : null);
+  const tell = createTell(
+    pool,
+    mailer,
+    config.WEB_ORIGIN,
+    (error) =>
+      app.log.error(
+        { reason: error instanceof Error ? error.message : "unknown" },
+        "Could not tell an owner about a change",
+      ),
+    async (account) => push && alertPhones(pool, push, account),
   );
+  registerPhoneAlerts(app, pool, owner, sameOrigin, signedByMachine);
   registerAccountNotices(app, pool, owner, sameOrigin);
   registerNotifications(app, pool, owner, sameOrigin);
   // Not in the first minutes: after a long stop of this server every computer looks gone until it reports again.
@@ -266,6 +284,7 @@ export async function createApp(
   const availabilityTimer = setInterval(() => {
     if (Date.now() - started > 6 * 60 * 1000)
       void reportAvailability(pool, tell).catch(() => undefined);
+    if (push) void alertPhones(pool, push).catch(() => undefined);
   }, 60 * 1000);
   availabilityTimer.unref();
   app.addHook("onClose", async () => clearInterval(availabilityTimer));
@@ -314,14 +333,9 @@ export async function createApp(
     mfa,
     (reply) => reply.clearCookie("remote_session", { path: "/" }),
     fresh,
+    leaked,
+    tell,
   );
-  const push =
-    options.push ??
-    (config.PUSH_KEY
-      ? createPush(pool, readPushKey(config.PUSH_KEY), (reason) =>
-          app.log.warn({ reason }, "A phone could not be woken"),
-        )
-      : null);
   const sessionRequests = await registerSessions(
     app,
     pool,
@@ -578,7 +592,7 @@ export async function createApp(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const result = await pool.query(
-      `SELECT m.id,m.name,m.group_name AS "group",m.tags,m.note,m.favourite,m.last_seen_at AS "lastSeenAt",m.revoked_at AS "revokedAt",m.host_instance_id AS "hostInstanceId",
+      `SELECT m.id,m.name,m.phone,m.group_name AS "group",m.tags,m.note,m.favourite,m.last_seen_at AS "lastSeenAt",m.revoked_at AS "revokedAt",m.host_instance_id AS "hostInstanceId",
        m.host_console_session_id::double precision AS "hostConsoleSessionId",
        translate(encode(m.public_key,'base64'),'+/=','-_') AS "identityKey",
        ${interactiveReadySql} AS online,
@@ -605,7 +619,7 @@ export async function createApp(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const result = await pool.query(
-      `SELECT expires_at AS "expiresAt", browser, authenticated_at AS "signedInAt", token_hash=$2 AS current
+      `SELECT left(token_hash,16) AS id, expires_at AS "expiresAt", browser, authenticated_at AS "signedInAt", token_hash=$2 AS current
        FROM browser_sessions WHERE account_id=$1 AND expires_at>now()
        ORDER BY expires_at DESC LIMIT 100`,
       [account, digest(request.cookies.remote_session!)],
@@ -704,6 +718,27 @@ export async function createApp(
       "DELETE FROM browser_sessions WHERE account_id=$1 AND token_hash<>$2",
       [account, digest(request.cookies.remote_session!)],
     );
+    return { ok: true };
+  });
+
+  // One browser. The id is the start of a hash, so it signs nobody in.
+  app.post("/api/account/sessions/end", async (request, reply) => {
+    if (!sameOrigin(request))
+      return reply.code(403).send({ error: "Origin rejected" });
+    const account = await owner(request);
+    if (!account) return reply.code(401).send({ error: "Sign in required" });
+    const parsed = z
+      .object({ id: z.string().regex(/^[0-9a-f]{16}$/) })
+      .strict()
+      .safeParse(request.body);
+    if (!parsed.success)
+      return reply.code(400).send({ error: "Invalid browser" });
+    const ended = await pool.query(
+      "DELETE FROM browser_sessions WHERE account_id=$1 AND left(token_hash,16)=$2 AND token_hash<>$3",
+      [account, parsed.data.id, digest(request.cookies.remote_session!)],
+    );
+    if (!ended.rowCount)
+      return reply.code(404).send({ error: "Browser unavailable" });
     return { ok: true };
   });
 
@@ -982,7 +1017,7 @@ export async function createApp(
       }
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
-           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10
+           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11
          WHERE id=$1`,
         [
           body.machineId,
@@ -995,6 +1030,7 @@ export async function createApp(
           body.viewers ?? 1,
           body.personTools === true,
           body.idleEnd === true,
+          body.phone === true,
         ],
       );
       // A host/context change permanently ends pinned grants. Returning to a
@@ -1078,6 +1114,7 @@ export async function createApp(
           helpers: policy.rows[0]?.helpers_unattended ?? "off",
           version: policy.rows[0]?.version ?? 0,
         },
+        alerts: body.phone === true && (await alertsWait(pool, body.machineId)),
         pollAfterMillis: wait ? 0 : 15000,
         sessions,
       };

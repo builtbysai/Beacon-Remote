@@ -115,17 +115,16 @@ export function ProductPage({
               </span>
             </h1>
             <p className="hero-lede">
-              Open your Windows computers from any browser.
+              Open your PC or Android phone from any browser.
             </p>
             <div className="actions">
               <a className="button" href={workspace}>
-                Open my computers
+                {signedIn ? "Open my devices" : "Sign in"}
               </a>
               <a className="button soft" href="#downloads">
-                Download for Windows
+                Download
               </a>
             </div>
-            <p className="fine">Android phones can be paired too.</p>
           </div>
           <div className="hero-art hero-art-right" aria-hidden="true">
             <Character tone="sun" mood="awake" className="hero-char big" />
@@ -188,12 +187,12 @@ export function ProductPage({
                   <Character tone="coral" mood="locked" className="mini-char" />
                   <span>
                     <strong>LAB-NODE-03</strong>
-                    <small>Access revoked</small>
+                    <small>Removed</small>
                   </span>
                 </div>
               </div>
-              <h3>Revoke it and it stays out.</h3>
-              <p>Remove a computer and its access ends.</p>
+              <h3>Remove it and it stays out.</h3>
+              <p>Its access ends at once.</p>
             </article>
           </div>
         </section>
@@ -203,27 +202,27 @@ export function ProductPage({
           <ol className="path">
             <li>
               <Character tone="sun" mood="awake" className="path-char" />
-              <h3>Install the Windows app</h3>
-              <p>The installer sets it up for your Windows account.</p>
+              <h3>Install the app</h3>
+              <p>On the PC or phone you want to reach.</p>
             </li>
             <li>
               <Character tone="mint" mood="wave" className="path-char" />
               <h3>Add it to your account</h3>
-              <p>Sign in and add the computer.</p>
+              <p>Sign in and confirm the device.</p>
             </li>
             <li>
               <Character tone="blue" mood="awake" className="path-char" />
               <h3>Connect</h3>
-              <p>Pick a computer and connect.</p>
+              <p>Pick a device and connect.</p>
             </li>
           </ol>
         </section>
 
         <section className="cta-block reveal">
           <div className="cta-copy">
-            <h2>Ready when your computers are.</h2>
+            <h2>Ready when your devices are.</h2>
             <a className="button light" href="#downloads">
-              Download for Windows
+              Download
             </a>
           </div>
           <div className="cta-art" aria-hidden="true">
@@ -233,7 +232,7 @@ export function ProductPage({
         </section>
       </>
     );
-  if (page === "downloads") return <DownloadsPage workspace={workspace} />;
+  if (page === "downloads") return <DownloadsPage />;
   if (page === "support" || page === "assist")
     return (
       <section className="public-section">

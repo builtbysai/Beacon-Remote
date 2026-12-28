@@ -450,6 +450,7 @@ try {
   const openSignIn =
     "[...document.querySelectorAll('button')].some(button=>button.textContent==='Open sign-in'&&!button.disabled)";
   await browser.goto(`${origin}/#computers`);
+  await waitFor(`!!document.getElementById('device-${machine}')`);
   await browser.evaluate(
     `document.getElementById('device-${machine}').click()`,
   );
@@ -655,8 +656,14 @@ try {
   await waitFor(
     "fixtureInputs.some(frame=>frame.input.type==='move_pointer'&&frame.input.displayId==='signin-primary-2')",
   );
+  // The panel closed with the choice; opened again it shows which one is on.
+  assert.equal(
+    await browser.evaluate("!!document.querySelector('.display-map')"),
+    false,
+  );
+  assert.equal(await browser.clickText("Display 3"), true);
   await waitFor(
-    "document.querySelectorAll('.display-map button')[2].classList.contains('shown')",
+    "document.querySelectorAll('.display-map button')[2]?.classList.contains('shown')",
   );
   assert.equal(await browser.clickText("More"), true);
   await waitFor("document.querySelectorAll('.panel-tool').length>4");
@@ -767,6 +774,13 @@ try {
       sdpMLineIndex,
     }),
   );
+  // It rests for a moment after the session before it, and a small screen closed the details.
+  await browser.evaluate(
+    "if(!document.querySelector('.device-inspector:not(.leaving)'))document.querySelector('.device-name').click()",
+  );
+  await waitFor(
+    "[...document.querySelectorAll('button')].some(button=>button.textContent==='Open sign-in'&&!button.disabled)",
+  );
   assert.equal(await browser.clickText("Open sign-in"), true);
   await waitFor("document.querySelector('.signin-view video')?.readyState>=2");
   desktopOffer = await browser.evaluate(`(${producer.toString()})({},true)`);
@@ -828,14 +842,18 @@ try {
   machineOnline = true;
   handoffReady = false;
   // Device actions live on the inspector's More tab.
+  // Opening a session on a small screen closed the details; they are opened again.
+  await browser.evaluate(
+    "document.querySelector('.device-inspector')||document.querySelector('.device-name').click()",
+  );
   await waitFor("!!document.querySelector('#inspector-tab-more')");
   await browser.evaluate(
     "document.querySelector('#inspector-tab-more').click()",
   );
   await waitFor(
-    "[...document.querySelectorAll('button')].some(button=>button.textContent==='Restart computer…')",
+    "[...document.querySelectorAll('button')].some(button=>button.textContent==='Restart…')",
   );
-  assert.equal(await browser.clickText("Restart computer…"), true);
+  assert.equal(await browser.clickText("Restart…"), true);
   assert.equal(await browser.clickText("Restart"), true);
   await waitFor(
     "[...document.querySelectorAll('.note')].some(note=>note.textContent.includes('Waiting for Windows on'))",
@@ -984,19 +1002,24 @@ try {
   await waitFor("document.querySelector('.signin-view video')?.readyState>=2");
   assert.equal(wakeRequests, 2);
   assert.equal(signInReservations, reservationsBeforeRelock + 1);
-  assert.equal(await browser.clickText("Stop control"), true);
+  await browser.evaluate(
+    "document.querySelector('.signin-view .viewer-stop').click()",
+  );
   await waitFor("!document.querySelector('.live-view')");
   machineOnline = true;
   bootState = "starting";
   holdOnRestart = true;
+  await browser.evaluate(
+    "document.querySelector('.device-inspector')||document.querySelector('.device-name').click()",
+  );
   await waitFor("!!document.querySelector('#inspector-tab-more')");
   await browser.evaluate(
     "document.querySelector('#inspector-tab-more').click()",
   );
   await waitFor(
-    "[...document.querySelectorAll('button')].some(button=>button.textContent==='Restart computer…')",
+    "[...document.querySelectorAll('button')].some(button=>button.textContent==='Restart…')",
   );
-  assert.equal(await browser.clickText("Restart computer…"), true);
+  assert.equal(await browser.clickText("Restart…"), true);
   assert.equal(await browser.clickText("Restart"), true);
   await waitFor(
     "[...document.querySelectorAll('.note')].some(note=>note.textContent.includes('Waiting for Windows on'))",

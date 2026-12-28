@@ -5,14 +5,14 @@ import {
 } from "@beacon-remote/protocol";
 
 export const permissionNames: Record<SessionPermission, string> = {
-  control: "Control",
-  files: "File transfer",
-  audio: "Device sound",
+  control: "Mouse and keyboard",
+  files: "Files",
+  audio: "Sound",
   recording: "Recording",
   drive: "Shared folder",
   print: "Printing",
   clipboard: "Clipboard",
-  ui_tree: "Screen structure (for assistants)",
+  ui_tree: "Screen text",
 };
 
 export type PermissionRequestView = {
@@ -23,11 +23,10 @@ export type PermissionRequestView = {
 };
 
 const outcomes = {
-  approved:
-    "Approved on the device. Access appears when the device enables it.",
-  denied: "The device declined the request.",
+  approved: "Allowed.",
+  denied: "They declined.",
   cancelled: "Request cancelled.",
-  expired: "The request expired.",
+  expired: "They did not answer.",
 };
 
 type Command = Extract<
@@ -76,10 +75,7 @@ export function permissionRequests(
       const attempt = crypto.randomUUID();
       pending = { attempt, scope };
       status = `Asking for ${permissionNames[scope].toLowerCase()}…`;
-      timer = setTimeout(
-        () => settle("The device did not answer the request."),
-        8000,
-      );
+      timer = setTimeout(() => settle("The device did not answer."), 8000);
       render();
       send({ type: "permission-request", generation, attempt, scope });
     },
@@ -124,7 +120,7 @@ export function permissionRequests(
         return;
       }
       pending.id = message.id;
-      status = "Waiting for approval on the device…";
+      status = "Waiting for them to allow it…";
       clearTimeout(timer);
       timer = setTimeout(
         () => settle(outcomes.expired),

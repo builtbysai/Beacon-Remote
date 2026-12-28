@@ -898,7 +898,7 @@ try {
         return (
           listed ||
           (await evaluate(
-            `document.body.innerText.includes("Waiting for approval on the device")`,
+            `document.body.innerText.includes("Waiting for them to allow it")`,
           ))
         );
       },
@@ -933,8 +933,7 @@ try {
     );
     await until(
       "Allow on the laptop",
-      () =>
-        evaluate(`document.body.innerText.includes("Approved on the device")`),
+      () => evaluate(`document.body.innerText.includes("Allowed.")`),
       32,
     );
     mark("drive: approved on the laptop");
@@ -1384,7 +1383,7 @@ try {
       "the owner's approval prompt",
       () =>
         evaluate(
-          `document.body.innerText.includes("Waiting for approval on the device")`,
+          `document.body.innerText.includes("Waiting for them to allow it")`,
         ),
       20,
     ).catch(async (error) => {
@@ -1398,8 +1397,7 @@ try {
     );
     await until(
       "Allow on the laptop",
-      () =>
-        evaluate(`document.body.innerText.includes("Approved on the device")`),
+      () => evaluate(`document.body.innerText.includes("Allowed.")`),
       32,
     );
     mark("print: approved on the laptop");
@@ -1463,7 +1461,7 @@ try {
         return (
           direct ||
           (await evaluate(
-            `document.body.innerText.includes("Waiting for approval on the device")`,
+            `document.body.innerText.includes("Waiting for them to allow it")`,
           ))
         );
       },
@@ -1484,10 +1482,7 @@ try {
       console.log("        waiting up to 30 s for Allow on the laptop…");
       await until(
         "Allow on the laptop",
-        () =>
-          evaluate(
-            `document.body.innerText.includes("Approved on the device")`,
-          ),
+        () => evaluate(`document.body.innerText.includes("Allowed.")`),
         32,
       );
       mark("clipboard: approved on the laptop");

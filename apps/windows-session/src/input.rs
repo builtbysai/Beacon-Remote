@@ -1,5 +1,6 @@
 //! User-session SendInput only. Never switches desktop, elevates, or uses UIAccess.
 use beacon_remote_core::{ControlError, Display, Input, InputBackend, MouseButton};
+use beacon_remote_session::own_windows::FROM_AFAR;
 use std::collections::BTreeSet;
 use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
 
@@ -34,7 +35,7 @@ impl WindowsInput {
                     mouseData: data,
                     dwFlags: flags,
                     time: 0,
-                    dwExtraInfo: 0,
+                    dwExtraInfo: FROM_AFAR,
                 },
             },
         })
@@ -50,7 +51,7 @@ impl WindowsInput {
                         | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 }
                         | if down { 0 } else { KEYEVENTF_KEYUP },
                     time: 0,
-                    dwExtraInfo: 0,
+                    dwExtraInfo: FROM_AFAR,
                 },
             },
         })
@@ -75,7 +76,7 @@ impl WindowsInput {
                     wScan: scan,
                     dwFlags: KEYEVENTF_UNICODE | if down { 0 } else { KEYEVENTF_KEYUP },
                     time: 0,
-                    dwExtraInfo: 0,
+                    dwExtraInfo: FROM_AFAR,
                 },
             },
         })

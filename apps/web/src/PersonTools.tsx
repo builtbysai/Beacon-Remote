@@ -10,11 +10,7 @@ export function withheldText(tools: readonly PersonTool[] | null | undefined) {
   if (withheld.length === 0) return "";
   if (withheld.length === allTools.length) return "screen only, no tools";
   return `without ${withheld
-    .map((tool) =>
-      tool === "ui_tree"
-        ? "screen structure"
-        : permissionNames[tool].toLowerCase(),
-    )
+    .map((tool) => permissionNames[tool].toLowerCase())
     .join(", ")}`;
 }
 
@@ -63,10 +59,9 @@ export function PersonTools({
         </label>
       )}
       <small>
-        What is off here cannot be turned on at the computer. What is on still
-        follows that computer’s own settings.
-        {restart &&
-          " A restart works only on a computer you trust with control."}
+        What is off here stays off. What is on still follows that device’s own
+        settings.
+        {restart && " A restart works only on a PC you trust with control."}
       </small>
     </fieldset>
   );

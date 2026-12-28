@@ -5,7 +5,18 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { NO_PASSWORD, passwordMatches } from "./passwords.js";
+import { hash } from "@node-rs/argon2";
+import { createHash } from "node:crypto";
+import type { Tell } from "./account-notices.js";
+import {
+  NO_PASSWORD,
+  newPassword,
+  passwordMatches,
+  type LeakCheck,
+} from "./passwords.js";
+
+const digest = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
 
 const confirm = z
   .object({
@@ -30,6 +41,8 @@ export function registerAccountData(
   },
   clearSession: (reply: FastifyReply) => void,
   fresh: (request: FastifyRequest) => Promise<boolean>,
+  leaked: LeakCheck,
+  tell: Tell,
 ) {
   const limit = { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } };
 
@@ -113,6 +126,10 @@ export function registerAccountData(
         `SELECT id,machine_id AS "machineId",source,capability,status,created_at AS "createdAt"
          FROM view_sessions WHERE account_id=$1 ORDER BY created_at`,
       ),
+      connections: await one(
+        `SELECT machine_id AS "machineId",created_at AS "createdAt",ended_at AS "endedAt"
+         FROM connections WHERE account_id=$1 ORDER BY created_at`,
+      ),
       activity: await one(
         `SELECT machine_id AS "machineId",action,occurred_at AS "occurredAt"
          FROM audit_events WHERE account_id=$1 ORDER BY id`,
@@ -139,6 +156,30 @@ export function registerAccountData(
         'attachment; filename="beacon-remote-data.json"',
       );
     return JSON.stringify(data, null, 2);
+  });
+
+  // The same proof as for export and deletion. This browser stays signed in, every other one is signed out.
+  app.post("/api/account/password", limit, async (request, reply) => {
+    if (!sameOrigin(request))
+      return reply.code(403).send({ error: "Origin rejected" });
+    const body = confirm.extend({ next: newPassword }).safeParse(request.body);
+    if (!body.success)
+      return reply.code(400).send({ error: "Invalid request" });
+    if (await leaked(body.data.next))
+      return reply.code(422).send({ error: "That password is in a data leak" });
+    const account = await reauthenticate(request, reply, body.data);
+    if (!account) return reply;
+    await pool.query(
+      `WITH changed AS (UPDATE accounts SET password_hash=$2 WHERE id=$1)
+       DELETE FROM browser_sessions WHERE account_id=$1 AND token_hash<>$3`,
+      [
+        account,
+        await hash(body.data.next),
+        digest(request.cookies.remote_session!),
+      ],
+    );
+    void tell(account, "password-changed", [], request);
+    return { ok: true };
   });
 
   app.post("/api/account/delete", limit, async (request, reply) => {

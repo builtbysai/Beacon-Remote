@@ -129,6 +129,7 @@ object Api {
                 .put("timestamp", timestamp)
                 .put("nonce", nonce)
                 .put("instanceId", run)
+                .put("phone", true)
                 .put("signature", signature)
         // The local network's name, so the phone can wake the owner's computers on it (ADR 0042). No addresses of its
         // own: a phone cannot be woken this way.
@@ -177,6 +178,52 @@ object Api {
         val request = Request.Builder().url("${expected.server}/api/agent/push").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("The server did not accept the push address")
+        }
+    }
+
+    /**
+     * Prepared while the phone still has its key: says that its person removed it, so it leaves the list on the website
+     * too. Run it off the main thread; false when the server could not be told.
+     */
+    fun leaving(identity: Identity): () -> Boolean {
+        val binding = identity.accessBinding()
+        val timestamp = System.currentTimeMillis()
+        val nonce = UUID.randomUUID().toString()
+        val body = JSONObject().put("version", 1).put("machineId", binding.machineId).put("timestamp", timestamp).put("nonce", nonce)
+            .put("signature", identity.sign("beacon-remote:uninstall:v1\n${binding.machineId}\n$timestamp\n$nonce"))
+        val request = Request.Builder().url("${binding.server}/api/agent/uninstall-done").post(body.toString().toRequestBody(json)).build()
+        // 401: the website removed it already.
+        return { runCatching { http.newCall(request).execute().use { it.isSuccessful || it.code == 401 } }.getOrDefault(false) }
+    }
+
+    /** Something the account's owner wants this phone to show (ADR 0094). */
+    class Alert(val id: String, val category: String, val title: String, val text: String, val at: Long)
+
+    internal fun alertsMessage(machine: String, timestamp: Long, nonce: String, shown: List<String>) =
+        "beacon-remote:alerts:v1\n$machine\n$timestamp\n$nonce\n${shown.joinToString(",")}"
+
+    /** What waits for this phone, oldest first. `shown` are those it has just shown, which the server does not send again. */
+    fun alerts(identity: Identity, shown: List<String>, expected: AccessBinding): List<Alert> {
+        if (identity.accessBinding() != expected || !identity.paired) throw java.io.IOException("Pairing changed")
+        val timestamp = System.currentTimeMillis()
+        val nonce = UUID.randomUUID().toString()
+        val body = JSONObject().put("version", 1).put("machineId", expected.machineId)
+            .put("timestamp", timestamp).put("nonce", nonce).put("shown", JSONArray(shown))
+            .put("signature", identity.sign(alertsMessage(expected.machineId, timestamp, nonce, shown)))
+        val request = Request.Builder().url("${expected.server}/api/agent/alerts").post(body.toString().toRequestBody(json)).build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("Alerts failed (${response.code})")
+            val list = JSONObject(response.body?.string() ?: "{}").optJSONArray("alerts") ?: JSONArray()
+            return (0 until minOf(list.length(), 10)).map { index ->
+                val one = list.getJSONObject(index)
+                Alert(
+                    UUID.fromString(one.getString("id")).toString(),
+                    one.optString("category"),
+                    one.getString("title"),
+                    one.optString("text"),
+                    runCatching { java.time.Instant.parse(one.getString("at")).toEpochMilli() }.getOrDefault(timestamp),
+                )
+            }
         }
     }
 

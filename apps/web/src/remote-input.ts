@@ -107,6 +107,28 @@ scans.F14 = 0x65;
 scans.F15 = 0x66;
 scans.IntlRo = 0x73;
 scans.IntlYen = 0x7d;
+/** Keys of the key row that wait for the next key instead of being pressed by themselves. */
+export const WAITING_KEYS = new Set(["ControlLeft", "AltLeft", "ShiftLeft"]);
+/** What the viewer's key row shows: whether the on-screen keyboard is in use, and which keys wait. */
+export type ScreenKeys = { open: boolean; waiting: string[] };
+/** The key a typed character is on, for a shortcut such as Ctrl+C. Undefined for characters without one. */
+export function codeForCharacter(character: string): string | undefined {
+  if (/^[a-z]$/i.test(character)) return `Key${character.toUpperCase()}`;
+  if (/^[0-9]$/.test(character)) return `Digit${character}`;
+  return (
+    {
+      " ": "Space",
+      "\n": "Enter",
+      "\t": "Tab",
+      "-": "Minus",
+      "=": "Equal",
+      "+": "NumpadAdd",
+      ",": "Comma",
+      ".": "Period",
+      "/": "Slash",
+    } as Record<string, string>
+  )[character];
+}
 const extended: Record<string, number> = {
   ControlRight: 0x1d,
   AltRight: 0x38,
@@ -464,6 +486,23 @@ export function attachRemoteInput(
   const heldButtons = new Set<number>();
   const synthetic = new Set<number>();
   let composingText = false;
+  let sink: HTMLTextAreaElement | null = null;
+  // The key row beside the on-screen keyboard: Ctrl, Alt or Shift pressed there wait for the next key.
+  const waiting = new Set<string>();
+  const announceKeys = () =>
+    element.dispatchEvent(
+      new CustomEvent<ScreenKeys>("beacon-keys", {
+        detail: {
+          open: Boolean(sink) && document.activeElement === sink,
+          waiting: [...waiting],
+        },
+      }),
+    );
+  const letGoWaiting = () => {
+    if (!waiting.size) return;
+    waiting.clear();
+    announceKeys();
+  };
   let pasting: PasteInput[] = [];
   let pasteGeneration = 0;
   const pasteTimer = setInterval(() => {
@@ -574,6 +613,10 @@ export function attachRemoteInput(
       }
     }
   };
+  // A finger or pen on the picture leaves an open on-screen keyboard open, to go on typing in the next field.
+  const takeKeys = () => {
+    if (!sink || document.activeElement !== sink) element.focus();
+  };
   // Direct touch on a computer that takes real touch: fingers, not the mouse.
   const realTouch = new RealTouch();
   // A pen on a computer that takes one: the pen, not the mouse (whatever the touch mode).
@@ -581,7 +624,7 @@ export function attachRemoteInput(
   const pen = (kind: "down" | "move" | "up" | "leave", event: PointerEvent) => {
     if (!display) return;
     event.preventDefault();
-    if (kind === "down") element.focus();
+    if (kind === "down") takeKeys();
     const point = physicalPoint(
       event.clientX,
       event.clientY,
@@ -633,7 +676,7 @@ export function attachRemoteInput(
       } else if (kind !== "move") onScreen.delete(event.pointerId);
       if (asTouch) {
         event.preventDefault();
-        if (kind === "down") element.focus();
+        if (kind === "down") takeKeys();
         const point = physicalPoint(
           event.clientX,
           event.clientY,
@@ -694,7 +737,7 @@ export function attachRemoteInput(
       }
       event.preventDefault();
       if (kind === "down") {
-        element.focus();
+        takeKeys();
         fingers.add(event.pointerId);
       }
       if (kind === "up" || kind === "cancel") fingers.delete(event.pointerId);
@@ -816,19 +859,84 @@ export function attachRemoteInput(
   };
   // The Keyboard action gives local layouts, IMEs and soft keyboards a text
   // field. The video keeps its separate physical scan-code path.
-  let sink: HTMLTextAreaElement | null = null;
   const textFocused = () =>
     !disposed &&
     !document.hidden &&
     document.hasFocus() &&
     document.activeElement === sink;
+  // What the phone's keyboard is still composing, and how much of it was sent already.
+  let composed = "";
+  let composedSent = 0;
   const typed = (text: string) => {
-    if (!textFocused()) return;
+    if (!textFocused() || !text) return;
+    if (waiting.size) {
+      const [first = "", ...rest] = Array.from(text);
+      const code = codeForCharacter(first);
+      if (code) {
+        pressWaiting(code);
+        typed(rest.join(""));
+        return;
+      }
+      letGoWaiting();
+    }
     const { steps } = pasteSteps(text);
     pasting.push(...steps);
   };
+  const sendComposed = () => {
+    typed(composed.slice(composedSent));
+    composedSent = composed.length;
+  };
+  /** One key, pressed and let go, with whatever waits on the key row. In turn with the text typed before it. */
+  const pressWaiting = (code: string) => {
+    const scan = scans[code] ?? extended[code];
+    if (!scan) return;
+    if (code === "KeyV" && waiting.size === 1 && waiting.has("ControlLeft")) {
+      letGoWaiting();
+      void paste();
+      return;
+    }
+    const step = (key: string, down: boolean) => ({
+      type: "key" as const,
+      scanCode: scans[key] ?? extended[key]!,
+      extended: key in extended,
+      down,
+    });
+    const modifiers = [...waiting];
+    flush();
+    pasting.push(
+      ...modifiers.map((key) => step(key, true)),
+      step(code, true),
+      step(code, false),
+      ...modifiers.reverse().map((key) => step(key, false)),
+    );
+    letGoWaiting();
+  };
+  const screenKey = (event: Event) => {
+    const code = (event as CustomEvent<string>).detail;
+    if (!display || !textFocused()) return;
+    if (!WAITING_KEYS.has(code)) {
+      sendComposed();
+      pressWaiting(code);
+      return;
+    }
+    // What was typed before Ctrl is not part of the shortcut.
+    sendComposed();
+    if (!waiting.delete(code)) waiting.add(code);
+    announceKeys();
+  };
   const textKey = (event: KeyboardEvent) => {
     if (!textFocused()) return;
+    if (
+      waiting.size &&
+      event.type === "keydown" &&
+      !event.isComposing &&
+      ["Enter", "Backspace", "Tab", "Delete"].includes(event.code)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      pressWaiting(event.code);
+      return;
+    }
     if (event.code === "Escape") {
       key(event);
       return;
@@ -855,6 +963,11 @@ export function attachRemoteInput(
   };
   const openKeyboard = () => {
     if (!display) return;
+    // Pressed again, it closes.
+    if (sink && document.activeElement === sink) {
+      sink.blur();
+      return;
+    }
     if (!sink) {
       // A textarea with every helper off, so the phone offers no autofill or suggestions for it.
       sink = document.createElement("textarea");
@@ -871,6 +984,14 @@ export function attachRemoteInput(
       sink.addEventListener("keyup", textKey);
       sink.addEventListener("compositionstart", () => {
         composingText = textFocused();
+        composed = "";
+        composedSent = 0;
+      });
+      sink.addEventListener("compositionupdate", (event) => {
+        if (!composingText) return;
+        composed = event.data;
+        // With Ctrl waiting, the next letter is a shortcut now, not at the end of the word.
+        if (waiting.size) sendComposed();
       });
       sink.addEventListener("beforeinput", (event) => {
         // Composition (predictive text, IME) is sent once it is committed.
@@ -887,10 +1008,20 @@ export function attachRemoteInput(
       sink.addEventListener("compositionend", (event) => {
         const active = composingText;
         composingText = false;
-        if (active && event.data) typed(event.data);
+        if (active) {
+          composed = event.data;
+          sendComposed();
+        }
+        composed = "";
+        composedSent = 0;
         if (sink) sink.value = "";
       });
-      sink.addEventListener("blur", release);
+      sink.addEventListener("focus", announceKeys);
+      sink.addEventListener("blur", () => {
+        waiting.clear();
+        release();
+        announceKeys();
+      });
       (element.parentElement ?? document.body).appendChild(sink);
     }
     sink.focus();
@@ -1155,6 +1286,8 @@ export function attachRemoteInput(
         type: "clipboard_write",
         text: sent.slice(at, at + CLIPBOARD_PIECE).join(""),
         more: at + CLIPBOARD_PIECE < sent.length,
+        // Pressed, not synced by itself: it also goes into the text field that has the cursor.
+        paste: explicit,
       });
     lastSentClipboard = text;
     if (explicit)
@@ -1176,8 +1309,11 @@ export function attachRemoteInput(
         signIn.live() &&
         display &&
         typeof event.data === "string" &&
-        attention
+        // Everything else (the pointer, a latency answer, a new display) keeps arriving while this answer is awaited.
+        event.data.includes('"type":"secure-attention"')
       ) {
+        // Too late: the person was already told that it could not be confirmed.
+        if (!attention) return;
         const reply = signInAttentionReply(
           event.data,
           signIn,
@@ -1461,7 +1597,12 @@ export function attachRemoteInput(
             return;
           }
           element.dispatchEvent(
-            new CustomEvent("beacon-lock", { detail: locked }),
+            new CustomEvent("beacon-lock", {
+              detail: {
+                locked,
+                dark: (reply as { dark?: unknown }).dark === true,
+              },
+            }),
           );
           return;
         }
@@ -1638,6 +1779,7 @@ export function attachRemoteInput(
       send({ type: "nav", action });
   };
   element.addEventListener("beacon-keyboard", openKeyboard);
+  element.addEventListener("beacon-screen-key", screenKey);
   const secureAttention = () => {
     if (!signIn || attention || performance.now() < attentionNext) return;
     release();
@@ -1864,6 +2006,7 @@ export function attachRemoteInput(
     element.removeEventListener("blur", release);
     element.removeEventListener("contextmenu", context);
     element.removeEventListener("beacon-keyboard", openKeyboard);
+    element.removeEventListener("beacon-screen-key", screenKey);
     element.removeEventListener("beacon-secure-attention", secureAttention);
     element.removeEventListener("beacon-privacy", privacy);
     window.removeEventListener("resize", resizeCursor);
@@ -1914,6 +2057,8 @@ export function attachRemoteInput(
     if (awaitingClipboard) clearTimeout(awaitingClipboard);
     sink?.remove();
     sink = null;
+    waiting.clear();
+    announceKeys();
     window.removeEventListener("blur", release);
     document.removeEventListener("visibilitychange", visibility);
   };

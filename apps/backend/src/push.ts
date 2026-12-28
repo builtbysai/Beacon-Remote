@@ -23,7 +23,13 @@ export function readPushKey(encoded: string): PushKey {
   }
 }
 
-export type Push = { wake(machineId: string): Promise<boolean> };
+export type Push = {
+  /** Somebody asks for this phone now. */
+  wake(machineId: string): Promise<boolean>;
+  /** An alert waits for it (ADR 0094). */
+  alert(machineId: string, urgent: boolean): Promise<boolean>;
+};
+type Knock = "ask" | "alerts" | "alerts-urgent";
 
 export function createPush(
   pool: Pool,
@@ -70,7 +76,7 @@ export function createPush(
     return access.token;
   }
   type Outcome = "sent" | "no" | { again: number };
-  async function send(machineId: string): Promise<Outcome> {
+  async function send(machineId: string, knock: Knock): Promise<Outcome> {
     try {
       const row = await pool.query<{ token: string }>(
         `SELECT p.token FROM push_registrations p JOIN machines m ON m.id=p.machine_id
@@ -91,13 +97,17 @@ export function createPush(
           body: JSON.stringify({
             message: {
               token,
-              data: { v: "1" },
-              // A request waits two minutes; later the message would only wake the phone for nothing.
-              android: {
-                priority: "HIGH",
-                ttl: "120s",
-                collapse_key: "ask",
-              },
+              data: knock === "ask" ? { v: "1" } : { v: "1", k: "alerts" },
+              // A request waits two minutes; later the message would only wake the phone for nothing. An alert is
+              // still worth reading the next day, and only one about the account's safety interrupts a phone's sleep.
+              android:
+                knock === "ask"
+                  ? { priority: "HIGH", ttl: "120s", collapse_key: "ask" }
+                  : {
+                      priority: knock === "alerts" ? "NORMAL" : "HIGH",
+                      ttl: "86400s",
+                      collapse_key: "alerts",
+                    },
             },
           }),
         },
@@ -129,9 +139,9 @@ export function createPush(
     }
   }
   /** Three tries within a few seconds. A person is waiting, and the request itself ends after two minutes. */
-  async function deliver(machineId: string) {
+  async function deliver(machineId: string, knock: Knock) {
     for (const wait of [1000, 3000, 0]) {
-      const outcome = await send(machineId);
+      const outcome = await send(machineId, knock);
       if (typeof outcome === "string") return outcome === "sent";
       // Asked to stay away longer than that: do.
       if (!wait || outcome.again > 5000) return false;
@@ -139,18 +149,22 @@ export function createPush(
     }
     return false;
   }
+  // Resolves to whether a message went out. Never throws: a push is a help, not a condition. Asked twice at once, it
+  // sends one: the phone asks the server for whatever is current.
+  function once(machineId: string, knock: Knock) {
+    const key = `${knock} ${machineId}`;
+    const already = underWay.get(key);
+    if (already) return already;
+    const sending = deliver(machineId, knock).finally(() =>
+      underWay.delete(key),
+    );
+    underWay.set(key, sending);
+    return sending;
+  }
   return {
-    // Resolves to whether a message went out. Never throws: a push is a help, not a condition. Asked twice at once, it
-    // sends one: the phone asks the server for whatever is current.
-    wake(machineId) {
-      const already = underWay.get(machineId);
-      if (already) return already;
-      const sending = deliver(machineId).finally(() =>
-        underWay.delete(machineId),
-      );
-      underWay.set(machineId, sending);
-      return sending;
-    },
+    wake: (machineId) => once(machineId, "ask"),
+    alert: (machineId, urgent) =>
+      once(machineId, urgent ? "alerts-urgent" : "alerts"),
   };
 }
 

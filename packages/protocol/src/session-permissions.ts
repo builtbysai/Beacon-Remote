@@ -59,7 +59,7 @@ export const viewerPermissionSignal = z.discriminatedUnion("type", [
     attempt: z.uuid(),
     id: z.uuid(),
     scope: sessionPermission,
-    timeoutMs: z.number().int().positive().max(30_000),
+    timeoutMs: z.number().int().positive().max(60_000),
   }),
   z.strictObject({
     type: z.literal("permission-result"),

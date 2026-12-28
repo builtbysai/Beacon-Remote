@@ -30,7 +30,7 @@ export async function reviewAssist({
   setSharedFailure(true);
   await browser.goto(`${origin}/#assist`);
   await waitFor(
-    "document.querySelector('.assist-page [role=alert]')?.textContent.includes('shared computers')",
+    "document.querySelector('.assist-page [role=alert]')?.textContent.includes('shared devices')",
   );
   setSharedFailure(false);
   await click(".assist-page [role=alert] button");
@@ -70,7 +70,7 @@ export async function reviewAssist({
   await waitFixture((state) => state.pending === 1);
   // Fixture logout deliberately fails: the mounted page must still discard
   // the older request made before the explicit sign-out attempt.
-  await click(".account-trigger");
+  await click("[aria-label=Account]");
   await click(".workspace-signout");
   await waitFor(
     "document.querySelector('.app-shell > .error')?.textContent.includes('Could not sign out')",

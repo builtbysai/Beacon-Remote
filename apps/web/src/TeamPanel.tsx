@@ -105,7 +105,7 @@ export function TeamPanel() {
   return (
     <div className="quiet-panel">
       <h2>Team</h2>
-      <p>Give a trusted account access to every computer or one group.</p>
+      <p>Give a trusted account access to every device or one group.</p>
       {loadError && (
         <p className="error" role="alert">
           Couldn’t refresh team access.{" "}
@@ -133,9 +133,9 @@ export function TeamPanel() {
                 {member.email}
                 <small>
                   {member.role === "technician" ? "Technician" : "Viewer"} ·{" "}
-                  {member.group ? `group ${member.group}` : "all computers"} ·{" "}
+                  {member.group ? `group ${member.group}` : "all devices"} ·{" "}
                   {member.computers}{" "}
-                  {member.computers === 1 ? "computer" : "computers"}
+                  {member.computers === 1 ? "device" : "devices"}
                   {withheldText(member.tools) &&
                     ` · ${withheldText(member.tools)}`}
                   {member.mayRestart && " · may restart"}
@@ -183,12 +183,12 @@ export function TeamPanel() {
             </select>
           </label>
           <label>
-            Computers
+            Devices
             <select
               value={group}
               onChange={(event) => setGroup(event.target.value)}
             >
-              <option value="">All computers</option>
+              <option value="">All devices</option>
               {groups.map((name) => (
                 <option key={name} value={name}>
                   Group {name}

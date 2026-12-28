@@ -19,7 +19,7 @@ class PersistentCapturer(private val allowed: () -> Boolean, private val failed:
 
     override fun startCapture(width: Int, height: Int, framerate: Int) {
         StandingScreen.resize(width, height)
-        StandingScreen.lost = { failed("Fast screen sharing was turned off") }
+        StandingScreen.lost = { failed("Smooth video was turned off") }
         observer?.onCapturerStarted(true)
         StandingScreen.sink = { frame -> if (allowed()) observer?.onFrameCaptured(frame) }
     }

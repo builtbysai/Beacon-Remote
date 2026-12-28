@@ -170,13 +170,14 @@ export function ApprovedBrowser({
             {others && (
               <li>
                 <strong>A browser you already use</strong>
-                <span>Settings › Approved browsers</span>
+                <span>Settings › Security › Approved browsers</span>
               </li>
             )}
             <li>
               <strong>{others ? `Or ${name} itself` : `On ${name}`}</strong>
               <span>
-                Beacon Remote › Unattended › Sign-in access › Approve a browser
+                Beacon Remote › Unattended › Windows sign-in screen › Approve a
+                browser
               </span>
             </li>
           </ul>
@@ -212,6 +213,7 @@ export function BrowserApprovals() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [failed, setFailed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const load = useCallback(async () => {
     const own = await registered();
     const next = await api<Browsers>("browsers");
@@ -279,17 +281,29 @@ export function BrowserApprovals() {
     await load().catch(() => setFailed(true));
     setBusy(false);
   };
+  // This one, then those waiting for an answer that may be given here, then the rest, last used first.
+  const waits = (key: string) =>
+    mine.some((item) => !item.approved.includes(key)) &&
+    !all.machines.some((item) => item.approved.includes(key));
+  const rank = ({ viewerKey: key }: Browsers["browsers"][number]) =>
+    key === viewer.key ? 0 : waits(key) ? 1 : 2;
+  const listed = [...all.browsers].sort((a, b) => rank(a) - rank(b));
+  const shown = showAll ? listed : listed.slice(0, 5);
   return (
-    <div className="quiet-panel">
+    <div className="quiet-panel approved-browsers">
       <h2>Approved browsers</h2>
-      <p>Approve a browser only if its screen shows the same code.</p>
+      <p>
+        {mine.length || !all.machines.length
+          ? "Approve a browser only if its screen shows the same code."
+          : "This browser is not approved itself, so it cannot approve others."}
+      </p>
       {note && (
         <p role="status" className="notice">
           {note}
         </p>
       )}
       <ul className="history-list">
-        {all.browsers.map((browser) => {
+        {shown.map((browser) => {
           const own = browser.viewerKey === viewer.key;
           const on = all.machines.filter((item) =>
             item.approved.includes(browser.viewerKey),
@@ -309,7 +323,7 @@ export function BrowserApprovals() {
               <span>
                 {on.length
                   ? `Approved on ${on.map((item) => item.name).join(", ")}`
-                  : "Not approved on any computer"}
+                  : "Not approved"}
               </span>
               {!own && missing && (
                 <button
@@ -334,6 +348,15 @@ export function BrowserApprovals() {
           );
         })}
       </ul>
+      {listed.length > 5 && (
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? "Show fewer" : `Show all ${listed.length}`}
+        </button>
+      )}
     </div>
   );
 }

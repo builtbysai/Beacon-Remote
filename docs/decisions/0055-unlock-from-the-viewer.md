@@ -33,3 +33,17 @@ Pixel, 20 Nov 2026: with the setting on, an unattended session connected to the 
 screen; a tap on the lock screen was delivered; the PIN screen showed as black in the phone's own screenshot and in
 the viewer, and its keys (0-9, Delete, Enter) were readable in the accessibility tree. Pressing keys through the
 viewer's pad is not yet confirmed on the device.
+
+## December 28: one keypad, and a screen that wakes
+
+The viewer drew a copy of the phone's PIN screen from its captions. On current Android the digits came without their
+buttons, so nothing could be pressed. The phone now says only which lock it is and its own line ("Wrong PIN. Try
+again."), and the viewer shows its own keypad, pattern or password field over the picture. The phone finds its keys by
+their names, not their words, so its language does not matter.
+
+Android darkens a lock screen after seconds and a dark screen sends no picture. While somebody controls the phone its
+screen is kept on, two minutes after the last touch; a press turns a dark one on and does nothing else. The lock is
+untouched.
+
+Seen on the emulator (Android's own lock screen): a wrong and a right PIN, a pattern, a wrong and a right password.
+Not tried: a maker's own lock screen, such as Samsung's.

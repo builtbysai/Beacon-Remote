@@ -314,9 +314,19 @@ object HostUi {
             addView(panel, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         dialog.setContentView(scroll)
+        // Down to the edge of the screen: the sheet's own colour lies behind the navigation bar.
+        dialog.window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, dp(activity, 26) + bars.bottom)
+            insets
+        }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setGravity(Gravity.BOTTOM)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                attributes = attributes.apply { fitInsetsTypes = android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout() }
+            }
             // Full width on a phone; the same readable 600 dp column as the screens on a tablet.
             val screenWidth = activity.resources.displayMetrics.widthPixels
             setLayout(minOf(screenWidth, dp(activity, 600)), ViewGroup.LayoutParams.WRAP_CONTENT)

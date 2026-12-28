@@ -717,7 +717,7 @@ input[type="radio"] {
   align-items: center;
   gap: 32px;
   height: var(--bar);
-  padding: 0 max(24px, calc((100vw - var(--page)) / 2));
+  padding: 0 max(24px, calc((100% - var(--page)) / 2));
 }
 .public-nav {
   display: flex;
@@ -753,7 +753,7 @@ input[type="radio"] {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px 32px;
-  margin: 64px max(24px, calc((100vw - var(--page)) / 2)) 0;
+  margin: 64px max(24px, calc((100% - var(--page)) / 2)) 0;
   padding: 24px 0 36px;
   border-top: 1px solid var(--line);
   font-size: 14px;
@@ -1528,7 +1528,7 @@ code.hash {
   align-items: center;
   gap: 32px;
   height: var(--bar);
-  padding: 0 max(24px, calc((100vw - var(--page)) / 2 + 24px));
+  padding: 0 max(24px, calc((100% - var(--page)) / 2 + 24px));
   background: var(--bg);
 }
 .workspace-nav {
@@ -2847,78 +2847,6 @@ code.hash {
   color: var(--red);
   font-weight: 600;
 }
-.viewer-unlock {
-  display: grid;
-  grid-template-columns: repeat(3, 3.4rem);
-  gap: 0.4rem;
-  align-items: stretch;
-}
-.viewer-unlock .viewer-control {
-  min-height: 2.8rem;
-  font-size: 1.1rem;
-}
-.viewer-unlock .note {
-  grid-column: 1 / -1;
-  margin: 0.2rem 0 0;
-  max-width: 11.5rem;
-  white-space: normal;
-}
-.viewer-replica {
-  position: relative;
-  width: 15rem;
-  max-height: 26rem;
-  border: 1px solid #3a4a63;
-  border-radius: 0.8rem;
-  background: #0d1522;
-  overflow: hidden;
-}
-.viewer-replica .replica-key,
-.viewer-replica .replica-text {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  font-size: 0.8rem;
-  color: #e8eefc;
-  text-align: center;
-}
-.viewer-replica .replica-key {
-  border: 1px solid #3a4a63;
-  border-radius: 999px;
-  background: #1c2a40;
-  cursor: pointer;
-  padding: 0;
-}
-.viewer-replica .replica-key:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.viewer-pattern,
-.viewer-password {
-  display: grid;
-  gap: 0.5rem;
-  justify-items: start;
-}
-.pattern-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 3rem);
-  gap: 0.6rem;
-}
-.pattern-dot {
-  width: 3rem;
-  height: 3rem;
-  min-height: 0;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid #3a4a63;
-  background: #1c2a40;
-  color: #e8eefc;
-  font-weight: 700;
-}
-.pattern-dot[aria-pressed="true"] {
-  background: #3b6fd8;
-}
 .viewer-permission-log {
   list-style: none;
   margin: 0;
@@ -2931,9 +2859,9 @@ code.hash {
   gap: 0.4rem;
 }
 .viewer-playback video {
-  max-width: 22rem;
-  max-height: 14rem;
-  border-radius: 0.5rem;
+  width: 100%;
+  max-height: 60vh;
+  border-radius: 12px;
   background: #000;
 }
 .signin-access {
@@ -3410,6 +3338,43 @@ code.hash {
 .inspector-availability,
 .app-shell > .error {
   animation: settle-in 0.22s ease-out;
+}
+/* What went wrong floats in view: at the end of a long page nobody would see it. */
+.app-error {
+  position: fixed;
+  z-index: 60;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0;
+  padding: 8px 8px 8px 20px;
+  border-radius: 22px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+  translate: -50% 0;
+}
+.app-error button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font-size: 22px;
+}
+.app-error button:hover {
+  background: rgb(0 0 0 / 0.06);
+}
+@media (max-width: 760px) {
+  .app-error {
+    bottom: calc(92px + env(safe-area-inset-bottom));
+  }
 }
 @keyframes menu-in {
   from {
@@ -4161,23 +4126,64 @@ label {
 .idle-end {
   margin-block: 12px;
 }
-.approve-browser {
-  max-width: 36rem;
-  margin: 2rem auto;
+.phone-alerts {
+  display: grid;
+  gap: 4px;
+  margin-top: 20px;
+}
+.phone-alerts h3 {
+  margin: 0;
+}
+.phone-alerts .check-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin: 0;
+  font-weight: 400;
+}
+.phone-alerts input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.quiet-hours {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.quiet-hours label {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quiet-hours select {
+  width: auto;
+  min-height: 44px;
+}
+/* Below a list it would open out of sight, and Connect would seem to do nothing: a card over the page, a sheet on phones. */
+.app-shell > .approve-browser {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  width: 36rem;
+  max-width: 100%;
+  height: fit-content;
+  max-height: 88dvh;
+  margin: auto;
+  padding: 32px;
+  border-radius: 32px;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.42);
+  overflow-y: auto;
+  animation: sheet-up 0.32s var(--spring);
 }
 @media (max-width: 1100px) {
-  /* Below a list it would open out of sight, and Connect would seem to do nothing. */
-  .approve-browser {
-    position: fixed;
+  .app-shell > .approve-browser {
     inset: auto 0 0;
-    z-index: 70;
-    max-height: 88dvh;
-    margin: 0 auto;
-    padding-bottom: calc(28px + env(safe-area-inset-bottom));
+    padding: 28px 16px calc(28px + env(safe-area-inset-bottom));
     border-radius: 32px 32px 0 0;
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.42);
-    overflow-y: auto;
-    animation: sheet-up 0.32s var(--spring);
   }
 }
 .approve-browser ul {
@@ -4705,4 +4711,127 @@ button.pairing-code-copy:hover {
   @view-transition {
     navigation: auto;
   }
+}
+
+/* ---- Detail pass, December 28 -------------------------------------------------------------------------------- */
+/* As wide on the left as the scrollbar is on the right, so nothing moves sideways between short and long pages. */
+@media (min-width: 901px) {
+  body {
+    padding-left: calc(100vw - 100%);
+  }
+}
+/* An open viewer covers all of it: no scrolling behind. */
+html:has(.live-view:not(.minimized)) {
+  overflow: hidden;
+}
+#settings-data > .notice,
+#settings-data > .error {
+  margin-top: 16px;
+}
+.access-who {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.access-choice {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--tile);
+}
+.device-inspector .access-choice button.secondary {
+  min-height: 40px;
+  padding: 0 6px;
+  background: transparent;
+  color: var(--text);
+}
+.device-inspector .access-choice button.secondary[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+.device-inspector .access-choice button.secondary:disabled {
+  opacity: 1;
+  color: var(--muted);
+  cursor: default;
+}
+.device-inspector .access-choice button[aria-pressed="true"]:disabled {
+  color: var(--on-ink);
+}
+.inspector-top {
+  gap: 10px;
+}
+.inspector-char {
+  width: 64px;
+}
+.inspector-heading {
+  gap: 4px;
+}
+.inspector-name {
+  font-size: 24px;
+  line-height: 1.1;
+}
+/* A row of a settings list: words at the left, what can be done at the right. */
+.history-list li > button {
+  min-height: 40px;
+  padding: 0 16px;
+}
+.history-list li > button:first-of-type {
+  margin-left: auto;
+}
+.approved-browsers .history-list span {
+  flex-basis: 100%;
+}
+.approved-browsers .history-list li > span:has(+ button) {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .approved-browsers .history-list li > span:has(+ button) {
+    flex-basis: 100%;
+  }
+}
+.password-change {
+  margin: 0 0 16px;
+}
+.mfa-form label {
+  margin-top: 4px;
+}
+.mfa-form .pairing-qr {
+  justify-self: start;
+}
+.support-form select,
+.support-form-row select {
+  background-color: var(--surface);
+}
+.support-form .person-tools input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+}
+.person-tools small {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+@media (min-width: 1100px) {
+  /* The public pages start and end where the bar above them does. */
+  .section,
+  .public-section {
+    max-width: calc(var(--page) + 48px);
+  }
+}
+.dialog.pairing-panel label {
+  margin: 0;
+}
+.assist-form label {
+  margin-top: 0;
+}
+@media (min-width: 1100px) {
+  .cta-block {
+    max-width: var(--page);
+  }
+}
+.support-form .person-tools label:last-of-type:nth-of-type(odd) {
+  grid-column: 1 / -1;
 }

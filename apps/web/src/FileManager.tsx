@@ -229,7 +229,10 @@ export function FileManager({
     if (!current) throw new Error("The shared folder is not connected.");
     return current;
   };
+  // Asked for the folder: it opens by itself once they have chosen it, which is when it can no longer be asked for.
+  const asked = useRef(false);
   const open = async (to: string[]) => {
+    asked.current = false;
     try {
       const list = await client().list(to);
       setPath(to);
@@ -245,7 +248,7 @@ export function FileManager({
         setRows(null);
         if (onAskForFolder) {
           onAskForFolder();
-          setError("Asked. Open it here once they choose a folder.");
+          asked.current = true;
           return;
         }
       }
@@ -276,6 +279,13 @@ export function FileManager({
       await work();
       await open(path);
     });
+
+  const openTop = useRef(() => {});
+  openTop.current = () => void attempt(() => open([]));
+  const mayAsk = Boolean(onAskForFolder);
+  useEffect(() => {
+    if (asked.current && !mayAsk) openTop.current();
+  }, [mayAsk]);
 
   // Files that arrived in the folder shown here appear in it.
   const saved = jobs.filter(
@@ -340,11 +350,13 @@ export function FileManager({
         <button
           ref={closeButton}
           type="button"
-          className="secondary"
+          className="viewer-panel-close"
           aria-label="Close files"
           onClick={onClose}
         >
-          ×
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
         </button>
       </header>
       {error && <p role="alert">{error}</p>}
@@ -353,7 +365,7 @@ export function FileManager({
           <h3>This device</h3>
           {canSend ? (
             <>
-              <p>Files you send arrive in Downloads\Beacon Remote.</p>
+              <p>Files you send arrive in Downloads › Beacon Remote.</p>
               <div className="files-actions">
                 <button
                   type="button"
@@ -444,10 +456,10 @@ export function FileManager({
         </div>
         {hasDrive && (
           <div>
-            <h3>Computer’s shared folder</h3>
+            <h3>The computer</h3>
             {rows === null ? (
               <>
-                <p>They pick which folder you see.</p>
+                {onAskForFolder && <p>They pick which folder you see.</p>}
                 <button
                   type="button"
                   disabled={busy}

@@ -15,6 +15,13 @@ const GONE_AFTER = "5 minutes";
 const seenBefore =
   "(m.last_seen_at IS NOT NULL OR EXISTS (SELECT 1 FROM boot_agents b WHERE b.machine_id=m.id AND b.last_seen_at IS NOT NULL))";
 
+/** Computers that are off right now are not news. */
+export const nothingNew = (pool: Pool, account: string) =>
+  pool.query(
+    `UPDATE machines m SET reported_offline=NOT ${heardWithin(GONE_AFTER)} WHERE m.account_id=$1`,
+    [account],
+  );
+
 export async function reportAvailability(pool: Pool, tell: Tell) {
   for (const [offline, kind, when] of [
     [true, "computer-offline", `NOT ${heardWithin(GONE_AFTER)}`],
@@ -22,7 +29,8 @@ export async function reportAvailability(pool: Pool, tell: Tell) {
   ] as const) {
     const changed = await pool.query<{ account_id: string; name: string }>(
       `UPDATE machines m SET reported_offline=$1 FROM accounts a
-       WHERE a.id=m.account_id AND a.notify_status AND m.revoked_at IS NULL AND m.reported_offline<>$1
+       WHERE a.id=m.account_id AND (a.notify_status OR EXISTS (SELECT 1 FROM phone_alerts p JOIN machines o ON o.id=p.machine_id
+           WHERE p.devices AND o.account_id=a.id AND o.revoked_at IS NULL)) AND m.revoked_at IS NULL AND m.reported_offline<>$1
          AND ${seenBefore} AND ${when}
        RETURNING m.account_id,m.name`,
       [offline],
@@ -90,12 +98,7 @@ export function registerNotifications(
       .safeParse(request.body);
     if (!body.success)
       return reply.code(400).send({ error: "Invalid request" });
-    // Computers that are off right now are not news.
-    if (body.data.status)
-      await pool.query(
-        `UPDATE machines m SET reported_offline=NOT ${heardWithin(GONE_AFTER)} WHERE m.account_id=$1`,
-        [account],
-      );
+    if (body.data.status) await nothingNew(pool, account);
     await pool.query("UPDATE accounts SET notify_status=$2 WHERE id=$1", [
       account,
       body.data.status,

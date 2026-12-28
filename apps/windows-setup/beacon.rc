@@ -1,2 +1,23 @@
 1 ICON "beacon.ico"
 1 24 "setup.manifest"
+// What Windows shows for this program: its administrator prompt, Task Manager, file properties.
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Beacon Remote Setup"
+      VALUE "ProductName", "Beacon Remote"
+      VALUE "CompanyName", "Beacon Remote"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

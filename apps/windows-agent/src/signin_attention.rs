@@ -6,17 +6,14 @@ use crate::{
     signin_worker, HostError,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    os::windows::io::{AsRawHandle, BorrowedHandle},
-    ptr::null_mut,
-    sync::Mutex,
-};
+use std::{ptr::null_mut, sync::Mutex};
 use windows_sys::Win32::{
     Foundation::{FreeLibrary, GetLastError, ERROR_NO_TOKEN, HMODULE},
-    Security::{ImpersonateLoggedOnUser, RevertToSelf, TOKEN_QUERY},
+    Security::TOKEN_QUERY,
     System::{
         LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
         Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_SUBKEY_WOW6464KEY},
+        RemoteDesktop::WTSGetActiveConsoleSessionId,
         Threading::{GetCurrentThread, OpenThreadToken},
     },
 };
@@ -132,26 +129,11 @@ impl Drop for Library {
         }
     }
 }
-struct Impersonation;
-impl Drop for Impersonation {
-    fn drop(&mut self) {
-        // Continuing a network service with an unexpected thread identity is
-        // unsafe. This follows Microsoft's RevertToSelf failure requirement.
-        if unsafe { RevertToSelf() } == 0 {
-            std::process::abort();
-        }
-    }
-}
-/// Called only from Session 0 with the retained token that this service created
-/// for its own fixed worker. No process ID or user-supplied token is accepted.
-pub(crate) fn request(
-    token: BorrowedHandle<'_>,
-    console: u32,
-    deadline: u64,
-    allowed: impl Fn() -> bool,
-) -> Outcome {
+/// Called only from Session 0, for the console that this service's own fixed worker is on. `allowed` says, up to the
+/// last moment, whether that console still is one to send it to.
+pub(crate) fn request(console: u32, deadline: u64, allowed: impl Fn() -> bool) -> Outcome {
     let live =
-        || tick() < deadline && allowed() && signin_worker::locked_console() == Some(console);
+        || tick() < deadline && unsafe { WTSGetActiveConsoleSessionId() } == console && allowed();
     if availability::current_sid().ok().as_deref() != Some("S-1-5-18")
         || signin_worker::process_session().ok() != Some(0)
         || !live()
@@ -185,12 +167,8 @@ pub(crate) fn request(
     let Some(address) = (unsafe { GetProcAddress(library.0, c"SendSAS".as_ptr().cast()) }) else {
         return Outcome::Unavailable;
     };
-    // SendSAS selects the session of the impersonated token. This is our own
-    // restricted SYSTEM worker token, never an interactive user's token.
-    if !live() || unsafe { ImpersonateLoggedOnUser(token.as_raw_handle()) } == 0 {
-        return Outcome::Unavailable;
-    }
-    let _identity = Impersonation;
+    // Sent as this service itself, it goes to the console. Under the worker's restricted token Windows ignored it
+    // without a word (December 28).
     if !live() {
         return Outcome::Unavailable;
     }
@@ -242,11 +220,8 @@ mod tests {
     }
     #[test]
     fn denied_request_never_loads_or_invokes_sas() {
-        let token = unsafe {
-            BorrowedHandle::borrow_raw(windows_sys::Win32::System::Threading::GetCurrentProcess())
-        };
         assert!(matches!(
-            request(token, 1, tick() + T, || false),
+            request(0, tick() + T, || false),
             Outcome::Unavailable
         ));
     }

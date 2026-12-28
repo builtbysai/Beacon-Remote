@@ -22,7 +22,8 @@ VM run of December 25 (Windows build `f947dc0c`, server `bb6a6bd`; repeated with
 PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on average, with one capture per person.
 
 - [x] Several sessions on one computer at once, each with its own identity check
-- [ ] Roles set by the owner: view only, control, full access (files and administrator prompts)
+- [ ] Roles set by the owner: view only, control and the tools for each person are live. Full access, with administrator
+      prompts, is designed and waits for the owner ([0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md))
 - [x] Ask for control, hand it over, take it back
 - [x] Who is connected, on the computer's sharing notice and in the viewer; the owner can remove anyone
 - [ ] Capture and encode once for all viewers
@@ -40,12 +41,12 @@ summary, and the macOS, Linux and web client pages were not read.
 
 In the proposed order:
 
-- [ ] Permissions per person, set by the owner: files, clipboard, sound, camera, printing, recording, restart (part of the
+- [x] Permissions per person, set by the owner: files, clipboard, sound, camera, printing, recording, restart (part of the
       roles in section 2; RustDesk has 13 such switches). Built and passed on the VM on December 26 (`65c0d813`,
       [0077](decisions/0077-permissions-per-person.md)): of two guests, the one limited to printing was offered only
       printing, in the approval window and in the viewer, and a changed limit disconnected only that guest. Covers files,
       shared folder, clipboard, sound, recording, printing and screen structure, all live. Restart has its own switch, off unless
-      chosen ([0083](decisions/0083-restart-by-a-person-you-allow.md)); tested on the server, not yet live or on the VM. The
+      chosen ([0083](decisions/0083-restart-by-a-person-you-allow.md)), live. The
       camera needs none: only the owner can bring one
 - [x] Address book: notes, tags and favourites kept with the account, searched and filtered together with groups. Built and
       tried in the lab website on December 26; only the owner sees them. Shared address books: people see the

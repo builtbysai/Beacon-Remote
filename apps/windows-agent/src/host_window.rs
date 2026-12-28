@@ -19,9 +19,9 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-        DeleteObject, EndPaint, FillRect, GetStockObject, InvalidateRect, MapWindowPoints,
-        ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, HFONT, NULL_BRUSH,
-        PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+        DeleteObject, EndPaint, ExcludeClipRect, FillRect, GetStockObject, InvalidateRect,
+        MapWindowPoints, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, HFONT,
+        NULL_BRUSH, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
     },
     System::{
         LibraryLoader::GetModuleHandleW, Registry::*, SystemServices::SS_NOPREFIX,
@@ -151,6 +151,7 @@ struct State {
     incoming_seen: u64,
     taskbar_created: u32,
     access: LocalAccess,
+    access_read: std::time::Instant,
     radios: [HWND; 3],
     helper_radios: [HWND; 3],
     clip_radios: [HWND; 3],
@@ -550,8 +551,6 @@ impl State {
         }
     }
     unsafe fn show_access(&self) {
-        let chosen = access_choice(self.access);
-        let _ = chosen;
         let settings_ready = self.access_job.is_none()
             && self.helpers_job.is_none()
             && self.unattended_job.is_none()
@@ -588,8 +587,18 @@ impl State {
                 SW_HIDE
             },
         );
+        let turn_off = GetDlgItem(self.window, UNATTENDED_OFF as i32);
+        // Off, but a part of it is still installed: its administrator prompt was declined.
+        text(
+            turn_off,
+            if configured {
+                "Turn off unattended access"
+            } else {
+                "Finish turning off"
+            },
+        );
         ShowWindow(
-            GetDlgItem(self.window, UNATTENDED_OFF as i32),
+            turn_off,
             if on_unattended
                 && (self.access.trusted
                     || self.boot_on != Some(false)
@@ -617,6 +626,12 @@ impl State {
             if member.tabs == UNATTENDED_ONLY && y >= OPTIONS_TOP {
                 MoveWindow(member.window, px(x), px(y - lift), px(w), px(h), 1);
             }
+        }
+        // An unfinished update is said on every page, so its button is on the first one too.
+        if self.signin_health == Some(true) && self.on_tab(0) {
+            let update = GetDlgItem(self.window, SIGNIN_SETTINGS as i32);
+            MoveWindow(update, px(28), px(512), px(464), px(48), 1);
+            ShowWindow(update, SW_SHOW);
         }
         text(
             self.unattended_status,
@@ -1016,7 +1031,11 @@ impl State {
         }
         text(
             self.introduction,
-            "Sign in and approve this computer in your browser.",
+            if self.manual {
+                "Get a code on the website, under Add a device."
+            } else {
+                "Sign in and approve this computer in your browser."
+            },
         );
         ShowWindow(
             self.introduction,
@@ -1429,8 +1448,27 @@ impl State {
             Placement::Shown => {}
         }
     }
+    /// Shows what holds now: `beacon-remote-agent access …` and setup change the same settings from outside this window.
+    unsafe fn follow_access(&mut self, window: HWND) {
+        if self.access_read.elapsed() < std::time::Duration::from_secs(2)
+            || self.access_job.is_some()
+            || self.helpers_job.is_some()
+            || self.unattended_job.is_some()
+            || IsWindowVisible(window) == 0
+        {
+            return;
+        }
+        self.access_read = std::time::Instant::now();
+        let now = beacon_remote_agent::local_access();
+        if now != self.access {
+            self.access = now;
+            self.show_access();
+            self.show_helpers();
+        }
+    }
     unsafe fn poll(&mut self, window: HWND) {
         self.follow_session(window);
+        self.follow_access(window);
         if self
             .signin_check
             .as_ref()
@@ -1445,6 +1483,7 @@ impl State {
                 .and_then(Result::ok);
             self.signin_health = signin.as_ref().and_then(|status| status.needs_repair());
             self.signin_known = true;
+            self.boot_on = beacon_remote_agent::availability::starts_at_boot().ok();
             self.signin_installed = signin.as_ref().is_some_and(|status| status.installed);
             self.signin_enabled = signin.is_some_and(|status| {
                 status.installed
@@ -1457,8 +1496,7 @@ impl State {
                 GetDlgItem(window, SIGNIN_SETTINGS as i32),
                 match self.signin_health {
                     Some(true) => "Finish update…",
-                    Some(false) => "Windows sign-in screen…",
-                    None => "Windows sign-in screen…",
+                    _ => "Windows sign-in screen…",
                 },
             );
             if self.signin_recheck {
@@ -1515,6 +1553,8 @@ impl State {
             let job = self.unattended_job.take().unwrap();
             let start_after_setup = std::mem::take(&mut self.start_after_setup);
             let result = job.join();
+            // The services were a build behind: what was approved is the update. The check below looks at them again.
+            let updated = matches!(&result, Ok(Ok(()))) && self.signin_health.take() == Some(true);
             if start_after_setup == Some(true) {
                 self.signin_setup_incomplete = !matches!(&result, Ok(Ok(())));
             }
@@ -1523,7 +1563,14 @@ impl State {
             self.boot_on = beacon_remote_agent::availability::starts_at_boot().ok();
             match result {
                 Ok(Ok(())) => {
-                    text(self.status, "Unattended settings updated.");
+                    text(
+                        self.status,
+                        if updated {
+                            "Updated."
+                        } else {
+                            "Unattended settings updated."
+                        },
+                    );
                 }
                 Ok(Err(error)) => text(self.status, &format!("Setup incomplete: {error}")),
                 Err(_) => text(self.status, "Unattended setup did not finish. Try again."),
@@ -1749,6 +1796,19 @@ impl State {
 unsafe fn paint(window: HWND, state: &State) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let hdc = BeginPaint(window, &mut ps);
+    // A page open over this one keeps its own picture: what changes underneath is not drawn through it.
+    for page in [
+        question::open_in(window),
+        state.session_page,
+        state.signin_page,
+    ] {
+        if !page.is_null() {
+            let mut area = RECT::default();
+            GetWindowRect(page, &mut area);
+            MapWindowPoints(null_mut(), window, std::ptr::addr_of_mut!(area).cast(), 2);
+            ExcludeClipRect(hdc, area.left, area.top, area.right, area.bottom);
+        }
+    }
     let mut client = RECT::default();
     GetClientRect(window, &mut client);
     let (w, h) = (client.right, client.bottom);
@@ -1973,6 +2033,7 @@ unsafe fn draw_item(state: &State, item: &DRAWITEMSTRUCT) {
             // Stopping is routine, so it is the quiet button; starting and pairing lead.
             ACTION if label == "Go offline" || label == "Cancel" => ui::Role::Secondary,
             ACTION | UNATTENDED => ui::Role::Primary,
+            SIGNIN_SETTINGS if state.signin_health == Some(true) => ui::Role::Primary,
             UNATTENDED_OFF if configured => ui::Role::Danger,
             _ => ui::Role::Secondary,
         };
@@ -2125,10 +2186,7 @@ unsafe extern "system" fn procedure(
                         beacon_remote_agent::open_in_browser(page);
                     } else if (*state).worker.is_none() {
                         (*state).manual = true;
-                        text(
-                            (*state).status,
-                            "Get a code on the website under Add a device.",
-                        );
+                        text((*state).status, "");
                         (*state).controls();
                         SetFocus((*state).code);
                     }
@@ -2165,6 +2223,10 @@ unsafe extern "system" fn procedure(
                     if let Some(index) = TABS.iter().position(|(tab, _)| *tab == id) {
                         (*state).tab = index as u8;
                         (*state).controls();
+                        if id == TAB_UNATTENDED {
+                            // An administrator or an installer may have changed the services meanwhile.
+                            (*state).check_signin();
+                        }
                         SetFocus(GetDlgItem(window, id as i32));
                     }
                 }
@@ -2188,11 +2250,30 @@ unsafe extern "system" fn procedure(
                         && !(*state).closing
                     {
                         restore(window);
-                        (*state).open_signin();
+                        // Windows' own prompt is the question; a page of ours before it would only ask twice.
+                        if (*state).signin_health == Some(true) {
+                            text((*state).status, "Approve the Windows prompt…");
+                            (*state).start_after_setup = None;
+                            (*state).unattended_job =
+                                Some(thread::spawn(beacon_remote_agent::signin_endpoint::repair));
+                            (*state).show_access();
+                        } else {
+                            (*state).open_signin();
+                        }
                     }
                 }
                 UNATTENDED_OFF => {
-                    if (*state).unattended_job.is_none() && (*state).access_job.is_none() {
+                    // Asked first: pressed from afar, it cuts off the person who pressed it. Stop is always at hand.
+                    if (*state).unattended_job.is_none()
+                        && (*state).access_job.is_none()
+                        && (*state).ask(&question::Question {
+                            title: "Turn off unattended access?",
+                            body: "Nobody can connect while you are away. A connection that is open now may end.",
+                            accept: Some("Turn off"),
+                            decline: Some("Cancel"),
+                            caution: true,
+                        })
+                    {
                         text((*state).status, "Turning off unattended access…");
                         (*state).start_after_setup = None;
                         (*state).unattended_job = Some(thread::spawn(|| {
@@ -2507,6 +2588,8 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             PAIRED_HEIGHT as f32,
         );
         let scale = move |value: i32| (value as f32 * factor).round() as i32;
+        // Before the first window: whoever is connected cannot answer for the person here (ADR 0095).
+        beacon_remote_session::own_windows::local_only()?;
         let instance = GetModuleHandleW(null());
         let class = wide("BeaconRemoteHostWindow");
         let registration = WNDCLASSW {
@@ -2552,6 +2635,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             incoming_seen: beacon_remote_agent::incoming::mark(),
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             access: beacon_remote_agent::local_access(),
+            access_read: std::time::Instant::now(),
             radios: [null_mut(); 3],
             helper_radios: [null_mut(); 3],
             clip_radios: [null_mut(); 3],
@@ -2717,7 +2801,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             let server = labelled("Server", 168, DEFAULT_SERVER, field, SERVER)?;
             // Shown in plain, capital letters: it is short, works once and expires, and a hidden code hides typos.
             let code = labelled(
-                "Pairing code from your workspace, like AB3K-9PQ2",
+                "Code, like AB3K-9PQ2",
                 236,
                 "",
                 field | ES_UPPERCASE as u32,
@@ -3078,7 +3162,10 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             )?;
             state.version_line = add(
                 "STATIC",
-                &format!("Version {}", env!("CARGO_PKG_VERSION")),
+                &beacon_remote_agent::installed_build().map_or_else(
+                    || format!("Version {}", env!("CARGO_PKG_VERSION")),
+                    |commit| format!("Version {} ({commit})", env!("CARGO_PKG_VERSION")),
+                ),
                 SUPPORT,
                 (28, 388, 464, 40),
                 SS_NOPREFIX,
@@ -3113,7 +3200,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 H_INFO as usize,
             )?;
             // Sign-in screen access is a page of its own; its entry sits with the setup it belongs to.
-            let signin_entry = add(
+            add(
                 "BUTTON",
                 "Windows sign-in screen…",
                 UNATT,
@@ -3121,7 +3208,6 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 owner_draw,
                 SIGNIN_SETTINGS,
             )?;
-            let _ = signin_entry;
             titles.extend([
                 name_line,
                 access_title,

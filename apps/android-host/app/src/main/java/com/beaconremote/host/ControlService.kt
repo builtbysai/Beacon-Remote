@@ -23,6 +23,16 @@ class ControlService : AccessibilityService() {
         // After a crash Android brings this service and availability back up to ten seconds apart. The first starts the other.
         val identity = Identity(this)
         if (identity.paired && identity.wantsAvailable) runCatching { AvailabilityService.start(this) }
+        // Just switched on from the app's setup: go back there for the next step, instead of leaving the way to be found.
+        if (MainActivity.setupWaits) {
+            MainActivity.setupWaits = false
+            runCatching {
+                startActivity(
+                    android.content.Intent(this, MainActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                )
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -37,7 +47,7 @@ class ControlService : AccessibilityService() {
         if (enabled(this)) return super.onUnbind(intent)
         val identity = Identity(this)
         identity.unattended = false
-        AccessIntents.notice = identity.accessBinding() to "Unattended access is off. Accessibility permission was removed."
+        AccessIntents.notice = identity.accessBinding() to "Turned off: accessibility permission was removed."
         if (HostState.sharing) runCatching { startService(android.content.Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP)) }
         return super.onUnbind(intent)
     }
@@ -197,7 +207,8 @@ class ControlService : AccessibilityService() {
         return null
     }
 
-    private fun isPinPad(node: AccessibilityNodeInfo) = node.viewIdResourceName?.endsWith("pin_pad_grid") == true || node.text?.toString() == "Enter PIN"
+    // By the parts' names, never by their words: the words follow the phone's language and change after a wrong PIN.
+    private fun isPinPad(node: AccessibilityNodeInfo) = node.viewIdResourceName?.substringAfter("/") in PIN_PARTS
 
     // The pattern grid: "lockPatternView" on older Android, "bouncer_pattern_root" on current Pixels (title "Draw pattern").
     private fun isPatternView(node: AccessibilityNodeInfo) =
@@ -217,8 +228,6 @@ class ControlService : AccessibilityService() {
                 walkTree(root, 0, ::isPasswordField) != null -> "password"
                 else -> null
             } ?: continue
-            // Remember what kind of lock this phone has, for the Access tab. Only the kind, never what is entered.
-            runCatching { Identity(this).lastLockKind = kind }
             return root to kind
         }
         return null
@@ -283,45 +292,16 @@ class ControlService : AccessibilityService() {
     }
 
     /**
-     * What the PIN screen shows, as captions and where they sit, so the viewer can draw a stand-in for the picture
-     * Android hides. Only the credential screen's own parts are listed (not notifications), and nothing about what
-     * was pressed.
+     * What the lock screen asks for, since Android hides its picture: a PIN, a pattern or a password, and its own line,
+     * such as "Wrong PIN" or how long to wait. Nothing about what was pressed.
      */
     fun lockScreenSnapshot(): org.json.JSONObject {
-        val metrics = resources.displayMetrics
-        val out = org.json.JSONObject().put("type", "lockscreen").put("w", metrics.widthPixels).put("h", metrics.heightPixels)
+        val out = org.json.JSONObject().put("type", "lockscreen")
         if (!Identity(this).unlockFromViewer) return out.put("state", "off")
         if (!getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return out.put("state", "not-locked")
         val (root, lock) = findLockRoot() ?: return out.put("state", "no-pad")
-        out.put("lock", lock)
-        if (lock == "pattern") {
-            // The grid itself: where it is on the screen, for the viewer's stand-in.
-            val grid = walkTree(root, 0, ::isPatternView)
-            val bounds = android.graphics.Rect()
-            grid?.getBoundsInScreen(bounds)
-            return out.put("state", "pad").put("nodes", org.json.JSONArray())
-                .put("grid", org.json.JSONObject().put("x", bounds.left).put("y", bounds.top).put("w", bounds.width()).put("h", bounds.height()))
-        }
-        if (lock == "password") return out.put("state", "pad").put("nodes", org.json.JSONArray())
-        val nodes = org.json.JSONArray()
-        fun collect(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 14 || nodes.length() >= 40) return
-            if (node.viewIdResourceName?.endsWith("notification_container") == true) return
-            val label = (node.text?.toString()?.takeIf { it.isNotBlank() } ?: node.contentDescription?.toString()).orEmpty().take(24)
-            val isKey = node.className?.toString()?.endsWith("Button") == true
-            if (label.isNotEmpty() || isKey) {
-                val bounds = android.graphics.Rect()
-                node.getBoundsInScreen(bounds)
-                if (bounds.width() > 0 && bounds.height() > 0) {
-                    nodes.put(org.json.JSONObject().put("x", bounds.left).put("y", bounds.top).put("w", bounds.width()).put("h", bounds.height())
-                        .put("text", label).put("kind", if (isKey) "key" else "text"))
-                }
-            }
-            for (index in 0 until node.childCount) collect(node.getChild(index), depth + 1)
-        }
-        // Only the credential area itself: the clock, status line and shortcuts around it are not part of the PIN screen.
-        collect(walkTree(root, 0) { it.viewIdResourceName?.endsWith("BouncerContent") == true } ?: root, 0)
-        return out.put("state", "pad").put("nodes", nodes)
+        val line = walkTree(root, 0) { it.viewIdResourceName?.substringAfter("/") in LOCK_LINES && !it.text.isNullOrBlank() }
+        return out.put("state", "pad").put("lock", lock).put("message", line?.text?.toString().orEmpty().take(120))
     }
 
     fun pressLockKey(key: String): String {
@@ -343,15 +323,27 @@ class ControlService : AccessibilityService() {
             return "no-pad"
         }
         val target: AccessibilityNodeInfo? = walkTree(screen, 0) { node ->
+            val name = node.viewIdResourceName?.substringAfter("/")
             when (key) {
-                "delete" -> node.contentDescription?.toString() == "Delete"
-                "enter" -> node.contentDescription?.toString() == "Enter"
-                else -> node.text?.toString() == key && node.className?.toString()?.endsWith("Button") == true
+                "delete" -> name == "delete_button" || node.contentDescription?.toString() == "Delete"
+                "enter" -> name == "key_enter" || node.contentDescription?.toString() == "Enter"
+                else -> name == "key$key" || node.text?.toString() == key
             }
         }
         var node = target
         while (node != null && !node.isClickable) node = node.parent
         return if (node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "ok" else "no-key"
+    }
+
+    /** Pastes the clipboard where the cursor is; with no text field in front it only stays on the clipboard. */
+    fun paste(): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return try {
+            focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } finally {
+            lastSet = null
+            @Suppress("DEPRECATION") focused.recycle()
+        }
     }
 
     /** Deletes the last character of the focused text field. */
@@ -400,7 +392,9 @@ class ControlService : AccessibilityService() {
     }
 
     companion object {
-        private const val PIN_PAD = "com.android.systemui:id/pin_pad_grid"
+        /** Android's own names for the parts of its lock screen, old and new. */
+        private val PIN_PARTS = setOf("pin_pad_grid", "pinEntry", "keyguard_pin_view")
+        private val LOCK_LINES = setOf("bouncer_primary_message_area", "keyguard_message_area")
         @Volatile var instance: ControlService? = null
 
         /** Whether the person has turned this service on in Settings. */

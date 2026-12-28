@@ -282,7 +282,7 @@ const server = await createServer({
                   };
                 }
               } else if (req.url === "/api/mfa/disable") mfaEnabled = false;
-              else if (req.url === "/api/account/sessions/end-others")
+              else if (req.url === "/api/account/sessions/end")
                 otherSessions = false;
               else if (req.url === "/api/team")
                 members = [
@@ -358,13 +358,30 @@ const server = await createServer({
             },
             "/api/account/sessions": {
               sessions: [
-                { expiresAt: "2026-12-01T00:00:00Z", current: true },
+                {
+                  id: "this",
+                  expiresAt: "2026-12-01T00:00:00Z",
+                  current: true,
+                },
                 ...(otherSessions
-                  ? [{ expiresAt: "2026-12-01T00:00:00Z", current: false }]
+                  ? [
+                      {
+                        id: "other",
+                        expiresAt: "2026-12-01T00:00:00Z",
+                        current: false,
+                      },
+                    ]
                   : []),
               ],
             },
             "/api/mfa": { available: true, enabled: mfaEnabled },
+            "/api/auth/methods": {
+              google: false,
+              googleLinked: false,
+              password: true,
+              recent: true,
+              passkeys: [],
+            },
             "/api/team": { members },
           }[req.url.split("?")[0]];
           res.setHeader("Content-Type", "application/json");
@@ -529,7 +546,7 @@ try {
       mobile: false,
     });
     const geometry = await browser.evaluate(
-      `(() => {const t=document.querySelector('.theme-trigger').getBoundingClientRect(); return {fits:t.left>=0&&t.top>=0&&t.right<=innerWidth&&t.bottom<=innerHeight, tap:t.width>=44&&t.height>=44, overflow:document.documentElement.scrollWidth>innerWidth};})()`,
+      `(() => {const t=document.querySelector('.theme-trigger').getBoundingClientRect(); return {fits:t.left>=0&&t.top>=0&&t.right<=innerWidth&&t.bottom<=innerHeight, tap:innerWidth<=370?t.width===0:t.width>=44&&t.height>=44, overflow:document.documentElement.scrollWidth>innerWidth};})()`,
     );
     assert.deepEqual(
       geometry,

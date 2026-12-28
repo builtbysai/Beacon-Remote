@@ -1,7 +1,6 @@
 package com.beaconremote.host
 
 import android.app.Activity
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -58,7 +57,7 @@ class ConsentActivity : Activity() {
         selectedFiles = savedInstanceState?.getBoolean("selectedFiles") == true
         expiresAt = intent.getLongExtra("deadline", 0)
         if (SystemClock.elapsedRealtime() >= expiresAt) { decline(); return }
-        getSystemService(NotificationManager::class.java).cancel(2)
+        AvailabilityService.answered(this, 2)
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         val layout = HostUi.column(this)
@@ -276,7 +275,7 @@ class ConsentActivity : Activity() {
         // at startup, and clearing on that moment would leave control unticked after the service connects.
         if (!ControlService.enabled(this)) box.isChecked = false
         controlNote?.text =
-            if (on) "Off unless you tick it."
+            if (on) "Untick to only show your screen."
             else "Needs Beacon Remote’s accessibility service. Turn it on once in Settings."
         controlSettings?.visibility = if (on) android.view.View.GONE else android.view.View.VISIBLE
         controlSettings?.isEnabled = !awaitingCapture

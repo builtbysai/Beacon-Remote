@@ -110,10 +110,14 @@ pub fn pick() -> windows::core::Result<Option<PathBuf>> {
     unsafe {
         let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| -> windows::core::Result<Option<PathBuf>> {
+            // The person here chooses. Without the guard the person connected could.
+            beacon_remote_session::own_windows::local_only()?;
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            dialog.SetTitle(windows::core::w!("Choose a folder to share"))?;
+            dialog.SetOkButtonLabel(windows::core::w!("Share"))?;
             let anchor = Anchor::new();
             let owner = (!anchor.0.is_null()).then_some(windows::Win32::Foundation::HWND(anchor.0));
             if dialog.Show(owner).is_err() {
@@ -200,6 +204,7 @@ pub fn pick_printer() -> Option<String> {
         PrintDlgW, DEVNAMES, PD_HIDEPRINTTOFILE, PD_NOCURRENTPAGE, PD_NOPAGENUMS, PD_NOSELECTION,
         PRINTDLGW,
     };
+    beacon_remote_session::own_windows::local_only().ok()?;
     unsafe {
         let mut dialog: PRINTDLGW = std::mem::zeroed();
         dialog.lStructSize = std::mem::size_of::<PRINTDLGW>() as u32;

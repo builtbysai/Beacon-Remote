@@ -216,17 +216,30 @@ fn add(context: &Context) -> Result<(), Error> {
     if AGENT.is_empty() || HOST.is_empty() || SESSION.is_empty() {
         return Err("This is a development stub without the Beacon Remote programs inside.".into());
     }
-    if !context.ask(
-        "Install Beacon Remote?",
-        "It is installed for this Windows account and starts when you sign in to Windows. Next, your browser opens so you can add this computer \
-         to your account.",
-        "Install",
-        false,
-    ) {
+    let fresh = !context.install.exists();
+    let update = !fresh
+        && context.credentials.join("identity.dpapi").exists()
+        && !context.credentials.join(REMOVAL_ORDERED).exists();
+    let (title, body, accept, working) = if update {
+        (
+            "Update Beacon Remote?",
+            "This computer stays in your account and keeps its settings.",
+            "Update",
+            "Updating Beacon Remote…",
+        )
+    } else {
+        (
+            "Install Beacon Remote?",
+            "It is installed for this Windows account and starts when you sign in to Windows. Next, your browser opens so you can add this computer \
+             to your account.",
+            "Install",
+            "Installing Beacon Remote…",
+        )
+    };
+    if !context.ask(title, body, accept, false) {
         return Ok(());
     }
-    context.working("Installing Beacon Remote…", "This takes a few seconds.");
-    let fresh = !context.install.exists();
+    context.working(working, "This takes a few seconds.");
     if !fresh {
         // An uninstaller that still shows its last message is about to be deleted once it ends. One from before ADR 0081
         // would then take the new uninstaller with it, so that has to be over first.
@@ -261,10 +274,14 @@ fn add(context: &Context) -> Result<(), Error> {
     }
     if !context.silent {
         // Straight on to adding this computer; an install that is already paired just opens its window.
-        Command::new(context.install.join("beacon-remote-host.exe"))
+        let host = Command::new(context.install.join("beacon-remote-host.exe"))
             .arg("--first-run")
             .current_dir(&context.install)
             .spawn()?;
+        // This window is in front now; the app's own takes its place instead of opening behind the others.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(host.id());
+        }
     }
     Ok(())
 }
@@ -306,8 +323,7 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
     if !by_owner
         && !context.ask(
         "Remove Beacon Remote?",
-        "This stops Beacon Remote and deletes the sign-in it saved here. The computer stays in your \
-         account until you remove it on the Beacon Remote website.",
+        "It stops, deletes the sign-in it saved here, and this computer leaves your device list.",
         "Remove",
         true,
     ) {
@@ -333,8 +349,15 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
                 // too) and the certificate trust, so nothing else is asked.
                 command.arg("cleanup-local");
             }
-            if !command.status()?.success() {
-                return Err("Beacon Remote's services could not be removed. Run uninstall again and approve the Windows administrator prompt; your files were preserved.".into());
+            let status = command.status()?;
+            if !status.success() {
+                // 1223: Windows' own code for a prompt that was not approved.
+                return Err(if status.code() == Some(1223) {
+                    "Nothing was removed. Try again and choose Yes when Windows asks."
+                } else {
+                    "Not everything could be removed. Run uninstall again."
+                }
+                .into());
             }
         }
     }
@@ -350,9 +373,18 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
         )?;
     }
     stop_running(&context.install);
+    // While the saved sign-in is still there to prove which computer this is. The sandbox tells nobody.
+    let agent = context.install.join(AGENT_FILE);
+    let told = by_owner
+        || context.sandbox
+        || !agent.exists()
+        || Command::new(&agent)
+            .arg("leave")
+            .creation_flags(NO_WINDOW)
+            .status()
+            .is_ok_and(|status| status.success());
     let left = clean(context, true, by_owner);
     if by_owner {
-        let agent = context.install.join(AGENT_FILE);
         let finished = left.is_empty()
             && (!agent.exists()
                 || Command::new(&agent)
@@ -386,8 +418,10 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
         "Beacon Remote was removed",
         if by_owner {
             "The owner of this computer removed it in their account.\n\nNothing else on this computer was changed."
-        } else {
+        } else if told {
             "Nothing else on this computer was changed."
+        } else {
+            "There was no connection, so remove this computer on the website too."
         },
     );
     Ok(())

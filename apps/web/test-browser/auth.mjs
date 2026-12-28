@@ -194,8 +194,8 @@ try {
   await wait("document.querySelector('.settings-page')");
   assert.equal(await browser.evaluate("location.hash"), "#settings");
   await click(".settings-nav [aria-controls=settings-account]");
-  await wait("document.querySelector('#settings-account a[href=\"#forgot\"]')");
-  await click('#settings-account a[href="#forgot"]');
+  signedIn = false;
+  await browser.goto(`${origin}/?reset#forgot`);
   await wait("document.querySelector('.login input[type=email]')");
   await fill(".login input[type=email]", "fixture@example.test");
   await click(".login form button");
@@ -213,9 +213,7 @@ try {
   await new Promise((done) => setTimeout(done, 5300));
   assert.equal(held.length, 1);
   for (const release of held.splice(0)) release();
-  await wait(
-    "document.querySelector('.heading h1')?.textContent==='Computers'",
-  );
+  await wait("document.querySelector('.heading h1')?.textContent==='Devices'");
   signedIn = false;
   await browser.goto(`${origin}/?late#signin`);
   await wait("document.querySelector('.login .use-password')");

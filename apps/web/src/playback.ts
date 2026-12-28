@@ -9,8 +9,10 @@ export async function playForSession(
   if (!isLive()) return;
   try {
     await play();
-  } catch {
-    if (isLive()) onBlocked();
+  } catch (error) {
+    // Only when the browser wants a tap first. A picture whose sound joined while it started was merely interrupted,
+    // and plays by itself.
+    if (isLive() && (error as Error).name === "NotAllowedError") onBlocked();
     return;
   }
   if (isLive()) onPlaying();

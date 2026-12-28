@@ -154,8 +154,7 @@ class ShareSession(
         // Diagnostic: the stack shows which path asked the session to stop.
         Log.w("BeaconHost", "Sharing stop requested", Throwable("stop caller"))
         post {
-            socket?.send(JSONObject().put("type", "stop").toString())
-            end("Sharing stopped")
+            end("Sharing stopped", tell = true)
         }
     }
 
@@ -265,6 +264,9 @@ class ShareSession(
                                 Log.w(TAG, "Screen capture could not start", it)
                                 end("Could not start screen capture")
                             }
+                            // Starting the capture can take seconds on a busy phone, and no lease could be asked for meanwhile.
+                            // Nothing is sent before the first fresh lease.
+                            leaseEpoch = SystemClock.elapsedRealtime()
                         }
                     }
 
@@ -310,7 +312,6 @@ class ShareSession(
     private fun tick() {
         if (ended) return
         if (!SharingNotifications.ready(context)) {
-            socket?.send(JSONObject().put("type", "stop").toString())
             end("Sharing notifications are unavailable")
             return
         }
@@ -758,7 +759,10 @@ class ShareSession(
         Log.i("BeaconHost", "Input channel opened for an approved control request")
         control = RemoteControl(channel, grant.id, screenWidth, screenHeight, {
             permitted() && canShare(generation) && localActionsAllowed()
-        }, { uri -> files?.sendFile(uri) { reason -> if (reason.isNotEmpty()) Log.i("BeaconHost", "Copied file not offered: $reason") } }, onTalk = ::setTalk) { active -> post { if (viewer.owns(generation)) onControl(active) } }.also { it.start() }
+        }, mayTouch = {
+            // Let in by hand, they stay out of this app's screens; the owner's own trusted access already has them.
+            !permissions.asking && (unattended || !BeaconApp.ownScreenInFront)
+        }, offerFile = { uri -> files?.sendFile(uri) { reason -> if (reason.isNotEmpty()) Log.i("BeaconHost", "Copied file not offered: $reason") } }, onTalk = ::setTalk) { active -> post { if (viewer.owns(generation)) onControl(active) } }.also { it.start() }
     }
 
     private fun localActionsAllowed(): Boolean = Identity(context).let { identity ->
@@ -826,13 +830,16 @@ class ShareSession(
         peer = null
     }
 
-    private fun end(reason: String) {
+    /** [tell]: a session that began says goodbye; one that was declined already gave its answer. */
+    private fun end(reason: String, tell: Boolean = ticker != null) {
         if (ended) return
         Log.i(TAG, "Session ended: $reason")
         ended = true
         viewer.detach()
         displayListener?.let { runCatching { context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(it) } }
         ticker?.cancel(false)
+        // A silent goodbye looks like a lost network, and the viewer would wait for a return.
+        if (tell) runCatching { socket?.send(JSONObject().put("type", "stop").toString()) }
         runCatching { socket?.close(1000, null) }
         closePeer()
         runCatching { capturer?.stopCapture() }

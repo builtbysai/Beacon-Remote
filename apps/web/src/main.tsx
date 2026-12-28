@@ -807,6 +807,13 @@ function App() {
       );
       return;
     }
+    // Nobody can share a locked screen from here: only unattended access reaches the Windows sign-in screen.
+    if (machine.bootState === "locked" || machine.bootState === "signed-out") {
+      setError(
+        `${machine.name} is ${machine.bootState === "locked" ? "locked" : "signed out"}. Sign in there, or turn on unattended access.`,
+      );
+      return;
+    }
     await testVideo(
       machine,
       controlEnabled ? "desktop:control" : "desktop:view",
@@ -903,7 +910,7 @@ function App() {
         setError(
           failure instanceof ApiError && failure.status === 409
             ? "Already in use. End that session first."
-            : "Could not start video. Check that your computer is online.",
+            : `${machine.name} is not reachable right now. Check that it is on and online.`,
         );
     } finally {
       setBusy(false);
@@ -1143,8 +1150,8 @@ function App() {
       const result = await api<{ machines: Machine[] }>("machines");
       setMachines(result.machines);
     } catch {
-      setError("Could not revoke this computer.");
-      throw new Error("Could not revoke this computer.");
+      setError("Could not remove this device.");
+      throw new Error("Could not remove this device.");
     } finally {
       setBusy(false);
     }
@@ -1300,7 +1307,7 @@ function App() {
               className="button header-workspace"
               href={signedIn ? "#computers" : "#signin"}
             >
-              {signedIn ? "Open workspace" : "Sign in"}
+              {signedIn ? "My devices" : "Sign in"}
             </a>
             <button
               className="public-menu-toggle"
@@ -1391,7 +1398,7 @@ function App() {
           />
           <p role="status">
             {firstAnswer === "awaited" ? (
-              <span className="starting-late">Opening your computers…</span>
+              <span className="starting-late">Opening your devices…</span>
             ) : online ? (
               "Can’t reach Beacon Remote. Trying again…"
             ) : (
@@ -1455,7 +1462,7 @@ function App() {
                 </h1>
               )}
               {pairRequest && !recoverToken && !recovered && !invite && (
-                <p>Sign in to add your computer.</p>
+                <p>Sign in to add your devices.</p>
               )}
               {(recoverToken || recovered || invite) && (
                 <p>
@@ -1622,13 +1629,13 @@ function App() {
         <section>
           <div className="heading">
             <div>
-              <h1>Computers</h1>
+              <h1>Devices</h1>
               <p className="workspace-summary">
                 {activeCount === 0
-                  ? "Nothing paired yet"
+                  ? "Nothing added yet"
                   : !stale
                     ? `${onlineCount} of ${activeCount} online`
-                    : `${activeCount} ${activeCount === 1 ? "computer" : "computers"}`}
+                    : `${activeCount} ${activeCount === 1 ? "device" : "devices"}`}
               </p>
             </div>
             <button
@@ -1697,8 +1704,8 @@ function App() {
                 <div className="inventory-tools" hidden={machines.length === 0}>
                   <input
                     type="search"
-                    aria-label="Search computers"
-                    placeholder="Search computers"
+                    aria-label="Search devices"
+                    placeholder="Search devices"
                     value={search}
                     onChange={(event) => {
                       setSearch(event.target.value);
@@ -1709,7 +1716,7 @@ function App() {
                     className="filter-chips slides"
                     ref={chipRow}
                     role="group"
-                    aria-label="Computer status"
+                    aria-label="Device status"
                   >
                     {(
                       [
@@ -1796,13 +1803,13 @@ function App() {
                       mood="asleep"
                       className="empty-char"
                     />
-                    <h2>No computers yet</h2>
-                    <p>Pair a Windows or Android device to see it here.</p>
+                    <h2>No devices yet</h2>
+                    <p>Add a Windows PC or an Android phone.</p>
                   </div>
                 )}
                 {machines.length > 0 && visibleMachines.length === 0 && (
                   <div className="inventory-empty">
-                    <h2>No matching computers</h2>
+                    <h2>No matching devices</h2>
                     <p>Try a different search or filter.</p>
                     <button
                       className="secondary"
@@ -1818,7 +1825,7 @@ function App() {
                 )}
                 {visibleMachines.length > 0 && (
                   <div className="device-head" aria-hidden="true">
-                    <span>Computer</span>
+                    <span>Device</span>
                     <span>Access</span>
                     <span>Last seen</span>
                   </div>
@@ -1847,6 +1854,7 @@ function App() {
                       >
                         <Character
                           tone={toneFor(machine.id)}
+                          phone={machine.phone}
                           mood={
                             live
                               ? "awake"
@@ -1892,14 +1900,14 @@ function App() {
                         }
                       >
                         {machine.revokedAt
-                          ? "Revoked"
+                          ? "Removed"
                           : machine.accessMode === "trusted"
                             ? "Trusted"
-                            : "Ask each time"}
+                            : "Ask first"}
                       </span>
                       <span className="device-seen">
                         {machine.revokedAt
-                          ? "—"
+                          ? lastSeen(machine.revokedAt)
                           : live
                             ? "Now"
                             : machine.bootState === "locked"
@@ -1992,6 +2000,20 @@ function App() {
                         displayId,
                       );
                     }}
+                    waking={waking === selected}
+                    onWake={(() => {
+                      const machine = machines.find(
+                        (entry) => entry.id === selected,
+                      );
+                      return machine &&
+                        !machine.online &&
+                        !machine.revokedAt &&
+                        !stale &&
+                        machine.canWake &&
+                        mediaEnabled
+                        ? () => void wakeAndConnect(machine)
+                        : undefined;
+                    })()}
                     onRequestTerminal={() => {
                       const machine = machines.find(
                         (entry) => entry.id === selected,
@@ -2104,6 +2126,8 @@ function App() {
           grant={view.grant}
           name={view.name}
           machineId={view.machineId}
+          phone={viewHost?.phone}
+          locked={viewHost?.bootState === "locked"}
           onFirstFrame={desktopShown}
           identityKey={viewHost?.identityKey}
           minimized={minimized}
@@ -2217,9 +2241,12 @@ function App() {
         </ApprovedBrowser>
       )}
       {error && !entryVisible && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+        <div className="error app-error" role="alert">
+          <span>{error}</span>
+          <button type="button" aria-label="Close" onClick={() => setError("")}>
+            ×
+          </button>
+        </div>
       )}
       {!workspaceOpen && (
         <footer>

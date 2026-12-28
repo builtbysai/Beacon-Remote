@@ -49,8 +49,10 @@ changes source; the connection does not end.
   owner's desktop (`signin_banner.rs`) before anything is shown or injected there. The worker re-checks the console's
   user by name every pass (it has no privileges); the service re-checks by account id.
 - The lab fixture turns continuity on. Production does not.
-- Known limits: none open for the notice. (Fixed since: the notice is a DPI-aware compact card that can be dragged; the view's title follows the desktop it shows; keys are
-  always complete taps and modifiers are only remembered, so no key is held across a switch, and while continuing a
+- Known limits: none open for the notice. (Fixed since: the notice is a DPI-aware compact card that can be dragged; the view's title follows the desktop it shows; on the
+  sign-in screen and at an administrator prompt keys are complete taps and modifiers are only remembered; on the owner's
+  own desktop they are held as the person holds them (December 28), and let go before the first key after a switch, when
+  nothing is heard for 1.5 s and when the connection ends; and while continuing a
   release that finds Windows has switched desktops is still delivered, since a dropped button-up would leave a stuck
   drag on the desktop now shown, while every other event aimed at the old desktop is dropped.)
 
@@ -204,3 +206,7 @@ UAC prompt. A transfer under way when it locks stops, and the camera goes off, a
 and `LAB_DEVICES=lock e2e.mjs --devices`. Another account signing in, on the same VM: Connect says so in half a second,
 and signing in during a connection ends it within a second, with the reason shown. Open: after that switch the worker's
 cleanup took longer than its 3.5 s limit (capture and the picture had stopped at once, and it still exited by itself).
+
+Status (December 28, lab VM): a renewal later than 3 seconds, as on a computer busy with something else, still ended
+these tools for good while the picture went on. They now serve nothing until the next renewal, and end after 20 seconds
+without one.

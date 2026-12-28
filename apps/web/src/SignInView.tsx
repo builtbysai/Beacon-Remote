@@ -1,3 +1,4 @@
+import { Character, toneFor } from "./Characters.js";
 import { soundSupported } from "./sound-player.js";
 import { TouchPointer } from "./TouchPointer.js";
 import { cameraProblem, cameraSupported, openCamera } from "./camera-sender.js";
@@ -7,7 +8,12 @@ import {
   writeLocalClipboard,
 } from "./clipboard-formats.js";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
+import {
+  captureFrame,
+  lastFrame,
+  NO_POSTER,
+  rememberFrame,
+} from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
 import {
   browserPinStore,
@@ -15,6 +21,7 @@ import {
   trustChangedKey,
   type IdentityVerdict,
 } from "./peer-trust.js";
+import { useCoversPage } from "./covers-page.js";
 import { api, ApiError } from "./api.js";
 import { signinAuthorityState } from "@beacon-remote/protocol";
 import {
@@ -33,6 +40,7 @@ import {
   type Transfer,
 } from "./file-transfer.js";
 import { attachRemoteInput } from "./remote-input.js";
+import { KeyRow } from "./KeyRow.js";
 import {
   BarsHandle,
   useBrief,
@@ -127,8 +135,9 @@ export function SignInView({
   const desktopSaidAt = useRef(0);
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
-  /** What ended the last connection, in a word (see `SignInConnection.cause`). */
-  const lastCause = useRef("");
+  const [removed, setRemoved] = useState(false);
+  /** Whether this page ever had a picture: an end before that is a failed start, not a loss. */
+  const everShown = useRef(false);
   // One connection throughout (ADR 0068): no handoff to a second connection; a drop reconnects the same way.
   const oneConnection = useRef(false);
   useEffect(() => {
@@ -185,6 +194,20 @@ export function SignInView({
   const clipboard = useRef<ClipboardClient | null>(null);
   const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
   const [clipStatus, setClipStatus] = useState("");
+  // What is over is said for a moment; only what still goes on ("Sending…") stays.
+  useEffect(() => {
+    if (!clipStatus || clipStatus.endsWith("…")) return;
+    const timer = setTimeout(() => setClipStatus(""), 6_000);
+    return () => clearTimeout(timer);
+  }, [clipStatus]);
+  const transferOver =
+    transfer !== null &&
+    ["done", "cancelled", "failed"].includes(transfer.status);
+  useEffect(() => {
+    if (!transferOver) return;
+    const timer = setTimeout(() => setTransfer(null), 6_000);
+    return () => clearTimeout(timer);
+  }, [transferOver, transfer]);
   const [touchMode, setTouchMode] = useState<TouchMode>(
     () => readViewPreferences(machineId).touch ?? "direct",
   );
@@ -424,13 +447,14 @@ export function SignInView({
       return;
     void client
       .writeFiles(sent.length)
-      .then(() =>
+      .then(() => {
+        setTransfer((now) => (now?.status === "done" ? null : now));
         setClipStatus(
           sent.length === 1
-            ? "Sent. Paste it in a folder there."
-            : `Sent. The ${sent.length} files sent. Paste them in a folder there.`,
-        ),
-      )
+            ? `Sent ${sent[0]!.name}. You can also paste it there.`
+            : `Sent ${sent.length} files. You can also paste them there.`,
+        );
+      })
       .catch(() => undefined);
   }, [jobs, clipMode]);
   const [status, setStatus] = useState("Connecting…"),
@@ -454,7 +478,15 @@ export function SignInView({
   const [windowList, setWindowList] = useState<
     { id: number; title: string }[] | null
   >(null);
-  const [panel, setPanel] = useState<"display" | "more" | null>(null);
+  const [panel, setPanel] = useState<"display" | "more" | "tunnels" | null>(
+    null,
+  );
+  // Coming back from minimized starts at the picture, not at a menu left open.
+  useEffect(() => {
+    if (minimized) setPanel(null);
+  }, [minimized]);
+  // The key row takes the place of the buttons below while the on-screen keyboard is in use.
+  const [keysOpen, setKeysOpen] = useState(false);
   const closePanel = () => {
     setPanel(null);
     video.current?.focus({ preventScroll: true });
@@ -527,15 +559,9 @@ export function SignInView({
         ? "Slide to move. Tap to click. Two fingers scroll."
         : "Tap to click. Hold for right-click.";
     setClipStatus(hint);
-    const timer = setTimeout(
-      () => setClipStatus((now) => (now === hint ? "" : now)),
-      6_000,
-    );
-    return () => clearTimeout(timer);
   }, [input, showingDesktop]);
   const [portsOffered, setPortsOffered] = useState(false);
   const [portsReady, setPortsReady] = useState(false);
-  const [tunnelsShown, setTunnelsShown] = useState(false);
   const [tunnels, setTunnels] = useState<Tunnel[]>([]);
   const [ports] = useState(() => new PortTunnels());
   const tunnelsWanted = tunnels.some(({ state }) => state !== "ended");
@@ -892,34 +918,7 @@ export function SignInView({
       clearInterval(timer);
     };
   }, [ended, machineId]);
-  // The viewer covers the page: nothing behind it can be reached. While it is minimized the page is there again.
-  useEffect(() => {
-    if (minimized) return;
-    const previous = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const background: { element: HTMLElement; inert: boolean }[] = [];
-    for (
-      let branch: HTMLElement | null = shell.current;
-      branch?.parentElement;
-      branch = branch.parentElement
-    ) {
-      for (const sibling of Array.from(branch.parentElement.children)) {
-        if (sibling instanceof HTMLElement && sibling !== branch) {
-          background.push({ element: sibling, inert: sibling.inert });
-          sibling.inert = true;
-        }
-      }
-      if (branch.parentElement === document.body) break;
-    }
-    stopButton.current?.focus({ preventScroll: true });
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      for (const { element, inert } of background) element.inert = inert;
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus();
-    };
-  }, [minimized]);
+  useCoversPage(shell, !minimized, stopButton);
   const reconnects = useRef(0);
   /** When this connection's picture came, 0 before that. */
   const held = useRef(0);
@@ -957,9 +956,11 @@ export function SignInView({
     };
     const endForGood = () => {
       setEnded(true);
-      // The word says where to look when someone reports it; nothing private.
-      const cause = lastCause.current;
-      setStatus(cause ? `Connection lost (${cause}).` : "Connection lost.");
+      setStatus(
+        everShown.current
+          ? "Connection lost."
+          : "Could not reach the computer.",
+      );
     };
     // A phone that was put away stops this page altogether. Wait for the person to look again before connecting.
     const whenSeen = (then: () => void) => {
@@ -983,11 +984,12 @@ export function SignInView({
         endedReason.current === "idle"
       )
         return;
-      // Five attempts in a row. A connection that held its picture for a while starts the count again.
+      // Five attempts in a row, or three when it never showed a picture. A connection that held its picture for a while
+      // starts the count again.
       if (held.current && performance.now() - held.current > 10_000)
         reconnects.current = 0;
       held.current = 0;
-      if (reconnects.current >= 5) {
+      if (reconnects.current >= (everShown.current ? 5 : 3)) {
         if (document.hidden)
           whenSeen(() => {
             reconnects.current = 0;
@@ -998,7 +1000,7 @@ export function SignInView({
       }
       reconnects.current += 1;
       setEnded(false);
-      setStatus("Reconnecting…");
+      setStatus(everShown.current ? "Reconnecting…" : "Still trying…");
       // A computer that lost its network looks for a while like one that has nothing to connect to. With one connection
       // throughout there is no other way in to turn to, so keep trying until it is back; End stops it.
       const patience: [number, number] = oneConnection.current
@@ -1030,6 +1032,7 @@ export function SignInView({
         if (disposed) return;
         if (gone) {
           setEnded(true);
+          setRemoved(true);
           setStatus("Access to this computer was removed.");
           return;
         }
@@ -1054,7 +1057,12 @@ export function SignInView({
             setIdentity(verdict);
         },
         status: (message) => {
-          if (!disposed) setStatus(message);
+          if (disposed) return;
+          const again =
+            message === "Connecting…" &&
+            reconnects.current > 0 &&
+            !everShown.current;
+          setStatus(again ? "Still trying…" : message);
         },
         stream: (stream) => {
           const element = video.current;
@@ -1215,7 +1223,6 @@ export function SignInView({
         },
         ended: (reason) => {
           if (!disposed) {
-            lastCause.current = connection.current?.cause ?? "";
             setInput(false);
             setPicture(false);
             setIdleWarning(false);
@@ -1413,7 +1420,7 @@ export function SignInView({
       idleWarning ||
       filesOpen ||
       terminalInFront ||
-      tunnelsShown ||
+      panel === "tunnels" ||
       Boolean(offer) ||
       permissionView.canCancel,
   );
@@ -1424,7 +1431,7 @@ export function SignInView({
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${minimized ? " minimized" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${terminalInFront && !ended ? " terminal-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
       data-state={state}
       aria-hidden={minimized}
@@ -1475,9 +1482,20 @@ export function SignInView({
           </button>
         )}
         <div className="viewer-identity">
+          <Character
+            className="viewer-avatar"
+            tone={toneFor(machineId)}
+            mood={ended ? "asleep" : shown ? "awake" : "wave"}
+          />
           <div className="viewer-identity-text">
             <strong>{name}</strong>
-            <span>{showingDesktop ? "Desktop" : "Windows sign-in"}</span>
+            <span>
+              {!shown
+                ? "Windows"
+                : showingDesktop
+                  ? "Desktop"
+                  : "Windows sign-in"}
+            </span>
           </div>
         </div>
         <div className="viewer-spacer" />
@@ -1568,10 +1586,13 @@ export function SignInView({
       {bars.phone && !ended && picture && (
         <BarsHandle away={bars.away} onToggle={bars.toggle} />
       )}
+      {!ended && <KeyRow video={video} onOpen={setKeysOpen} />}
       <div className="v-body">
         {!ended && (
           <div
             className="viewer-rail"
+            // The keyboard stays with the computer after a press here.
+            onMouseDown={(event) => event.preventDefault()}
             role="toolbar"
             aria-label="Sign-in controls"
           >
@@ -1580,6 +1601,7 @@ export function SignInView({
                 <button
                   type="button"
                   className="rail-button"
+                  data-rail="secure"
                   disabled={attentionPending}
                   onClick={() =>
                     video.current?.dispatchEvent(
@@ -1596,16 +1618,18 @@ export function SignInView({
                     Delete
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="rail-button"
-                  onClick={() =>
-                    video.current?.dispatchEvent(new Event("beacon-keyboard"))
-                  }
-                >
-                  <ViewerIcon name="keyboard" />
-                  <span>Keyboard</span>
-                </button>
+                {hasTouch && (
+                  <button
+                    type="button"
+                    className="rail-button"
+                    onClick={() =>
+                      video.current?.dispatchEvent(new Event("beacon-keyboard"))
+                    }
+                  >
+                    <ViewerIcon name="keyboard" />
+                    <span>Keyboard</span>
+                  </button>
+                )}
                 {showingDesktop &&
                   (monitors.count > 1 || appWindows.offered) && (
                     <button
@@ -1624,7 +1648,7 @@ export function SignInView({
                       </span>
                     </button>
                   )}
-                {(fileReady || driveReady) && (
+                {showingDesktop && (fileReady || driveReady) && (
                   <button
                     type="button"
                     className="rail-button"
@@ -1654,9 +1678,11 @@ export function SignInView({
               <button
                 type="button"
                 className="rail-button"
+                data-rail="late"
                 aria-pressed={terminalInFront}
                 title="PowerShell on this computer"
                 onClick={() => {
+                  setPanel(null);
                   setTerminalShown(!terminalInFront);
                   setTerminalOpen(true);
                 }}
@@ -1668,6 +1694,7 @@ export function SignInView({
             <button
               type="button"
               className="rail-button"
+              data-rail="late"
               aria-pressed={fullscreen}
               onClick={() => {
                 if (document.fullscreenElement === shell.current) {
@@ -1693,6 +1720,7 @@ export function SignInView({
               <button
                 type="button"
                 className="rail-button"
+                data-rail="more"
                 aria-expanded={panel === "more"}
                 onClick={() => setPanel(panel === "more" ? null : "more")}
               >
@@ -1714,9 +1742,25 @@ export function SignInView({
               video.current?.dispatchEvent(
                 new CustomEvent("beacon-monitor", { detail: next }),
               );
+              closePanel();
             }}
-            onWindow={chooseWindow}
+            // The choice is made: what was chosen should not lie under the panel.
+            onWindow={(next) => {
+              chooseWindow(next);
+              closePanel();
+            }}
             onClose={closePanel}
+          />
+        )}
+        {panel === "tunnels" && !ended && showingDesktop && (
+          <TunnelPanel
+            tunnels={tunnels}
+            ready={portsReady}
+            onOpen={(host, port) => ports.open(host, port)}
+            onCloseTunnel={(slot) => ports.close(slot)}
+            onHide={() => {
+              closePanel();
+            }}
           />
         )}
         {panel === "more" && !ended && input && picture && (
@@ -1739,7 +1783,7 @@ export function SignInView({
               <PanelTool
                 icon="camera"
                 label="My camera"
-                note={cameraOn ? "In use on the computer" : undefined}
+                note={cameraOn ? "The computer can use it" : undefined}
                 on={cameraOn}
                 onClick={() => void toggleCamera()}
               />
@@ -1860,10 +1904,7 @@ export function SignInView({
                 icon="tunnel"
                 label="Tunnels"
                 note="Use a port on its network"
-                onClick={() => {
-                  setTunnelsShown(true);
-                  closePanel();
-                }}
+                onClick={() => setPanel("tunnels")}
               />
             )}
           </ViewerPanel>
@@ -1886,11 +1927,12 @@ export function SignInView({
             autoPlay
             muted
             playsInline
-            poster={still}
+            poster={still ?? NO_POSTER}
             tabIndex={input && picture && !ended ? 0 : -1}
             aria-label={`${showingDesktop ? "Desktop" : "Windows sign-in screen"}. Shift+Escape stops control.`}
             onLoadedData={() => {
               held.current ||= performance.now();
+              everShown.current = true;
               setShown(true);
               if (connection.current?.canInput()) setPicture(true);
             }}
@@ -1904,11 +1946,14 @@ export function SignInView({
               role="status"
             >
               <span>{status}</span>
-              {ended && identity?.state !== "changed" && !signal.aborted && (
-                <button type="button" onClick={again}>
-                  Connect again
-                </button>
-              )}
+              {ended &&
+                !removed &&
+                identity?.state !== "changed" &&
+                !signal.aborted && (
+                  <button type="button" onClick={again}>
+                    Connect again
+                  </button>
+                )}
             </div>
           )}
           {needsPlay && !ended && (
@@ -1923,15 +1968,6 @@ export function SignInView({
             >
               Show screen
             </button>
-          )}
-          {tunnelsShown && !ended && showingDesktop && (
-            <TunnelPanel
-              tunnels={tunnels}
-              ready={portsReady}
-              onOpen={(host, port) => ports.open(host, port)}
-              onCloseTunnel={(slot) => ports.close(slot)}
-              onHide={() => setTunnelsShown(false)}
-            />
           )}
           {terminalOpen && !ended && (
             <Suspense fallback={null}>

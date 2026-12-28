@@ -2,7 +2,6 @@ package com.beaconremote.host
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -61,6 +60,11 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val identity = Identity(this)
         if (!identity.paired || !identity.wantsAvailable) return
+        // An alert needs no service: it is fetched and shown here. If that fails, the next presence brings it.
+        if (message.data["k"] == "alerts") {
+            runCatching { Alerts.show(this, identity, identity.accessBinding()) }
+            return
+        }
         // Stopped by its person in Android's own list of active apps: only they start it again.
         if (!AvailabilityService.alive && stoppedByPerson()) return
         // Android allows a service to start from an urgent message. When it lowered this one's urgency, the person is
@@ -68,7 +72,8 @@ class PushService : FirebaseMessagingService() {
         if (runCatching { AvailabilityService.poke(this) }.isFailure) {
             val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             AvailabilityService.channels(this)
-            getSystemService(NotificationManager::class.java).notify(
+            AvailabilityService.ask(
+                this,
                 AvailabilityService.WAITING,
                 NotificationCompat.Builder(this, AvailabilityService.REQUEST)
                     .setSmallIcon(R.drawable.ic_stat_beacon)
@@ -76,9 +81,8 @@ class PushService : FirebaseMessagingService() {
                     .setContentText("Tap to check for a request.")
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setContentIntent(open)
-                    .setTimeoutAfter(120_000)
-                    .setAutoCancel(true)
-                    .build(),
+                    .setAutoCancel(true),
+                120_000,
             )
         }
     }

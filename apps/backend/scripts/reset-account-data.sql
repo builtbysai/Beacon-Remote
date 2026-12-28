@@ -17,7 +17,7 @@ DECLARE
     'support_messages','wake_requests','machine_restarts','boot_agents',
     'signin_endpoints','signin_leases','passkeys','signin_links',
     'viewer_browsers','viewer_approvals','account_notices',
-    'error_reports','event_log','push_registrations'
+    'error_reports','event_log','push_registrations','phone_alerts','connections'
   ];
   present text[];
   item text;
@@ -62,6 +62,9 @@ BEGIN
     SELECT FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
       JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE n.nspname='public' AND c.relname=ANY(present) AND NOT t.tgisinternal
+        -- The history triggers (migration 047) write only to tables listed here.
+        AND (c.relname,t.tgname) NOT IN (('signin_leases','connection_started'),('signin_leases','connection_ended'),
+          ('signin_leases','connection_removed'),('view_sessions','session_ended'))
   ) THEN
     RAISE EXCEPTION 'Reset refused: cross-scope dependencies or custom triggers need review';
   END IF;

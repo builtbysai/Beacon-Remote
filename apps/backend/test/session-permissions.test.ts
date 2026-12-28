@@ -53,7 +53,7 @@ test("permission prompts only accept decisions from the current machine before e
   assert.equal(events.length, 0);
   requests.receive("viewer", ask, false);
   assert.equal(events.pop()?.message.type, "permission-unavailable");
-  now += 30_000;
+  now += 60_000;
   requests.receive("machine", decision, false);
   assert.deepEqual(
     events

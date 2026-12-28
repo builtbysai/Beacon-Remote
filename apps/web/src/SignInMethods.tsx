@@ -1,3 +1,5 @@
+import { fullDate } from "./day-groups.js";
+import { ProofFields, proofFailure, proofOf, useProof } from "./Proof.js";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   startAuthentication,
@@ -297,11 +299,76 @@ export function deviceName(agent: string): string {
   return browser ? `${system}, ${browser}` : system;
 }
 
+function PasswordChange({
+  onSaved,
+  onCancel,
+}: {
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const proof = useProof();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setBusy(true);
+    setError("");
+    try {
+      await api("account/password", {
+        ...proofOf(form),
+        next: String(new FormData(form).get("next") ?? ""),
+      });
+      onSaved();
+    } catch (failure) {
+      setError(
+        failure instanceof ApiError && failure.status === 422
+          ? "That password is in a known data leak. Choose another one."
+          : proofFailure(failure, "The current password or code did not work."),
+      );
+      setBusy(false);
+    }
+  }
+  if (!proof) return <p role="status">Loading…</p>;
+  return (
+    <form className="mfa-form password-change" onSubmit={save}>
+      <ProofFields proof={proof} />
+      <label>
+        New password
+        <input
+          name="next"
+          type="password"
+          autoComplete="new-password"
+          placeholder="8 characters or more"
+          minLength={8}
+          maxLength={512}
+          required
+        />
+      </label>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <button disabled={busy}>{busy ? "Saving…" : "Save password"}</button>
+      <button
+        type="button"
+        className="secondary"
+        disabled={busy}
+        onClick={onCancel}
+      >
+        Cancel
+      </button>
+    </form>
+  );
+}
+
 export function SignInSettings() {
   const [methods, setMethods] = useState<Methods | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(settingsNote);
+  const [newPassword, setNewPassword] = useState(false);
   useEffect(() => {
     settingsNote = "";
     void load();
@@ -376,7 +443,9 @@ export function SignInSettings() {
               <li key={passkey.id}>
                 <strong>Passkey: {passkey.name}</strong>
                 <span>
-                  Added {new Date(passkey.createdAt).toLocaleDateString()}
+                  {passkey.lastUsedAt
+                    ? `Last used ${fullDate(passkey.lastUsedAt)}`
+                    : `Added ${fullDate(passkey.createdAt)}`}
                 </span>
                 <button
                   className="secondary"
@@ -401,13 +470,28 @@ export function SignInSettings() {
             )}
             <li>
               <strong>Password</strong>
-              <span>
-                {methods.password
-                  ? "Set. Change it with Forgot password on the sign-in page."
-                  : "None. You don’t need one."}
-              </span>
+              <span>{methods.password ? "Set" : "None needed"}</span>
+              <button
+                className="secondary"
+                disabled={busy}
+                aria-expanded={newPassword}
+                onClick={() => setNewPassword(!newPassword)}
+              >
+                {methods.password ? "Change" : "Add"}
+              </button>
             </li>
           </ul>
+          {newPassword && (
+            <PasswordChange
+              onCancel={() => setNewPassword(false)}
+              onSaved={() => {
+                setNewPassword(false);
+                setError("");
+                setNotice("Password saved. Other browsers were signed out.");
+                void load();
+              }}
+            />
+          )}
           {passkeys() && (
             <button disabled={busy} onClick={() => void add()}>
               Add a passkey

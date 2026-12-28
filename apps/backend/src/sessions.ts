@@ -184,9 +184,15 @@ const signal = z.discriminatedUnion("type", [
       control: z.boolean().optional(),
     })
     .strict(),
-  // The person at the computer paused or resumed sharing; the viewer is told so it can say why the
-  // picture stopped.
-  z.object({ type: z.literal("paused"), paused: z.boolean() }).strict(),
+  // The person at the computer paused or resumed sharing, or Windows asks them for an administrator (`prompt`); the
+  // viewer is told so it can say why the picture stopped.
+  z
+    .object({
+      type: z.literal("paused"),
+      paused: z.boolean(),
+      prompt: z.boolean().optional(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal("renew"),
@@ -288,7 +294,7 @@ export async function registerSessions(
       return reply.code(400).send({ error: "Invalid session filter" });
     if (!enabled) return { available: false, sessions: [] };
     const result = await pool.query(
-      `SELECT s.id, m.name AS "machineName", s.source, s.capability,
+      `SELECT s.id, m.name AS "machineName", s.machine_id AS "machineId", m.phone, s.ended_at AS "endedAt", s.source, s.capability,
        CASE WHEN NOT ${liveDuration("s")} AND s.status IN ('requested','connecting','active') THEN 'expired' ELSE s.status END AS status,
        s.created_at AS "createdAt", s.expires_at AS "expiresAt",
        CASE WHEN s.account_id<>$1 THEN (SELECT CASE WHEN guest_expires_at IS NOT NULL THEN 'Guest helper (no account)' ELSE email END FROM accounts WHERE id=s.account_id) END AS "controller",
@@ -306,7 +312,21 @@ export async function registerSessions(
        ORDER BY s.created_at DESC,s.id LIMIT 100`,
       [account, query.data.machineId ?? null],
     );
-    return { available: true, sessions: result.rows };
+    // Connections to the owner's own computers without asking there run on a sign-in lease.
+    const connections = await pool.query(
+      `SELECT c.id, m.name AS "machineName", c.machine_id AS "machineId", m.phone, 'desktop' AS source, 'desktop:control' AS capability,
+       CASE WHEN l.id IS NULL THEN 'ended' ELSE 'active' END AS status,
+       c.created_at AS "createdAt", NULL AS "expiresAt", c.ended_at AS "endedAt", true AS direct
+       FROM connections c JOIN machines m ON m.id=c.machine_id
+       LEFT JOIN signin_leases l ON l.id=c.lease_id AND l.ended_at IS NULL AND l.expires_at>now()
+       WHERE c.account_id=$1 AND ($2::uuid IS NULL OR c.machine_id=$2)
+       ORDER BY c.created_at DESC,c.id LIMIT 100`,
+      [account, query.data.machineId ?? null],
+    );
+    const sessions = [...result.rows, ...connections.rows]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, 100);
+    return { available: true, sessions };
   });
   // The viewer reports a few measured numbers every so often while a session runs. Only the session's own
   // viewer may add them, at most one sample every eight seconds and a bounded number per session.

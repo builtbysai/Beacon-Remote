@@ -264,7 +264,7 @@ try {
     await wait("document.querySelector('.device-name')");
     await click(`#device-${id}`);
     await wait(
-      "document.activeElement?.getAttribute('aria-label')==='Close computer details'",
+      "document.activeElement?.getAttribute('aria-label')==='Close device details'",
     );
     // The identity key's short code sits under the device id on the More tab.
     await click("#inspector-tab-more");
@@ -337,7 +337,7 @@ try {
       for (const route of ["computers", "sessions", "activity"]) {
         await browser.goto(`${origin}/#${route}`);
         await wait(
-          `document.querySelector('h1')?.textContent==='${route[0].toUpperCase() + route.slice(1)}'`,
+          `document.querySelector('h1')?.textContent==='${route === "computers" ? "Devices" : route[0].toUpperCase() + route.slice(1)}'`,
         );
         if (route === "computers") {
           await wait("document.querySelector('.device-name')");
@@ -390,7 +390,7 @@ try {
     for (const route of ["computers", "sessions", "activity"]) {
       await browser.goto(`${origin}/#${route}`);
       await wait(
-        "/No (computers|sessions|activity)/i.test(document.body.innerText)",
+        "/No (devices|sessions|activity)/i.test(document.body.innerText)",
       );
       await shot(`${route}-empty`);
     }
@@ -526,7 +526,7 @@ try {
     ]) {
       await browser.goto(`${origin}/#${route}`);
       await wait(
-        `document.querySelector('h1')?.textContent===${JSON.stringify(route[0].toUpperCase() + route.slice(1))}`,
+        `document.querySelector('h1')?.textContent===${JSON.stringify(route === "computers" ? "Devices" : route[0].toUpperCase() + route.slice(1))}`,
       );
       if (route === "computers") {
         await click(`#device-${id}`);
@@ -559,10 +559,11 @@ try {
       await shot(`${route}-browser-200pct`);
       const tree = await browser.command("Accessibility.getFullAXTree");
       assert.ok(
-        tree.result.nodes.some(
-          (node) =>
-            node.role?.value === "heading" &&
-            node.name?.value === route[0].toUpperCase() + route.slice(1),
+        tree.result.nodes.some((node) =>
+          node.role?.value === "heading" &&
+          (node.name?.value === route) === "computers"
+            ? "Devices"
+            : route[0].toUpperCase() + route.slice(1),
         ),
         `Missing accessible heading: ${route}`,
       );

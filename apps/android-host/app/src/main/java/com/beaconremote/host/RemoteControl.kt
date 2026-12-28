@@ -17,6 +17,8 @@ class RemoteControl(
     width: Int,
     height: Int,
     private val allowed: () -> Boolean,
+    /** No while the person holding the phone is being asked something: whoever is connected must not answer for them. */
+    private val mayTouch: () -> Boolean,
     /** Offers a copied file to the viewer through the files channel (the viewer saves it as a download). */
     private val offerFile: (android.net.Uri) -> Unit = {},
     /** Opens or closes the viewer's voice on the phone's speaker; returns what happened: on, off, locked or disabled. */
@@ -26,6 +28,8 @@ class RemoteControl(
     private var talking = false
     // Whether the phone is locked, told to the viewer whenever it changes (so Unlock appears only at the lock screen).
     private var lastLocked: Boolean? = null
+    private var lastDark: Boolean? = null
+    private var awake: ScreenAwake? = null
     // The screen's size in pixels; changes when the phone is turned (see [resize]).
     private var width = width
     private var height = height
@@ -172,6 +176,7 @@ class RemoteControl(
                 open = true
                 lastMessage = SystemClock.elapsedRealtime()
                 sendGeometry()
+                awake = ControlService.instance?.let { ScreenAwake(it) }?.also { it.used(lastMessage) }
                 onState(true)
             }
             DataChannel.State.CLOSED, DataChannel.State.CLOSING -> stop()
@@ -234,9 +239,12 @@ class RemoteControl(
     fun quietCheck() {
         val quiet = SystemClock.elapsedRealtime() - lastMessage
         val locked = ControlService.instance?.let { it.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked }
-        if (locked != null && locked != lastLocked) {
+        // Not before the line is open: said too early it is lost, and Unlock is never offered.
+        val dark = awake?.dark ?: false
+        if (open && locked != null && (locked != lastLocked || dark != lastDark)) {
             lastLocked = locked
-            runCatching { sendJson(JSONObject().put("type", "lock").put("locked", locked)) }
+            lastDark = dark
+            runCatching { sendJson(JSONObject().put("type", "lock").put("locked", locked).put("dark", dark)) }
         }
         // Talking stops the moment the phone locks.
         if (talking && ControlService.instance?.let { it.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked } == true) setTalk(false)
@@ -266,6 +274,8 @@ class RemoteControl(
         release()
         touch?.close()
         touch = null
+        awake?.release()
+        awake = null
         if (!wasOpen) return
         if (talking) runCatching { onTalk(false) }
         talking = false
@@ -287,6 +297,18 @@ class RemoteControl(
 
     private fun apply(input: JSONObject) {
         val service = ControlService.instance ?: return
+        val touches = touches(
+            input.optString("type"), input.optBoolean("down"), input.optString("button"),
+            input.optInt("scanCode").takeIf { input.optBoolean("extended") }, input.optBoolean("paste"),
+        )
+        if (touches && !mayTouch()) return release()
+        val type = input.optString("type")
+        if (touches || type == "nav" || type.startsWith("unlock_")) {
+            val dark = awake?.dark == true
+            awake?.used(SystemClock.elapsedRealtime())
+            // The press that turns the screen on does nothing else, as on the phone itself.
+            if (dark && !type.startsWith("unlock_")) return release()
+        }
         when (input.optString("type")) {
             "move_pointer" -> {
                 pointerX = input.getInt("x").coerceIn(0, width - 1)
@@ -297,7 +319,7 @@ class RemoteControl(
                 val isDown = input.getBoolean("down")
                 when (input.getString("button")) {
                     "left" -> if (isDown && !down) {
-                        val stream = touch ?: NativeTouchStream(service, { open && allowed() },
+                        val stream = touch ?: NativeTouchStream(service, { open && allowed() && mayTouch() },
                             { release() }, { fail("Android refused touch dispatch") }).also { touch = it }
                         PerfProbe.noteTouchDown()
                         down = stream.press(pointerX, pointerY)
@@ -362,6 +384,7 @@ class RemoteControl(
                     clipboardHtml.setLength(0)
                     if (text.isNotEmpty() && service.writeClipboardText(text, html)) {
                         lastClipboard = text
+                        if (input.optBoolean("paste")) service.paste()
                         Log.i(TAG, "Clipboard written from the viewer: ${text.length} characters")
                     }
                 }
@@ -452,6 +475,16 @@ class RemoteControl(
 
     companion object {
         const val TAG = "BeaconHost"
+
+        /** Presses, scrolls and types on the screen. Home, Back and letting go do not: they lead away from a question. */
+        fun touches(type: String, down: Boolean = false, button: String = "", extendedKey: Int? = null, paste: Boolean = false): Boolean =
+            when (type) {
+                "button" -> down && button == "left"
+                "scroll", "type_text" -> true
+                "key" -> down && extendedKey != 0x47
+                "clipboard_write" -> paste
+                else -> false
+            }
         const val MAX_MESSAGE = 2048
         const val MAX_PER_SECOND = 500
 

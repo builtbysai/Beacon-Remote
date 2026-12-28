@@ -19,17 +19,20 @@ data class LivePermissionPrompt(
 
 /** Written on the signaling worker. The channel workers read approval for their own peer generation. */
 internal class LivePermissionRequest {
-    private var pending: LivePermissionPrompt? = null
+    @Volatile private var pending: LivePermissionPrompt? = null
     private var deadline = 0L
     private var locallyApproved = false
     @Volatile private var approved = emptyMap<LivePermission, Long>()
+
+    /** A question is in front of the person at the phone. */
+    val asking get() = pending != null
 
     fun allowed(generation: Long, scope: LivePermission): Boolean = approved[scope] == generation
     fun find(id: String, generation: Long): LivePermissionPrompt? =
         pending?.takeIf { it.id == id && it.generation == generation }
 
     fun begin(prompt: LivePermissionPrompt, now: Long): Boolean {
-        if (pending != null || allowed(prompt.generation, prompt.scope) || prompt.timeoutMs !in 1..30_000) return false
+        if (pending != null || allowed(prompt.generation, prompt.scope) || prompt.timeoutMs !in 1..60_000) return false
         pending = prompt
         deadline = now + prompt.timeoutMs
         locallyApproved = false

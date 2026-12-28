@@ -1,11 +1,16 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Empty } from "./Characters.js";
 import { api } from "./api.js";
-import { when } from "./when.js";
+import { byDay, clock, lasted } from "./day-groups.js";
 
 export type SessionRecord = {
   id: string;
   machineName: string;
+  machineId?: string;
+  phone?: boolean;
+  endedAt?: string | null;
+  // The usual connection to a computer of one's own, without asking there.
+  direct?: boolean;
   source: "desktop" | "synthetic";
   capability?: "desktop:view" | "desktop:control";
   status: string;
@@ -25,11 +30,15 @@ export type SessionRecord = {
   } | null;
 };
 
-export function qualityLine(quality: SessionRecord["quality"]): string {
+export function qualityLine(
+  quality: SessionRecord["quality"],
+  phone = false,
+): string {
   if (!quality) return "—";
   return [
     quality.route,
-    quality.height ? `${quality.height}p` : null,
+    // A phone is held upright: its height would read as a far sharper picture than it is.
+    quality.height && !phone ? `${quality.height}p` : null,
     quality.fps ? `${quality.fps} fps` : null,
     quality.rttMs === null ? null : `${quality.rttMs} ms`,
     quality.lossPct && quality.lossPct >= 0.5
@@ -136,11 +145,14 @@ export function SessionHistory() {
         !["requested", "connecting", "active"].includes(session.status),
     ) ?? [];
 
-  async function stopSession(id: string) {
+  async function stopSession({ id, direct, machineId }: SessionRecord) {
     setStopping(id);
     setError("");
     try {
-      await api(`sessions/${id}/stop`, {});
+      await api(
+        direct ? `machines/${machineId}/disconnect` : `sessions/${id}/stop`,
+        {},
+      );
       setRefresh((value) => value + 1);
     } catch {
       setError("Could not stop it. Try again.");
@@ -192,7 +204,7 @@ export function SessionHistory() {
                             ? "Mouse and keyboard"
                             : "View only"
                           : "Video test"}
-                        {session.expiresAt === null
+                        {session.expiresAt === null && !session.direct
                           ? session.status === "active"
                             ? " · Until stopped"
                             : " · Approval expires after two minutes"
@@ -202,7 +214,7 @@ export function SessionHistory() {
                     <button
                       className="secondary"
                       disabled={stopping === session.id}
-                      onClick={() => void stopSession(session.id)}
+                      onClick={() => void stopSession(session)}
                     >
                       {stopping === session.id ? "Stopping…" : "Stop"}
                     </button>
@@ -213,67 +225,77 @@ export function SessionHistory() {
           )}
           {recent.length === 0 && active.length === 0 ? (
             <Empty title="No sessions yet" tone="sun">
-              Connect to a computer and its session shows up here.
+              Connect to a device and it shows up here.
             </Empty>
           ) : (
             recent.length > 0 && (
               <section className="session-recent" aria-label="Recent sessions">
-                <h2 className="list-label">Recent</h2>
-                <ol className="session-rows session-cards">
-                  {recent.map((session) => (
-                    <li key={session.id} data-result={session.status}>
-                      <svg
-                        className="session-icon"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        {session.capability === "desktop:control" ? (
-                          <path d="m6 3 12 8-5.5 1.5L10 18 6 3Z" />
-                        ) : (
-                          <>
-                            <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
-                            <circle cx="12" cy="12" r="2.8" />
-                          </>
-                        )}
-                      </svg>
-                      <div>
-                        <strong>{session.machineName}</strong>
-                        {session.controller && (
-                          <span>{session.controller}</span>
-                        )}
-                        <span>
-                          {session.source === "desktop"
-                            ? session.capability === "desktop:control"
-                              ? "Control"
-                              : "View only"
-                            : "Video test"}
-                          {session.status === "ended"
-                            ? ""
-                            : ` · ${sessionState(session.status)}`}
-                          {session.quality
-                            ? ` · ${qualityLine(session.quality)}`
-                            : ""}
-                        </span>
-                        {diagnosis(session.quality) && (
-                          <small className="session-hint">
-                            {diagnosis(session.quality)}
-                          </small>
-                        )}
-                      </div>
-                      <time
-                        dateTime={session.createdAt}
-                        title={new Date(session.createdAt).toLocaleString()}
-                      >
-                        {when(session.createdAt)}
-                      </time>
-                    </li>
-                  ))}
-                </ol>
+                {byDay(recent, ({ createdAt }) => createdAt).map((group) => (
+                  <Fragment key={group.day}>
+                    <h2 className="list-label">{group.day}</h2>
+                    <ol className="session-rows session-cards">
+                      {group.items.map((session) => (
+                        <li key={session.id} data-result={session.status}>
+                          <svg
+                            className="session-icon"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            {session.capability === "desktop:control" ? (
+                              <path d="m6 3 12 8-5.5 1.5L10 18 6 3Z" />
+                            ) : (
+                              <>
+                                <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+                                <circle cx="12" cy="12" r="2.8" />
+                              </>
+                            )}
+                          </svg>
+                          <div>
+                            <strong>{session.machineName}</strong>
+                            {session.controller && (
+                              <span>{session.controller}</span>
+                            )}
+                            <span>
+                              {session.source === "desktop"
+                                ? session.capability === "desktop:control"
+                                  ? "Control"
+                                  : "View only"
+                                : "Video test"}
+                              {[
+                                "",
+                                session.status === "ended"
+                                  ? lasted(session.createdAt, session.endedAt)
+                                  : sessionState(session.status),
+                                session.quality &&
+                                  qualityLine(session.quality, session.phone),
+                              ]
+                                .filter(
+                                  (part) => part !== null && part !== undefined,
+                                )
+                                .join(" · ")}
+                            </span>
+                            {diagnosis(session.quality) && (
+                              <small className="session-hint">
+                                {diagnosis(session.quality)}
+                              </small>
+                            )}
+                          </div>
+                          <time
+                            dateTime={session.createdAt}
+                            title={new Date(session.createdAt).toLocaleString()}
+                          >
+                            {clock(session.createdAt)}
+                          </time>
+                        </li>
+                      ))}
+                    </ol>
+                  </Fragment>
+                ))}
               </section>
             )
           )}

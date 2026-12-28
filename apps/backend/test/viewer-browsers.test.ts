@@ -222,6 +222,28 @@ test(
       assert.deepEqual(after, { approvals: [], removed: [text(second)] });
       assert.equal((await add(0, second)).statusCode, 410);
       assert.equal((await approve(0, approval(first, second))).statusCode, 400);
+
+      // Another new browser: the owner is told once that it waits. The first ones had nobody to be approved by.
+      const third = pair();
+      assert.equal((await add(0, third)).statusCode, 200);
+      assert.equal((await add(0, third)).statusCode, 200);
+      let waiting: string[][] = [];
+      for (let tries = 0; tries < 50 && !waiting.length; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        waiting = (
+          await pool.query<{ detail: string[] }>(
+            "SELECT detail FROM account_notices WHERE account_id=$1 AND kind='browser-waiting'",
+            [account],
+          )
+        ).rows.map((row) => row.detail);
+      }
+      assert.deepEqual(waiting, [["Browser 0"]]);
+      // The last one used comes first.
+      assert.equal(
+        (await call("GET", "/api/browsers", as(0))).json().browsers[0]
+          .viewerKey,
+        text(third),
+      );
     } finally {
       await app?.close();
       await pool.end();

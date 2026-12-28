@@ -55,22 +55,65 @@ impl Authority {
                 crate::capture::desktop_receives_input()
             }
     }
-    /// Whether it is over for good; when neither live nor ended, the desktop is locked and nothing is served.
+    /// Whether it is over for good; when neither live nor ended, nothing is served for now: the desktop is locked, or
+    /// the one connection has not been renewed for a moment (a busy computer) and goes on once it is.
     pub fn ended(&self) -> bool {
-        !self.live() && !(self.waits_for_unlock && self.holds())
+        if self.waits_for_unlock {
+            let silent = (self.epoch.elapsed().as_millis() as u64)
+                .saturating_sub(self.lease.load(Ordering::Acquire));
+            !self.stands() || silent >= LONGEST_SILENCE_MS
+        } else {
+            // An administrator prompt is a pause (ADR 0096); losing the desktop to anything else ends it.
+            !self.live() && !(self.holds() && crate::pause::at_prompt())
+        }
     }
     fn holds(&self) -> bool {
-        self.session_active.load(Ordering::Acquire)
-            && self.peer_active.load(Ordering::Acquire)
-            && self.connected.load(Ordering::Acquire)
-            && self.viewer_generation.load(Ordering::Acquire) == self.generation
-            && self.deadline.is_none_or(|end| Instant::now() < end)
+        self.stands()
             && remaining(
                 self.lease.load(Ordering::Acquire),
                 self.epoch.elapsed().as_millis() as u64,
             )
             .is_some()
     }
+    fn stands(&self) -> bool {
+        self.session_active.load(Ordering::Acquire)
+            && self.peer_active.load(Ordering::Acquire)
+            && self.connected.load(Ordering::Acquire)
+            && self.viewer_generation.load(Ordering::Acquire) == self.generation
+            && self.deadline.is_none_or(|end| Instant::now() < end)
+    }
+}
+/// How long the one console connection may go without a renewal before its tools end instead of waiting.
+const LONGEST_SILENCE_MS: u64 = 20_000;
+#[cfg(test)]
+#[test]
+fn a_moment_without_renewal_stops_the_tools_but_does_not_end_them() {
+    let authority = |silent: u64, waits_for_unlock| Authority {
+        last_activity: Arc::default(),
+        session: "test".into(),
+        display_id: None,
+        deadline: None,
+        epoch: Instant::now() - Duration::from_millis(silent + 1),
+        lease: Arc::new(AtomicU64::new(1)),
+        session_active: Arc::new(AtomicBool::new(true)),
+        peer_active: Arc::new(AtomicBool::new(true)),
+        connected: Arc::new(AtomicBool::new(true)),
+        viewer_generation: Arc::new(AtomicU64::new(1)),
+        generation: 1,
+        end_session_on_input_loss: false,
+        waits_for_unlock,
+    };
+    let stalled = authority(5_000, true);
+    assert!(!stalled.live() && !stalled.ended());
+    stalled.lease.store(5_000, Ordering::Release);
+    assert!(!stalled.ended());
+    assert!(authority(LONGEST_SILENCE_MS, true).ended());
+    // Everywhere else a lapse ends them.
+    assert!(authority(5_000, false).ended());
+    // The connection itself being over ends them at once.
+    let over = authority(0, true);
+    over.session_active.store(false, Ordering::Release);
+    assert!(over.ended());
 }
 struct EndAuthority<'a>(&'a Authority);
 impl Drop for EndAuthority<'_> {
@@ -110,16 +153,23 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
     // held keys and buttons released at once, but its control continues if it comes back soon.
     let mut quiet = false;
     let mut drove = false;
+    let mut was_paused = false;
     loop {
         tokio::select! {
             _ = tick.tick() => {
                 // Before channel opening allow ICE setup; after opening, any loss
                 // of input authority releases held state, without waiting for input.
-                if !authority.session_active.load(Ordering::Acquire) || !authority.peer_active.load(Ordering::Acquire) || authority.deadline.is_some_and(|end| Instant::now() >= end) || (opened && (!authority.live() || last_message.elapsed() >= Duration::from_secs(30))) { return Ok(()); }
+                if !authority.session_active.load(Ordering::Acquire) || !authority.peer_active.load(Ordering::Acquire) || authority.deadline.is_some_and(|end| Instant::now() >= end) || (opened && (authority.ended() || last_message.elapsed() >= Duration::from_secs(30))) { return Ok(()); }
                 if opened && !quiet && last_message.elapsed() >= Duration::from_millis(1500) {
                     desktop.release_held();
                     quiet = true;
                 }
+                // What could not be let go at a Windows prompt is let go right after it.
+                let paused = crate::pause::is_paused();
+                if was_paused && !paused {
+                    desktop.release_held();
+                }
+                was_paused = paused;
                 // Control moved to someone else: nothing may stay pressed on their desktop.
                 if drove && !crate::driver::is_driving() {
                     desktop.release_held();
@@ -132,7 +182,7 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
             }
             event = channel.poll() => match event {
                 Some(DataChannelEvent::OnOpen) => {
-                    if !authority.live() { return Err(()); }
+                    if authority.ended() { return Err(()); }
                     let lifetime = remaining(authority.lease.load(Ordering::Acquire), authority.epoch.elapsed().as_millis() as u64).ok_or(())?;
                     desktop.start(authority.session.clone(), authority.session.clone(), lifetime, Instant::now()).map_err(|_| ())?;
                     tokio::time::timeout(Duration::from_millis(500), channel.send_text(&geometry.to_string())).await.map_err(|_| ())?.map_err(|_| ())?;
@@ -140,7 +190,7 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
                     last_message = Instant::now();
                 }
                 Some(DataChannelEvent::OnMessage(message)) => {
-                    if !opened || !authority.live() || !message.is_string || message.data.len() > 2048 { return Err(()); }
+                    if !opened || authority.ended() || !message.is_string || message.data.len() > 2048 { return Err(()); }
                     if rate_start.elapsed() >= Duration::from_secs(1) { rate_start = Instant::now(); messages = 0; }
                     messages += 1;
                     last_message = Instant::now();
@@ -158,7 +208,10 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
                     if !crate::driver::is_driving() {
                         continue;
                     }
-                    desktop.input(&body.session_id, &body.lease_id, &body.input, Instant::now()).map_err(|_| ())?;
+                    desktop.input(&body.session_id, &body.lease_id, &body.input, Instant::now()).or_else(|_| {
+                        // A prompt came up under this very press.
+                        if crate::pause::at_prompt() { Ok(()) } else { Err(()) }
+                    })?;
                     if !matches!(body.input, Input::KeepAlive) {
                         authority.last_activity.store(authority.epoch.elapsed().as_millis() as u64,Ordering::Release);
                     }

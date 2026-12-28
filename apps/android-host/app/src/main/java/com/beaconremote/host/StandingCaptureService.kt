@@ -33,7 +33,7 @@ class StandingCaptureService : Service() {
             return START_NOT_STICKY
         }
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Fast screen sharing", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Smooth video", NotificationManager.IMPORTANCE_LOW))
         ServiceCompat.startForeground(this, NOTIFICATION, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         val started = StandingScreen.start(this, resultCode, data) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -53,8 +53,8 @@ class StandingCaptureService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_beacon)
-            .setContentTitle("Fast screen sharing is on")
-            .setContentText("Nothing is sent until someone connects.")
+            .setContentTitle("Smooth video is on")
+            .setContentText("Your screen is sent only while someone is connected.")
             .setOngoing(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, "Turn off", stop)

@@ -284,6 +284,8 @@ mod server_label_tests {
     }
 }
 
+pub use update::build as installed_build;
+
 /// A newer signed build of this host (ADR 0028). Nothing is downloaded until the person asks.
 pub struct UpdateOffer(update::Feed);
 impl UpdateOffer {
@@ -1315,6 +1317,12 @@ pub fn cli() -> Result<(), HostError> {
         }
         // Started by the uninstaller after the owner removed this computer; does nothing to an ordinary installation.
         "removal-finish" => finish_removal(),
+        // Started by the uninstaller when its person removes Beacon Remote here: the computer leaves the owner's list.
+        // An error means that the server could not be told.
+        "leave" => match load_identity() {
+            Ok(identity) => confirm_removal(&identity).map(|_| ()),
+            Err(_) => Ok(()),
+        },
         "run" => {
             let (status, _receiver) = std::sync::mpsc::sync_channel(8);
             run(Arc::new(AtomicBool::new(false)), status)

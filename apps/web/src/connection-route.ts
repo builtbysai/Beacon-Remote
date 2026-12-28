@@ -24,12 +24,15 @@ export function classifyConnectionRoute(
 export function connectionAdvice(
   route: string,
   ice: RTCIceConnectionState,
-  fps: number | null,
+  rttMs: number | null,
+  lossPct: number | null,
 ): string {
   if (ice === "failed") return "Lost · try reconnecting or check the network";
   if (ice === "disconnected") return "Interrupted · reconnecting";
   if (ice === "new" || ice === "checking") return "Connecting…";
-  if (fps !== null && fps < 8) return "Picture is slow · the network is busy";
+  // Not the frame rate: a screen where nothing moves sends hardly any pictures on the best network.
+  if ((rttMs ?? 0) > 300 || (lossPct ?? 0) > 5)
+    return "Slow · the network is busy";
   if (route === "Relayed") return "Good · through the relay";
   if (route === "Direct") return "Good · direct";
   return "Connected";

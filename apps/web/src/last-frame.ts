@@ -26,6 +26,10 @@ export function rememberFrame(machineId: string, frame: string | null) {
   if (frame) frames.set(machineId, frame);
 }
 
+/** Nothing yet: without it, browsers inside Android apps draw a large grey play symbol. */
+export const NO_POSTER =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 export function lastFrame(machineId: string): string | undefined {
   return frames.get(machineId);
 }

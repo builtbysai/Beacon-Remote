@@ -61,6 +61,11 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int) = HostUi.dp(this, value)
+
+    /** The name its person gave this phone in Android, which says more than a model number. */
+    private fun phoneName(): String =
+        android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+            ?.trim()?.take(80)?.ifEmpty { null } ?: Build.MODEL
     private fun color(id: Int) = getColor(id)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -174,7 +179,7 @@ class MainActivity : Activity() {
     private fun renderDeviceCode(origin: String, deviceName: String, code: Api.DevicePairing) {
         root.removeAllViews()
         root.addView(Character(this, Character.Tone.BLUE, Character.Mood.WAVE), LinearLayout.LayoutParams(dp(84), dp(88)).apply { topMargin = dp(12) })
-        root.addView(HostUi.kicker(this, "Type this code in your workspace"))
+        root.addView(HostUi.kicker(this, "Type this code on the website"))
         root.addView(HostUi.headline(this, code.userCode).apply { typeface = HostUi.mono(context); letterSpacing = 0.02f })
         root.addView(HostUi.text(this, "On a computer, open ${origin.removePrefix("https://")}, sign in, choose Add a device, and type this code. Then approve $deviceName.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(16)) })
         root.addView(HostUi.text(this, "Waiting for you to approve it…", 15f, true).apply { tag = "device-code-status"; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
@@ -237,12 +242,14 @@ class MainActivity : Activity() {
     private var fastAsked = false
     private var audioAsked = false
 
-    private fun resumeFastVideo() {
-        if (fastAsked || !identity.paired || !identity.unattended || StandingScreen.active) return
+    private fun resumeFastVideo(tapped: Boolean = false) {
+        if (tapped) { fastAsked = false; audioAsked = false }
+        if (fastAsked || !identity.wantsAvailable || !identity.paired || !identity.unattended || StandingScreen.active) return
         if (Build.VERSION.SDK_INT < 30) return
         // Hearing the phone's sound needs Android's audio-capture permission; it is asked for first, then smooth video.
-        if (!audioAsked && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (!audioAsked && (tapped || !identity.soundAsked) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             audioAsked = true
+            identity.soundAsked = true
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
             return
         }
@@ -260,6 +267,7 @@ class MainActivity : Activity() {
         refreshTask.run()
         // Allowed in Android's settings instead of in its question.
         if (permissionStartsAvailability && identity.paired && notificationsReady()) comeOnline()
+        setupWaits = false
         continueGuidedSetup()
         finishAccessIfWanted()
         handler.postDelayed({ if (!isDestroyed && !isFinishing) resumeFastVideo() }, 1200)
@@ -339,7 +347,11 @@ class MainActivity : Activity() {
         page = id
         render()
         // A new tab starts at its top; a refresh of the same tab keeps the person's place.
-        if (changed) (root.parent as? android.widget.ScrollView)?.let { scroll -> scroll.post { scroll.scrollTo(0, 0) } }
+        if (changed) toTop()
+    }
+
+    private fun toTop() {
+        (root.parent as? android.widget.ScrollView)?.let { scroll -> scroll.post { scroll.scrollTo(0, 0) } }
     }
 
     private fun updateNav() {
@@ -356,6 +368,8 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        // Pairing and being removed start at the top of the other page.
+        if (renderedPaired != identity.paired) toTop()
         renderedPaired = identity.paired
         root.removeAllViews()
         nav.visibility = if (renderedPaired) View.VISIBLE else View.GONE
@@ -406,7 +420,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(HostUi.button(this, "Paste code from clipboard").apply { tag = "pair-paste"; setOnClickListener { pasteFromClipboard() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        val name = fieldBox(R.id.pair_name, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 80).apply { setText(Build.MODEL) }
+        val name = fieldBox(R.id.pair_name, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 80).apply { setText(phoneName()) }
         val code = fieldBox(R.id.pair_code, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, 32).apply {
             hint = "One-use code"
             imeOptions = EditorInfo.IME_ACTION_DONE
@@ -462,7 +476,7 @@ class MainActivity : Activity() {
             val pairingCode = code.text.toString().trim()
             if (origin == null) { server.visibility = View.VISIBLE; serverLabel.visibility = View.VISIBLE; server.error = "Enter a server origin, such as ${PairingText.DEFAULT_SERVER}"; server.requestFocus(); return@setOnClickListener }
             if (deviceName.isEmpty()) { name.error = "Enter a device name"; name.requestFocus(); return@setOnClickListener }
-            if (pairingCode.isEmpty()) { code.error = "Enter the code from your workspace"; code.requestFocus(); return@setOnClickListener }
+            if (pairingCode.isEmpty()) { code.error = "Enter the code from the website"; code.requestFocus(); return@setOnClickListener }
             if (!pairing.compareAndSet(false, true)) return@setOnClickListener
             pairingNotice = null
             listOf(server, name, code, pair).forEach { it.isEnabled = false }
@@ -505,7 +519,7 @@ class MainActivity : Activity() {
                 val origin = Api.validServer(server.text.toString())
                 if (origin == null) { server.visibility = View.VISIBLE; serverLabel.visibility = View.VISIBLE; server.error = "Enter a server origin, such as ${PairingText.DEFAULT_SERVER}"; server.requestFocus(); return@setOnClickListener }
                 identity.unattendedAfterSetup = autoSwitch.isChecked
-                startDeviceCode(origin, name.text.toString().trim().ifEmpty { Build.MODEL })
+                startDeviceCode(origin, name.text.toString().trim().ifEmpty { phoneName() })
             }
         })
         listOf(server, name, code, pair).forEach { it.isEnabled = !pairing.get() }
@@ -524,7 +538,12 @@ class MainActivity : Activity() {
         } else if (!notificationsReady()) {
             permissionStartsAvailability = true
             notificationSettings()
-        } else AvailabilityService.start(this)
+        } else {
+            AvailabilityService.start(this)
+            // Going offline ended the screen capture, so it is offered again at once.
+            fastAsked = false
+            handler.postDelayed({ if (!isDestroyed && !isFinishing) resumeFastVideo() }, 600)
+        }
         refreshStatus()
         render()
     }
@@ -622,12 +641,6 @@ class MainActivity : Activity() {
             unattended -> "Your account connects without asking. Anyone else needs your approval."
             else -> "You approve each request here."
         }
-        val foot = when {
-            paused -> "Resume or Stop at any time"
-            sharing -> "Pause and Stop stay here and in the notification"
-            offline -> "Go online to be reachable again"
-            else -> "Pause and Stop appear here while sharing"
-        }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = "session-card"
@@ -648,7 +661,6 @@ class MainActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         })
         card.addView(TextView(this).apply { text = sub; tag = "session-detail"; textSize = 15f; typeface = HostUi.font(context, 400); setTextColor(soft); alpha = if (onBlue) 0.9f else 1f; setLineSpacing(0f, 1.18f); setPadding(0, dp(8), 0, 0) })
-        card.addView(TextView(this).apply { text = foot; textSize = 13f; typeface = HostUi.bold(context); setTextColor(soft); alpha = if (onBlue) 0.8f else 1f; setPadding(0, dp(12), 0, 0) })
         if (sharing) {
             // Stop is always the most prominent control while someone can see the screen.
             val actions = LinearLayout(this).apply { setPadding(0, dp(14), 0, 0) }
@@ -688,7 +700,7 @@ class MainActivity : Activity() {
      * once after every restart of the app or the phone. Until then this says so and offers the prompt (review R15).
      */
     private fun smoothVideoCard(): LinearLayout? {
-        if (!identity.unattended || StandingScreen.active || Build.VERSION.SDK_INT < 30 || setupSteps().any { !it.done }) return null
+        if (!identity.wantsAvailable || !identity.unattended || StandingScreen.active || Build.VERSION.SDK_INT < 30 || setupSteps().any { !it.done }) return null
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = "smooth-video-card"
@@ -699,7 +711,7 @@ class MainActivity : Activity() {
         card.addView(HostUi.text(this, "Android asks once after each restart. Until then, video is slower and has no sound.", 14f, false, true))
         card.addView(HostUi.button(this, "Turn on smooth video", true).apply {
             tag = "smooth-video-start"
-            setOnClickListener { fastAsked = false; resumeFastVideo() }
+            setOnClickListener { resumeFastVideo(tapped = true) }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return card
     }
@@ -770,7 +782,6 @@ class MainActivity : Activity() {
         })
         root.addView(accessRow)
         root.addView(HostUi.divider(this))
-        root.addView(lockTypeLine())
         root.addView(HostUi.divider(this))
         val steps = setupSteps()
         val left = steps.count { !it.done }
@@ -804,19 +815,6 @@ class MainActivity : Activity() {
         if ("Background running allowed" in missing) parts += "Android may stop Beacon while the screen is off."
         if (identity.unattendedAfterSetup && !identity.unattended) parts += "Turns on when these are done."
         return parts.joinToString(" ")
-    }
-
-    /** What kind of lock the phone has, as far as Beacon has seen: shown under the unlock switch. */
-    private fun lockTypeLine(): TextView {
-        val kind = identity.lastLockKind
-        val secure = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
-        val text = when {
-            !secure -> "This phone has no screen lock."
-            kind.isEmpty() -> "Lock type: not seen yet"
-            else -> "Lock type: " + when (kind) { "pin" -> "PIN"; "pattern" -> "Pattern"; else -> "Password" } +
-                " (last seen " + android.text.format.DateUtils.getRelativeTimeSpanString(identity.lastLockKindAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS) + ")"
-        }
-        return HostUi.text(this, text, 14f, false, true).apply { tag = "lock-type"; setPadding(0, dp(14), dp(24), dp(14)) }
     }
 
     /** One setup step: a check badge when done; otherwise the whole row is a 48 dp+ button that does the step. */
@@ -893,6 +891,12 @@ class MainActivity : Activity() {
             setPadding(0, dp(14), 0, dp(16))
             addView(HostUi.text(this@MainActivity, "Phone sound", 18f, true).apply { setPadding(0, 0, 0, dp(4)) })
             addView(HostUi.text(this@MainActivity, phoneSoundWords(), 14f, false, true).apply { setPadding(0, 0, dp(24), 0) })
+            if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                addView(HostUi.link(this@MainActivity, "Allow sound").apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setOnClickListener { askForSound(4) }
+                })
+            }
         })
         root.addView(HostUi.divider(this))
         val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -906,7 +910,7 @@ class MainActivity : Activity() {
             when {
                 identity.shareMic -> { identity.shareMic = false; render() }
                 granted -> { identity.shareMic = true; render() }
-                else -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+                else -> askForSound(3)
             }
         }
         root.addView(micRow)
@@ -962,10 +966,9 @@ class MainActivity : Activity() {
     }
 
     private fun showDetails() {
-        HostUi.sheet(this) { panel, close ->
+        HostUi.sheet(this) { panel, _ ->
             panel.addView(HostUi.headline(this, "Connection details", 28f))
-            panel.addView(HostUi.text(this, "Your Beacon Remote server", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
-            panel.addView(HostUi.text(this, "Server", 14f, true, true).apply { setPadding(0, 0, 0, dp(6)) })
+            panel.addView(HostUi.text(this, "Version ${BuildConfig.VERSION_NAME}", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(12)) })
             panel.addView(HostUi.divider(this))
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
             row.addView(TextView(this).apply { text = identity.server; textSize = 15f; typeface = HostUi.mono(context); setTextColor(color(R.color.beacon_text)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -976,20 +979,6 @@ class MainActivity : Activity() {
                 }
             })
             panel.addView(row)
-            panel.addView(HostUi.divider(this))
-            panel.addView(TextView(this).apply {
-                text = "Remove device"
-                textSize = 15f
-                typeface = HostUi.bold(context)
-                gravity = Gravity.CENTER_VERTICAL
-                minHeight = dp(48)
-                setTextColor(color(R.color.beacon_danger))
-                setPadding(0, dp(10), 0, 0)
-                isClickable = true
-                isFocusable = true
-                HostUi.role(this, Button::class.java.name)
-                setOnClickListener { close(); confirmRemove() }
-            })
         }.show()
     }
 
@@ -997,7 +986,7 @@ class MainActivity : Activity() {
         HostUi.sheet(this) { panel, close ->
             panel.addView(Character(this, Character.toneFor(identity.machineId), Character.Mood.LOCKED), LinearLayout.LayoutParams(dp(64), dp(66)).apply { bottomMargin = dp(6) })
             panel.addView(HostUi.headline(this, "Remove this phone?", 28f))
-            panel.addView(HostUi.text(this, "Stops sharing and removes this phone. Remove it on the website too.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
+            panel.addView(HostUi.text(this, "It stops sharing and leaves your device list.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
             val buttons = LinearLayout(this)
             buttons.addView(HostUi.button(this, "Cancel").apply { setOnClickListener { close() } }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
             buttons.addView(HostUi.button(this, "Remove device", true).apply {
@@ -1035,8 +1024,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
-        if (requestCode == 3) {
-            identity.shareMic = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        if (requestCode == 3 || requestCode == 4) {
+            val allowed = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            if (requestCode == 3) identity.shareMic = allowed
+            // After a second "no" Android answers without asking; then only its settings page can change it.
+            if (!allowed && results.isNotEmpty() && !refusedOnce && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) openAppInfo()
             render()
             return
         }
@@ -1089,6 +1081,7 @@ class MainActivity : Activity() {
     private fun openAccessibilityPage() {
         val component = ComponentName(this, ControlService::class.java).flattenToString()
         val direct = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra("android.provider.extra.COMPONENT_NAME", component)
+        setupWaits = true
         if (runCatching { startActivity(direct) }.isFailure) startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
@@ -1096,6 +1089,14 @@ class MainActivity : Activity() {
     private fun requestBatteryExemption() {
         val ask = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))
         if (runCatching { startActivity(ask) }.isFailure) startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+
+    private var refusedOnce = false
+
+    private fun askForSound(code: Int) {
+        refusedOnce = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+        identity.soundAsked = true
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), code)
     }
 
     private fun openAppInfo() {
@@ -1124,9 +1125,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, dp(12))
             contentDescription = "$done of ${steps.size} setup steps done"
         }
-        for ((index, step) in steps.withIndex()) {
+        for (index in steps.indices) {
             bars.addView(View(this).apply {
-                background = HostUi.pill(this@MainActivity, color(if (step.done) R.color.beacon_ink else R.color.beacon_line_strong))
+                background = HostUi.pill(this@MainActivity, color(if (index < done) R.color.beacon_ink else R.color.beacon_line_strong))
             }, LinearLayout.LayoutParams(0, dp(5), 1f).apply { if (index > 0) marginStart = dp(5) })
         }
         card.addView(bars)
@@ -1150,7 +1151,7 @@ class MainActivity : Activity() {
         val binding = identity.accessBinding()
         val enable = !identity.unattended && !AccessIntents.fence.pending(binding)
         if (enable && !SharingNotifications.ready(this)) { notificationSettings(); return }
-        if (enable && !UnattendedAccess.ready(this)) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); return }
+        if (enable && !UnattendedAccess.ready(this)) { setupWaits = true; startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); return }
         if (!enable) {
             stopCapture()
             startService(Intent(this, StandingCaptureService::class.java).setAction(StandingCaptureService.ACTION_STOP))
@@ -1195,7 +1196,7 @@ class MainActivity : Activity() {
     /** Everything on a paired screen that can change by itself. When it changes the screen is drawn again. */
     private fun currentSignature(): String = listOf(
         identity.paired, page, HostState.status, HostState.sharing, HostState.paused, HostState.controlling, identity.wantsAvailable,
-        identity.lastLockKind, identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, StandingScreen.active,
+        identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, StandingScreen.active,
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         if (identity.paired) identity.name else "", notificationsReady(),
         ControlService.enabled(this) && ControlService.instance != null,
@@ -1216,6 +1217,11 @@ class MainActivity : Activity() {
     }
 
     private fun unpair() {
+        val leave = Api.leaving(identity)
+        val app = applicationContext
+        Thread {
+            if (!leave()) handler.post { Toast.makeText(app, "No connection. Remove it on the website too.", Toast.LENGTH_LONG).show() }
+        }.start()
         stopCapture()
         startService(Intent(this, AvailabilityService::class.java).setAction(AvailabilityService.ACTION_STOP))
         identity.clear()
@@ -1224,12 +1230,14 @@ class MainActivity : Activity() {
         render()
     }
 
-    private companion object {
-        val pairing = AtomicBoolean(false)
+    companion object {
+        /** The accessibility step is open in Android's settings: once it is on, the app comes back by itself. */
+        @Volatile var setupWaits = false
+        private val pairing = AtomicBoolean(false)
         private const val REQUEST_FAST = 21
         /** The one combined unattended setting, said the same way on pairing and on Access (review R14). */
-        const val UNATTENDED_SUMMARY = "Your account can see, control and unlock this phone without asking. Pause and Stop stay on screen."
-        @Volatile var pairingNotice: String? = null
-        @Volatile var page = "device"
+        private const val UNATTENDED_SUMMARY = "Your account can see, control and unlock this phone without asking. Pause and Stop stay on screen."
+        @Volatile private var pairingNotice: String? = null
+        @Volatile private var page = "device"
     }
 }

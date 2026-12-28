@@ -43,8 +43,8 @@ export function DeviceActions({
       <div className="inspector-revoke">
         <p className="note">
           {machine.uninstalledAt
-            ? "Beacon Remote was removed from this computer."
-            : "Access ended. Beacon Remote uninstalls when the computer is online."}
+            ? "Beacon Remote was removed from this device."
+            : "Access ended. Beacon Remote uninstalls when the device is online."}
         </p>
         <div className="actions">{clear}</div>
       </div>
@@ -71,7 +71,7 @@ export function DeviceActions({
               ? "Session ended"
               : result.online
                 ? "Removal started. Beacon Remote is uninstalling itself."
-                : "Access ended. Beacon Remote uninstalls when the computer is online.",
+                : "Access ended. Beacon Remote uninstalls when the device is online.",
         );
         await onChanged();
       }
@@ -86,55 +86,27 @@ export function DeviceActions({
   const copy: Record<Action, { label: string; text: string; go: string }> = {
     disconnect: {
       label: "Disconnect now",
-      text: "End any session on this computer.",
+      text: "End any session on this device.",
       go: "Disconnect",
     },
     revoke: {
-      label: "Revoke access…",
-      text: "Revoke access? You must add the computer again to connect.",
-      go: "Revoke access",
+      label: "Remove…",
+      text: "Remove it from your account? You must add it again to connect.",
+      go: "Remove",
     },
     restart: {
-      label: "Restart computer…",
+      label: "Restart…",
       text: "Restart in 30 seconds? Unsaved work can be lost.",
       go: "Restart",
     },
     uninstall: {
-      label: "Uninstall and remove…",
-      text: "Revoke access and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
-      go: "Uninstall and remove",
+      label: "Remove and uninstall…",
+      text: "Remove it and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
+      go: "Remove and uninstall",
     },
   };
-  async function wakeUp() {
-    setBusy(true);
-    setError("");
-    setNote("");
-    try {
-      const result = await api<{ via?: string | null }>(
-        `machines/${machine.id}/wake`,
-        {},
-      );
-      setNote(
-        result.via
-          ? `Asked ${result.via} to wake it. It can take a minute.`
-          : "Asked it to wake. It can take a minute.",
-      );
-    } catch {
-      setError("Could not send the wake signal. Try again in a moment.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="inspector-revoke">
-      {machine.canWake && !machine.online && !machine.revokedAt && (
-        <div className="actions">
-          <button disabled={busy} onClick={() => void wakeUp()}>
-            Wake this computer
-          </button>
-        </div>
-      )}
       {asking ? (
         <>
           <p>{copy[asking].text}</p>
@@ -146,7 +118,7 @@ export function DeviceActions({
                 disabled={busy}
                 onChange={(event) => setReconnect(event.target.checked)}
               />
-              Reconnect automatically when this computer returns
+              Reconnect automatically when this device returns
               <span className="field-help"> Uses current permissions.</span>
             </label>
           )}
@@ -175,8 +147,9 @@ export function DeviceActions({
           {(machine.revokedAt
             ? (["uninstall"] as Action[])
             : ([
-                "disconnect",
+                ...(machine.online ? ["disconnect"] : []),
                 ...(machine.online &&
+                !machine.phone &&
                 machine.accessMode === "trusted" &&
                 machine.allowControl
                   ? ["restart"]

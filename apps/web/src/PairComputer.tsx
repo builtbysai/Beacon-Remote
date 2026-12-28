@@ -12,7 +12,13 @@ type Progress = {
 type Invitation = { code: string; deadline: number };
 
 /** The address drawn as a QR code (an SVG of dark squares), for any phone's camera. */
-export function PairingQr({ link }: { link: string }) {
+export function PairingQr({
+  link,
+  label = "QR code of the address",
+}: {
+  link: string;
+  label?: string;
+}) {
   const modules = qrModules(link);
   if (!modules) return null;
   const quiet = 4;
@@ -27,7 +33,7 @@ export function PairingQr({ link }: { link: string }) {
       className="pairing-qr"
       viewBox={`0 0 ${size} ${size}`}
       role="img"
-      aria-label="QR code of the address"
+      aria-label={label}
       shapeRendering="crispEdges"
     >
       <rect width={size} height={size} fill="#fff" />

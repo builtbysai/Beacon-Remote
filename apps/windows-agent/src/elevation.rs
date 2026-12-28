@@ -10,7 +10,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND},
-    Storage::FileSystem::{GetFinalPathNameByHandleW, FILE_SHARE_READ},
+    Storage::FileSystem::{GetFinalPathNameByHandleW, FILE_SHARE_DELETE, FILE_SHARE_READ},
     System::{
         LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32},
         Threading::{GetExitCodeProcess, WaitForSingleObject},
@@ -30,18 +30,27 @@ pub(crate) struct Program {
 }
 impl Program {
     pub(crate) fn open(path: &Path) -> Result<Self, HostError> {
-        let program = Self::hold(path)?;
+        Self::checked(Self::hold(path, FILE_SHARE_READ)?)
+    }
+
+    /// One in a folder that only administrators can change. It needs no lock against being moved, and must not have one:
+    /// a removal, run from this very file, moves it out of the way.
+    pub(crate) fn open_protected(path: &Path) -> Result<Self, HostError> {
+        Self::checked(Self::hold(path, FILE_SHARE_READ | FILE_SHARE_DELETE)?)
+    }
+
+    fn checked(program: Self) -> Result<Self, HostError> {
         beacon_remote_trust::check_publisher(&program.path, &program.file)
             .map_err(|error| error.to_string())?;
         Ok(program)
     }
 
-    fn hold(path: &Path) -> Result<Self, HostError> {
-        // Others may read (Windows has to, to run it); nobody may write, rename or delete it meanwhile. That also keeps
-        // the folders above it in place.
+    fn hold(path: &Path, share: u32) -> Result<Self, HostError> {
+        // Others may read (Windows has to, to run it); nobody may write it and, unless `share` says so, rename or delete
+        // it meanwhile. That also keeps the folders above it in place.
         let file = OpenOptions::new()
             .read(true)
-            .share_mode(FILE_SHARE_READ)
+            .share_mode(share)
             .open(path)
             .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
         // Where the opened file really is, so a link in the path cannot be pointed elsewhere afterwards.
@@ -68,17 +77,23 @@ impl Program {
         let file = wide(&self.path.to_string_lossy());
         let parameters = wide(parameters);
         let verb = wide("runas");
+        let front = own_front_window();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS,
-            hwnd: own_front_window(),
+            hwnd: front,
             lpVerb: verb.as_ptr(),
             lpFile: file.as_ptr(),
             lpParameters: parameters.as_ptr(),
             nShow: 0,
             ..unsafe { std::mem::zeroed() }
         };
-        if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let approved = unsafe { ShellExecuteExW(&mut info) } != 0;
+        // Windows hands the front to whatever lay behind its prompt; the person was here.
+        if !front.is_null() {
+            crate::signin_window::bring_forward(front);
+        }
+        if !approved {
             return None;
         }
         let waited = unsafe { WaitForSingleObject(info.hProcess, u32::MAX) };
@@ -151,7 +166,7 @@ mod tests {
             Program::open(&path).is_err(),
             beacon_remote_trust::available()
         );
-        let mut program = Program::hold(&path).unwrap();
+        let mut program = Program::hold(&path, FILE_SHARE_READ).unwrap();
         assert!(fs::write(&path, b"theirs").is_err());
         assert!(fs::remove_file(&path).is_err());
         assert!(fs::rename(&path, inner.join("aside.exe")).is_err());
@@ -161,6 +176,11 @@ mod tests {
         assert!(program.bytes(3).is_err());
         assert_eq!(program.path.file_name(), path.file_name());
         drop(program);
+        // The protected copy: nobody writes it, and a removal can move it aside while it is held.
+        let held = Program::hold(&path, FILE_SHARE_READ | FILE_SHARE_DELETE).unwrap();
+        assert!(fs::write(&path, b"theirs").is_err());
+        fs::rename(&path, inner.join("aside.exe")).unwrap();
+        drop(held);
         fs::remove_dir_all(folder).unwrap();
     }
 }

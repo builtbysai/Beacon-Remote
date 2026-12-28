@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ViewerPanel } from "./ViewerPanels.js";
 import { validTarget, type Tunnel } from "./port-tunnels.js";
 
 function status(tunnel: Tunnel, ready: boolean) {
@@ -40,90 +41,89 @@ export function TunnelPanel({
   const windows = /Windows NT/.test(navigator.userAgent);
   const valid = validTarget(host.trim(), Number(port));
   return (
-    <section className="tunnel-panel" aria-label="Tunnels">
-      <header>
-        <strong>Tunnels</strong>
-        <button type="button" onClick={onHide}>
-          Hide
-        </button>
-      </header>
-      {windows ? (
-        <>
-          <p>
-            Reach a port on the computer’s network. While it’s open, anyone
-            using this PC can use it.
-          </p>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!valid) return;
-              onOpen(host.trim(), Number(port));
-              setPort("");
-            }}
-          >
-            <label>
-              Device
-              <input
-                value={host}
-                onChange={(event) => setHost(event.target.value)}
-                maxLength={253}
-                spellCheck={false}
-                autoCapitalize="none"
-                title="localhost is the computer itself; or a name or address in its network"
-              />
-            </label>
-            <label>
-              Port
-              <input
-                value={port}
-                onChange={(event) =>
-                  setPort(event.target.value.replace(/\D/g, "").slice(0, 5))
-                }
-                inputMode="numeric"
-                size={6}
-              />
-            </label>
-            <button type="submit" disabled={!valid}>
-              Open tunnel
-            </button>
-          </form>
-        </>
-      ) : (
-        <p>Tunnels need Beacon Remote on this device, on Windows.</p>
-      )}
-      <ul>
-        {tunnels.map((tunnel) => {
-          const local = tunnel.local ? `127.0.0.1:${tunnel.local}` : "";
-          return (
-            <li key={tunnel.slot}>
-              <div>
-                <strong>{local || "…"}</strong> → {tunnel.host}:{tunnel.port}
-                <span role="status">{status(tunnel, ready)}</span>
-              </div>
-              {local && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void navigator.clipboard?.writeText(local).then(
-                      () => setCopied(local),
-                      () => {},
-                    )
+    <ViewerPanel title="Tunnels" onClose={onHide}>
+      <div className="tunnel-panel">
+        {windows ? (
+          <>
+            <p>
+              Reach a port on the computer’s network. While it’s open, anyone
+              using this PC can use it.
+            </p>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!valid) return;
+                onOpen(host.trim(), Number(port));
+                setPort("");
+              }}
+            >
+              <label>
+                Device
+                <input
+                  value={host}
+                  onChange={(event) => setHost(event.target.value)}
+                  maxLength={253}
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  title="localhost is the computer itself; or a name or address in its network"
+                />
+              </label>
+              <label>
+                Port
+                <input
+                  value={port}
+                  onChange={(event) =>
+                    setPort(event.target.value.replace(/\D/g, "").slice(0, 5))
                   }
-                >
-                  {copied === local ? "Copied" : "Copy"}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onCloseTunnel(tunnel.slot)}
-                aria-label={`Close the tunnel to ${tunnel.host}:${tunnel.port}`}
-              >
-                Close
+                  inputMode="numeric"
+                  size={6}
+                />
+              </label>
+              <button type="submit" disabled={!valid}>
+                Open tunnel
               </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+            </form>
+          </>
+        ) : (
+          <p>Tunnels need Beacon Remote on this device, on Windows.</p>
+        )}
+        {tunnels.length > 0 && (
+          <ul>
+            {tunnels.map((tunnel) => {
+              const local = tunnel.local ? `127.0.0.1:${tunnel.local}` : "";
+              return (
+                <li key={tunnel.slot}>
+                  <div>
+                    <strong>{local || "…"}</strong> → {tunnel.host}:
+                    {tunnel.port}
+                    <span role="status">{status(tunnel, ready)}</span>
+                  </div>
+                  {local && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void navigator.clipboard?.writeText(local).then(
+                          () => setCopied(local),
+                          () => {},
+                        )
+                      }
+                    >
+                      {copied === local ? "Copied" : "Copy"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onCloseTunnel(tunnel.slot)}
+                    aria-label={`Close the tunnel to ${tunnel.host}:${tunnel.port}`}
+                  >
+                    Close
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </ViewerPanel>
   );
 }

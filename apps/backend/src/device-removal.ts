@@ -20,7 +20,7 @@ export function registerDeviceRemoval(
     machineId: string,
     message: string,
     signature: string,
-    pendingUninstall?: boolean,
+    leaving?: boolean,
   ) => Promise<boolean>,
   wake: (machineId: string) => void,
   endMachineSessions: (machineId: string) => Promise<void>,
@@ -284,7 +284,8 @@ export function registerDeviceRemoval(
     return { ok: true, online: result.rows[0]!.online === true };
   });
 
-  // The computer confirms it has removed itself, signed with its own key; only while the instruction is live.
+  // A device says it has removed itself, signed with its own key: because the owner asked for it here, or because its
+  // person removed it there. Then it leaves the list as if it had been removed here.
   app.post(
     "/api/agent/uninstall-done",
     { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
@@ -307,15 +308,30 @@ export function registerDeviceRemoval(
         ))
       )
         return reply.code(401).send({ error: "Rejected" });
-      const done = await pool.query<{ account_id: string }>(
-        "UPDATE machines SET uninstalled_at=now() WHERE id=$1 AND uninstalled_at IS NULL RETURNING account_id",
-        [body.data.machineId],
+      const id = body.data.machineId;
+      const done = await pool.query<{
+        account_id: string;
+        name: string;
+        left: boolean;
+        support: boolean;
+      }>(
+        `UPDATE machines m SET uninstalled_at=now(),revoked_at=COALESCE(m.revoked_at,now())
+         FROM (SELECT id,revoked_at IS NULL AS left,support_link_id FROM machines WHERE id=$1 FOR UPDATE) was
+         WHERE m.id=was.id AND m.uninstalled_at IS NULL RETURNING m.account_id,m.name,was.left,was.support_link_id IS NOT NULL AS support`,
+        [id],
       );
-      if (done.rowCount)
-        await pool.query(
-          "INSERT INTO audit_events(account_id,machine_id,action) VALUES ($1,$2,'machine.uninstalled')",
-          [done.rows[0]!.account_id, body.data.machineId],
-        );
+      const gone = done.rows[0];
+      if (!gone) return { ok: true };
+      await pool.query(
+        "INSERT INTO audit_events(account_id,machine_id,action) VALUES ($1,$2,'machine.uninstalled')",
+        [gone.account_id, id],
+      );
+      if (gone.left) {
+        await endMachineSessions(id);
+        await endRelationshipSessions(await syncTeam(pool, gone.account_id));
+        if (!gone.support)
+          void tell(gone.account_id, "computer-removed", [gone.name]);
+      }
       return { ok: true };
     },
   );

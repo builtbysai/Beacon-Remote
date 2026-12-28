@@ -62,17 +62,13 @@ pub enum LivePermission {
 impl LivePermission {
     fn detail(self) -> &'static str {
         match self {
-            Self::Control => "Allow mouse and keyboard for this connection",
-            Self::Files => "Allow sending and receiving files for this connection",
-            Self::Recording => "Allow the viewer to record the shared stream",
-            Self::Drive => "Allow the viewer to use the shared folder for this connection",
-            Self::Print => "Allow the viewer to print on the selected printers for this connection",
-            Self::Clipboard => {
-                "Allow the viewer to set this computer's clipboard for this connection"
-            }
-            Self::UiTree => {
-                "Allow the viewer to read the names of buttons and fields on this screen (never typed text or passwords) for this connection"
-            }
+            Self::Control => "Use the mouse and keyboard",
+            Self::Files => "Send and receive files",
+            Self::Recording => "Record this session",
+            Self::Drive => "Open a folder you choose",
+            Self::Print => "Print on a printer you choose",
+            Self::Clipboard => "Set this computer's clipboard",
+            Self::UiTree => "Read names of buttons and fields, never what is typed",
         }
     }
 }
@@ -167,6 +163,10 @@ impl Link {
     fn desktop_ok(&self) -> bool {
         !self.check_desktop || crate::capture::desktop_receives_input()
     }
+    /// The person's own desktop, or a Windows prompt over it (ADR 0096): sharing and open questions wait for them.
+    fn desktop_theirs(&self) -> bool {
+        self.desktop_ok() || crate::pause::at_prompt()
+    }
 
     /// Fail closed: the host is gone, or said something this helper does not accept.
     fn stop(&self) {
@@ -205,7 +205,8 @@ impl Link {
             ToHelper::Mute { on } => crate::audio::set_muted(on),
             ToHelper::RevokeExtras => {
                 if let Some(shared) = self.session.lock().ok().and_then(|s| s.clone()) {
-                    crate::files_transport::Permissions::default().publish(&shared.extras);
+                    // Everything that was allowed besides seeing and control, whatever it was.
+                    shared.extras.store(0, Ordering::Release);
                 }
             }
             ToHelper::SendFile { path } => {
@@ -266,7 +267,7 @@ impl Link {
 
     /// Asks the host's person one question. Anything but an explicit allow, in time, while still pending, is `None`.
     fn ask(&self, mut prompt: Prompt, pending: &AtomicBool, deadline: Instant) -> Option<Answer> {
-        if !self.hosted() || !self.active.load(Ordering::Acquire) || !self.desktop_ok() {
+        if !self.hosted() || !self.active.load(Ordering::Acquire) || !self.desktop_theirs() {
             return None;
         }
         let id = {
@@ -292,7 +293,7 @@ impl Link {
             if !pending.load(Ordering::Acquire)
                 || !self.active.load(Ordering::Acquire)
                 || Instant::now() >= deadline
-                || !self.desktop_ok()
+                || !self.desktop_theirs()
             {
                 break None;
             }
@@ -331,6 +332,7 @@ impl Link {
             audio: shared.audio.load(Ordering::Acquire),
             paused: crate::pause::is_paused(),
             muted: crate::audio::muted(),
+            more: crate::files_transport::other_extras(shared.extras.load(Ordering::Acquire)),
             recording_active: crate::files::recording(),
             note: wire::clean(&crate::files::note(), 160),
             remaining_ms: shared
@@ -481,7 +483,7 @@ impl Session {
         let Some(link) = link().filter(|link| link.hosted()) else {
             return refuse("No host window to show the sharing card and Stop");
         };
-        if desktop && !link.desktop_ok() {
+        if desktop && !link.desktop_theirs() {
             return refuse("The input desktop is not the one being shared");
         }
         let shared = Arc::new(Shared {
@@ -507,7 +509,7 @@ impl Session {
             while !watch_stop.load(Ordering::Acquire) {
                 let live = watch.active.load(Ordering::Acquire)
                     && watch.deadline().is_none_or(|end| Instant::now() < end)
-                    && (!watch.desktop || watch_link.desktop_ok());
+                    && (!watch.desktop || watch_link.desktop_theirs());
                 if !live {
                     // Say why: a session that ends with no other message is hard to diagnose.
                     let still_active = watch.active.load(Ordering::Acquire);
@@ -775,6 +777,31 @@ mod tests {
             recording: false,
             audio: false,
         })
+    }
+
+    #[test]
+    fn turning_off_takes_back_everything_that_was_allowed() {
+        let (link, _, active) = linked();
+        let shared = Arc::new(Shared {
+            active,
+            connected: Arc::new(AtomicBool::new(true)),
+            control: Arc::new(AtomicBool::new(true)),
+            extras: Arc::new(AtomicU8::new(u8::MAX)),
+            desktop: true,
+            controller: "viewer@example.test".into(),
+            session: "S-0000".into(),
+            audio: AtomicBool::new(false),
+            deadline: Mutex::new(None),
+            shown: AtomicBool::new(true),
+        });
+        *link.session.lock().unwrap() = Some(shared.clone());
+        assert_eq!(
+            link.snapshot(&shared).more,
+            ["shared folder", "printing", "clipboard", "screen text"]
+        );
+        link.handle(&wire::encode(&ToHelper::RevokeExtras));
+        let after = link.snapshot(&shared);
+        assert!(!after.files && !after.recording && after.more.is_empty());
     }
 
     #[test]

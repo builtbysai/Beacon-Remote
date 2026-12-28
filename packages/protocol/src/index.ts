@@ -129,6 +129,8 @@ export const heartbeat = z
     viewers: z.number().int().min(1).max(8).optional(),
     // This computer keeps each person to the tools the owner chose (ADR 0077); left out means it cannot.
     personTools: z.boolean().optional(),
+    // A phone or tablet; left out means a computer.
+    phone: z.literal(true).optional(),
     // This computer can end the owner's connection when it is not used; left out means it cannot.
     idleEnd: z.boolean().optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
@@ -282,6 +284,8 @@ export interface Machine {
   note?: string | null;
   favourite?: boolean;
   canWake?: boolean;
+  /** An Android phone or tablet. */
+  phone?: boolean;
   uninstallPending?: boolean;
   uninstalledAt?: string | null;
 }

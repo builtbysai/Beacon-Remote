@@ -1,7 +1,7 @@
 import type { Page } from "./Product.js";
 
 export const workspaceItems: { page: Page; label: string }[] = [
-  { page: "computers", label: "Computers" },
+  { page: "computers", label: "Devices" },
   { page: "sessions", label: "Sessions" },
   { page: "assist", label: "Assist" },
   { page: "activity", label: "Activity" },
