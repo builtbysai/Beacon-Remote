@@ -12,61 +12,71 @@ locked or signed out included. The stretch goal for a keystroke to reach the pic
 
 Quality over feature count: finish and prove what exists before adding to it.
 
-## Next, in order
+## Now: one release
 
-Effort: S is up to a day, M a few days, L more. "Real device" means the owner's part is needed to accept it.
+Five draft pull requests wait for the owner's yes. None is merged or live. All checks passed on 357, 359, 360 and 361.
 
-| #   | Work                                             | Why                                                                  | Done when                                                                                                               | Effort, risk                        |
-| --- | ------------------------------------------------ | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| 1   | Release health and power (PR 357)                | See and fix a computer without connecting                            | Live; sleep tried on a real computer                                                                                    | S, low                              |
-| 2   | A new baseline of the current release            | Every number and device result is from an older build                | Median and p95 for first picture, keystroke, reconnect, CPU, memory and bit rate, one viewer and three; recorded        | S on the virtual PC; real device    |
-| 3   | Direct connections adapt their picture           | A weak direct line is filled by the picture; only relayed ones adapt | At 1 Mbit/s with 5 % loss the picture stays and input answers within a second                                           | M, medium: touches every connection |
-| 4   | Recovery after a crash or a change of network    | A crashed viewer must not lock its owner out                         | A new browser of the owner takes over at once; Wi-Fi to mobile, sleep and restart pass; a revoked session never returns | M, medium                           |
-| 5   | Files that always arrive                         | A document must not be stranded midway                               | A list resumes after a drop with equal checksums; empty files, name conflicts, a full disk and Cancel are handled       | M, low                              |
-| 6   | Work without the picture                         | Get a file, open a terminal, restart a service from a phone          | Files, Terminal and Health open with no capture and no encoder running; a terminal opens at 128 kbit/s                  | L, medium: a new kind of session    |
-| 7   | Connection details                               | "Why is it slow?" needs an answer                                    | One panel: route, delay, bit rate, loss, frames, decode time, last reconnect; a copy without private data               | S, low                              |
-| 8   | One capture for several viewers                  | Three viewers cost three encoders                                    | Three viewers cost under 1.3 times one; each keeps its own permission and quality                                       | L, high                             |
-| 9   | Security review of the sandboxed network process | It lowers what an attacker could reach                               | Reviewed, then on by default                                                                                            | M, high                             |
+1. Merge 357, 358, 359, 360 and 361. 358 needs small edits next to 357: this file, features, five decision records.
+2. One signed build from the merged commit; try it on the virtual PC.
+3. Website and server, then the Windows and Android apps. Put a dated record in [deployment](deployment.md).
 
-### Where each stands (December 28, 19:40 UTC)
+## What the owner does
 
-Nothing below is merged or live. The owner has not yet answered whether to merge and release them together.
+| What                                                                                       | Why                                                          |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| Say yes or no to the release above                                                         | Nothing goes live without it                                 |
+| Say what Allow and Deny on the phone should cover                                          | Windows and app prompts only, or something else; not started |
+| On the PC: Go online, let it uninstall, install the new release, approve it in the browser | It was removed from the account on December 28               |
+| Sign in to Google once and save one file                                                   | Accepts 355                                                  |
+| One session with a real phone: wake-up, Copy text, a crash report, losing Wi-Fi            | Accepts 354 and 359                                          |
+| One real session with monitors, camera, sound, touch and sleep                             | Nothing in the live release is proven on a physical device   |
+| Look at the emails in Gmail and Outlook                                                    | Accepts the emails                                           |
+| Yes or no on [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md)        | It gives an allowed person everything the owner can do there |
 
-| Pull request         | Done                                                                                  | Left                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 357 health and power | Built; checks pass; tried on the virtual PC                                           | Sleep and graphics temperature on a real computer                                                |
-| 358 these documents  | Checks pass                                                                           | Small conflicts with 357: roadmap, features, five decision records                               |
-| 359 item 4, recovery | A viewer that vanished can be replaced after 12 s; server tests pass                  | A real phone and a real network loss; Wi-Fi to mobile                                            |
-| 360 item 5, files    | Empty files both ways; no space is said first; checks pass                            | A transfer between two running apps; a really full disk; equal checksums for a list after a drop |
-| 361 stay online      | One broken answer no longer ends the connection; the notice no longer hides "offline" | Its last check; the 30-second restart in the app window; an installed build                      |
-| 354 crash reports    | Built                                                                                 | A real phone                                                                                     |
-| 355 save to Drive    | Built                                                                                 | One real save with the owner signed in; then merge main into it                                  |
+## P0: working remote access
 
-Next step after the answer: merge, one signed build from the merged commit, the virtual PC, then website, server and
-apps together. Then item 2.
+In this order. Effort: S up to a day, M a few days, L more.
 
-Also open: answering a computer's prompts from the owner's phone (Allow and Deny, only by a fresh tap). Not started: the
-owner still has to say whether it covers only Windows and app prompts.
+| #   | Work                              | Status                     | Next step                                                           | Done when                                                                                              | Effort |
+| --- | --------------------------------- | -------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ |
+| 1   | Stay online                       | 361, draft                 | Try the 30-second restart in an installed app                       | One broken answer or a crash never leaves a computer offline                                           | S      |
+| 2   | Take over after a lost connection | 359, draft                 | Wi-Fi to mobile, sleep, restart and browser crash on real devices   | A new browser of the owner takes over at once; a revoked session never returns                         | M      |
+| 3   | Files that always arrive          | 360, draft                 | Resume a list and a phone's file after a drop, between running apps | Equal checksums after a drop; conflicts, a full disk and Cancel are handled                            | M      |
+| 4   | A new baseline                    | Not started                | Measure the release above on the virtual PC, then a real one        | Median and p95 for first picture, keystroke, reconnect, CPU, memory and bit rate; one viewer and three | S      |
+| 5   | Adaptive picture                  | Relayed connections only   | Do the same for direct ones                                         | At 1 Mbit/s with 5 % loss the picture stays and input answers within a second                          | M      |
+| 6   | Connection details                | Statistics exist, no panel | One panel with a copy free of private data                          | Route, delay, bit rate, loss, frames, decode time, last reconnect                                      | S      |
+| 7   | One capture for several viewers   | Not started                | Decide the design after the baseline                                | Three viewers cost under 1.3 times one; each keeps its own permission and quality                      | L      |
+| 8   | Graphics card pipeline            | Partly built               | Use the baseline to find what is worth changing                     | Fewer copies and a safe fallback, shown by numbers                                                     | M      |
+| 9   | Network process review            | Built, off by default      | Security review                                                     | Reviewed, then on                                                                                      | M      |
+| 10  | Input on real devices             | Tested by program          | Run the input matrix in [testing](testing.md)                       | Every row passes on a real PC and phone                                                                | S      |
 
-## After that
+## P1: daily use
 
-Each needs a decision record first: local-only access on the home network; a virtual display; monitors in windows of
-their own; pointing and drawing for support; game controllers; H.265 or AV1 where the browser and card support it.
+| #   | Work                                                | Status                                          | Next step                                                                            |
+| --- | --------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 1   | Files, Terminal and Health without the picture      | Not started                                     | Design a session with no capture and no encoder                                      |
+| 2   | Health and power                                    | 357, draft                                      | Sleep and temperature on a real PC; then say apart asleep, app not connected and off |
+| 3   | Answer a computer's prompts from the phone          | Waits for the owner's answer                    | Decision record: only a fresh tap by the owner, short expiry, each one logged        |
+| 4   | Alerts: finished transfer, back online, quiet hours | Offline and disk alerts exist, some only in 357 | Add what is missing with one setting for each                                        |
+| 5   | Local-only access at home                           | Not started                                     | Decision record                                                                      |
+| 6   | Switching between devices, last view kept           | Partly built                                    | List what is lost on a switch                                                        |
+| 7   | Family support: pointer and drawing                 | Support codes exist                             | Decision record                                                                      |
+| 8   | Travel mode                                         | Not started                                     | After P0 2 and 5                                                                     |
+| 9   | Virtual display; a window for each monitor          | Not started                                     | Check drivers and signing first                                                      |
+| 10  | Game controllers, keyboard shortcuts                | Not started                                     | Decision record                                                                      |
+| 11  | Crash reports from the phone                        | 354, draft                                      | One real phone                                                                       |
+| 12  | Save to Google Drive                                | 355, draft                                      | One real save, then merge main into it                                               |
 
-## Needs a decision by the owner, because of cost or reach
+## P2: research first, each with its own plan and cost
 
-- Administrator prompts for a person you allow ([0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md)):
-  designed, not built. It gives that person everything the owner can do on that computer.
-- A publicly trusted signing certificate, or driver signing for microphone, USB, smart cards and serial ports.
-- A relay near both ends, or a second server.
 - RDP, VNC or SSH through a gateway: the gateway would see the session, unlike a Beacon connection.
-- macOS, Linux and native viewers; Intel AMT; a troubleshooting assistant; more for teams.
-
-## Waits for the owner
-
-- A phone: wake-up, Copy text, crash reports. Then set the test computer back to asking for each connection.
-- Google: one sign-in, and one save to Drive.
-- A real session with monitors, a camera, sound and touch; the emails in Gmail and Outlook.
+- Recovery below Windows: Intel AMT or the owner's own KVM.
+- Native viewers; macOS, Linux, iPhone and iPad.
+- A self-hosting kit; a relay near both ends or a second server costs money.
+- A troubleshooting assistant, starting with fixed rules.
+- More for small teams.
+- Microphone, USB, smart cards and serial ports, and a publicly trusted certificate: signing costs money.
+- Separate desktops for several people, only where Windows licensing allows it.
 
 ## Decisions already made
 
