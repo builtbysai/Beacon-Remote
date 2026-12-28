@@ -1281,7 +1281,11 @@ export function LiveView({
           setOffer,
           {
             permissions: (allowed) => setRecordingAllowed(allowed.recording),
-            recordingDenied: () => stopRecording(),
+            recordingDenied: () => {
+              if (recorder.current)
+                setTold("They turned off recording. Yours is saved.");
+              stopRecording();
+            },
             downloads: downloads.current,
           },
         );
@@ -1717,9 +1721,14 @@ export function LiveView({
         ? "You are watching."
         : status;
   const said = useBrief(statusLine, !ended && frames > 0);
+  // The answer to a request, for a moment; while it waits, the sheet over the picture says so.
+  const answered = useBrief(
+    permissionView.canCancel ? "" : permissionView.status,
+    !ended && frames > 0,
+  );
   const hasNotice =
     Boolean(said) ||
-    Boolean(permissionView.status) ||
+    Boolean(answered) ||
     Boolean(identity && identityNotice(identity)) ||
     recordingSince !== null ||
     Boolean(offer) ||
@@ -1883,9 +1892,7 @@ export function LiveView({
             )}
           </span>
         )}
-        {!permissionView.canCancel && (
-          <span role="status">{permissionView.status}</span>
-        )}
+        <span role="status">{answered}</span>
         {recordingSince !== null && (
           <span role="status" className="viewer-recording">
             ● Recording{" "}

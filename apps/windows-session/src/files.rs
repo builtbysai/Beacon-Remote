@@ -626,20 +626,15 @@ mod tests {
     use super::*;
 
     fn temp() -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("beacon-files-{}", uuid_like()));
+        // Counted, not timed: two tests can start within one tick of the clock.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "beacon-files-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         fs::create_dir_all(&folder).unwrap();
         folder
-    }
-    fn uuid_like() -> String {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )
     }
 
     #[test]

@@ -586,8 +586,18 @@ impl State {
                 SW_HIDE
             },
         );
+        let turn_off = GetDlgItem(self.window, UNATTENDED_OFF as i32);
+        // Off, but a part of it is still installed: its administrator prompt was declined.
+        text(
+            turn_off,
+            if configured {
+                "Turn off unattended access"
+            } else {
+                "Finish turning off"
+            },
+        );
         ShowWindow(
-            GetDlgItem(self.window, UNATTENDED_OFF as i32),
+            turn_off,
             if on_unattended
                 && (self.access.trusted
                     || self.boot_on != Some(false)
