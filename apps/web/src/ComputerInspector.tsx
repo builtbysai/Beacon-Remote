@@ -195,7 +195,7 @@ export function ComputerInspector({
             : machine.bootState === "starting"
               ? hostReturning(machine.lastSeenAt)
                 ? "Reconnecting…"
-                : "Waiting for the desktop host to start."
+                : "Open Beacon Remote on it and choose Go online."
               : machine.phone
                 ? "Offline. Open Beacon Remote on the phone."
                 : "Offline. Check its power and network."
@@ -325,7 +325,7 @@ export function ComputerInspector({
             : machine.bootState === "starting"
               ? hostReturning(machine.lastSeenAt)
                 ? "Reconnecting…"
-                : "Starting desktop host"
+                : "App not connected"
               : "Offline";
   const panel = useRef<HTMLElement>(null);
   const sheet = useMediaQuery("(max-width: 1100px)");

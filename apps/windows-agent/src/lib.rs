@@ -933,7 +933,13 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
         let response = request.json(&report).send();
         match response {
             Ok(response) if response.status().is_success() => {
-                let body: serde_json::Value = response.json()?;
+                // An answer cut off on the way is a lost connection like any other, not the end of being online.
+                let Ok(body) = response.json::<serde_json::Value>() else {
+                    connection_started.get_or_insert_with(std::time::Instant::now);
+                    let _ = status.try_send(HostStatus::Retrying);
+                    pause(&cancel, retry_after(&mut failures));
+                    continue;
+                };
                 let asked = removal::Asked {
                     server: &server,
                     component: removal::Component::Host,
@@ -1006,12 +1012,15 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
                         ..local_now
                     });
                 }
-                helpers.update(
+                // One request that cannot be opened must not take the computer offline for the next one.
+                if let Err(error) = helpers.update(
                     body,
                     &identity.server,
                     local_access(),
                     &SigningKey::from_bytes(&identity.secret_key),
-                )?;
+                ) {
+                    println!("A connection request could not be opened: {error}");
+                }
                 if let Some(id) = request_id {
                     if helpers.handled(&id) {
                         handled_request = Some(id);
@@ -1038,18 +1047,22 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             }
             _ => {
                 connection_started.get_or_insert_with(std::time::Instant::now);
-                failures = failures.saturating_add(1);
-                let base = 2_u64.pow(failures.min(6));
-                let jitter = u64::from(rand::random::<u16>()) % 1000;
                 println!("Connection unavailable; retrying.");
                 let _ = status.try_send(HostStatus::Retrying);
-                pause(&cancel, Duration::from_millis(base * 1000 + jitter));
+                pause(&cancel, retry_after(&mut failures));
             }
         }
     }
     drop(helpers);
     let _ = status.try_send(HostStatus::Stopped);
     Ok(())
+}
+
+/// Counts one more failure and says how long to wait before the next try: 2 seconds, doubling to about a minute.
+fn retry_after(failures: &mut u32) -> Duration {
+    *failures = failures.saturating_add(1);
+    let jitter = u64::from(rand::random::<u16>()) % 1000;
+    Duration::from_millis(2_u64.pow((*failures).min(6)) * 1000 + jitter)
 }
 
 /// After access was revoked nothing runs any more, but the owner may still ask for the removal (ADR 0081). While this

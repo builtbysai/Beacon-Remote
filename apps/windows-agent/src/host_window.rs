@@ -87,6 +87,8 @@ const ACCESS_VIEW: usize = 111;
 const ACCESS_CONTROL: usize = 112;
 const TRAY_SHOW: usize = 201;
 const TRAY_STOP: usize = 202;
+/// How long after the connection ended by itself the app goes online again.
+const ONLINE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 const TRAY_QUIT: usize = 203;
 const TRAY_LOCK_ON_END: usize = 204;
 const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -130,6 +132,8 @@ struct State {
     /// "Add this computer" until pairing, then "This computer" (updated in place, not on reopen).
     heading: HWND,
     last_status: Option<HostStatus>,
+    /// When to go online again after the connection ended by itself (never after "Go offline").
+    online_again: Option<std::time::Instant>,
     enrollment: Vec<HWND>,
     /// The boxes only the other way of pairing needs: another server, or a code from the workspace.
     manual_only: Vec<HWND>,
@@ -1200,6 +1204,7 @@ impl State {
         let (sender, status) = mpsc::sync_channel(16);
         let pairing = !self.paired;
         self.last_status = None;
+        self.online_again = None;
         let handle = if pairing {
             let server = read(self.server);
             let name = read(self.name);
@@ -1537,6 +1542,9 @@ impl State {
         const UPDATED: &str = "One step left: Finish update, then approve the Windows prompt.";
         if self.signin_health == Some(true)
             && self.repair_offered
+            // Being offline matters more: the notice must not cover it.
+            && self.worker.is_some()
+            && self.last_status == Some(HostStatus::Online)
             && self.session_page.is_null()
             && TABS
                 .get(self.tab as usize)
@@ -1768,9 +1776,21 @@ impl State {
             } else if self.last_status == Some(HostStatus::Rejected) {
                 text(self.status, "Not authorized. Add this computer again.");
             } else {
-                text(self.status, "Stopped. Check your network and start again.");
+                text(self.status, "Connection stopped · Trying again");
+                if !worker.cancel.load(Ordering::Acquire) {
+                    self.online_again = Some(std::time::Instant::now() + ONLINE_AGAIN);
+                }
             }
             self.controls();
+        }
+        if self.worker.is_none()
+            && self.paired
+            && !self.closing
+            && self
+                .online_again
+                .is_some_and(|at| std::time::Instant::now() >= at)
+        {
+            self.start();
         }
         let key = self.pill_mode();
         if key != self.pill_key {
@@ -2616,6 +2636,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             introduction: null_mut(),
             heading: null_mut(),
             last_status: None,
+            online_again: None,
             enrollment: Vec::new(),
             manual_only: Vec::new(),
             manual: false,
