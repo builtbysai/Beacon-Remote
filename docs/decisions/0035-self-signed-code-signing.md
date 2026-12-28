@@ -52,4 +52,4 @@ option that works on their own devices now.
 - Windows has no revocation list for a self-signed certificate, so revocation reaches a computer only when it runs a
   newer installer or script. Computers that never do keep trusting it until `-Remove` is run on them.
 - Tests cover the store logic against in-memory stores and never touch the real machine; the administrator-approved
-  import was checked by hand (`docs/acceptance-checklist.md`, section 8).
+  import was checked by hand (November 2026).

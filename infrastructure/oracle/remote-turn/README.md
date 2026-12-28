@@ -1,8 +1,7 @@
 # Remote-owned TURN deployment
 
-This standalone Compose project is not yet the active Remote relay. Deploy only
-after the ingress checks and acceptance gates in
-[the migration runbook](../../../docs/relay-separation.md). It never operates
+This standalone Compose project is Remote's live relay, a released copy under
+`/etc/beacon-remote/turn/releases`. View has its own; this one never operates
 View's Compose project. Listener: TCP/UDP 3479; UDP relays: 49201–49240.
 TCP client connections still request UDP relays; RFC 6062 TCP peer relays and
 TLS/DTLS listeners are disabled. Desktop media uses WebRTC transport encryption.

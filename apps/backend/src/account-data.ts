@@ -200,7 +200,16 @@ export function registerAccountData(
     await forgetDrive(account);
     // Foreign keys remove the computers, sessions, helpers, history and sign-in sessions with the account;
     // each computer's next heartbeat is then refused and it shows as unpaired.
-    await pool.query("DELETE FROM accounts WHERE id=$1", [account]);
+    // A connection that ends at this moment holds rows this needs and waits for the account itself. PostgreSQL then
+    // cancels one of the two, and the other finishes at once, so asking again is enough.
+    for (let tries = 1; ; tries++)
+      try {
+        await pool.query("DELETE FROM accounts WHERE id=$1", [account]);
+        break;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "40P01" || tries === 3)
+          throw error;
+      }
     clearSession(reply);
     return { ok: true };
   });

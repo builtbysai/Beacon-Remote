@@ -78,7 +78,7 @@ class ShareSession(
     @Volatile private var lastLease = 0L
     // The lease clock starts here: at the session start, and again after a re-attach.
     @Volatile private var leaseEpoch = started
-    // Unattended sessions survive a short loss of this phone's connection (docs/host-reconnect-design.md).
+    // Unattended sessions survive a short loss of this phone's connection (ADR 0086).
     // While reconnecting, nothing is captured or injected and the lease must be earned again.
     @Volatile private var reconnectDeadline = 0L
     private var lastReconnectAttempt = 0L

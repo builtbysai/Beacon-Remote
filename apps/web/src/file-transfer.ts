@@ -274,6 +274,7 @@ const REASONS: Record<string, string> = {
   paused: "Sharing is paused on the computer.",
   incomplete: "It did not arrive intact and was discarded.",
   write: "The computer could not save it.",
+  full: "There is not enough space left there.",
 };
 
 export class FileSender {
@@ -340,7 +341,7 @@ export class FileSender {
           name &&
           name.length <= 255 &&
           Number.isSafeInteger(size) &&
-          size > 0 &&
+          size >= 0 &&
           size <= 2 * 1024 * 1024 * 1024
         ) {
           const transferId =
@@ -752,8 +753,6 @@ export class FileSender {
         status: "failed",
         note: "File transfer is not available.",
       });
-    if (file.size === 0)
-      return show({ status: "failed", note: "That file is empty." });
     if (this.maxFile && file.size > this.maxFile)
       return show({ status: "failed", note: REASONS["too-large"] });
     const cancelOffer = () => {

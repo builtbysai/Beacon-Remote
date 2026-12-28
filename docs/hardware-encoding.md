@@ -12,12 +12,12 @@ quality) uses the measured encode cost, so a slow encoder lowers the tier instea
 
 ## What has been proven
 
-| Hardware                                                                                        | Result                                                                                                           |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Intel Iris Xe (the owner's PC)                                                                  | Hardware encoder used, low CPU, measured earlier (see the milestone record in `docs/history/roadmap-history.md`) |
-| NVIDIA (NVENC)                                                                                  | **Not tested.** Expected to work through the same path; do not claim it until the check below passes             |
-| AMD                                                                                             | **Not tested.** Same                                                                                             |
-| Older Intel (pre-Quick Sync H.264 async MFT), no GPU, Remote Desktop sessions, virtual machines | Software fallback is the designed result; confirm with the check below                                           |
+| Hardware                                                                                        | Result                                                                                               |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Intel Iris Xe (the owner's PC)                                                                  | Hardware encoder used, low CPU, measured in October 2026                                             |
+| NVIDIA (NVENC)                                                                                  | **Not tested.** Expected to work through the same path; do not claim it until the check below passes |
+| AMD                                                                                             | **Not tested.** Same                                                                                 |
+| Older Intel (pre-Quick Sync H.264 async MFT), no GPU, Remote Desktop sessions, virtual machines | Software fallback is the designed result; confirm with the check below                               |
 
 ## The check to run on any computer
 
@@ -33,7 +33,11 @@ the CPU use. Then a real session (view, 5 minutes, moving content) and the sessi
 (Sessions page). A computer passes if hardware is chosen when advertised, or software runs without stalling when not, and a forced
 `BEACON_SOFTWARE_ENCODER=1` run also works. Add a row to the table above only with those numbers.
 
+## The picture stays on the card
+
+The sign-in worker can keep the picture on the graphics card from capture to encoder (`apps/windows-agent/src/signin_gpu.rs`). It
+is off by default until it has run on a real card. The worker's log says "picture stays on it" when it is used.
+
 ## Not done
 
-Choosing an encoder by measured throughput rather than the system's order, HEVC or AV1, and hardware capture paths that avoid the GPU-to-CPU
-readback. Each needs hardware to measure first.
+Choosing an encoder by measured speed rather than the system's order, and H.265 or AV1. Both need hardware to measure first.

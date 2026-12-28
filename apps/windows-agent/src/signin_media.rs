@@ -169,6 +169,15 @@ fn picture_limit() -> u32 {
         (false, _) => relay,
     }
 }
+/// The rate a picture is paid for at. A browser shows nothing before its second picture, and a terminal opens after that:
+/// the first unseen one, a whole detailed desktop, would hold the second back for half a minute at `UNSEEN_RATE`.
+fn charged_rate(first_unseen: bool, limit: u32) -> u32 {
+    if first_unseen {
+        RELAY_RATE.load(Ordering::Acquire)
+    } else {
+        limit
+    }
+}
 fn within_limit(bitrate: u32) -> u32 {
     match picture_limit() {
         0 => bitrate,
@@ -788,6 +797,8 @@ fn frames(
     // The latest picture's own size (the encoded size follows it on the owner's desktop).
     let mut source = capture.frame_size();
     let mut index = 0u64;
+    // Only once in a connection: a new encoder begins `index` again.
+    let mut first = true;
     let mut last_encoded = Instant::now();
     // Since when the network sender has had no room for another frame (None while it keeps up).
     let mut backed_up = None::<Instant>;
@@ -1064,9 +1075,11 @@ fn frames(
             ));
             encode_ms.clear();
         }
-        if rate_limit > 0 {
+        let rate = charged_rate(unseen && first, rate_limit);
+        first = false;
+        if rate > 0 {
             let bytes = encoded.iter().map(|frame| frame.bytes.len()).sum();
-            budget.sent(bytes, rate_limit, Instant::now());
+            budget.sent(bytes, rate, Instant::now());
         }
         // Own every packet in zeroizing memory before rechecking authority.
         let encoded = encoded
@@ -2062,6 +2075,20 @@ impl Drop for SignInMedia {
 mod tests {
     use super::*;
     use std::io;
+    #[test]
+    fn a_terminal_does_not_wait_for_the_weight_of_the_first_unseen_picture() {
+        let start = Instant::now() + Duration::from_secs(10);
+        let after = |first: bool| {
+            let mut budget = Budget::default();
+            let rate = charged_rate(first, UNSEEN_RATE);
+            if rate > 0 {
+                budget.sent(300_000, rate, start);
+            }
+            budget.spent(start + HIDDEN_INTERVAL)
+        };
+        assert!(!after(true), "the second picture may follow");
+        assert!(after(false), "every later one is paid for");
+    }
     #[test]
     fn the_owners_desktop_is_encoded_at_its_own_resolution_and_the_sign_in_screen_at_full_hd() {
         // The sign-in screen (not native): Full HD, letterboxed, whatever the screen.

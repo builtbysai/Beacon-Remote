@@ -1,7 +1,7 @@
 # Beacon Remote contributor entry point
 
-Read [docs/workspace.md](docs/workspace.md), [docs/roadmap.md](docs/roadmap.md), [docs/architecture.md](docs/architecture.md) and [docs/security.md](docs/security.md). The workspace guide is the shared entry point for every coding agent; there is no separate model-specific handoff.
+Read [docs/workspace.md](docs/workspace.md), [docs/roadmap.md](docs/roadmap.md), [docs/features.md](docs/features.md), [docs/architecture.md](docs/architecture.md) and [docs/security.md](docs/security.md). The workspace guide is the shared entry point for every coding agent; there is no separate model-specific handoff.
 
-Use the current approved feature branch and check Git status before changing files. Source publication, CI and compilation do not establish device, boot, privacy or network acceptance. Follow docs/deployment.md for a separately authorized rollout; never infer production state from a historical document.
+Use the current approved feature branch and check Git status before changing files. Source publication, CI and compilation do not establish device, boot, privacy or network acceptance. Follow docs/deployment.md for a separately authorized rollout; never infer production state from anything but its first table and the server itself.
 
-Preserve visible capture, consent, revocation, single-controller leases, short grant expiry, Windows UAC/UIPI/Session 0 boundaries and independent View/Motive identities. Do not stop unknown listeners or add paid infrastructure as housekeeping. The current visual direction is design/DIRECTION.md; the superseded design/prototype mock-up was removed (it is in git history). Dated handoffs and validations live in docs/history: evidence, not instructions.
+Preserve visible capture, consent, revocation, single-controller leases, short grant expiry, Windows UAC/UIPI/Session 0 boundaries and independent View/Motive identities. Do not stop unknown listeners or add paid infrastructure as housekeeping. The current visual direction is design/DIRECTION.md. Older plans, records and screenshots are in git history only.
