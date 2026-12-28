@@ -242,12 +242,14 @@ class MainActivity : Activity() {
     private var fastAsked = false
     private var audioAsked = false
 
-    private fun resumeFastVideo() {
-        if (fastAsked || !identity.paired || !identity.unattended || StandingScreen.active) return
+    private fun resumeFastVideo(tapped: Boolean = false) {
+        if (tapped) { fastAsked = false; audioAsked = false }
+        if (fastAsked || !identity.wantsAvailable || !identity.paired || !identity.unattended || StandingScreen.active) return
         if (Build.VERSION.SDK_INT < 30) return
         // Hearing the phone's sound needs Android's audio-capture permission; it is asked for first, then smooth video.
-        if (!audioAsked && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (!audioAsked && (tapped || !identity.soundAsked) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             audioAsked = true
+            identity.soundAsked = true
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
             return
         }
@@ -536,7 +538,12 @@ class MainActivity : Activity() {
         } else if (!notificationsReady()) {
             permissionStartsAvailability = true
             notificationSettings()
-        } else AvailabilityService.start(this)
+        } else {
+            AvailabilityService.start(this)
+            // Going offline ended the screen capture, so it is offered again at once.
+            fastAsked = false
+            handler.postDelayed({ if (!isDestroyed && !isFinishing) resumeFastVideo() }, 600)
+        }
         refreshStatus()
         render()
     }
@@ -700,7 +707,7 @@ class MainActivity : Activity() {
      * once after every restart of the app or the phone. Until then this says so and offers the prompt (review R15).
      */
     private fun smoothVideoCard(): LinearLayout? {
-        if (!identity.unattended || StandingScreen.active || Build.VERSION.SDK_INT < 30 || setupSteps().any { !it.done }) return null
+        if (!identity.wantsAvailable || !identity.unattended || StandingScreen.active || Build.VERSION.SDK_INT < 30 || setupSteps().any { !it.done }) return null
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = "smooth-video-card"
@@ -711,7 +718,7 @@ class MainActivity : Activity() {
         card.addView(HostUi.text(this, "Android asks once after each restart. Until then, video is slower and has no sound.", 14f, false, true))
         card.addView(HostUi.button(this, "Turn on smooth video", true).apply {
             tag = "smooth-video-start"
-            setOnClickListener { fastAsked = false; resumeFastVideo() }
+            setOnClickListener { resumeFastVideo(tapped = true) }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return card
     }
@@ -905,6 +912,12 @@ class MainActivity : Activity() {
             setPadding(0, dp(14), 0, dp(16))
             addView(HostUi.text(this@MainActivity, "Phone sound", 18f, true).apply { setPadding(0, 0, 0, dp(4)) })
             addView(HostUi.text(this@MainActivity, phoneSoundWords(), 14f, false, true).apply { setPadding(0, 0, dp(24), 0) })
+            if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                addView(HostUi.link(this@MainActivity, "Allow sound").apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setOnClickListener { askForSound(4) }
+                })
+            }
         })
         root.addView(HostUi.divider(this))
         val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -918,7 +931,7 @@ class MainActivity : Activity() {
             when {
                 identity.shareMic -> { identity.shareMic = false; render() }
                 granted -> { identity.shareMic = true; render() }
-                else -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+                else -> askForSound(3)
             }
         }
         root.addView(micRow)
@@ -1032,8 +1045,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
-        if (requestCode == 3) {
-            identity.shareMic = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        if (requestCode == 3 || requestCode == 4) {
+            val allowed = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            if (requestCode == 3) identity.shareMic = allowed
+            // After a second "no" Android answers without asking; then only its settings page can change it.
+            if (!allowed && results.isNotEmpty() && !refusedOnce && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) openAppInfo()
             render()
             return
         }
@@ -1094,6 +1110,14 @@ class MainActivity : Activity() {
     private fun requestBatteryExemption() {
         val ask = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))
         if (runCatching { startActivity(ask) }.isFailure) startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+
+    private var refusedOnce = false
+
+    private fun askForSound(code: Int) {
+        refusedOnce = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+        identity.soundAsked = true
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), code)
     }
 
     private fun openAppInfo() {

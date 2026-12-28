@@ -87,6 +87,8 @@ class AvailabilityService : Service() {
             android.util.Log.w("BeaconHost", "Availability stop requested")
             Identity(this).wantsAvailable = false
             if (HostState.sharing) runCatching { startService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP)) }
+            // Nobody can connect any more, so Android's screen capture must not stay on either.
+            StandingScreen.stop()
             running = false
             generation++
             worker?.interrupt()
@@ -151,6 +153,7 @@ class AvailabilityService : Service() {
                     identity.wantsAvailable = false
                     HostState.status = "Availability stopped. Open Beacon Remote to retry."
                     runCatching { startService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP)) }
+                    StandingScreen.stop()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -217,6 +220,7 @@ class AvailabilityService : Service() {
             } catch (rejected: Api.Rejected) {
                 apply {
                     HostState.status = "This phone was removed from your account"
+                    StandingScreen.stop()
                     identity.wantsAvailable = false
                     running = false
                     generation++

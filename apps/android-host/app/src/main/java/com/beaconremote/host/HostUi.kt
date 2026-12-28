@@ -324,6 +324,9 @@ object HostUi {
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setGravity(Gravity.BOTTOM)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                attributes = attributes.apply { fitInsetsTypes = android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout() }
+            }
             // Full width on a phone; the same readable 600 dp column as the screens on a tablet.
             val screenWidth = activity.resources.displayMetrics.widthPixels
             setLayout(minOf(screenWidth, dp(activity, 600)), ViewGroup.LayoutParams.WRAP_CONTENT)

@@ -60,6 +60,11 @@ class Identity(private val context: Context) {
         get() = prefs.getBoolean("shareMic", false)
         set(value) = prefs.edit().putBoolean("shareMic", value).apply()
 
+    /** Android's question about sound came up by itself once; after that only when the person taps something that needs it. */
+    var soundAsked: Boolean
+        get() = prefs.getBoolean("soundAsked", false)
+        set(value) = prefs.edit().putBoolean("soundAsked", value).apply()
+
     /** Chosen on the pairing screen: turn on "connect without asking" automatically once setup finishes. */
     var unattendedAfterSetup: Boolean
         get() = prefs.getBoolean("unattendedAfterSetup", false)
