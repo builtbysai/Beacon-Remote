@@ -550,8 +550,6 @@ impl State {
         }
     }
     unsafe fn show_access(&self) {
-        let chosen = access_choice(self.access);
-        let _ = chosen;
         let settings_ready = self.access_job.is_none()
             && self.helpers_job.is_none()
             && self.unattended_job.is_none()
@@ -617,6 +615,12 @@ impl State {
             if member.tabs == UNATTENDED_ONLY && y >= OPTIONS_TOP {
                 MoveWindow(member.window, px(x), px(y - lift), px(w), px(h), 1);
             }
+        }
+        // An unfinished update is said on every page, so its button is on the first one too.
+        if self.signin_health == Some(true) && self.on_tab(0) {
+            let update = GetDlgItem(self.window, SIGNIN_SETTINGS as i32);
+            MoveWindow(update, px(28), px(512), px(464), px(48), 1);
+            ShowWindow(update, SW_SHOW);
         }
         text(
             self.unattended_status,
@@ -1457,8 +1461,7 @@ impl State {
                 GetDlgItem(window, SIGNIN_SETTINGS as i32),
                 match self.signin_health {
                     Some(true) => "Finish update…",
-                    Some(false) => "Windows sign-in screen…",
-                    None => "Windows sign-in screen…",
+                    _ => "Windows sign-in screen…",
                 },
             );
             if self.signin_recheck {
@@ -1973,6 +1976,7 @@ unsafe fn draw_item(state: &State, item: &DRAWITEMSTRUCT) {
             // Stopping is routine, so it is the quiet button; starting and pairing lead.
             ACTION if label == "Go offline" || label == "Cancel" => ui::Role::Secondary,
             ACTION | UNATTENDED => ui::Role::Primary,
+            SIGNIN_SETTINGS if state.signin_health == Some(true) => ui::Role::Primary,
             UNATTENDED_OFF if configured => ui::Role::Danger,
             _ => ui::Role::Secondary,
         };
@@ -3113,7 +3117,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 H_INFO as usize,
             )?;
             // Sign-in screen access is a page of its own; its entry sits with the setup it belongs to.
-            let signin_entry = add(
+            add(
                 "BUTTON",
                 "Windows sign-in screen…",
                 UNATT,
@@ -3121,7 +3125,6 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 owner_draw,
                 SIGNIN_SETTINGS,
             )?;
-            let _ = signin_entry;
             titles.extend([
                 name_line,
                 access_title,

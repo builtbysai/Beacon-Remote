@@ -655,8 +655,14 @@ try {
   await waitFor(
     "fixtureInputs.some(frame=>frame.input.type==='move_pointer'&&frame.input.displayId==='signin-primary-2')",
   );
+  // The panel closed with the choice; opened again it shows which one is on.
+  assert.equal(
+    await browser.evaluate("!!document.querySelector('.display-map')"),
+    false,
+  );
+  assert.equal(await browser.clickText("Display 3"), true);
   await waitFor(
-    "document.querySelectorAll('.display-map button')[2].classList.contains('shown')",
+    "document.querySelectorAll('.display-map button')[2]?.classList.contains('shown')",
   );
   assert.equal(await browser.clickText("More"), true);
   await waitFor("document.querySelectorAll('.panel-tool').length>4");
@@ -767,7 +773,10 @@ try {
       sdpMLineIndex,
     }),
   );
-  // It rests for a moment after the session before it.
+  // It rests for a moment after the session before it, and a small screen closed the details.
+  await browser.evaluate(
+    "document.querySelector('.device-inspector:not(.leaving)')||document.querySelector('.device-name').click()",
+  );
   await waitFor(
     "[...document.querySelectorAll('button')].some(button=>button.textContent==='Open sign-in'&&!button.disabled)",
   );

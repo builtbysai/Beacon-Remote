@@ -10,13 +10,18 @@ use windows_sys::Win32::{
         Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
         Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL},
     },
-    System::RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
+    System::{
+        RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
+        Threading::{AttachThreadInput, GetCurrentThreadId},
+    },
     UI::{
         HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
         WindowsAndMessaging::{
-            EnumWindows, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-            IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, GWL_EXSTYLE, GW_OWNER,
-            WS_EX_TOOLWINDOW,
+            EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
+            GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
+            SetForegroundWindow, SetWindowPos, GWL_EXSTYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST,
+            SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST,
         },
     },
 };
@@ -116,6 +121,37 @@ pub(crate) fn list() -> Vec<(isize, String)> {
     found
 }
 
+/// Puts the window in front and gives it the keyboard. Windows may refuse the plain request to a program without a window
+/// of its own, and says so only by not doing it: the picture would show what lies over the window, and typing would go
+/// elsewhere.
+fn bring_forward(window: HWND) {
+    unsafe {
+        SetForegroundWindow(window);
+        let front = GetForegroundWindow();
+        if front == window {
+            return;
+        }
+        if GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0 {
+            let only_order = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, only_order);
+            SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, only_order);
+        }
+        // Sharing the input queue of the window in front gives the right to hand the front on. Never with a window that
+        // no longer answers: that would hold this thread too.
+        if front.is_null() || IsHungAppWindow(front) != 0 || IsHungAppWindow(window) != 0 {
+            return;
+        }
+        let (own, other) = (
+            GetCurrentThreadId(),
+            GetWindowThreadProcessId(front, std::ptr::null_mut()),
+        );
+        if other != 0 && other != own && AttachThreadInput(own, other, 1) != 0 {
+            SetForegroundWindow(window);
+            AttachThreadInput(own, other, 0);
+        }
+    }
+}
+
 /// Shows this window (it must be one `list` would offer now) and brings it to the front. Returns its monitor's handle.
 pub(crate) fn show(handle: isize) -> Option<isize> {
     let window = handle as HWND;
@@ -126,7 +162,7 @@ pub(crate) fn show(handle: isize) -> Option<isize> {
     if monitor.is_null() {
         return None;
     }
-    unsafe { SetForegroundWindow(window) };
+    bring_forward(window);
     SHOWN.store(handle, Ordering::Release);
     // Where it is now, so the first display message already describes the window and not the whole monitor.
     clear_crop();
