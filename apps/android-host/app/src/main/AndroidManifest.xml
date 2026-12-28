@@ -55,6 +55,19 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
+        <!-- Reads the text in a picture the person chose or shared to it (ADR 0092). -->
+        <activity
+            android:name=".ReadTextActivity"
+            android:exported="true"
+            android:label="Copy text"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".SendFileActivity"
             android:exported="false"

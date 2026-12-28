@@ -19,8 +19,11 @@ android {
         // Set by scripts/Beacon-Android.ps1, so that each release is newer than the last.
         versionCode = (findProperty("beaconVersionCode") as String?)?.toInt() ?: 1
         versionName = "0.1.0" + ((findProperty("beaconCommit") as String?)?.let { "-$it" } ?: "")
-        testInstrumentationRunner = if (project.findProperty("beaconUiReview") == "true")
-            "com.beaconremote.host.UiLayoutAcceptance" else "com.beaconremote.host.ScreenshotAcceptance"
+        testInstrumentationRunner = when {
+            project.findProperty("beaconReadText") == "true" -> "com.beaconremote.host.ReadTextBenchmark"
+            project.findProperty("beaconUiReview") == "true" -> "com.beaconremote.host.UiLayoutAcceptance"
+            else -> "com.beaconremote.host.ScreenshotAcceptance"
+        }
     }
 
     // A release build is signed only when the key is supplied through the environment (scripts/Beacon-Android.ps1);
@@ -68,5 +71,7 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:144.7559.08")
     // Scans the pairing QR code without needing the camera permission; Google Play services does the camera part.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Reads text in a picture on the phone itself (ADR 0092); the model is part of the app.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
 }
