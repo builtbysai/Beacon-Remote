@@ -25,17 +25,17 @@ export async function reviewPairing({
   );
   await click(".heading > button");
   await waitFor(
-    "document.querySelector('.pairing-code-copy [aria-label]')?.textContent.length===32",
+    "document.querySelector('.pairing-code-copy [aria-label]')?.textContent.includes('/add#')",
   );
   assert.equal(
     await browser.evaluate("document.activeElement.id"),
     "pairing-title",
   );
-  await click(".pairing-code-copy:has([aria-label='Pairing code'])");
+  await click(".pairing-code-copy");
   assert.equal(
     await browser.evaluate("window.fixtureClipboard"),
     await browser.evaluate(
-      "document.querySelector('[aria-label=\"Pairing code\"]').textContent",
+      "location.protocol+'//'+document.querySelector('.pairing-code-copy code').textContent",
     ),
   );
   for (const [width, height] of [
@@ -65,6 +65,16 @@ export async function reviewPairing({
     if (width === 1440 || width === 320)
       await screenshot(`pairing-waiting-${width}`);
   }
+  // The code field for the other way round is always there; the QR code only when asked for.
+  assert.equal(
+    await browser.evaluate(
+      "!!document.querySelector('#device-code')&&!document.querySelector('.pairing-qr')",
+    ),
+    true,
+  );
+  await click(".pairing-more button");
+  await waitFor("document.querySelector('.pairing-qr')");
+  await screenshot("pairing-qr");
   setMode("waiting");
   await click(".dialog-close");
   await waitFor("!document.querySelector('.pairing-panel')");
@@ -74,9 +84,7 @@ export async function reviewPairing({
     "document.querySelector('.pairing-panel [role=status]')?.textContent==='This code is no longer available.'",
   );
   assert.equal(
-    await browser.evaluate(
-      "!!document.querySelector('[aria-label=\"Pairing code\"]')",
-    ),
+    await browser.evaluate("!!document.querySelector('.pairing-code-copy')"),
     false,
   );
   await click(".dialog-close");
@@ -92,9 +100,7 @@ export async function reviewPairing({
     "document.querySelector('.pairing-panel [role=status]')?.textContent==='This code expired.'",
   );
   assert.equal(
-    await browser.evaluate(
-      "!!document.querySelector('[aria-label=\"Pairing code\"]')",
-    ),
+    await browser.evaluate("!!document.querySelector('.pairing-code-copy')"),
     false,
   );
   setMode("hold-status");
@@ -181,4 +187,21 @@ export async function reviewPairing({
   );
   await click(".pairing-heading button");
   await waitFor("!document.querySelector('.pairing-panel')");
+
+  // What the new device sees at that address.
+  await browser.goto(`${origin}/add#AB3K-9PQ2`);
+  await waitFor(
+    "document.querySelector('.add-device a[href^=\"beaconremote:\"]')",
+  );
+  assert.match(
+    await browser.evaluate(
+      "document.querySelector('.add-device a[href^=\"beaconremote:\"]').getAttribute('href')",
+    ),
+    /code=AB3K-9PQ2&server=/,
+  );
+  await screenshot("add-device");
+  await browser.goto(`${origin}/add?none`);
+  await waitFor(
+    "document.querySelector('.add-device h1')?.textContent==='This address has no code'",
+  );
 }

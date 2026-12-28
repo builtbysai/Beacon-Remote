@@ -14,6 +14,16 @@ class PairingTextTest {
     }
 
     @Test
+    fun readsTheAddressForANewDevice() {
+        val expected = PairingText.Parsed("AB3K-9PQ2", "https://remote.example.com")
+        assertEquals(expected, PairingText.parse("https://remote.example.com/add#AB3K-9PQ2"))
+        assertEquals(expected, PairingText.parse(" remote.example.com/add#AB3K-9PQ2\n"))
+        assertNull(PairingText.parse("https://remote.example.com/add#login=abcd"))
+        assertNull(PairingText.parse("https://remote.example.com/add"))
+        assertNull(PairingText.parse("https://user@remote.example.com/add#AB3K-9PQ2"))
+    }
+
+    @Test
     fun readsABareCodeAndIgnoresSurroundingSpace() {
         assertEquals(PairingText.Parsed("Abcd1234-_Zz", null), PairingText.parse("  Abcd1234-_Zz \n"))
     }

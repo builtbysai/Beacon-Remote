@@ -437,10 +437,27 @@ unsafe fn read(window: HWND) -> String {
 const LINK_MESSAGE: usize = 0x4252_4C4B;
 const MAX_LINK: usize = 2300;
 
-/// A pairing link pasted into the code box (`beaconremote://pair?code=…&server=…`, as the workspace offers for phones):
-/// the server it names, if any, and the code. `None` for anything else, including a plain code.
+/// A pairing link (`beaconremote://pair?code=…&server=…`) or the address the workspace shows for a new device
+/// (`https://server/add#AB3K-9PQ2`, ADR 0088), pasted into the code box: the server it names, if any, and the code. `None`
+/// for anything else, including a plain code.
 fn pairing_link(typed: &str) -> Option<(Option<String>, String)> {
-    let url = reqwest::Url::parse(typed.trim()).ok()?;
+    let typed = typed.trim();
+    // Typed from the other screen, the address has no scheme.
+    let url = if typed.contains("/add#") && !typed.contains("://") {
+        reqwest::Url::parse(&format!("https://{typed}"))
+    } else {
+        reqwest::Url::parse(typed)
+    }
+    .ok()?;
+    if matches!(url.scheme(), "https" | "http") && url.path() == "/add" && url.has_host() {
+        let code = url.fragment()?;
+        return (code.len() == 9
+            && code
+                .bytes()
+                .enumerate()
+                .all(|(at, byte)| if at == 4 { byte == b'-' } else { byte.is_ascii_alphanumeric() }))
+        .then(|| (Some(url.origin().ascii_serialization()), code.to_owned()));
+    }
     if url.scheme() != "beaconremote" || url.host_str() != Some("pair") {
         return None;
     }
@@ -2096,7 +2113,7 @@ unsafe extern "system" fn procedure(
                         (*state).manual = true;
                         text(
                             (*state).status,
-                            "Get a code on the website under Add a computer.",
+                            "Get a code on the website under Add a device.",
                         );
                         (*state).controls();
                         SetFocus((*state).code);
@@ -3277,8 +3294,24 @@ mod fit_tests {
             pairing_link("  beaconremote://pair?code=AB3K-9PQ2  "),
             Some((None, "AB3K-9PQ2".to_string()))
         );
+        for address in [
+            "https://remote.example.com/add#AB3K-9PQ2",
+            " remote.example.com/add#AB3K-9PQ2 ",
+        ] {
+            assert_eq!(
+                pairing_link(address),
+                Some((
+                    Some("https://remote.example.com".to_string()),
+                    "AB3K-9PQ2".to_string()
+                ))
+            );
+        }
         for not_a_link in [
             "AB3K-9PQ2",
+            "https://remote.example.com/add",
+            "https://remote.example.com/add#login=abcd",
+            "https://remote.example.com/other#AB3K-9PQ2",
+            "ftp://remote.example.com/add#AB3K-9PQ2",
             "",
             "https://remote.example.com/pair?code=AB3K-9PQ2",
             "beaconremote://other?code=AB3K-9PQ2",

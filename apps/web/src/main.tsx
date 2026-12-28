@@ -33,6 +33,7 @@ import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
 import { ApprovedBrowser } from "./ApprovedBrowsers.js";
+import { AddDevice, isAddPage } from "./AddDevice.js";
 import { PairComputer } from "./PairComputer.js";
 import { ApproveComputer } from "./ApproveComputer.js";
 import { clearPairRequest, takePairRequest } from "./pair-request.js";
@@ -1625,7 +1626,7 @@ function App() {
               onClick={() => setPairOpen(true)}
               disabled={busy || Boolean(pairRequest)}
             >
-              Add a computer
+              Add a device
             </button>
           </div>
           {restarting && (
@@ -2230,6 +2231,6 @@ watchForErrors();
 startApp();
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
-    <App />
+    {isAddPage(window.location.pathname) ? <AddDevice /> : <App />}
   </ErrorBoundary>,
 );

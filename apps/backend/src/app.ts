@@ -732,11 +732,11 @@ export async function createApp(
       ).join("");
       const code = `${symbols.slice(0, 4)}-${symbols.slice(4)}`;
       await pool.query(
-        "INSERT INTO enrollments(code_hash,account_id,expires_at) VALUES ($1,$2,now()+interval '5 minutes')",
+        "INSERT INTO enrollments(code_hash,account_id,expires_at) VALUES ($1,$2,now()+interval '15 minutes')",
         [digest(code), account],
       );
       reply.header("Cache-Control", "no-store");
-      return { code, expiresInSeconds: 300, version: 1 };
+      return { code, expiresInSeconds: 900, version: 1 };
     },
   );
 
