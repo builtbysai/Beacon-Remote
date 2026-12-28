@@ -190,7 +190,9 @@ pub(crate) fn request(
         return Outcome::Unavailable;
     }
     let _identity = Impersonation;
-    if !live() {
+    // Nothing else is asked from here on: the worker's restricted token may not ask Windows whose desktop this is, and
+    // everything was checked just above.
+    if tick() >= deadline {
         return Outcome::Unavailable;
     }
     let send: unsafe extern "system" fn(i32) = unsafe { std::mem::transmute(address) };

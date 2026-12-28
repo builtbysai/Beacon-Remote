@@ -1518,6 +1518,8 @@ impl State {
             let job = self.unattended_job.take().unwrap();
             let start_after_setup = std::mem::take(&mut self.start_after_setup);
             let result = job.join();
+            // The services were a build behind: what was approved is the update. The check below looks at them again.
+            let updated = matches!(&result, Ok(Ok(()))) && self.signin_health.take() == Some(true);
             if start_after_setup == Some(true) {
                 self.signin_setup_incomplete = !matches!(&result, Ok(Ok(())));
             }
@@ -1526,7 +1528,14 @@ impl State {
             self.boot_on = beacon_remote_agent::availability::starts_at_boot().ok();
             match result {
                 Ok(Ok(())) => {
-                    text(self.status, "Unattended settings updated.");
+                    text(
+                        self.status,
+                        if updated {
+                            "Updated."
+                        } else {
+                            "Unattended settings updated."
+                        },
+                    );
                 }
                 Ok(Err(error)) => text(self.status, &format!("Setup incomplete: {error}")),
                 Err(_) => text(self.status, "Unattended setup did not finish. Try again."),

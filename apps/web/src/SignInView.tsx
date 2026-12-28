@@ -34,6 +34,7 @@ import {
   type Transfer,
 } from "./file-transfer.js";
 import { attachRemoteInput } from "./remote-input.js";
+import { KeyRow } from "./KeyRow.js";
 import {
   BarsHandle,
   useBrief,
@@ -473,6 +474,12 @@ export function SignInView({
   const [panel, setPanel] = useState<"display" | "more" | "tunnels" | null>(
     null,
   );
+  // Coming back from minimized starts at the picture, not at a menu left open.
+  useEffect(() => {
+    if (minimized) setPanel(null);
+  }, [minimized]);
+  // The key row takes the place of the buttons below while the on-screen keyboard is in use.
+  const [keysOpen, setKeysOpen] = useState(false);
   const closePanel = () => {
     setPanel(null);
     video.current?.focus({ preventScroll: true });
@@ -1437,7 +1444,7 @@ export function SignInView({
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${terminalInFront && !ended ? " terminal-front" : ""}${minimized ? " minimized" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${terminalInFront && !ended ? " terminal-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
       data-state={state}
       aria-hidden={minimized}
@@ -1592,6 +1599,7 @@ export function SignInView({
       {bars.phone && !ended && picture && (
         <BarsHandle away={bars.away} onToggle={bars.toggle} />
       )}
+      {!ended && <KeyRow video={video} onOpen={setKeysOpen} />}
       <div className="v-body">
         {!ended && (
           <div

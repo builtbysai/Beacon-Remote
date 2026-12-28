@@ -31,6 +31,7 @@ import { recoverTransport } from "./recover-transport.js";
 import { networkNudge, reconnectUntil } from "./reconnect.js";
 import { attachRemoteInput } from "./remote-input.js";
 import { nextDisplay } from "./monitor-choice.js";
+import { KeyRow } from "./KeyRow.js";
 import {
   BarsHandle,
   useBrief,
@@ -852,9 +853,14 @@ export function LiveView({
     window.matchMedia("(pointer: coarse)").matches;
   const compact = isFullscreen && touchDevice;
 
+  const [keysOpen, setKeysOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 1200,
   );
+  // Coming back from minimized starts at the picture, not at a sheet left open over it.
+  useEffect(() => {
+    if (minimized && window.innerWidth < 1200) setMenuOpen(false);
+  }, [minimized]);
   // A panel that closes gives the keyboard back to the device.
   useEffect(() => {
     if (!filesOpen && !menuOpen && inputLive.current)
@@ -1750,7 +1756,7 @@ export function LiveView({
   return (
     <section
       ref={shell}
-      className={`live-view${minimized ? " minimized" : ""}${bars.phone ? " phone" : ""}`}
+      className={`live-view${minimized ? " minimized" : ""}${bars.phone ? " phone" : ""}${keysOpen ? " keys-open" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
       aria-hidden={minimized}
       data-session-id={grant.id}
@@ -1977,6 +1983,7 @@ export function LiveView({
       {bars.phone && !ended && frames > 0 && (
         <BarsHandle away={bars.away} onToggle={bars.toggle} />
       )}
+      {!ended && !phoneHost && <KeyRow video={video} onOpen={setKeysOpen} />}
       {bars.phone && menuOpen && (
         <div
           className="viewer-scrim"
