@@ -206,3 +206,7 @@ UAC prompt. A transfer under way when it locks stops, and the camera goes off, a
 and `LAB_DEVICES=lock e2e.mjs --devices`. Another account signing in, on the same VM: Connect says so in half a second,
 and signing in during a connection ends it within a second, with the reason shown. Open: after that switch the worker's
 cleanup took longer than its 3.5 s limit (capture and the picture had stopped at once, and it still exited by itself).
+
+Status (December 28, lab VM): a renewal later than 3 seconds, as on a computer busy with something else, still ended
+these tools for good while the picture went on. They now serve nothing until the next renewal, and end after 20 seconds
+without one.

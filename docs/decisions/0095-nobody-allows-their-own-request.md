@@ -15,6 +15,8 @@ on a phone to the Allow button in the notification. Seen on the test computer, n
   minimized. Letting go always passes, so nothing stays held.
 - **Android.** While a question waits, the connected person's touches and typing are not carried out. Somebody let in
   by hand also cannot use Beacon Remote's own screens. Home, Back and Recents work, so they are never stuck there.
+- **What was allowed is listed, and one button takes all of it back:** files, recording, the shared folder, printing, the
+  clipboard and screen text.
 - **The owner's own unattended connection** is not marked: nobody is at the computer, and the owner answers as if there.
 
 ## What this does not do

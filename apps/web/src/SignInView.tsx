@@ -1672,7 +1672,7 @@ export function SignInView({
                       </span>
                     </button>
                   )}
-                {(fileReady || driveReady) && (
+                {showingDesktop && (fileReady || driveReady) && (
                   <button
                     type="button"
                     className="rail-button"
@@ -1807,7 +1807,7 @@ export function SignInView({
               <PanelTool
                 icon="camera"
                 label="My camera"
-                note={cameraOn ? "In use on the computer" : undefined}
+                note={cameraOn ? "The computer can use it" : undefined}
                 on={cameraOn}
                 onClick={() => void toggleCamera()}
               />

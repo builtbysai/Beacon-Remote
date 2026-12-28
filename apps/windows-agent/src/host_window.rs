@@ -151,6 +151,7 @@ struct State {
     incoming_seen: u64,
     taskbar_created: u32,
     access: LocalAccess,
+    access_read: std::time::Instant,
     radios: [HWND; 3],
     helper_radios: [HWND; 3],
     clip_radios: [HWND; 3],
@@ -1443,8 +1444,27 @@ impl State {
             Placement::Shown => {}
         }
     }
+    /// Shows what holds now: `beacon-remote-agent access …` and setup change the same settings from outside this window.
+    unsafe fn follow_access(&mut self, window: HWND) {
+        if self.access_read.elapsed() < std::time::Duration::from_secs(2)
+            || self.access_job.is_some()
+            || self.helpers_job.is_some()
+            || self.unattended_job.is_some()
+            || IsWindowVisible(window) == 0
+        {
+            return;
+        }
+        self.access_read = std::time::Instant::now();
+        let now = beacon_remote_agent::local_access();
+        if now != self.access {
+            self.access = now;
+            self.show_access();
+            self.show_helpers();
+        }
+    }
     unsafe fn poll(&mut self, window: HWND) {
         self.follow_session(window);
+        self.follow_access(window);
         if self
             .signin_check
             .as_ref()
@@ -2609,6 +2629,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             incoming_seen: beacon_remote_agent::incoming::mark(),
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             access: beacon_remote_agent::local_access(),
+            access_read: std::time::Instant::now(),
             radios: [null_mut(); 3],
             helper_radios: [null_mut(); 3],
             clip_radios: [null_mut(); 3],

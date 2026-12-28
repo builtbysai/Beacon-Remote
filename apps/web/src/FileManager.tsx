@@ -456,10 +456,10 @@ export function FileManager({
         </div>
         {hasDrive && (
           <div>
-            <h3>Computer’s shared folder</h3>
+            <h3>The computer</h3>
             {rows === null ? (
               <>
-                <p>They pick which folder you see.</p>
+                {onAskForFolder && <p>They pick which folder you see.</p>}
                 <button
                   type="button"
                   disabled={busy}

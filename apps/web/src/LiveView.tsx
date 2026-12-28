@@ -1765,6 +1765,14 @@ export function LiveView({
       setDisplayError("Full screen is unavailable in this browser.");
     }
   };
+  const inUse = !ended && frames > 0;
+  const mayPrint =
+    printReady && inUse && !permissionView.options.includes("print");
+  const maySendClipboard =
+    clipMode !== null &&
+    clipMode !== "off" &&
+    inUse &&
+    !permissionView.options.includes("clipboard");
   return (
     <section
       ref={shell}
@@ -2426,9 +2434,9 @@ export function LiveView({
               Message
             </p>
           )}
-          {printReady && (
+          {(mayPrint || maySendClipboard) && (
             <p className="viewer-group" data-g="files" data-label>
-              Files
+              To the computer
             </p>
           )}
           {!ended && frames > 0 && permissionView.options.length > 0 && (
@@ -2485,26 +2493,23 @@ export function LiveView({
                 {permissionNames[scope]}
               </button>
             ))}
-          {clipMode !== null && !ended && frames > 0 && (
+          {maySendClipboard && (
             <button
-              data-g="control"
+              data-g="files"
               className="viewer-control"
-              disabled={clipMode === "off" || peerPaused}
-              title={
-                clipMode === "off"
-                  ? "Clipboard sharing is off on this computer"
-                  : "Set the computer's clipboard to the text you copied here"
-              }
+              disabled={peerPaused}
+              title="Set the computer's clipboard to the text you copied here"
               onClick={() => void sendClipboard()}
             >
-              Send clipboard to computer
+              Send clipboard
             </button>
           )}
-          {clipMode === "off" && (
-            <p role="status">Clipboard sharing is off on this computer.</p>
+          {clipStatus && (
+            <p data-g="files" role="status">
+              {clipStatus}
+            </p>
           )}
-          {clipStatus && <p role="status">{clipStatus}</p>}
-          {printReady && (
+          {mayPrint && (
             <button
               data-g="files"
               className="viewer-control"
@@ -2548,9 +2553,14 @@ export function LiveView({
               Print a file
             </button>
           )}
-          {printStatus && <p role="status">{printStatus}</p>}
+          {printStatus && (
+            <p data-g="files" role="status">
+              {printStatus}
+            </p>
+          )}
           {lastRecording && (
             <button
+              data-g="view"
               className="viewer-control"
               aria-expanded={playback}
               onClick={() => setPlayback((open) => !open)}
