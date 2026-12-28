@@ -62,6 +62,16 @@ const password = randomBytes(32).toString("base64url");
 let web: Awaited<ReturnType<typeof createServer>> | undefined;
 let app: Awaited<ReturnType<typeof createApp>> | undefined;
 let ending = false;
+function googleClient(path: string) {
+  const { web } = JSON.parse(readFileSync(path, "utf8")) as {
+    web: { client_id: string; client_secret: string };
+  };
+  return {
+    GOOGLE_CLIENT_ID: web.client_id,
+    GOOGLE_CLIENT_SECRET: web.client_secret,
+    GOOGLE_DRIVE_ENABLED: "true" as const,
+  };
+}
 let refresh: NodeJS.Timeout | undefined;
 async function stop() {
   if (ending) return;
@@ -117,6 +127,9 @@ try {
     ...(process.env.LAB_PUSH_KEY
       ? { PUSH_KEY: readFileSync(process.env.LAB_PUSH_KEY).toString("base64") }
       : {}),
+    // LAB_GOOGLE, the path of the OAuth client's file, saves to a real Google Drive (ADR 0099). The client needs this
+    // origin's /api/drive/callback among its redirect addresses.
+    ...(process.env.LAB_GOOGLE ? googleClient(process.env.LAB_GOOGLE) : {}),
     // LAB_TURN_URL and LAB_TURN_SECRET send every connection through a relay (ADR 0079); LAB_RELAY_BPS is its total.
     ...(process.env.LAB_TURN_URL
       ? {
