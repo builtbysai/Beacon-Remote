@@ -779,6 +779,18 @@ export function SignInView({
       element.removeEventListener("beacon-window-list", listed);
     };
   }, []);
+  // The windows open on the computer, kept current while they are offered to choose from.
+  useEffect(() => {
+    if (panel !== "display" || !appWindows.offered) return;
+    const ask = () =>
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-window", { detail: "list" }),
+      );
+    setWindowList(null);
+    ask();
+    const timer = setInterval(ask, 3000);
+    return () => clearInterval(timer);
+  }, [panel, appWindows.offered]);
   const chooseWindow = (detail: number | "screen") => {
     video.current?.dispatchEvent(new CustomEvent("beacon-window", { detail }));
   };
@@ -1600,18 +1612,9 @@ export function SignInView({
                       type="button"
                       className="rail-button"
                       aria-expanded={panel === "display"}
-                      onClick={() => {
-                        const opening = panel !== "display";
-                        setPanel(opening ? "display" : null);
-                        if (opening && appWindows.offered) {
-                          setWindowList(null);
-                          video.current?.dispatchEvent(
-                            new CustomEvent("beacon-window", {
-                              detail: "list",
-                            }),
-                          );
-                        }
-                      }}
+                      onClick={() =>
+                        setPanel(panel === "display" ? null : "display")
+                      }
                     >
                       <ViewerIcon name="display" />
                       <span>

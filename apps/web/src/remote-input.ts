@@ -1,4 +1,5 @@
 // Browser events become bounded physical-pixel input, only on an approved channel.
+import { pointerScale } from "./TouchPointer.js";
 import { isModifierCode, modifierChanges } from "./modifiers.js";
 import { pasteSteps, type PasteInput } from "./paste.js";
 import { lockScreenShape } from "./lock-screen.js";
@@ -35,9 +36,9 @@ export async function localCursorStyle(
   desktopWidth: number,
 ): Promise<string> {
   if (!shape) return "none";
-  const scale = Math.min(
-    2,
-    Math.max(0.35, desktopWidth > 0 ? pictureWidth / desktopWidth : 1),
+  const scale = pointerScale(
+    shape,
+    desktopWidth > 0 ? pictureWidth / desktopWidth : 1,
   );
   const image = new Image();
   image.src = `data:image/png;base64,${shape.png}`;

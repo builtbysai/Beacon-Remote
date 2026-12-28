@@ -36,8 +36,14 @@ fn modifier(scan_code: u16, extended: bool) -> bool {
         (0x2a | 0x36 | 0x1d | 0x38, _) | (0x5b | 0x5c, true)
     )
 }
+/// Names the rule that refused it, so the error log says which one ended a connection.
+#[track_caller]
 fn rejected() -> HostError {
-    "Sign-in input unavailable or rejected".into()
+    format!(
+        "Sign-in input unavailable or rejected (signin_input.rs:{})",
+        std::panic::Location::caller().line()
+    )
+    .into()
 }
 struct Dpi(DPI_AWARENESS_CONTEXT);
 impl Dpi {
@@ -1170,8 +1176,8 @@ impl SignInInput {
     }
     pub fn start(scope: Arc<SignInScope>) -> Result<Self, HostError> {
         let result = Self::start_inner(scope.clone());
-        if result.is_err() {
-            scope.stop();
+        if let Err(error) = &result {
+            scope.stop_because(&error.to_string());
         }
         result
     }
@@ -1368,8 +1374,8 @@ impl SignInInput {
                 }
             }
         })();
-        if result.is_err() {
-            self.scope.stop();
+        if let Err(error) = &result {
+            self.scope.stop_because(&error.to_string());
             if let Ok(mut state) = self.state.lock() {
                 state.end(signin_scope::tick());
             }

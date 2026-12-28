@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { pointerScale } from "../src/TouchPointer.js";
 import { monitorLabel, nextDisplay } from "../src/monitor-choice.js";
 
 test("the display button says what is shown", () => {
@@ -29,4 +30,13 @@ test("the display button goes from the main display to all, then to each other o
     y: undefined,
   }));
   assert.equal(nextDisplay(older, "m"), "s");
+});
+
+test("the pointer is as large as the picture makes it, but findable and never huge", () => {
+  const arrow = { width: 32, height: 32 };
+  assert.equal(pointerScale(arrow, 0.2), 22 / 32);
+  assert.equal(pointerScale(arrow, 1), 1);
+  assert.equal(pointerScale(arrow, 3), 40 / 32);
+  // The computer's own setting for a large pointer is kept.
+  assert.equal(pointerScale({ width: 96, height: 96 }, 1), 1);
 });
