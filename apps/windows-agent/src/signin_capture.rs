@@ -135,6 +135,89 @@ pub(crate) static SHOWN_MONITOR: std::sync::atomic::AtomicIsize =
     std::sync::atomic::AtomicIsize::new(0);
 pub(crate) static MONITOR_CHANGES: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+/// Counts what the viewer is shown: another monitor, all of them, a window, or that window at another size (ADR 0087).
+/// The display message names it and the viewer's pointer input names it back, so input aimed at an earlier picture is
+/// dropped instead of landing somewhere on the new one.
+static VIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) fn view() -> u64 {
+    VIEW.load(std::sync::atomic::Ordering::Acquire)
+}
+pub(crate) fn new_view() {
+    VIEW.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+/// The name of what is shown now.
+pub(crate) fn display_id() -> String {
+    match view() {
+        0 => DISPLAY.to_owned(),
+        view => format!("{DISPLAY}-{view}"),
+    }
+}
+/// Whether `id` could name something this computer showed earlier.
+pub(crate) fn once_shown(id: &str) -> bool {
+    id == DISPLAY
+        || id
+            .strip_prefix(DISPLAY)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|view| view.len() < 10 && view.bytes().all(|b| b.is_ascii_digit()))
+}
+/// The Windows name of the monitor shown. Its handle changes when any display is added, removed or resized.
+static SHOWN_NAME: std::sync::Mutex<[u16; 32]> = std::sync::Mutex::new([0; 32]);
+fn monitor_info(handle: isize) -> Option<windows_sys::Win32::Graphics::Gdi::MONITORINFOEXW> {
+    let mut info = windows_sys::Win32::Graphics::Gdi::MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of_val(&info) as u32;
+    (unsafe {
+        GetMonitorInfoW(
+            handle as _,
+            (&mut info as *mut windows_sys::Win32::Graphics::Gdi::MONITORINFOEXW).cast(),
+        )
+    } != 0)
+        .then_some(info)
+}
+fn store_shown(value: isize) {
+    if value > 0 {
+        if let (Some(info), Ok(mut name)) = (monitor_info(value), SHOWN_NAME.lock()) {
+            *name = info.szDevice;
+        }
+    }
+    SHOWN_MONITOR.store(value, std::sync::atomic::Ordering::Release);
+    new_view();
+}
+/// After the displays changed: finds the monitor shown again by its name, or goes back to the main one if it is gone.
+pub(crate) fn find_shown_again() {
+    let shown = SHOWN_MONITOR.load(std::sync::atomic::Ordering::Acquire);
+    let list = monitors();
+    if list.is_empty() || shown == 0 || (shown == ALL_MONITORS && list.len() > 1) {
+        return;
+    }
+    if shown != ALL_MONITORS && monitor_info(shown).is_some() {
+        return;
+    }
+    let name = SHOWN_NAME.lock().map(|name| *name).unwrap_or([0; 32]);
+    let same = list
+        .iter()
+        .skip(1)
+        .copied()
+        .find(|&handle| monitor_info(handle).is_some_and(|info| info.szDevice == name));
+    crate::signin_worker::trace("displays: changed; the one shown was looked up again");
+    store_shown(same.unwrap_or(0));
+    MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+/// The window shown was moved to another monitor: show that one, still cropped to the window.
+fn follow_window(monitor: isize) {
+    let main = monitors().first().copied();
+    store_shown(if Some(monitor) == main { 0 } else { monitor });
+    MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+/// Where each monitor is, in physical pixels and in the order of `monitors`, for the viewer's display picker.
+pub(crate) fn monitor_places() -> Vec<(i32, i32, i32, i32)> {
+    let _physical = crate::signin_window::Physical::new();
+    monitors()
+        .into_iter()
+        .filter_map(monitor_info)
+        .map(|info| info.monitorInfo.rcMonitor)
+        .map(|r| (r.left, r.top, r.right - r.left, r.bottom - r.top))
+        .collect()
+}
 
 /// The attached monitors' handles, the main one first, the rest left to right. Enumeration only.
 pub(crate) fn monitors() -> Vec<isize> {
@@ -184,7 +267,7 @@ pub(crate) fn show_monitor(index: usize) -> bool {
     };
     let value = if index == 0 { 0 } else { handle };
     crate::signin_window::clear();
-    SHOWN_MONITOR.store(value, std::sync::atomic::Ordering::Release);
+    store_shown(value);
     MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     true
 }
@@ -197,7 +280,7 @@ pub(crate) fn show_window(handle: isize) -> bool {
     };
     let main = monitors().first().copied();
     let value = if Some(monitor) == main { 0 } else { monitor };
-    SHOWN_MONITOR.store(value, std::sync::atomic::Ordering::Release);
+    store_shown(value);
     MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     true
 }
@@ -216,7 +299,7 @@ pub(crate) fn show_all_monitors() -> bool {
         return false;
     }
     crate::signin_window::clear();
-    SHOWN_MONITOR.store(ALL_MONITORS, std::sync::atomic::Ordering::Release);
+    store_shown(ALL_MONITORS);
     MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     true
 }
@@ -230,6 +313,7 @@ pub(crate) fn showing_all() -> bool {
 pub(crate) fn reset_monitor() {
     crate::signin_window::clear();
     if SHOWN_MONITOR.swap(0, std::sync::atomic::Ordering::AcqRel) != 0 {
+        new_view();
         MONITOR_CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
@@ -594,7 +678,19 @@ impl SignInCapture {
             return false;
         }
         self.reopened += 1;
-        self.open_current().is_ok()
+        // While displays are added, removed or resized Windows has none to give for a moment: keep trying.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            find_shown_again();
+            self.monitor_changes = MONITOR_CHANGES.load(std::sync::atomic::Ordering::Acquire);
+            if self.open_current().is_ok() {
+                return true;
+            }
+            if std::time::Instant::now() >= until || self.scope.authorize().is_err() {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
     /// ADR 0068: Windows switched the console's desktop (sign-in, the owner's desktop, UAC). Duplication is bound to
     /// the desktop it was made on, so a continuing worker moves this thread to the new input desktop and opens the
@@ -904,18 +1000,21 @@ impl SignInCapture {
             // gone (closed, minimised, another monitor), back to the whole monitor.
             let (mut width, mut height) = (width, height);
             if crate::signin_window::shown().is_some() && !converted {
-                match matches!(inner.rotation, Rotation::Identity)
-                    .then(|| crate::signin_window::bounds(width, height))
-                    .flatten()
-                {
-                    Some(crop) => {
+                use crate::signin_window::Place;
+                match crate::signin_window::follow(inner.desc.Monitor.0 as isize, width, height) {
+                    Place::Here(crop) => {
                         let cut = Zeroizing::new(crate::signin_window::cut(&pixels, width, crop));
                         pixels.zeroize();
                         pixels = cut;
                         width = crop.2;
                         height = crop.3;
                     }
-                    None => crate::signin_window::clear(),
+                    // On another monitor now: its picture comes with the next frame.
+                    Place::Elsewhere(monitor) => {
+                        follow_window(monitor);
+                        return Ok(None);
+                    }
+                    Place::Gone => crate::signin_window::clear(),
                 }
             }
             self.scope.authorize()?;

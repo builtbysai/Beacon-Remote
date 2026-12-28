@@ -25,7 +25,7 @@ use windows_sys::Win32::{
 };
 
 pub type Color = u32;
-const fn rgb(value: u32) -> Color {
+pub(crate) const fn rgb(value: u32) -> Color {
     0xFF00_0000 | value
 }
 // The character's shell colours: reachable, waiting, knocking, needs attention.
@@ -283,6 +283,8 @@ pub enum Align {
 pub struct Canvas {
     graphics: *mut GpGraphics,
     pub scale: f32,
+    /// Text stays on one line and ends in "…" where it does not fit.
+    pub one_line: bool,
 }
 impl Canvas {
     pub unsafe fn new(hdc: HDC, scale: f32) -> Option<Self> {
@@ -294,7 +296,11 @@ impl Canvas {
         GdipSetSmoothingMode(graphics, SmoothingModeAntiAlias);
         GdipSetTextRenderingHint(graphics, TextRenderingHintClearTypeGridFit);
         GdipSetPixelOffsetMode(graphics, PixelOffsetModeHalf);
-        Some(Self { graphics, scale })
+        Some(Self {
+            graphics,
+            scale,
+            one_line: false,
+        })
     }
     fn s(&self, value: f32) -> f32 {
         value * self.scale
@@ -412,7 +418,8 @@ impl Canvas {
         let mut font: *mut GpFont = null_mut();
         GdipCreateFont(family, self.s(size), style, UnitPixel, &mut font);
         let mut format: *mut GpStringFormat = null_mut();
-        GdipCreateStringFormat(0, 0, &mut format);
+        // StringFormatFlagsNoWrap.
+        GdipCreateStringFormat(if self.one_line { 0x1000 } else { 0 }, 0, &mut format);
         GdipSetStringFormatAlign(
             format,
             match align {

@@ -167,10 +167,11 @@ impl Layout {
     fn crop(&self, x: u32, y: u32) -> Result<(u32, u32), HostError> {
         match crate::signin_window::crop().filter(|_| self.monitor != 0) {
             Some((left, top, width, height)) => {
-                if x >= width || y >= height {
-                    return Err(rejected());
-                }
-                Ok((left as u32 + x, top as u32 + y))
+                // The window may have shrunk since this was sent.
+                Ok((
+                    left as u32 + x.min(width - 1),
+                    top as u32 + y.min(height - 1),
+                ))
             }
             None => Ok((x, y)),
         }
@@ -194,13 +195,18 @@ impl Layout {
             )?,
         ))
     }
-    /// A picture pixel as a screen position in physical pixels (synthetic touch takes these, not the mouse's range).
-    fn screen(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
+    /// A picture pixel as a position for synthetic touch and pen. Windows counts those in physical pixels from the
+    /// top left corner of all displays together, not from the main display's: measured on three displays, one above
+    /// and one beside the main one, where uncorrected touches landed on another display.
+    fn synthetic(&self, x: u32, y: u32) -> Result<(i32, i32), HostError> {
         let (x, y) = self.crop(x, y)?;
         if x >= self.width || y >= self.height {
             return Err(rejected());
         }
-        Ok((self.left + x as i32, self.top + y as i32))
+        Ok((
+            self.left - self.virtual_left + x as i32,
+            self.top - self.virtual_top + y as i32,
+        ))
     }
     fn display(&self) -> Display {
         // One window shown: the viewer's picture is that window.
@@ -210,7 +216,7 @@ impl Layout {
                 (width, height)
             });
         Display {
-            id: crate::signin_capture::DISPLAY.into(),
+            id: crate::signin_capture::display_id(),
             width,
             height,
             origin_x: self.left,
@@ -236,11 +242,17 @@ pub(crate) fn set_driving(on: bool) {
     DRIVING.store(on, std::sync::atomic::Ordering::Release);
 }
 
+/// Whether the viewer holds a button, a finger or the pen down.
+static HOLDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn holding() -> bool {
+    HOLDING.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// When the first key or button press since the last captured frame reached Windows; the video thread takes it to time
 /// input to the next changed frame.
 pub(crate) static LAST_INPUT: std::sync::Mutex<Option<std::time::Instant>> =
     std::sync::Mutex::new(None);
-/// One touch frame for Windows: every finger in contact (or lifting), at screen pixels.
+/// One touch frame for Windows: every finger in contact (or lifting), at `Layout::synthetic` positions.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct TouchFrame {
     count: usize,
@@ -251,7 +263,7 @@ impl TouchFrame {
         &self.contacts[..self.count]
     }
 }
-/// One pen event for Windows, at screen pixels.
+/// One pen event for Windows, at a `Layout::synthetic` position.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PenEvent {
     x: i32,
@@ -285,6 +297,16 @@ enum Event {
 trait Sink: Send {
     fn layout(&self) -> Result<Layout, HostError>;
     fn send(&mut self, event: Event) -> Result<(), HostError>;
+    /// The name of the picture shown now, which pointer input must carry.
+    fn display_id(&self) -> String {
+        crate::signin_capture::DISPLAY.to_owned()
+    }
+    /// The displays changed. True when input goes on with the new layout, as on the owner's desktop.
+    fn follow_displays(&self) -> bool {
+        false
+    }
+    /// The viewer let go of everything (true: it holds something down).
+    fn holds(&self, _something: bool) {}
     /// The keyboard layout's key for a typed character, when it has one (see `text_keys`). None types it as Unicode.
     fn layout_key(&self, _unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
         None
@@ -442,6 +464,25 @@ impl Sink for WindowsSink {
     fn layout_key(&self, unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
         beacon_remote_session::text_keys::for_unit(unit)
     }
+    fn display_id(&self) -> String {
+        crate::signin_capture::display_id()
+    }
+    fn follow_displays(&self) -> bool {
+        if !crate::signin_worker::continuing() {
+            return false;
+        }
+        crate::signin_capture::find_shown_again();
+        true
+    }
+    fn holds(&self, something: bool) {
+        if HOLDING.swap(something, Ordering::AcqRel)
+            && !something
+            && crate::signin_window::has_moved()
+        {
+            // The window was dragged and the screen is now still: take a new picture of where it is.
+            crate::signin_capture::MONITOR_CHANGES.fetch_add(1, Ordering::AcqRel);
+        }
+    }
     fn send(&mut self, event: Event) -> Result<(), HostError> {
         // ADR 0068: Windows just switched desktops (sign-in, the owner's desktop, UAC). This event was meant for the
         // old one: drop it rather than deliver it somewhere the person did not aim it, unless it only releases
@@ -555,11 +596,21 @@ struct Tracked<S: Sink> {
     sequence: u64,
     activity: u64,
     ended: Option<u64>,
+    /// The picture the mouse was last moved on. A press counts only there: after a switch the mouse is still where it
+    /// was on the earlier one.
+    aimed_at: String,
+    /// Since when the displays cannot be read (Windows is changing them).
+    unreadable: Option<u64>,
 }
+/// How long the displays may be unreadable before input ends.
+const DISPLAYS_CHANGING: u64 = 5000;
 impl<S: Sink> Tracked<S> {
     fn new(sink: S, gate: Arc<dyn Gate>, now: u64) -> Result<Self, HostError> {
         let layout = sink.layout()?;
+        let aimed_at = sink.display_id();
         Ok(Self {
+            aimed_at,
+            unreadable: None,
             sink,
             gate,
             layout,
@@ -598,6 +649,10 @@ impl<S: Sink> Tracked<S> {
         self.unicode.retain(|&unit| {
             !self.gate.cleanup() || self.sink.send(Event::Unicode(unit, false)).is_err()
         });
+        self.release_contacts();
+    }
+    /// Lifts every finger and the pen.
+    fn release_contacts(&mut self) {
         // Every finger still down is lifted in one frame (Windows needs them together).
         if !self.touches.is_empty() && self.gate.cleanup() {
             let mut frame = TouchFrame {
@@ -638,6 +693,41 @@ impl<S: Sink> Tracked<S> {
         {
             self.pen.0 = PenState::Away;
         }
+    }
+    /// Whether pointer input names the picture shown now. False for an earlier one: it was aimed at what is no longer
+    /// there and is dropped.
+    fn aimed_here(&self, id: &str) -> Result<bool, HostError> {
+        if id == self.sink.display_id() {
+            Ok(true)
+        } else if crate::signin_capture::once_shown(id) {
+            Ok(false)
+        } else {
+            Err(rejected())
+        }
+    }
+    /// Follows a change of the displays. False when this input should be dropped because of it.
+    fn check_layout(&mut self, now: u64) -> Result<bool, HostError> {
+        let layout = match self.sink.layout() {
+            Ok(layout) => layout,
+            Err(error) => {
+                let since = *self.unreadable.get_or_insert(now);
+                if !self.sink.follow_displays() || now.saturating_sub(since) >= DISPLAYS_CHANGING {
+                    return Err(error);
+                }
+                return Ok(false);
+            }
+        };
+        self.unreadable = None;
+        if layout == self.layout {
+            return Ok(true);
+        }
+        if !self.sink.follow_displays() {
+            return Err(rejected());
+        }
+        self.release();
+        self.layout = layout;
+        crate::signin_capture::new_view();
+        Ok(false)
     }
     fn end(&mut self, now: u64) {
         self.ended.get_or_insert(now);
@@ -681,18 +771,19 @@ impl<S: Sink> Tracked<S> {
             if matches!(input, Input::ClipboardRead) {
                 return Err(rejected());
             }
-            if self.sink.layout()? != self.layout {
-                return Err(rejected());
-            }
             self.sequence = sequence;
             self.activity = now;
+            if !self.check_layout(now)? {
+                return Ok(());
+            }
             match input {
                 Input::MovePointer { display_id, x, y } => {
-                    if display_id != crate::signin_capture::DISPLAY {
-                        return Err(rejected());
+                    if !self.aimed_here(display_id)? {
+                        return Ok(());
                     }
                     let (x, y) = self.layout.pointer(*x, *y)?;
                     self.live_send(Event::Pointer(x, y))?;
+                    self.aimed_at.clone_from(display_id);
                 }
                 Input::Key {
                     scan_code,
@@ -732,6 +823,9 @@ impl<S: Sink> Tracked<S> {
                 }
                 Input::Button { button, down } => {
                     if *down {
+                        if self.aimed_at != self.sink.display_id() {
+                            return Ok(());
+                        }
                         self.buttons.insert(*button);
                         self.live_send(Event::Button(*button, true))?;
                     } else if self.buttons.contains(button) {
@@ -790,6 +884,7 @@ impl<S: Sink> Tracked<S> {
                 Input::ClipboardRead => return Err(rejected()),
                 Input::MoveRelative { dx, dy } => {
                     self.live_send(Event::Relative(*dx, *dy))?;
+                    self.aimed_at = self.sink.display_id();
                 }
                 Input::Pen {
                     display_id,
@@ -802,8 +897,15 @@ impl<S: Sink> Tracked<S> {
                     barrel,
                     eraser,
                 } => {
-                    if display_id != crate::signin_capture::DISPLAY {
-                        return Err(rejected());
+                    if !self.aimed_here(display_id)? {
+                        return Ok(());
+                    }
+                    // A step may be lost while the picture changes: a pen that is down when it should not be is lifted
+                    // first, and a move or lift of a pen that is not down means nothing.
+                    if self.pen.0 == PenState::Touching
+                        && matches!(phase, PenPhase::Hover | PenPhase::Down | PenPhase::Leave)
+                    {
+                        self.release_contacts();
                     }
                     // Each step follows from where the pen is: it goes down from above the screen (or straight from
                     // out of range), moves and lifts while touching, and leaves when not touching.
@@ -815,9 +917,9 @@ impl<S: Sink> Tracked<S> {
                         (PenState::Touching, PenPhase::Move) => PenState::Touching,
                         (PenState::Touching, PenPhase::Up) => PenState::Hovering,
                         (PenState::Hovering, PenPhase::Leave) => PenState::Away,
-                        _ => return Err(rejected()),
+                        _ => return Ok(()),
                     };
-                    let (sx, sy) = self.layout.screen(*x, *y)?;
+                    let (sx, sy) = self.layout.synthetic(*x, *y)?;
                     let event = PenEvent {
                         x: sx,
                         y: sy,
@@ -844,11 +946,27 @@ impl<S: Sink> Tracked<S> {
                     display_id,
                     contacts,
                 } => {
-                    if display_id != crate::signin_capture::DISPLAY {
+                    if !self.aimed_here(display_id)? {
+                        return Ok(());
+                    }
+                    if contacts.iter().enumerate().any(|(at, contact)| {
+                        contacts[..at].iter().any(|other| other.id == contact.id)
+                    }) {
                         return Err(rejected());
                     }
-                    // The frame must agree with what is held: a new finger goes down, a known one moves or lifts,
-                    // and every finger still down is in the frame (Windows needs them all, every time).
+                    // Windows needs every finger in every frame, and each one down, moving, then up. A frame may be
+                    // lost while the picture changes, so when this one does not follow from the last, the fingers held
+                    // are lifted and only fingers that go down now count.
+                    if contacts.iter().any(|contact| {
+                        self.touches.contains_key(&contact.id)
+                            == (contact.phase == TouchPhase::Down)
+                    }) || self
+                        .touches
+                        .keys()
+                        .any(|id| !contacts.iter().any(|contact| contact.id == *id))
+                    {
+                        self.release_contacts();
+                    }
                     let mut frame = TouchFrame {
                         count: 0,
                         contacts: [(0, 0, 0, TouchPhase::Up); MAX_TOUCH_CONTACTS],
@@ -856,18 +974,14 @@ impl<S: Sink> Tracked<S> {
                     for contact in contacts {
                         let known = self.touches.contains_key(&contact.id);
                         if known == (contact.phase == TouchPhase::Down) {
-                            return Err(rejected());
+                            continue;
                         }
-                        let (x, y) = self.layout.screen(contact.x, contact.y)?;
+                        let (x, y) = self.layout.synthetic(contact.x, contact.y)?;
                         frame.contacts[frame.count] = (contact.id, x, y, contact.phase);
                         frame.count += 1;
                     }
-                    if self
-                        .touches
-                        .keys()
-                        .any(|id| !contacts.iter().any(|contact| contact.id == *id))
-                    {
-                        return Err(rejected());
+                    if frame.count == 0 {
+                        return Ok(());
                     }
                     for &(id, x, y, phase) in frame.contacts() {
                         if phase == TouchPhase::Up {
@@ -892,6 +1006,11 @@ impl<S: Sink> Tracked<S> {
         if result.is_err() {
             self.end(now);
         }
+        self.sink.holds(
+            !self.buttons.is_empty()
+                || !self.touches.is_empty()
+                || self.pen.0 == PenState::Touching,
+        );
         result
     }
     // Returns true once an ended scope has completed cleanup or exhausted its
@@ -1096,8 +1215,8 @@ impl SignInInput {
     }
     pub fn geometry(&self) -> Result<Display, HostError> {
         self.scope.authorize()?;
-        let state = self.state.lock().map_err(|_| rejected())?;
-        if state.sink.layout()? != state.layout {
+        let mut state = self.state.lock().map_err(|_| rejected())?;
+        if state.check_layout(signin_scope::tick()).is_err() {
             self.scope.stop();
             return Err(rejected());
         }
@@ -1322,10 +1441,14 @@ mod tests {
         expire_after_down: Option<Arc<TestGate>>,
         /// A one-key layout for the text tests: 'a' (scan 0x1e) and 'A' (with Shift); everything else is Unicode.
         layout_keys: bool,
+        shown: String,
     }
     impl Sink for TestSink {
         fn layout(&self) -> Result<Layout, HostError> {
             Ok(self.layout)
+        }
+        fn display_id(&self) -> String {
+            self.shown.clone()
         }
         fn layout_key(&self, unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
             (self.layout_keys && (unit == 'a' as u16 || unit == 'A' as u16)).then_some(
@@ -1383,6 +1506,7 @@ mod tests {
             fail_up: Arc::new(AtomicBool::new(false)),
             expire_after_down: None,
             layout_keys: false,
+            shown: crate::signin_capture::DISPLAY.into(),
         };
         (Tracked::new(sink, gate.clone(), 1000).unwrap(), gate)
     }
@@ -1467,6 +1591,27 @@ mod tests {
             .collect()
     }
     #[test]
+    fn touch_and_pen_count_from_the_corner_of_all_displays() {
+        // Measured on Windows 11 with these three displays: one above the main one, and an upright one beside it.
+        let on = |left, top, width, height| Layout {
+            left,
+            top,
+            width,
+            height,
+            virtual_left: 0,
+            virtual_top: -1339,
+            virtual_width: 3000,
+            virtual_height: 2419,
+            ..layout()
+        };
+        let main = on(0, 0, 1920, 1080);
+        assert_eq!(main.synthetic(300, 300).unwrap(), (300, 1639));
+        let above = on(0, -1080, 1920, 1080);
+        assert_eq!(above.synthetic(400, 380).unwrap(), (400, 639));
+        let upright = on(1920, -1339, 1080, 1920);
+        assert_eq!(upright.synthetic(780, 1639).unwrap(), (2700, 1639));
+    }
+    #[test]
     fn touch_frames_follow_the_fingers_held_and_are_lifted_on_release() {
         let (mut state, _gate) = fixture();
         state
@@ -1480,13 +1625,17 @@ mod tests {
             )
             .unwrap();
         assert!(state.held());
-        // A release lifts both fingers in one frame, at their last positions (screen pixels: left/top are 0 here).
+        // A release lifts both fingers in one frame, at their last positions, counted from the corner of all
+        // displays (1920 to the left of this one and 1080 above it).
         state.process(3, &Input::ReleaseAll, 1003).unwrap();
         assert!(!state.held());
         let frames = touch_events(&state);
         assert_eq!(
             frames.last().unwrap(),
-            &vec![(0, 12, 22, TouchPhase::Up), (1, 100, 200, TouchPhase::Up)]
+            &vec![
+                (0, 1932, 1102, TouchPhase::Up),
+                (1, 2020, 1280, TouchPhase::Up)
+            ]
         );
     }
     fn pen(x: u32, y: u32, phase: &str, pressure: u16) -> Input {
@@ -1550,54 +1699,53 @@ mod tests {
         );
     }
     #[test]
-    fn a_pen_step_that_does_not_follow_ends_input() {
-        for (first, then) in [
-            ("move", None),
-            ("up", None),
-            ("leave", None),
-            ("down", Some("down")),
-            ("down", Some("leave")),
-        ] {
+    fn a_lost_pen_step_never_leaves_the_pen_down() {
+        // Its first step was lost while the picture changed: nothing to move or lift.
+        for first in ["move", "up", "leave"] {
             let (mut state, _gate) = fixture();
-            let first_ok = state.process(1, &pen(1, 1, first, 1), 1001).is_ok();
-            match then {
-                None => assert!(!first_ok, "{first} first"),
-                Some(next) => {
-                    assert!(first_ok);
-                    assert!(
-                        state.process(2, &pen(1, 1, next, 1), 1002).is_err(),
-                        "{first} then {next}"
-                    );
-                }
-            }
+            state.process(1, &pen(1, 1, first, 1), 1001).unwrap();
+            assert!(pen_phases(&state).is_empty() && !state.held());
+        }
+        // Its lift was lost: lifted before what comes next.
+        for (next, touching) in [("down", true), ("hover", false), ("leave", false)] {
+            let (mut state, _gate) = fixture();
+            state.process(1, &pen(1, 1, "down", 1), 1001).unwrap();
+            state.process(2, &pen(1, 1, next, 1), 1002).unwrap();
+            assert_eq!(pen_phases(&state)[1].0, PenPhase::Up);
+            assert_eq!(state.pen.0 == PenState::Touching, touching, "{next}");
         }
         // Pressure beyond Windows' range is refused as invalid input.
         let (mut state, _gate) = fixture();
         assert!(state.process(1, &pen(1, 1, "down", 2000), 1001).is_err());
     }
     #[test]
-    fn a_touch_frame_that_disagrees_with_the_fingers_held_ends_input() {
-        // Moving a finger that never went down.
+    fn a_lost_touch_frame_lifts_the_fingers_and_a_wrong_one_ends_input() {
+        // Moving a finger that never went down (its frame was lost while the picture changed) does nothing.
         let (mut state, _gate) = fixture();
-        assert!(state
+        state
             .process(1, &touch(&[(3, 1, 1, "move")]), 1001)
-            .is_err());
-        // Putting down a finger that is already down.
+            .unwrap();
+        assert!(touch_events(&state).is_empty() && !state.held());
+        // Putting down a finger that is already down (its lift was lost): lifted, then down again.
         let (mut state, _gate) = fixture();
         state
             .process(1, &touch(&[(0, 1, 1, "down")]), 1001)
             .unwrap();
-        assert!(state
+        state
             .process(2, &touch(&[(0, 1, 1, "down")]), 1002)
-            .is_err());
+            .unwrap();
+        let phases: Vec<_> = touch_events(&state).iter().map(|f| f[0].3).collect();
+        assert_eq!(phases, [TouchPhase::Down, TouchPhase::Up, TouchPhase::Down]);
         // Leaving out a finger that is still down (Windows needs every finger in every frame).
         let (mut state, _gate) = fixture();
         state
             .process(1, &touch(&[(0, 1, 1, "down"), (1, 5, 5, "down")]), 1001)
             .unwrap();
-        assert!(state
+        state
             .process(2, &touch(&[(0, 2, 2, "move")]), 1002)
-            .is_err());
+            .unwrap();
+        assert_eq!(touch_events(&state).last().unwrap().len(), 2);
+        assert!(!state.held());
         // Off the picture, a repeated id, or too many fingers.
         let (mut state, _gate) = fixture();
         assert!(state
@@ -1611,6 +1759,29 @@ mod tests {
         assert!(state
             .process(1, &touch(&[(10, 1, 1, "down")]), 1001)
             .is_err());
+    }
+    #[test]
+    fn input_aimed_at_an_earlier_picture_is_dropped_and_a_press_waits_for_the_mouse() {
+        let (mut state, _gate) = fixture();
+        state.sink.shown = "signin-primary-2".into();
+        let to = |id: &str| Input::MovePointer {
+            display_id: id.into(),
+            x: 5,
+            y: 5,
+        };
+        // The viewer has not seen the new picture yet: its move and its press go nowhere, and the connection stays.
+        state.process(1, &to("signin-primary"), 1001).unwrap();
+        state.process(2, &down(), 1002).unwrap();
+        state
+            .process(3, &touch(&[(0, 1, 1, "down")]), 1003)
+            .unwrap();
+        assert!(state.sink.events.lock().unwrap().is_empty() && !state.held());
+        // Then it has.
+        state.process(4, &to("signin-primary-2"), 1004).unwrap();
+        state.process(5, &down(), 1005).unwrap();
+        assert_eq!(state.sink.events.lock().unwrap().len(), 2);
+        // Something that never was a picture here is not a viewer's mistake.
+        assert!(state.process(6, &to("signin-primary-x"), 1006).is_err());
     }
     #[test]
     fn across_a_desktop_switch_only_releases_are_delivered() {

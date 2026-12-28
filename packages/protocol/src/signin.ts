@@ -369,7 +369,8 @@ export const signinDisplay = z
     type: z.literal("display"),
     version: z.literal(1),
     ...signinContext,
-    id: z.literal("signin-primary"),
+    // What is shown now. The number changes with it, and pointer input names it back (ADR 0087).
+    id: z.string().regex(/^signin-primary(-\d{1,9})?$/),
     width: z.number().int().min(1).max(32768),
     height: z.number().int().min(1).max(32768),
     // Full HD on the sign-in screen; the owner's desktop may be encoded at its own resolution, up to 4K.
@@ -395,6 +396,20 @@ export const signinDisplay = z
     monitors: z.number().int().min(1).max(16).optional(),
     monitor: z.number().int().min(0).max(16).optional(),
     allMonitors: z.boolean().optional(),
+    // Where each monitor is, in the order `select_monitor` counts them (the main one first), in physical pixels.
+    screens: z
+      .array(
+        z
+          .object({
+            x: z.number().int().min(-65536).max(65536),
+            y: z.number().int().min(-65536).max(65536),
+            width: z.number().int().min(1).max(32768),
+            height: z.number().int().min(1).max(32768),
+          })
+          .strict(),
+      )
+      .max(16)
+      .optional(),
     // This computer understands `all_monitors` (older ones end the connection on a message they do not know).
     canShowAll: z.literal(true).optional(),
     // This computer takes real touch (`touch` input with every finger), not only the mouse (roadmap M3).

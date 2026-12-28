@@ -93,8 +93,9 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
     use windows_sys::Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Gdi::{
-            BeginPaint, CreateSolidBrush, DrawTextW, EndPaint, FillRect, SelectObject, SetBkMode,
-            SetTextColor, DT_CENTER, DT_WORDBREAK, PAINTSTRUCT, TRANSPARENT,
+            BeginPaint, CreateSolidBrush, DrawTextW, EndPaint, EnumDisplayMonitors, FillRect,
+            InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CALCRECT, DT_CENTER,
+            DT_WORDBREAK, HDC, HMONITOR, PAINTSTRUCT, TRANSPARENT,
         },
         System::{
             LibraryLoader::GetModuleHandleW,
@@ -109,10 +110,11 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
                 GetSystemMetrics, PeekMessageW, RegisterClassW, SetLayeredWindowAttributes,
-                SetWindowDisplayAffinity, ShowWindow, LWA_ALPHA, MSG, PM_REMOVE,
+                SetWindowDisplayAffinity, SetWindowPos, ShowWindow, LWA_ALPHA, MSG, PM_REMOVE,
                 SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-                SW_SHOWNOACTIVATE, WM_PAINT, WM_QUIT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WM_DISPLAYCHANGE, WM_PAINT,
+                WM_QUIT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     };
@@ -135,31 +137,82 @@ fn run(close: &AtomicBool) -> Result<(), crate::HostError> {
                 let background = CreateSolidBrush(0x0016_1110 as COLORREF);
                 FillRect(dc, &client, background);
                 windows_sys::Win32::Graphics::Gdi::DeleteObject(background);
-                let font = crate::native_ui::gdi_font(client.bottom / 24, 600);
-                let previous = SelectObject(dc, font);
                 SetBkMode(dc, TRANSPARENT as i32);
                 SetTextColor(dc, 0x00fa_f7f5);
-                let mut area = RECT {
-                    left: client.right / 8,
-                    top: client.bottom * 2 / 5,
-                    right: client.right * 7 / 8,
-                    bottom: client.bottom,
-                };
-                let mut text = wide(MESSAGE);
-                DrawTextW(
-                    dc,
-                    text.as_mut_ptr(),
-                    -1,
-                    &mut area,
-                    DT_CENTER | DT_WORDBREAK,
+                // The whole message on every display, never one message across the gap between two.
+                let origin = (
+                    GetSystemMetrics(SM_XVIRTUALSCREEN),
+                    GetSystemMetrics(SM_YVIRTUALSCREEN),
                 );
-                SelectObject(dc, previous);
-                crate::native_ui::delete_font(font);
+                for display in displays() {
+                    let (width, height) =
+                        (display.right - display.left, display.bottom - display.top);
+                    let font = crate::native_ui::gdi_font(width.min(height) / 28, 600);
+                    let previous = SelectObject(dc, font);
+                    let mut text = wide(MESSAGE);
+                    let mut area = RECT {
+                        left: display.left - origin.0 + width / 12,
+                        top: 0,
+                        right: display.right - origin.0 - width / 12,
+                        bottom: 0,
+                    };
+                    let (left, right) = (area.left, area.right);
+                    let style = DT_CENTER | DT_WORDBREAK;
+                    let lines =
+                        DrawTextW(dc, text.as_mut_ptr(), -1, &mut area, style | DT_CALCRECT);
+                    let top = display.top - origin.1 + (height - lines) / 2;
+                    area = RECT {
+                        left,
+                        top,
+                        right,
+                        bottom: top + lines,
+                    };
+                    DrawTextW(dc, text.as_mut_ptr(), -1, &mut area, style);
+                    SelectObject(dc, previous);
+                    crate::native_ui::delete_font(font);
+                }
                 EndPaint(window, &paint);
             }
             return 0;
         }
+        if message == WM_DISPLAYCHANGE {
+            // A display was added, removed or turned: cover them all again.
+            unsafe {
+                SetWindowPos(
+                    window,
+                    null_mut(),
+                    GetSystemMetrics(SM_XVIRTUALSCREEN),
+                    GetSystemMetrics(SM_YVIRTUALSCREEN),
+                    GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                    GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+                InvalidateRect(window, null(), 0);
+            }
+            return 0;
+        }
         unsafe { DefWindowProcW(window, message, w, l) }
+    }
+    unsafe extern "system" fn found(
+        _monitor: HMONITOR,
+        _dc: HDC,
+        rect: *mut RECT,
+        list: LPARAM,
+    ) -> windows_sys::core::BOOL {
+        unsafe { (*(list as *mut Vec<RECT>)).push(*rect) };
+        1
+    }
+    unsafe fn displays() -> Vec<RECT> {
+        let mut list: Vec<RECT> = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(
+                null_mut(),
+                null(),
+                Some(found),
+                (&mut list as *mut Vec<RECT>) as LPARAM,
+            )
+        };
+        list
     }
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

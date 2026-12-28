@@ -222,6 +222,9 @@ export function physicalPoint(
   };
 }
 
+/** How long the old picture may still be on this screen once the new one has its size. */
+const SETTLE = 200;
+
 export function attachRemoteInput(
   channel: RTCDataChannel,
   sessionId: string,
@@ -339,8 +342,54 @@ export function attachRemoteInput(
   } | null = null;
   let attentionNext = 0;
   let attentionCooldown: ReturnType<typeof setTimeout> | undefined;
+  // After the computer switched what it shows, the picture on this screen is still the old one for a moment. Pointer
+  // input waits for the new one: aimed at the old picture it would act on the wrong display.
+  let settling: ReturnType<typeof setInterval> | null = null;
+  let lastMouse: { x: number; y: number } | null = null;
+  const pointerInput = new Set([
+    "move_pointer",
+    "move_relative",
+    "button",
+    "scroll",
+    "touch",
+    "pen",
+  ]);
+  const settle = () => {
+    const since = performance.now();
+    if (settling) clearInterval(settling);
+    settling = setInterval(() => {
+      const ready =
+        encoded !== null &&
+        element.videoWidth === encoded.width &&
+        element.videoHeight === encoded.height;
+      const waited = performance.now() - since;
+      if (!disposed && waited < (ready ? SETTLE : 3000)) return;
+      if (settling) clearInterval(settling);
+      settling = null;
+      if (disposed || !display || !ready) return;
+      // Put the computer's pointer on what is shown now: under the mouse, or in the middle for a finger.
+      const at = (lastMouse &&
+        physicalPoint(
+          lastMouse.x,
+          lastMouse.y,
+          element.getBoundingClientRect(),
+          element.videoWidth,
+          element.videoHeight,
+          display.width,
+          display.height,
+        )) || {
+        x: Math.floor(display.width / 2),
+        y: Math.floor(display.height / 2),
+      };
+      touchPad?.at(at);
+      showTouchPointer(at);
+      if (!locked())
+        send({ type: "move_pointer", displayId: display.id, ...at });
+    }, 30);
+  };
   const send = (input: Record<string, unknown>) => {
     if (disposed || channel.readyState !== "open" || !display) return;
+    if (settling && pointerInput.has(String(input.type))) return;
     if (signIn?.away?.()) return;
     if (signIn && !signIn.live()) {
       onFailure();
@@ -450,13 +499,9 @@ export function attachRemoteInput(
     if (truncated) onNotice("Only the first 4,000 characters were pasted.");
     pasting = steps;
   };
-  const release = () => {
+  // What is held here, forgotten: the computer lets go of its side by itself.
+  const forget = () => {
     heldButtons.clear();
-    composingText = false;
-    pasteGeneration++;
-    pasting = [];
-    held.clear();
-    synthetic.clear();
     touchPad?.release();
     realTouch.clear();
     onScreen.clear();
@@ -465,10 +510,19 @@ export function attachRemoteInput(
     pending = null;
     cancelAnimationFrame(frame);
     frame = 0;
+  };
+  const release = () => {
+    composingText = false;
+    pasteGeneration++;
+    pasting = [];
+    held.clear();
+    synthetic.clear();
+    forget();
     send({ type: "release_all" });
   };
   const move = (event: PointerEvent) => {
     if (!display) return false;
+    lastMouse = { x: event.clientX, y: event.clientY };
     // A locked pointer moves by how far the mouse moved, not to where it is (the page's pointer stays put).
     if (signIn && canRelative && locked()) {
       const dx = Math.round(event.movementX);
@@ -560,6 +614,12 @@ export function attachRemoteInput(
   const touch =
     (kind: "down" | "move" | "up" | "cancel") => (event: PointerEvent) => {
       if (event.pointerType === "mouse" || !display) return;
+      lastMouse = null;
+      // A finger that lands while the picture changes counts from its next touch.
+      if (settling) {
+        event.preventDefault();
+        return;
+      }
       // Decided when the first finger lands, so one gesture is never half touch and half mouse.
       if (kind === "down") {
         if (!onScreen.size)
@@ -1222,6 +1282,11 @@ export function attachRemoteInput(
         return;
       }
       const switched = display !== null;
+      const another =
+        display !== null &&
+        (display.id !== next.id ||
+          encoded?.width !== next.encodedWidth ||
+          encoded.height !== next.encodedHeight);
       if (
         !encoded ||
         encoded.width !== next.encodedWidth ||
@@ -1295,16 +1360,17 @@ export function attachRemoteInput(
               index: next.monitor ?? 0,
               all: next.allMonitors === true,
               canShowAll,
+              ...(next.screens ? { screens: next.screens } : {}),
             },
           }),
         );
       if (switched) {
         askFastFrames();
         showCursor();
-        // Another screen: the old place means nothing there.
-        const middle = { x: next.width / 2, y: next.height / 2 };
-        touchPad?.at(middle);
-        showTouchPointer(middle);
+        if (another) {
+          forget();
+          settle();
+        }
         return;
       }
       onPlatform("desktop");
@@ -1808,6 +1874,7 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-monitor", selectMonitor);
     element.removeEventListener("beacon-pointer-lock", pointerLock);
     element.removeEventListener("beacon-window", appWindow);
+    if (settling) clearInterval(settling);
     element.removeEventListener("beacon-still-here", stillHere);
     element.removeEventListener("beacon-sound", sound);
     element.removeEventListener("beacon-camera", camera);

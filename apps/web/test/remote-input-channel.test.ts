@@ -770,3 +770,59 @@ test("a terminal asked for before the first picture is asked for once the pictur
   ]);
   assert.equal(failures(), 0);
 });
+
+test("after a switch, input waits for the new picture and names it", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const later = (milliseconds: number) => {
+    now += milliseconds;
+    t.mock.timers.tick(milliseconds);
+  };
+  const scope = {
+    leaseId: "11111111-1111-4111-8111-111111111111",
+    instanceId: "22222222-2222-4222-8222-222222222222",
+    consoleSessionId: 1,
+    live: () => true,
+  };
+  const { video, sent, message, failures } = channelFixture(t, false, scope);
+  Object.assign(video, { videoWidth: 1920, videoHeight: 1080 });
+  const display = (id: string, change: Record<string, unknown> = {}) =>
+    message({
+      type: "display",
+      version: 1,
+      scope: "windows:sign-in",
+      leaseId: scope.leaseId,
+      instanceId: scope.instanceId,
+      consoleSessionId: 1,
+      id,
+      width: 1920,
+      height: 1080,
+      encodedWidth: 1920,
+      encodedHeight: 1080,
+      cursorComposited: true,
+      monitors: 2,
+      monitor: 0,
+      ...change,
+    });
+  const moves = () =>
+    sent
+      .map(({ input }) => input)
+      .filter(({ type }) => type === "move_pointer")
+      .map(({ displayId }) => displayId);
+  display("signin-primary");
+  display("signin-primary-1", { monitor: 1 });
+  // The picture has the right size already, but may still be the other display's.
+  later(150);
+  assert.deepEqual(moves(), []);
+  later(90);
+  assert.deepEqual(moves(), ["signin-primary-1"]);
+  // A display of another size: only once the picture has it.
+  display("signin-primary-2", { encodedWidth: 1080, encodedHeight: 1920 });
+  later(900);
+  assert.equal(moves().length, 1);
+  Object.assign(video, { videoWidth: 1080, videoHeight: 1920 });
+  later(30);
+  assert.deepEqual(moves(), ["signin-primary-1", "signin-primary-2"]);
+  assert.equal(failures(), 0);
+});

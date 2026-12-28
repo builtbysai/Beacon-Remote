@@ -63,11 +63,8 @@ import { PortTunnels, type Tunnel } from "./port-tunnels.js";
 import { TunnelPanel } from "./TunnelPanel.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
-import {
-  monitorLabel,
-  nextMonitor,
-  type MonitorState,
-} from "./monitor-choice.js";
+import { monitorLabel, type MonitorState } from "./monitor-choice.js";
+import { DisplayPanel, PanelTool, ViewerPanel } from "./ViewerPanels.js";
 import "./signin-view.css";
 
 // Loaded with the first terminal: most connections never open one.
@@ -457,7 +454,11 @@ export function SignInView({
   const [windowList, setWindowList] = useState<
     { id: number; title: string }[] | null
   >(null);
-  const [windowPicker, setWindowPicker] = useState(false);
+  const [panel, setPanel] = useState<"display" | "more" | null>(null);
+  const closePanel = () => {
+    setPanel(null);
+    video.current?.focus({ preventScroll: true });
+  };
   // Roadmap M5: the computer offers its sound, and whether it is on.
   const [soundOffered, setSoundOffered] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
@@ -779,7 +780,6 @@ export function SignInView({
     };
   }, []);
   const chooseWindow = (detail: number | "screen") => {
-    setWindowPicker(false);
     video.current?.dispatchEvent(new CustomEvent("beacon-window", { detail }));
   };
   const [pointerLocked, setPointerLocked] = useState(false);
@@ -1594,23 +1594,43 @@ export function SignInView({
                   <ViewerIcon name="keyboard" />
                   <span>Keyboard</span>
                 </button>
-                {hasTouch && (
+                {showingDesktop &&
+                  (monitors.count > 1 || appWindows.offered) && (
+                    <button
+                      type="button"
+                      className="rail-button"
+                      aria-expanded={panel === "display"}
+                      onClick={() => {
+                        const opening = panel !== "display";
+                        setPanel(opening ? "display" : null);
+                        if (opening && appWindows.offered) {
+                          setWindowList(null);
+                          video.current?.dispatchEvent(
+                            new CustomEvent("beacon-window", {
+                              detail: "list",
+                            }),
+                          );
+                        }
+                      }}
+                    >
+                      <ViewerIcon name="display" />
+                      <span>
+                        {appWindows.shown !== null
+                          ? "One window"
+                          : monitorLabel(monitors)}
+                      </span>
+                    </button>
+                  )}
+                {(fileReady || driveReady) && (
                   <button
                     type="button"
                     className="rail-button"
-                    aria-label={`Touch: ${touchMode === "trackpad" ? "trackpad" : "direct"}`}
-                    title="Trackpad, or tap where you want to click"
-                    onClick={() => {
-                      const next =
-                        touchMode === "trackpad" ? "direct" : "trackpad";
-                      setTouchMode(next);
-                      saveViewPreferences(machineId, { touch: next });
-                    }}
+                    aria-pressed={filesOpen}
+                    title="Files and folders"
+                    onClick={() => setFilesOpen((open) => !open)}
                   >
-                    <ViewerIcon name="touch" />
-                    <span>
-                      {touchMode === "trackpad" ? "Trackpad" : "Direct touch"}
-                    </span>
+                    <ViewerIcon name="file" />
+                    <span>Files</span>
                   </button>
                 )}
                 {bars.phone && zoom.canZoom && (
@@ -1625,245 +1645,7 @@ export function SignInView({
                     <span>Zoom</span>
                   </button>
                 )}
-                {(fileReady || driveReady) && (
-                  <button
-                    type="button"
-                    className="rail-button"
-                    aria-pressed={filesOpen}
-                    title="Files and folders"
-                    onClick={() => setFilesOpen((open) => !open)}
-                  >
-                    <ViewerIcon name="file" />
-                    <span>Files</span>
-                  </button>
-                )}
-                {monitors.count > 1 && (
-                  <button
-                    type="button"
-                    className="rail-button"
-                    title="Switch monitor"
-                    onClick={() => {
-                      const next = nextMonitor(monitors);
-                      saveViewPreferences(machineId, {
-                        displays: next === "all" ? "all" : "one",
-                      });
-                      video.current?.dispatchEvent(
-                        new CustomEvent("beacon-monitor", { detail: next }),
-                      );
-                    }}
-                  >
-                    <ViewerIcon name="recents" />
-                    <span>{monitorLabel(monitors)}</span>
-                  </button>
-                )}
-                {appWindows.offered && showingDesktop && (
-                  <div className="rail-window-picker">
-                    <button
-                      type="button"
-                      className="rail-button"
-                      aria-expanded={windowPicker}
-                      aria-pressed={appWindows.shown !== null}
-                      title="Show one window"
-                      onClick={() => {
-                        const opening = !windowPicker;
-                        setWindowPicker(opening);
-                        if (opening) {
-                          setWindowList(null);
-                          video.current?.dispatchEvent(
-                            new CustomEvent("beacon-window", {
-                              detail: "list",
-                            }),
-                          );
-                        }
-                      }}
-                    >
-                      <ViewerIcon name="panel" />
-                      <span>
-                        {appWindows.shown !== null ? "One window" : "Windows"}
-                      </span>
-                    </button>
-                    {windowPicker && (
-                      <div className="rail-window-list" role="menu">
-                        <button
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={appWindows.shown === null}
-                          onClick={() => chooseWindow("screen")}
-                        >
-                          Whole screen
-                        </button>
-                        {windowList === null ? (
-                          <p className="rail-window-note">
-                            Looking for windows…
-                          </p>
-                        ) : windowList.length === 0 ? (
-                          <p className="rail-window-note">
-                            No windows to show.
-                          </p>
-                        ) : (
-                          windowList.map((window) => (
-                            <button
-                              key={window.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={appWindows.shown === window.id}
-                              onClick={() => chooseWindow(window.id)}
-                            >
-                              {window.title}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {showingDesktop && (
-                  <button
-                    type="button"
-                    className="rail-button"
-                    aria-pressed={privacy}
-                    title="Blank its screen and block its keyboard and mouse. Ctrl+Alt+Del there undoes it."
-                    onClick={() => {
-                      const next = !privacy;
-                      video.current?.dispatchEvent(
-                        new CustomEvent("beacon-privacy", { detail: next }),
-                      );
-                      setPrivacy(next);
-                    }}
-                  >
-                    <ViewerIcon name="privacy" />
-                    <span>{privacy ? "Privacy on" : "Privacy"}</span>
-                  </button>
-                )}
-                {printReady && (
-                  <>
-                    <button
-                      type="button"
-                      className="rail-button"
-                      disabled={permissionView.busy}
-                      onClick={() => void startPrint()}
-                    >
-                      <ViewerIcon name="print" />
-                      <span>Print</span>
-                    </button>
-                    <input
-                      ref={printInput}
-                      type="file"
-                      hidden
-                      onChange={(event) => {
-                        void printFile(event.target.files?.[0]);
-                        event.target.value = "";
-                      }}
-                    />
-                  </>
-                )}
-                {/* Automatic clipboard needs no buttons: copy on one side, paste on the other. */}
-                {clipMode === "auto" && clipAsks && (
-                  <button
-                    type="button"
-                    className="rail-button"
-                    title="Send what you copied"
-                    onClick={() => void sendClipboard()}
-                  >
-                    <ViewerIcon name="sendTo" />
-                    <span>Send clipboard</span>
-                  </button>
-                )}
-                {clipMode === "button" && (
-                  <>
-                    <button
-                      type="button"
-                      className="rail-button"
-                      disabled={permissionView.busy}
-                      onClick={() => void sendClipboard()}
-                    >
-                      <ViewerIcon name="sendTo" />
-                      <span>Send clipboard</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="rail-button"
-                      disabled={permissionView.busy}
-                      onClick={() => void getClipboard()}
-                    >
-                      <ViewerIcon name="copyFrom" />
-                      <span>Get clipboard</span>
-                    </button>
-                  </>
-                )}
-                <span className="rail-rule" aria-hidden="true" />
               </>
-            )}
-            {folderOffered && input && (
-              <button
-                type="button"
-                className="rail-button"
-                aria-pressed={sharedFolder !== null}
-                title={
-                  sharedFolder !== null
-                    ? `Stop sharing "${sharedFolder}"`
-                    : allowFolderChanges && folderWriteOffered
-                      ? "Share a folder. The computer can change files in it."
-                      : "Share a folder, read-only"
-                }
-                onClick={() => void toggleFolder()}
-              >
-                <ViewerIcon name="file" />
-                <span>
-                  {sharedFolder !== null ? "Stop sharing" : "Share folder"}
-                </span>
-              </button>
-            )}
-            {cameraOffered && input && (
-              <button
-                type="button"
-                className="rail-button"
-                aria-pressed={cameraOn}
-                title={
-                  cameraOn
-                    ? "Turn your camera off"
-                    : "Use this device's camera on the computer"
-                }
-                onClick={() => void toggleCamera()}
-              >
-                <ViewerIcon name="camera" />
-                <span>{cameraOn ? "Camera on" : "Camera off"}</span>
-              </button>
-            )}
-            {folderOffered &&
-              folderWriteOffered &&
-              input &&
-              sharedFolder === null && (
-                <label
-                  className="rail-option"
-                  title="Let the computer change files here"
-                >
-                  <input
-                    type="checkbox"
-                    checked={allowFolderChanges}
-                    aria-label="Let the computer change files here"
-                    onChange={(event) =>
-                      setAllowFolderChanges(event.currentTarget.checked)
-                    }
-                  />
-                  <span>Allow changes</span>
-                </label>
-              )}
-            {soundOffered && input && (
-              <button
-                type="button"
-                className="rail-button"
-                aria-pressed={soundOn}
-                title={
-                  soundOn
-                    ? "Stop the computer's sound"
-                    : "Hear the computer's sound"
-                }
-                onClick={toggleSound}
-              >
-                <ViewerIcon name={soundOn ? "sound" : "mute"} />
-                <span>{soundOn ? "Sound on" : "Sound off"}</span>
-              </button>
             )}
             {terminalOffered && input && showingDesktop && (
               <button
@@ -1878,36 +1660,6 @@ export function SignInView({
               >
                 <ViewerIcon name="terminal" />
                 <span>Terminal</span>
-              </button>
-            )}
-            {portsOffered && input && showingDesktop && onWindows && (
-              <button
-                type="button"
-                className="rail-button"
-                aria-pressed={tunnelsShown}
-                title="Use a port on this computer’s network"
-                onClick={() => setTunnelsShown(!tunnelsShown)}
-              >
-                <ViewerIcon name="tunnel" />
-                <span>Tunnels</span>
-              </button>
-            )}
-            {relativeMouse && input && hasMouse && (
-              <button
-                type="button"
-                className="rail-button"
-                aria-pressed={pointerLocked}
-                title="Lock the pointer for games. Esc lets go."
-                onClick={() =>
-                  video.current?.dispatchEvent(
-                    new CustomEvent("beacon-pointer-lock", {
-                      detail: !pointerLocked,
-                    }),
-                  )
-                }
-              >
-                <ViewerIcon name="pointerLock" />
-                <span>{pointerLocked ? "Free mouse" : "Lock mouse"}</span>
               </button>
             )}
             <button
@@ -1934,7 +1686,184 @@ export function SignInView({
               <ViewerIcon name="fullscreen" />
               <span>{fullscreen ? "Exit full screen" : "Full screen"}</span>
             </button>
+            {input && picture && (
+              <button
+                type="button"
+                className="rail-button"
+                aria-expanded={panel === "more"}
+                onClick={() => setPanel(panel === "more" ? null : "more")}
+              >
+                <ViewerIcon name="more" />
+                <span>More</span>
+              </button>
+            )}
           </div>
+        )}
+        {panel === "display" && !ended && input && picture && (
+          <DisplayPanel
+            monitors={monitors}
+            windows={appWindows.offered ? windowList : undefined}
+            shownWindow={appWindows.shown}
+            onMonitor={(next) => {
+              saveViewPreferences(machineId, {
+                displays: next === "all" ? "all" : "one",
+              });
+              video.current?.dispatchEvent(
+                new CustomEvent("beacon-monitor", { detail: next }),
+              );
+            }}
+            onWindow={chooseWindow}
+            onClose={closePanel}
+          />
+        )}
+        {panel === "more" && !ended && input && picture && (
+          <ViewerPanel title="More" onClose={closePanel}>
+            {(soundOffered ||
+              cameraOffered ||
+              folderOffered ||
+              printReady ||
+              clipMode === "button" ||
+              (clipMode === "auto" && clipAsks)) && <h3>This device</h3>}
+            {soundOffered && (
+              <PanelTool
+                icon={soundOn ? "sound" : "mute"}
+                label="Computer's sound"
+                on={soundOn}
+                onClick={toggleSound}
+              />
+            )}
+            {cameraOffered && (
+              <PanelTool
+                icon="camera"
+                label="My camera"
+                note={cameraOn ? "In use on the computer" : undefined}
+                on={cameraOn}
+                onClick={() => void toggleCamera()}
+              />
+            )}
+            {folderOffered && (
+              <PanelTool
+                icon="file"
+                label="Share a folder"
+                note={sharedFolder ?? undefined}
+                on={sharedFolder !== null}
+                onClick={() => void toggleFolder()}
+              />
+            )}
+            {folderOffered && folderWriteOffered && sharedFolder === null && (
+              <label className="panel-option">
+                <input
+                  type="checkbox"
+                  checked={allowFolderChanges}
+                  onChange={(event) =>
+                    setAllowFolderChanges(event.currentTarget.checked)
+                  }
+                />
+                <span>The computer may change files in it</span>
+              </label>
+            )}
+            {(clipMode === "button" || (clipMode === "auto" && clipAsks)) && (
+              <PanelTool
+                icon="sendTo"
+                label="Send clipboard"
+                disabled={clipMode === "button" && permissionView.busy}
+                onClick={() => void sendClipboard()}
+              />
+            )}
+            {clipMode === "button" && (
+              <PanelTool
+                icon="copyFrom"
+                label="Get clipboard"
+                disabled={permissionView.busy}
+                onClick={() => void getClipboard()}
+              />
+            )}
+            {printReady && (
+              <>
+                <PanelTool
+                  icon="print"
+                  label="Print a file"
+                  disabled={permissionView.busy}
+                  onClick={() => void startPrint()}
+                />
+                <input
+                  ref={printInput}
+                  type="file"
+                  hidden
+                  onChange={(event) => {
+                    void printFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                />
+              </>
+            )}
+            {(hasTouch || (relativeMouse && hasMouse)) && <h3>Pointer</h3>}
+            {hasTouch && (
+              <div
+                className="panel-choice"
+                role="radiogroup"
+                aria-label="Touch"
+              >
+                {(["direct", "trackpad"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={touchMode === mode}
+                    onClick={() => {
+                      setTouchMode(mode);
+                      saveViewPreferences(machineId, { touch: mode });
+                    }}
+                  >
+                    {mode === "direct" ? "Tap to click" : "Trackpad"}
+                  </button>
+                ))}
+              </div>
+            )}
+            {relativeMouse && hasMouse && (
+              <PanelTool
+                icon="pointerLock"
+                label="Lock mouse"
+                note="For games. Esc lets go."
+                on={pointerLocked}
+                onClick={() => {
+                  video.current?.dispatchEvent(
+                    new CustomEvent("beacon-pointer-lock", {
+                      detail: !pointerLocked,
+                    }),
+                  );
+                  closePanel();
+                }}
+              />
+            )}
+            {showingDesktop && <h3>The computer</h3>}
+            {showingDesktop && (
+              <PanelTool
+                icon="privacy"
+                label="Privacy"
+                note="Hides its screens, blocks its keyboard and mouse"
+                on={privacy}
+                onClick={() => {
+                  const next = !privacy;
+                  video.current?.dispatchEvent(
+                    new CustomEvent("beacon-privacy", { detail: next }),
+                  );
+                  setPrivacy(next);
+                }}
+              />
+            )}
+            {portsOffered && showingDesktop && onWindows && (
+              <PanelTool
+                icon="tunnel"
+                label="Tunnels"
+                note="Use a port on its network"
+                onClick={() => {
+                  setTunnelsShown(true);
+                  closePanel();
+                }}
+              />
+            )}
+          </ViewerPanel>
         )}
         <div
           ref={stage}
