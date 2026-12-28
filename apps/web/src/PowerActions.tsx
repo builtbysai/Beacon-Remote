@@ -47,6 +47,8 @@ export function PowerActions({
       mounted.current = false;
     };
   }, []);
+  // Locked, asleep or gone: the page says so itself by now.
+  useEffect(() => setNote(""), [machine.online, machine.bootState]);
 
   async function run(action: Action) {
     setBusy(true);
