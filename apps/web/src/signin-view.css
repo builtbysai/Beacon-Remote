@@ -22,9 +22,11 @@
 }
 /* Every notice (status, transfer, permission, offer, shared folder) in the layout's one notice row. */
 .signin-view .signin-notices {
-  grid-row: 2;
   display: grid;
   min-width: 0;
+}
+.signin-view .signin-notices:not(:has(> :not([hidden]))) {
+  display: none;
 }
 .signin-view .signin-notices > .viewer-status {
   grid-row: auto;

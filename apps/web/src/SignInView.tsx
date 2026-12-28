@@ -1,3 +1,4 @@
+import { Character, toneFor } from "./Characters.js";
 import { soundSupported } from "./sound-player.js";
 import { TouchPointer } from "./TouchPointer.js";
 import { cameraProblem, cameraSupported, openCamera } from "./camera-sender.js";
@@ -127,8 +128,8 @@ export function SignInView({
   const desktopSaidAt = useRef(0);
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
-  /** What ended the last connection, in a word (see `SignInConnection.cause`). */
-  const lastCause = useRef("");
+  /** Whether this page ever had a picture: an end before that is a failed start, not a loss. */
+  const everShown = useRef(false);
   // One connection throughout (ADR 0068): no handoff to a second connection; a drop reconnects the same way.
   const oneConnection = useRef(false);
   useEffect(() => {
@@ -185,6 +186,20 @@ export function SignInView({
   const clipboard = useRef<ClipboardClient | null>(null);
   const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
   const [clipStatus, setClipStatus] = useState("");
+  // What is over is said for a moment; only what still goes on ("Sending…") stays.
+  useEffect(() => {
+    if (!clipStatus || clipStatus.endsWith("…")) return;
+    const timer = setTimeout(() => setClipStatus(""), 6_000);
+    return () => clearTimeout(timer);
+  }, [clipStatus]);
+  const transferOver =
+    transfer !== null &&
+    ["done", "cancelled", "failed"].includes(transfer.status);
+  useEffect(() => {
+    if (!transferOver) return;
+    const timer = setTimeout(() => setTransfer(null), 6_000);
+    return () => clearTimeout(timer);
+  }, [transferOver, transfer]);
   const [touchMode, setTouchMode] = useState<TouchMode>(
     () => readViewPreferences(machineId).touch ?? "direct",
   );
@@ -424,13 +439,14 @@ export function SignInView({
       return;
     void client
       .writeFiles(sent.length)
-      .then(() =>
+      .then(() => {
+        setTransfer((now) => (now?.status === "done" ? null : now));
         setClipStatus(
           sent.length === 1
-            ? "Sent. Paste it in a folder there."
-            : `Sent. The ${sent.length} files sent. Paste them in a folder there.`,
-        ),
-      )
+            ? `Sent ${sent[0]!.name}. You can also paste it there.`
+            : `Sent ${sent.length} files. You can also paste them there.`,
+        );
+      })
       .catch(() => undefined);
   }, [jobs, clipMode]);
   const [status, setStatus] = useState("Connecting…"),
@@ -529,11 +545,6 @@ export function SignInView({
         ? "Slide to move. Tap to click. Two fingers scroll."
         : "Tap to click. Hold for right-click.";
     setClipStatus(hint);
-    const timer = setTimeout(
-      () => setClipStatus((now) => (now === hint ? "" : now)),
-      6_000,
-    );
-    return () => clearTimeout(timer);
   }, [input, showingDesktop]);
   const [portsOffered, setPortsOffered] = useState(false);
   const [portsReady, setPortsReady] = useState(false);
@@ -958,9 +969,11 @@ export function SignInView({
     };
     const endForGood = () => {
       setEnded(true);
-      // The word says where to look when someone reports it; nothing private.
-      const cause = lastCause.current;
-      setStatus(cause ? `Connection lost (${cause}).` : "Connection lost.");
+      setStatus(
+        everShown.current
+          ? "Connection lost."
+          : "Could not reach the computer.",
+      );
     };
     // A phone that was put away stops this page altogether. Wait for the person to look again before connecting.
     const whenSeen = (then: () => void) => {
@@ -1216,7 +1229,6 @@ export function SignInView({
         },
         ended: (reason) => {
           if (!disposed) {
-            lastCause.current = connection.current?.cause ?? "";
             setInput(false);
             setPicture(false);
             setIdleWarning(false);
@@ -1476,9 +1488,20 @@ export function SignInView({
           </button>
         )}
         <div className="viewer-identity">
+          <Character
+            className="viewer-avatar"
+            tone={toneFor(machineId)}
+            mood={ended ? "asleep" : shown ? "awake" : "wave"}
+          />
           <div className="viewer-identity-text">
             <strong>{name}</strong>
-            <span>{showingDesktop ? "Desktop" : "Windows sign-in"}</span>
+            <span>
+              {!shown
+                ? "Windows"
+                : showingDesktop
+                  ? "Desktop"
+                  : "Windows sign-in"}
+            </span>
           </div>
         </div>
         <div className="viewer-spacer" />
@@ -1914,6 +1937,7 @@ export function SignInView({
             aria-label={`${showingDesktop ? "Desktop" : "Windows sign-in screen"}. Shift+Escape stops control.`}
             onLoadedData={() => {
               held.current ||= performance.now();
+              everShown.current = true;
               setShown(true);
               if (connection.current?.canInput()) setPicture(true);
             }}

@@ -143,15 +143,14 @@ impl Drop for Impersonation {
     }
 }
 /// Called only from Session 0 with the retained token that this service created
-/// for its own fixed worker. No process ID or user-supplied token is accepted.
+/// for its own fixed worker. No process ID or user-supplied token is accepted. `allowed` says, up to the last moment,
+/// whether that worker's console still is one to send it to.
 pub(crate) fn request(
     token: BorrowedHandle<'_>,
-    console: u32,
     deadline: u64,
     allowed: impl Fn() -> bool,
 ) -> Outcome {
-    let live =
-        || tick() < deadline && allowed() && signin_worker::locked_console() == Some(console);
+    let live = || tick() < deadline && allowed();
     if availability::current_sid().ok().as_deref() != Some("S-1-5-18")
         || signin_worker::process_session().ok() != Some(0)
         || !live()
@@ -246,7 +245,7 @@ mod tests {
             BorrowedHandle::borrow_raw(windows_sys::Win32::System::Threading::GetCurrentProcess())
         };
         assert!(matches!(
-            request(token, 1, tick() + T, || false),
+            request(token, tick() + T, || false),
             Outcome::Unavailable
         ));
     }

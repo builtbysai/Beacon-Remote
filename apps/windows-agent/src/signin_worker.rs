@@ -1444,10 +1444,11 @@ impl Worker {
             // console and absolute expiry again immediately before Windows SAS.
             let outcome = crate::signin_attention::request(
                 self.token.as_handle(),
-                self.console,
                 deadline.min(self.lease_deadline),
                 || {
                     allowed()
+                        // The sign-in screen, or the desktop of the owner this worker continues for.
+                        && self.console_ok()
                         && !self.disable_requested()
                         && self.lease.as_ref() == Some(&lease)
                         && unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) }
@@ -2105,7 +2106,9 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
     // service's own restricted worker token.
     let token = worker_token(console)?;
     let deadline = crate::signin_scope::tick() + 2000 * crate::signin_scope::TICKS_PER_MILLISECOND;
-    match crate::signin_attention::request(token.as_handle(), console, deadline, || true) {
+    match crate::signin_attention::request(token.as_handle(), deadline, || {
+        locked_console() == Some(console)
+    }) {
         crate::signin_attention::Outcome::Requested => {
             // The helper below looks for the prompt every 100 ms, so only a short head start is needed.
             std::thread::sleep(std::time::Duration::from_millis(200));

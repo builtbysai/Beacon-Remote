@@ -68,17 +68,23 @@ impl Program {
         let file = wide(&self.path.to_string_lossy());
         let parameters = wide(parameters);
         let verb = wide("runas");
+        let front = own_front_window();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS,
-            hwnd: own_front_window(),
+            hwnd: front,
             lpVerb: verb.as_ptr(),
             lpFile: file.as_ptr(),
             lpParameters: parameters.as_ptr(),
             nShow: 0,
             ..unsafe { std::mem::zeroed() }
         };
-        if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let approved = unsafe { ShellExecuteExW(&mut info) } != 0;
+        // Windows hands the front to whatever lay behind its prompt; the person was here.
+        if !front.is_null() {
+            crate::signin_window::bring_forward(front);
+        }
+        if !approved {
             return None;
         }
         let waited = unsafe { WaitForSingleObject(info.hProcess, u32::MAX) };

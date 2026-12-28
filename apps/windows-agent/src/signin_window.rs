@@ -124,7 +124,7 @@ pub(crate) fn list() -> Vec<(isize, String)> {
 /// Puts the window in front and gives it the keyboard. Windows may refuse the plain request to a program without a window
 /// of its own, and says so only by not doing it: the picture would show what lies over the window, and typing would go
 /// elsewhere.
-fn bring_forward(window: HWND) {
+pub(crate) fn bring_forward(window: HWND) {
     unsafe {
         SetForegroundWindow(window);
         let front = GetForegroundWindow();
