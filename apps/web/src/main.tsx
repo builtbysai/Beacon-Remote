@@ -27,6 +27,8 @@ import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
 import { Brand, noticeFromHash, ProductPage, pageFromHash } from "./Product.js";
 import { NoticePage } from "./NoticePage.js";
+import { Contact } from "./Contact.js";
+import { LiveCharacter } from "./LiveCharacter.js";
 import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
@@ -907,6 +909,11 @@ function App() {
       pending = true;
       const epoch = assistEpoch.current;
       try {
+        if (
+          !knownSignedIn.current &&
+          !(await api<{ signedIn: boolean }>("signed-in")).signedIn
+        )
+          throw new ApiError(401);
         const data = await api<{ machines: Machine[] }>("machines");
         if (!disposed && epoch === assistEpoch.current) {
           setMachines(data.machines);
@@ -1101,6 +1108,23 @@ function App() {
     }
   }
 
+  /** Takes removed computers off the list: one, or all of them. */
+  async function clearRemoved(id?: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api("machines/clear-removed", id ? { id } : {});
+      setSelected(null);
+      setFilter("all");
+      const result = await api<{ machines: Machine[] }>("machines");
+      setMachines(result.machines);
+    } catch {
+      setError("Could not clear the list. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function revoke(id: string) {
     setBusy(true);
     setError("");
@@ -1220,6 +1244,7 @@ function App() {
       className={workspaceOpen ? "app-shell" : "public-shell"}
       data-page={page}
     >
+      <Contact signedIn={signedIn} />
       {workspaceOpen ? (
         <header className="workspace-topbar">
           <Brand />
@@ -1371,7 +1396,7 @@ function App() {
         verifyToken ||
         loginToken ? (
         <section className="login" aria-busy={busy}>
-          <Character tone="blue" mood="wave" className="login-char" />
+          <LiveCharacter worried={Boolean(error)} className="login-char" />
           {error && (
             <p id="entry-error" className="error" role="alert">
               {error}
@@ -1706,6 +1731,16 @@ function App() {
                         </button>
                       ))}
                   </div>
+                  {filter === "revoked" && statusCounts.revoked > 0 && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void clearRemoved()}
+                    >
+                      Clear list
+                    </button>
+                  )}
                   {groups.length + tags.length > 0 && (
                     <select
                       aria-label="Group or tag"
@@ -1988,6 +2023,7 @@ function App() {
                       setMachines(result.machines);
                     }}
                     onRevoke={() => revoke(selected)}
+                    onClear={() => void clearRemoved(selected)}
                   />
                 )}
             </div>

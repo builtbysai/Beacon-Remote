@@ -12,14 +12,38 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-    Graphics::Gdi::{GetStockObject, COLOR_WINDOW, DEFAULT_GUI_FONT},
+    Foundation::{RECT, SIZE},
+    Graphics::{
+        Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
+        Gdi::{
+            CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, FillRect, GetDC,
+            GetTextExtentPoint32W, InvalidateRect, ReleaseDC, SelectObject, SetBkColor, SetBkMode,
+            SetTextColor, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HBRUSH, HFONT,
+            TRANSPARENT,
+        },
+    },
     System::{
         LibraryLoader::GetModuleHandleW, SystemServices::SS_NOPREFIX,
         Threading::WaitForSingleObject,
     },
-    UI::{Input::KeyboardAndMouse::IsWindowEnabled, WindowsAndMessaging::*},
+    UI::{
+        Controls::{DRAWITEMSTRUCT, ODS_SELECTED},
+        HiDpi::GetDpiForWindow,
+        Input::KeyboardAndMouse::IsWindowEnabled,
+        WindowsAndMessaging::*,
+    },
 };
 const DISABLE: usize = 1;
+// The same small dark bar as on the owner's desktop (signin_banner.rs), in the plain GDI this desktop has. 0x00BBGGRR.
+const BAR: u32 = 0x001e_1611;
+const WORDS: u32 = 0x00f7_f2f0;
+const RED: u32 = 0x005a_5fff;
+const RED_DARK: u32 = 0x002a_2640;
+const RED_PRESSED: u32 = 0x0036_3058;
+const HEIGHT: i32 = 36;
+const BUTTON: i32 = 74;
+/// Turns sign-in access off, not only this connection.
+const TURN_OFF: &str = "Turn off";
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
@@ -35,7 +59,108 @@ fn valid_controller(controller: &str) -> bool {
         && !controller.chars().any(|c| c.is_control()
             || matches!(c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
 }
+/// What the bar is drawn with; freed with the window's own thread.
+struct Look {
+    font: HFONT,
+    bar: HBRUSH,
+    button: HBRUSH,
+    pressed: HBRUSH,
+}
+impl Look {
+    unsafe fn new(dpi: i32) -> Self {
+        unsafe {
+            Self {
+                font: CreateFontW(
+                    -13 * dpi / 96,
+                    0,
+                    0,
+                    0,
+                    600,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    5,
+                    0,
+                    wide("Segoe UI").as_ptr(),
+                ),
+                bar: CreateSolidBrush(BAR),
+                button: CreateSolidBrush(RED_DARK),
+                pressed: CreateSolidBrush(RED_PRESSED),
+            }
+        }
+    }
+}
+impl Drop for Look {
+    fn drop(&mut self) {
+        for object in [self.font, self.bar, self.button, self.pressed] {
+            unsafe {
+                DeleteObject(object);
+            }
+        }
+    }
+}
+/// Puts `text` in the bar and makes the bar as wide as it needs, in the middle of the top edge.
+unsafe fn say(window: HWND, state: &Ui, text: &str) -> bool {
+    let words = wide(text);
+    unsafe {
+        let dpi = GetDpiForWindow(window).max(96) as i32;
+        let dip = |value: i32| value * dpi / 96;
+        let mut size = SIZE::default();
+        if let Some(look) = &state.look {
+            let dc = GetDC(window);
+            let old = SelectObject(dc, look.font);
+            GetTextExtentPoint32W(dc, words.as_ptr(), words.len() as i32 - 1, &mut size);
+            SelectObject(dc, old);
+            ReleaseDC(window, dc);
+        }
+        let screen = GetSystemMetrics(SM_CXSCREEN);
+        let words_width = size.cx.min(screen - dip(BUTTON + 40)).max(dip(40));
+        let width = dip(14) + words_width + dip(12) + dip(BUTTON) + dip(4);
+        let line = size.cy.max(dip(16));
+        MoveWindow(
+            state.label,
+            dip(14),
+            (dip(HEIGHT) - line) / 2,
+            words_width,
+            line,
+            1,
+        );
+        MoveWindow(
+            state.button,
+            width - dip(BUTTON + 4),
+            dip(4),
+            dip(BUTTON),
+            dip(HEIGHT - 8),
+            1,
+        );
+        // Where it was dragged to, else the middle of the top.
+        let mut now = RECT::default();
+        GetWindowRect(window, &mut now);
+        let middle = if state.placed.replace(true) {
+            (now.left + now.right) / 2
+        } else {
+            screen / 2
+        };
+        let left = (middle - width / 2).clamp(0, (screen - width).max(0));
+        SetWindowPos(
+            window,
+            null_mut(),
+            left,
+            now.top,
+            width,
+            dip(HEIGHT),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        InvalidateRect(window, null(), 1);
+        SetWindowTextW(state.label, words.as_ptr()) != 0
+    }
+}
 struct Ui {
+    look: Option<Look>,
+    placed: std::cell::Cell<bool>,
     machine: String,
     stopped: Arc<AtomicBool>,
     disable_requested: Arc<AtomicBool>,
@@ -46,18 +171,15 @@ struct Ui {
     button: HWND,
     updates: mpsc::Receiver<ControllerUpdate>,
 }
-unsafe fn apply_pending(state: &Ui) {
+unsafe fn apply_pending(window: HWND, state: &Ui) {
     let Ok(update) = state.updates.try_recv() else {
         return;
     };
     if state.stopped.load(Ordering::Acquire) || !valid_controller(&update.controller) {
         return;
     }
-    let text = wide(&format!(
-        "Remote access by {}\r\nThey can see and control this screen while connected. Disable ends it now.",
-        update.controller
-    ));
-    if unsafe { SetWindowTextW(state.label, text.as_ptr()) } == 0 {
+    let text = format!("{} can see and control this screen", update.controller);
+    if unsafe { !say(window, state, &text) } {
         state.stopped.store(true, Ordering::Release);
         return;
     }
@@ -86,6 +208,47 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 }
                 return 0;
             }
+            WM_CTLCOLORSTATIC | WM_ERASEBKGND if state.look.is_some() => {
+                let look = state.look.as_ref().expect("checked above");
+                unsafe {
+                    if message == WM_ERASEBKGND {
+                        let mut all = RECT::default();
+                        GetClientRect(window, &mut all);
+                        FillRect(w as _, &all, look.bar);
+                        return 1;
+                    }
+                    SetTextColor(w as _, WORDS);
+                    SetBkColor(w as _, BAR);
+                }
+                return look.bar as LRESULT;
+            }
+            WM_DRAWITEM if l != 0 && state.look.is_some() => {
+                let look = state.look.as_ref().expect("checked above");
+                let item = unsafe { &*(l as *const DRAWITEMSTRUCT) };
+                let brush = if item.itemState & ODS_SELECTED != 0 {
+                    look.pressed
+                } else {
+                    look.button
+                };
+                let mut area = item.rcItem;
+                unsafe {
+                    FillRect(item.hDC, &area, brush);
+                    let old = SelectObject(item.hDC, look.font);
+                    SetBkMode(item.hDC, TRANSPARENT as i32);
+                    SetTextColor(item.hDC, RED);
+                    DrawTextW(
+                        item.hDC,
+                        wide(TURN_OFF).as_ptr(),
+                        -1,
+                        &mut area,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    );
+                    SelectObject(item.hDC, old);
+                }
+                return 1;
+            }
+            // Dragged from anywhere but its button.
+            WM_NCHITTEST => return HTCAPTION as LRESULT,
             WM_CLOSE => {
                 // The close button means disable, not hide a live worker.
                 unsafe {
@@ -122,7 +285,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 // The preceding timer arm verifies the actual visible window
                 // and sign-in desktop before any positive acknowledgement.
                 unsafe {
-                    apply_pending(state);
+                    apply_pending(window, state);
                 }
                 return 0;
             }
@@ -145,9 +308,10 @@ unsafe fn disable(window: HWND, state: &Ui) {
         }
     } else {
         unsafe {
-            SetWindowTextW(
-                state.label,
-                wide("Access stopped. Disable could not be saved. Try Disable again.").as_ptr(),
+            say(
+                window,
+                state,
+                "Stopped, but turning it off could not be saved. Try again.",
             );
         }
     }
@@ -187,6 +351,8 @@ impl Indicator {
             .name("signin-local-stop".into())
             .spawn(move || {
                 let mut state = Box::new(Ui {
+                    look: None,
+                    placed: Default::default(),
                     machine,
                     stopped: thread_stopped,
                     disable_requested: thread_disable,
@@ -331,7 +497,6 @@ unsafe fn create_controls(state: &mut Ui, visible: bool) -> Result<HWND, HostErr
         lpfnWndProc: Some(procedure),
         hInstance: instance,
         hCursor: unsafe { LoadCursorW(null_mut(), IDC_ARROW) },
-        hbrBackground: (COLOR_WINDOW + 1) as _,
         lpszClassName: class.as_ptr(),
         ..Default::default()
     };
@@ -345,11 +510,11 @@ unsafe fn create_controls(state: &mut Ui, visible: bool) -> Result<HWND, HostErr
             WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class.as_ptr(),
             wide("Beacon Remote · sign-in access").as_ptr(),
-            WS_CAPTION | WS_SYSMENU | WS_POPUP,
-            ((GetSystemMetrics(SM_CXSCREEN) - 720) / 2).max(0),
-            16,
-            720,
-            200,
+            WS_POPUP | WS_CLIPCHILDREN,
+            0,
+            0,
+            100,
+            HEIGHT,
             null_mut(),
             null_mut(),
             instance,
@@ -363,12 +528,12 @@ unsafe fn create_controls(state: &mut Ui, visible: bool) -> Result<HWND, HostErr
         CreateWindowExW(
             0,
             wide("STATIC").as_ptr(),
-            wide("Screen sharing is unavailable in this development build.").as_ptr(),
+            wide("").as_ptr(),
             WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
-            12,
-            12,
-            550,
-            140,
+            0,
+            0,
+            0,
+            0,
             window,
             null_mut(),
             instance,
@@ -379,12 +544,12 @@ unsafe fn create_controls(state: &mut Ui, visible: bool) -> Result<HWND, HostErr
         CreateWindowExW(
             0,
             wide("BUTTON").as_ptr(),
-            wide("Disable").as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-            596,
-            12,
-            96,
-            32,
+            wide(TURN_OFF).as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
+            0,
+            0,
+            0,
+            0,
             window,
             DISABLE as _,
             instance,
@@ -405,10 +570,18 @@ unsafe fn create_controls(state: &mut Ui, visible: bool) -> Result<HWND, HostErr
         }
         return Err("Could not supervise local sign-in controls".into());
     }
-    let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
     unsafe {
-        SendMessageW(label, WM_SETFONT, font as usize, 1);
-        SendMessageW(button, WM_SETFONT, font as usize, 1);
+        let round = DWMWCP_ROUND;
+        let look = Look::new(GetDpiForWindow(window).max(96) as i32);
+        SendMessageW(label, WM_SETFONT, look.font as usize, 1);
+        state.look = Some(look);
+        DwmSetWindowAttribute(
+            window,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const round).cast(),
+            size_of_val(&round) as u32,
+        );
+        say(window, state, "Remote access is starting");
         if visible {
             ShowWindow(window, SW_SHOWNOACTIVATE);
         }
@@ -503,6 +676,8 @@ mod tests {
     fn close_and_disable_retain_retry_control_when_saving_fails() {
         let (updates, receiver) = mpsc::sync_channel(1);
         let mut state = Box::new(Ui {
+            look: None,
+            placed: Default::default(),
             // An invalid fixed test identifier is rejected before any installed
             // path/file/service is inspected or changed by the disable request.
             machine: "not-an-installed-machine".into(),
@@ -525,7 +700,7 @@ mod tests {
             })
             .unwrap();
         unsafe {
-            apply_pending(&state);
+            apply_pending(window, &state);
         }
         acknowledged
             .recv_timeout(Duration::from_millis(100))
@@ -533,9 +708,7 @@ mod tests {
         let mut text = [0u16; 512];
         let count = unsafe { GetWindowTextW(state.label, text.as_mut_ptr(), text.len() as i32) };
         let text = String::from_utf16_lossy(&text[..count as usize]);
-        assert!(
-            text.contains("owner&fixture@example.test") && text.contains("Disable ends it now")
-        );
+        assert!(text.contains("owner&fixture@example.test") && text.contains("see and control"));
         for (message, w) in [(WM_CLOSE, 0), (WM_COMMAND, DISABLE)] {
             unsafe {
                 SendMessageW(window, message, w, 0);
@@ -559,7 +732,7 @@ mod tests {
             })
             .unwrap();
         unsafe {
-            apply_pending(&state);
+            apply_pending(window, &state);
         }
         assert!(acknowledged
             .recv_timeout(Duration::from_millis(100))

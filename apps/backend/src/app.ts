@@ -50,6 +50,7 @@ import { createMailer, type Mailer } from "./mail.js";
 import { createTell, registerAccountNotices } from "./account-notices.js";
 import { askedFrom } from "./asked-from.js";
 import { registerSessionPeople } from "./session-people.js";
+import { registerContact } from "./contact.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
 import { createGoogle, type Google } from "./google.js";
@@ -255,6 +256,7 @@ export async function createApp(
     ),
   );
   registerAccountNotices(app, pool, owner, sameOrigin);
+  registerContact(app, mailer, config.CONTACT_TO, sameOrigin);
   const signup = registerSignup(
     app,
     pool,
@@ -543,6 +545,11 @@ export async function createApp(
     return { ok: true };
   });
 
+  // Not signed in is an ordinary answer here, so the sign-in page causes no failed requests.
+  app.get("/api/signed-in", async (request) => ({
+    signedIn: Boolean(await owner(request)),
+  }));
+
   app.get("/api/machines", async (request, reply) => {
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
@@ -562,7 +569,7 @@ export async function createApp(
          THEN b.state ELSE NULL END AS "bootState"
        FROM machines m LEFT JOIN machine_access a ON a.machine_id=m.id
        LEFT JOIN boot_agents b ON b.machine_id=m.id
-       WHERE m.account_id=$1 ORDER BY m.created_at`,
+       WHERE m.account_id=$1 AND (m.revoked_at IS NULL OR m.cleared_at IS NULL OR m.cleared_at<m.revoked_at) ORDER BY m.created_at`,
       [account],
     );
     return { machines: result.rows };
@@ -1377,6 +1384,23 @@ export async function createApp(
       [path.data.id, account, minutes],
     );
     return { ok: true, changed: (changed.rowCount ?? 0) > 0 };
+  });
+
+  // Removed computers leave the list, one or all of them; their activity stays.
+  app.post("/api/machines/clear-removed", async (request, reply) => {
+    if (!sameOrigin(request))
+      return reply.code(403).send({ error: "Origin rejected" });
+    const account = await owner(request);
+    if (!account) return reply.code(401).send({ error: "Sign in required" });
+    const body = z.object({ id: z.uuid().optional() }).safeParse(request.body);
+    if (!body.success)
+      return reply.code(400).send({ error: "Invalid machine" });
+    const result = await pool.query(
+      `UPDATE machines SET cleared_at=now()
+       WHERE account_id=$1 AND revoked_at IS NOT NULL AND ($2::uuid IS NULL OR id=$2)`,
+      [account, body.data.id ?? null],
+    );
+    return { cleared: result.rowCount };
   });
 
   app.post("/api/machines/:id/revoke", async (request, reply) => {

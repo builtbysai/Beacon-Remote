@@ -10,7 +10,7 @@ export const workspaceItems: { page: Page; label: string }[] = [
 export function WorkspaceIcon({
   name,
 }: {
-  name: Page | "panel" | "more" | "signout";
+  name: Page | "panel" | "more" | "signout" | "contact";
 }) {
   let lines;
   switch (name) {
@@ -45,6 +45,14 @@ export function WorkspaceIcon({
         <>
           <path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" />
           <path d="M12 7v5l4 2" />
+        </>
+      );
+      break;
+    case "contact":
+      lines = (
+        <>
+          <rect x="3" y="5" width="18" height="14" rx="3" />
+          <path d="m4 8 8 6 8-6" />
         </>
       );
       break;

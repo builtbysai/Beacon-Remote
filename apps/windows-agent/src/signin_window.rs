@@ -34,9 +34,9 @@ static SHOWN: AtomicIsize = AtomicIsize::new(0);
 static CROP: Mutex<Option<(i32, i32, u32, u32)>> = Mutex::new(None);
 
 /// Physical pixels for the calling thread while this lives (window and monitor rectangles both in device pixels).
-struct Physical(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+pub(crate) struct Physical(windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
 impl Physical {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
     }
 }
@@ -128,13 +128,21 @@ pub(crate) fn show(handle: isize) -> Option<isize> {
     }
     unsafe { SetForegroundWindow(window) };
     SHOWN.store(handle, Ordering::Release);
+    // Where it is now, so the first display message already describes the window and not the whole monitor.
     clear_crop();
+    if let Some((_, crop, _)) = now(window) {
+        if let Ok(mut stored) = CROP.lock() {
+            *stored = crop;
+        }
+    }
     Some(monitor as isize)
 }
 
 /// Back to the whole monitor.
 pub(crate) fn clear() {
-    SHOWN.store(0, Ordering::Release);
+    if SHOWN.swap(0, Ordering::AcqRel) != 0 {
+        crate::signin_capture::new_view();
+    }
     clear_crop();
 }
 
@@ -154,11 +162,19 @@ pub(crate) fn crop() -> Option<(i32, i32, u32, u32)> {
     CROP.lock().ok().and_then(|crop| *crop)
 }
 
-/// Where the shown window is inside a `width` x `height` frame of its monitor, as an even-sized rectangle at least
-/// `MIN_SIDE` on each side; None when it has closed, been minimised or moved to another monitor (the caller then goes
-/// back to the whole monitor).
-pub(crate) fn bounds(width: u32, height: u32) -> Option<(i32, i32, u32, u32)> {
-    let window = shown()? as HWND;
+type Crop = (i32, i32, u32, u32);
+/// Where the window shown is, seen from the monitor being captured.
+pub(crate) enum Place {
+    /// On it: this even-sized rectangle of its picture, at least `MIN_SIDE` on each side.
+    Here(Crop),
+    /// Mostly on this other monitor.
+    Elsewhere(isize),
+    /// Closed or minimised.
+    Gone,
+}
+
+/// The window's monitor, its rectangle inside that monitor, and the monitor's size, all in physical pixels.
+fn now(window: HWND) -> Option<(isize, Option<Crop>, (u32, u32))> {
     let _physical = Physical::new();
     if unsafe { IsWindow(window) } == 0 || unsafe { IsIconic(window) } != 0 {
         return None;
@@ -182,20 +198,56 @@ pub(crate) fn bounds(width: u32, height: u32) -> Option<(i32, i32, u32, u32)> {
     {
         return None;
     }
+    let area = info.rcMonitor;
+    let size = (
+        u32::try_from(area.right - area.left).ok()?,
+        u32::try_from(area.bottom - area.top).ok()?,
+    );
     let crop = place(
         (
-            frame.left - info.rcMonitor.left,
-            frame.top - info.rcMonitor.top,
-            frame.right - info.rcMonitor.left,
-            frame.bottom - info.rcMonitor.top,
+            frame.left - area.left,
+            frame.top - area.top,
+            frame.right - area.left,
+            frame.bottom - area.top,
         ),
-        width,
-        height,
+        size.0,
+        size.1,
     );
-    if let Ok(mut stored) = CROP.lock() {
-        *stored = crop;
+    Some((monitor as isize, crop, size))
+}
+
+/// The part of a `width` x `height` picture of `captured` to show. While the viewer holds a button, finger or pen down
+/// it stays where it was: a picture that followed the window being dragged would move the drag's own target.
+pub(crate) fn follow(captured: isize, width: u32, height: u32) -> Place {
+    let Some(window) = shown() else {
+        return Place::Gone;
+    };
+    if crate::signin_input::holding() {
+        if let Some(crop) = crop() {
+            if crop.0 as u32 + crop.2 <= width && crop.1 as u32 + crop.3 <= height {
+                return Place::Here(crop);
+            }
+        }
     }
-    crop
+    match now(window as HWND) {
+        Some((monitor, _, _)) if monitor != captured => Place::Elsewhere(monitor),
+        Some((_, Some(crop), size)) if size == (width, height) => {
+            if let Ok(mut stored) = CROP.lock() {
+                let resized = stored.is_none_or(|old| (old.2, old.3) != (crop.2, crop.3));
+                *stored = Some(crop);
+                if resized {
+                    crate::signin_capture::new_view();
+                }
+            }
+            Place::Here(crop)
+        }
+        _ => Place::Gone,
+    }
+}
+
+/// Whether the window is no longer where the last picture showed it (after a drag, on a screen that is now still).
+pub(crate) fn has_moved() -> bool {
+    shown().is_some_and(|window| now(window as HWND).is_none_or(|(_, place, _)| place != crop()))
 }
 
 /// A window rectangle (left, top, right, bottom relative to its monitor) clipped to the frame, grown to `MIN_SIDE` and

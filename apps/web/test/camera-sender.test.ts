@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   CAMERA_HEADER,
@@ -6,6 +7,7 @@ import {
   CAMERA_MAX_PART,
   CAMERA_MAX_PARTS,
   cameraParts,
+  cameraProblem,
   nextCameraFrame,
 } from "../src/camera-sender.js";
 
@@ -55,4 +57,20 @@ test("a slow connection drops camera frames; a keyframe goes out when asked for 
     "drop",
   );
   assert.equal(nextCameraFrame({ ...calm, waiting: 3 }), "drop");
+});
+
+test("the site lets its own pages use the camera and the microphone, and nobody else", () => {
+  const caddy = readFileSync(
+    new URL("../../../infrastructure/oracle/Caddyfile", import.meta.url),
+    "utf8",
+  );
+  assert.match(caddy, /Permissions-Policy "[^"]*camera=\(self\)/);
+  assert.match(caddy, /Permissions-Policy "[^"]*microphone=\(self\)/);
+});
+
+test("a camera that does not start says why", () => {
+  const named = (name: string) => new DOMException("", name);
+  assert.match(cameraProblem(named("NotAllowedError")), /blocked/);
+  assert.match(cameraProblem(named("NotReadableError")), /Another app/);
+  assert.match(cameraProblem(named("NotFoundError")), /No camera/);
 });

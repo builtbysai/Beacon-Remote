@@ -97,7 +97,8 @@ const server = await createServer({
             return;
           }
           let body;
-          if (path === "/api/machines")
+          if (path === "/api/signed-in") body = { signedIn: true };
+          else if (path === "/api/machines")
             body = {
               machines: [
                 {
@@ -116,6 +117,8 @@ const server = await createServer({
                 },
               ],
             };
+          else if (path.startsWith("/api/browsers"))
+            body = { browsers: [], machines: [] };
           else if (path === "/api/media/config")
             body = { enabled: true, controlEnabled: true };
           else if (path === "/api/signup/config")
@@ -302,7 +305,14 @@ async function waitFor(expression) {
     await new Promise((done) => setTimeout(done, 100));
   }
   const diagnostic = await browser.evaluate(
-    "({status:document.querySelector('.viewer-status')?.textContent,worker:window.fixtureWorker?.connectionState,ice:window.fixtureWorker?.iceConnectionState,inputs:window.fixtureInputs?.length,video:document.querySelector('.signin-view video')?.readyState,events:window.fixturePeerEvents})",
+    "({status:document.querySelector('.viewer-status')?.textContent,view:document.querySelector('.signin-view')?.textContent?.slice(0,600),worker:window.fixtureWorker?.connectionState,ice:window.fixtureWorker?.iceConnectionState,inputs:window.fixtureInputs?.length,video:document.querySelector('.signin-view video')?.readyState,events:window.fixturePeerEvents})",
+  );
+  const failed = await browser.command("Page.captureScreenshot", {
+    format: "png",
+  });
+  await writeFile(
+    join(artifacts, "failed.png"),
+    Buffer.from(failed.result.data, "base64"),
   );
   throw new Error(
     `Browser condition timed out: ${expression}; ${JSON.stringify(diagnostic)}; signaling: ${JSON.stringify(signalErrors)}`,
@@ -391,6 +401,24 @@ async function producer(binding, ordinary = false) {
             },
       ),
     );
+  if (!ordinary) {
+    window.fixtureDisplay = (change) =>
+      input.send(
+        JSON.stringify({
+          type: "display",
+          version: 1,
+          scope: "windows:sign-in",
+          ...binding,
+          id: "signin-primary",
+          width: 1920,
+          height: 1080,
+          encodedWidth: 1280,
+          encodedHeight: 720,
+          cursorComposited: true,
+          ...change,
+        }),
+      );
+  }
   window.fixtureAttentionStatus = "requested";
   input.onmessage = (event) => {
     const frame = JSON.parse(event.data);
@@ -574,6 +602,84 @@ try {
   await waitFor(
     "document.querySelector('.viewer-status')?.textContent.includes('Windows policy does not allow')",
   );
+  // Three displays: the map shows them as they stand, a press asks for that one, and input goes there only once its
+  // picture is here.
+  const shown = async (name) => {
+    const shot = await browser.command("Page.captureScreenshot", {
+      format: "png",
+    });
+    await writeFile(
+      join(artifacts, `${name}.png`),
+      Buffer.from(shot.result.data, "base64"),
+    );
+  };
+  const threeDisplays = {
+    monitors: 3,
+    monitor: 0,
+    allMonitors: false,
+    canShowAll: true,
+    appWindows: true,
+    appWindow: null,
+    touch: true,
+    relativeMouse: true,
+    sound: true,
+    camera: true,
+    terminal: true,
+    ports: true,
+    shareFolder: true,
+    shareFolderWrite: true,
+    screens: [
+      { x: 0, y: 0, width: 1920, height: 1080 },
+      { x: 0, y: -1080, width: 1920, height: 1080 },
+      { x: 1920, y: -1339, width: 1080, height: 1920 },
+    ],
+  };
+  await browser.evaluate(
+    `fixtureDisplay(${JSON.stringify({ ...threeDisplays, id: "signin-primary-1" })})`,
+  );
+  await waitFor(
+    "[...document.querySelectorAll('.rail-button')].some(button=>button.textContent==='Display 1')",
+  );
+  assert.equal(await browser.clickText("Display 1"), true);
+  await waitFor("document.querySelectorAll('.display-map button').length===3");
+  await shown("display-panel");
+  await browser.evaluate(
+    "document.querySelectorAll('.display-map button')[2].click()",
+  );
+  await waitFor(
+    "fixtureInputs.some(frame=>frame.input.type==='select_monitor'&&frame.input.index===2)",
+  );
+  await browser.evaluate(
+    `fixtureDisplay(${JSON.stringify({ ...threeDisplays, monitor: 2, width: 1080, height: 1920, id: "signin-primary-2" })})`,
+  );
+  await waitFor(
+    "fixtureInputs.some(frame=>frame.input.type==='move_pointer'&&frame.input.displayId==='signin-primary-2')",
+  );
+  await waitFor(
+    "document.querySelectorAll('.display-map button')[2].classList.contains('shown')",
+  );
+  assert.equal(await browser.clickText("More"), true);
+  await waitFor("document.querySelectorAll('.panel-tool').length>4");
+  await shown("more-panel");
+  await browser.command("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  await new Promise((done) => setTimeout(done, 400));
+  await shown("more-panel-phone");
+  await browser.evaluate(
+    "[...document.querySelectorAll('.rail-button')].find(button=>button.textContent.startsWith('Display')).click()",
+  );
+  await waitFor("!!document.querySelector('.display-map')");
+  await shown("display-panel-phone");
+  await browser.evaluate(
+    "document.querySelector('.viewer-panel-close').click()",
+  );
+  await browser.evaluate(
+    `fixtureDisplay(${JSON.stringify({ ...threeDisplays, id: "signin-primary-3" })})`,
+  );
   for (const [width, height] of [
     [1920, 1080],
     [1440, 900],
@@ -594,7 +700,7 @@ try {
     });
     await new Promise((done) => setTimeout(done, 150));
     const geometry = await browser.evaluate(
-      "(()=>{const root=document.querySelector('.signin-view');const stop=[...root.querySelectorAll('button')].find(button=>button.textContent==='Stop control').getBoundingClientRect();const video=root.querySelector('video').getBoundingClientRect();const bar=root.querySelector('.viewer-toolbar').getBoundingClientRect();return {overflow:root.scrollWidth>innerWidth,stop:{left:stop.left,top:stop.top,right:stop.right,bottom:stop.bottom},video:{left:video.left,top:video.top,right:video.right,bottom:video.bottom,width:video.width},barBottom:bar.bottom,picture:root.querySelector('video').readyState>=2};})()",
+      "(()=>{const root=document.querySelector('.signin-view');const stop=root.querySelector('.viewer-stop').getBoundingClientRect();const video=root.querySelector('video').getBoundingClientRect();const bar=root.querySelector('.viewer-toolbar').getBoundingClientRect();return {overflow:root.scrollWidth>innerWidth,stop:{left:stop.left,top:stop.top,right:stop.right,bottom:stop.bottom},video:{left:video.left,top:video.top,right:video.right,bottom:video.bottom,width:video.width},barBottom:bar.bottom,picture:root.querySelector('video').readyState>=2};})()",
     );
     assert.equal(geometry.overflow, false);
     assert.equal(geometry.picture, true);

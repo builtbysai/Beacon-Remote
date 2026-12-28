@@ -11,11 +11,14 @@ export function DeviceActions({
   onRevoke,
   onChanged,
   onRestart,
+  onClear,
 }: {
   machine: Machine;
   onRevoke: () => Promise<void>;
   onChanged: () => Promise<void>;
   onRestart?: (previousInstance: string | null) => void;
+  /** Takes a removed computer off the list. */
+  onClear: () => void;
 }) {
   const [asking, setAsking] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,17 +33,21 @@ export function DeviceActions({
     };
   }, []);
 
-  if (machine.uninstalledAt)
+  const clear = (
+    <button className="secondary" onClick={onClear}>
+      Clear from list
+    </button>
+  );
+  if (machine.uninstalledAt || machine.uninstallPending)
     return (
-      <p className="note inspector-revoke">
-        Beacon Remote was removed from this computer.
-      </p>
-    );
-  if (machine.uninstallPending)
-    return (
-      <p className="note inspector-revoke">
-        Access ended. Beacon Remote uninstalls when the computer is online.
-      </p>
+      <div className="inspector-revoke">
+        <p className="note">
+          {machine.uninstalledAt
+            ? "Beacon Remote was removed from this computer."
+            : "Access ended. Beacon Remote uninstalls when the computer is online."}
+        </p>
+        <div className="actions">{clear}</div>
+      </div>
     );
   if (machine.temporary) return null;
 
@@ -162,6 +169,7 @@ export function DeviceActions({
         </>
       ) : (
         <div className="actions">
+          {machine.revokedAt && clear}
           {(machine.revokedAt
             ? (["uninstall"] as Action[])
             : ([

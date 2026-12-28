@@ -236,6 +236,45 @@ pub(crate) fn show_picture(on: bool) {
     PICTURE_HIDDEN.store(!on, Ordering::Release);
 }
 /// The display message, with `camera` only where the computer can show one (viewers refuse fields they do not know).
+/// The display message: what is shown, how large, and what this computer can do. On the owner's desktop also where each
+/// of its monitors is, so the viewer can draw them and offer each one.
+fn display_message(
+    lease: &str,
+    instance: &str,
+    console: u32,
+    display: &beacon_remote_core::Display,
+    owner_desktop: bool,
+) -> serde_json::Value {
+    let (width, height) = encoded_size();
+    let all = crate::signin_capture::showing_all();
+    let mut message = serde_json::json!({
+        "type": "display", "version": 1, "scope": "windows:sign-in",
+        "leaseId": lease, "instanceId": instance, "consoleSessionId": console,
+        "id": display.id, "width": display.width, "height": display.height,
+        "encodedWidth": width, "encodedHeight": height,
+        "cursorComposited": true, "localCursor": !(owner_desktop && all),
+        "touch": true, "pen": true, "relativeMouse": true, "latencyPing": true, "fastFrames": true,
+        "sound": true, "terminal": true, "ports": true, "shareFolder": true, "shareFolderWrite": true,
+        "appWindows": true, "appWindow": crate::signin_window::shown(),
+    });
+    if owner_desktop {
+        let (monitors, monitor) = crate::signin_capture::monitor_summary();
+        message["monitors"] = monitors.into();
+        message["monitor"] = monitor.into();
+        message["allMonitors"] = all.into();
+        message["canShowAll"] = true.into();
+        let places = crate::signin_capture::monitor_places();
+        if places.len() == monitors {
+            message["screens"] = places
+                .into_iter()
+                .map(|(x, y, width, height)| {
+                    serde_json::json!({"x": x, "y": y, "width": width, "height": height})
+                })
+                .collect();
+        }
+    }
+    message
+}
 fn with_camera(mut display: serde_json::Value, offered: bool) -> serde_json::Value {
     if offered {
         display["camera"] = true.into();
@@ -1065,6 +1104,7 @@ async fn input(
     let mut rate = Instant::now();
     let mut messages = 0u32;
     let mut monitors_announced = false;
+    let mut sent_view = crate::signin_capture::view();
     let mut desktop_checked = Instant::now();
     // The encoded size the viewer was last told: it checks every picture against it.
     let mut sent_size = encoded_size();
@@ -1115,20 +1155,17 @@ async fn input(
                 desktop_checked=Instant::now();
                 if !monitors_announced && on_owner_desktop(&scope) {
                     monitors_announced=true;
-                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
-                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    let geometry=display_message(&lease,&instance,console,&display,true);
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 } else if monitors_announced && crate::signin_worker::locked_console()==Some(console) {
                     monitors_announced=false;
-                } else if monitors_announced && (encoded_size()!=sent_size || CAMERA_OFFERED.load(Ordering::Acquire)!=sent_camera) {
+                } else if monitors_announced && (encoded_size()!=sent_size || crate::signin_capture::view()!=sent_view || CAMERA_OFFERED.load(Ordering::Acquire)!=sent_camera) {
                     // The picture's size (the screen's own resolution, another monitor) or the camera offer changed: say so again.
                     sent_camera=CAMERA_OFFERED.load(Ordering::Acquire);
-                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
+                    sent_view=crate::signin_capture::view();
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
-                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors.max(1),"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    let geometry=display_message(&lease,&instance,console,&display,true);
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
                 sent_size=encoded_size();
@@ -1154,8 +1191,7 @@ async fn input(
                 // cannot accidentally report success from the empty case.
                 adapter=Some(SignInInput::start(scope.clone())?);
                 let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
-                let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                    "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                let geometry=display_message(&lease,&instance,console,&display,false);
                 checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 INPUT_ANNOUNCED.store(true,Ordering::Release);
             },
@@ -1179,9 +1215,7 @@ async fn input(
                 // A monitor switch: send the new monitor's geometry so the viewer maps the pointer to it.
                 if adapter.as_mut().ok_or_else(rejected)?.take_geometry_change() {
                     let display=adapter.as_ref().ok_or_else(rejected)?.geometry()?;
-                    let (monitors,monitor)=crate::signin_capture::monitor_summary();
-                    let geometry=serde_json::json!({"type":"display","version":1,"scope":"windows:sign-in","leaseId":lease,"instanceId":instance,"consoleSessionId":console,
-                        "id":display.id,"width":display.width,"height":display.height,"encodedWidth":encoded_size().0,"encodedHeight":encoded_size().1,"cursorComposited":true,"localCursor":!crate::signin_capture::showing_all(),"monitors":monitors,"monitor":monitor,"allMonitors":crate::signin_capture::showing_all(),"canShowAll":true,"touch":true,"pen":true,"relativeMouse":true,"latencyPing":true,"fastFrames":true,"sound":true,"terminal":true,"ports":true,"shareFolder":true,"shareFolderWrite":true,"appWindows":true,"appWindow":crate::signin_window::shown()});
+                    let geometry=display_message(&lease,&instance,console,&display,true);
                     checked(&scope,true,channel.send_text(&with_camera(geometry,sent_camera).to_string())).await?;
                 }
             },

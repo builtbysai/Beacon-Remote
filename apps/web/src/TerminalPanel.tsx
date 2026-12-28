@@ -141,6 +141,13 @@ export function TerminalPanel({
   useEffect(() => {
     if (!hidden) terminal.current?.focus();
   }, [hidden, client]);
+  // `exit` means done with it. Anything else that ended the shell stays to be read.
+  const done = typeof state === "object" && state.exited === 0;
+  const finish = useRef(onClose);
+  finish.current = onClose;
+  useEffect(() => {
+    if (done) finish.current();
+  }, [done]);
   const ended =
     typeof state === "object" || state === "failed" || state === "closed";
   return (
@@ -166,11 +173,21 @@ export function TerminalPanel({
                     ? "The terminal is closed."
                     : `The shell ended (${state.exited}).`}
         </span>
-        <button type="button" className="secondary" onClick={onShowDesktop}>
-          Show desktop
+        <button
+          type="button"
+          className="secondary"
+          title="Back to the desktop. The terminal keeps running."
+          onClick={onShowDesktop}
+        >
+          Hide
         </button>
-        <button type="button" className="secondary" onClick={onClose}>
-          Close terminal
+        <button
+          type="button"
+          className="secondary"
+          title="End the terminal and what runs in it"
+          onClick={onClose}
+        >
+          Close
         </button>
       </header>
       <div className="terminal-screen" ref={host} />

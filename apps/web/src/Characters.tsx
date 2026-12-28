@@ -3,7 +3,8 @@
 // face and the arcs, never by colour alone.
 
 export type Tone = "blue" | "sun" | "coral" | "mint";
-export type Mood = "awake" | "wave" | "asleep" | "locked" | "wow";
+export type Mood =
+  "awake" | "wave" | "asleep" | "locked" | "wow" | "happy" | "worried" | "shy";
 
 export function Character({
   tone = "blue",
@@ -14,7 +15,7 @@ export function Character({
   mood?: Mood;
   className?: string;
 }) {
-  const reachable = mood === "awake" || mood === "wave" || mood === "wow";
+  const reachable = mood !== "asleep" && mood !== "locked";
   return (
     <svg
       className={`char char-${tone} mood-${mood} ${className}`.trim()}
@@ -23,23 +24,30 @@ export function Character({
       focusable="false"
     >
       <g className="char-body">
-        <path className="arm" d="M14 56 C 2 58 0 70 6 78" fill="none" />
-        <path
-          className="arm"
-          d={
-            mood === "wave"
-              ? "M106 50 C 120 44 122 30 116 20"
-              : "M106 56 C 118 58 120 70 114 78"
-          }
-          fill="none"
-        />
-        <circle className="hand" cx="6" cy="78" r="6" />
-        <circle
-          className="hand"
-          cx={mood === "wave" ? 116 : 114}
-          cy={mood === "wave" ? 20 : 78}
-          r="6"
-        />
+        {mood !== "shy" && (
+          <>
+            <path className="arm" d="M14 56 C 2 58 0 70 6 78" fill="none" />
+            <circle className="hand" cx="6" cy="78" r="6" />
+            {/* Arm and hand move as one. */}
+            <g className="waving">
+              <path
+                className="arm"
+                d={
+                  mood === "wave"
+                    ? "M106 50 C 120 44 122 30 116 20"
+                    : "M106 56 C 118 58 120 70 114 78"
+                }
+                fill="none"
+              />
+              <circle
+                className="hand"
+                cx={mood === "wave" ? 116 : 114}
+                cy={mood === "wave" ? 20 : 78}
+                r="6"
+              />
+            </g>
+          </>
+        )}
         <rect className="neck" x="52" y="82" width="16" height="14" />
         <rect className="foot" x="36" y="94" width="48" height="10" rx="5" />
         <rect className="shell" x="10" y="8" width="100" height="78" rx="18" />
@@ -64,6 +72,18 @@ export function Character({
             />
             <path className="line" d="M50 62 h20" fill="none" />
           </g>
+        ) : mood === "happy" || mood === "shy" ? (
+          <g className="face">
+            <path className="line" d="M39 46 q7 -8 14 0" fill="none" />
+            <path className="line" d="M67 46 q7 -8 14 0" fill="none" />
+            {mood === "happy" ? (
+              <path className="mouth-o" d="M49 55 h22 a11 11 0 0 1 -22 0z" />
+            ) : (
+              <path className="line" d="M54 61 q6 4 12 0" fill="none" />
+            )}
+            <circle className="cheek" cx="35" cy="57" r="5.5" />
+            <circle className="cheek" cx="85" cy="57" r="5.5" />
+          </g>
         ) : (
           <g className="face">
             <g className="eyes">
@@ -82,11 +102,29 @@ export function Character({
             </g>
             {mood === "wow" ? (
               <ellipse className="mouth-o" cx="60" cy="62" rx="5" ry="6" />
+            ) : mood === "worried" ? (
+              <>
+                <path className="line" d="M37 33 l10 -4" fill="none" />
+                <path className="line" d="M83 33 l-10 -4" fill="none" />
+                <path className="line" d="M51 63 Q60 54 69 63" fill="none" />
+              </>
             ) : (
               <path className="line" d="M50 56 Q60 66 70 56" fill="none" />
             )}
             <circle className="cheek" cx="35" cy="57" r="5.5" />
             <circle className="cheek" cx="85" cy="57" r="5.5" />
+          </g>
+        )}
+        {mood === "shy" && (
+          <g className="hiding">
+            <path className="arm" d="M10 74 C 14 62 26 54 40 46" fill="none" />
+            <path
+              className="arm"
+              d="M110 74 C 106 62 94 54 80 46"
+              fill="none"
+            />
+            <circle className="hand" cx="46" cy="44" r="11" />
+            <circle className="hand" cx="74" cy="44" r="11" />
           </g>
         )}
       </g>

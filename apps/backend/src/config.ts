@@ -10,6 +10,8 @@ const schema = z.object({
   RESEND_API_KEY: z.string().min(10).max(256).optional(),
   MAIL_FROM: z.string().min(5).max(200).optional(),
   PUBLIC_SIGNUP: z.literal("true").optional(),
+  // Where the contact form's messages go. Without it, or without a mail provider, the form says it could not send.
+  CONTACT_TO: z.email().max(254).optional(),
   // Google sign-in (ADR 0075): Remote's own OAuth client, never Beacon View's.
   GOOGLE_CLIENT_ID: z.string().min(10).max(256).optional(),
   GOOGLE_CLIENT_SECRET: z.string().min(10).max(256).optional(),

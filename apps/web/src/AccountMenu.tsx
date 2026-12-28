@@ -1,3 +1,4 @@
+import { openContact } from "./Contact.js";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Page } from "./Product.js";
 import { WorkspaceIcon } from "./WorkspaceIcon.js";
@@ -113,6 +114,18 @@ export function AccountMenu({
               Add to Home Screen
             </a>
           ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            className="account-install"
+            onClick={() => {
+              setOpen(false);
+              openContact();
+            }}
+          >
+            <WorkspaceIcon name="contact" />
+            Contact us
+          </button>
           <hr />
           <button
             type="button"

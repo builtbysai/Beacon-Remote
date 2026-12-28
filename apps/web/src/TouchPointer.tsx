@@ -7,8 +7,23 @@ type Shape = {
   hotY: number;
   png: string;
 };
-/** Never drawn smaller than this, however small the computer's screen is shown. */
-const SMALLEST = 24;
+// A pointer image is a square with the arrow in its corner, about 60% of its height.
+const SMALLEST = 22;
+const LARGEST = 40;
+
+/**
+ * How large the computer's pointer is drawn: like everything else in the picture, but never too small to find and never
+ * larger than a pointer on this device, unless the computer's own is that large (a setting for people who need it).
+ */
+export function pointerScale(
+  shape: { width: number; height: number },
+  picture: number,
+): number {
+  const size = Math.max(shape.width, shape.height, 1);
+  const wanted = size * (picture > 0 ? picture : 1);
+  const largest = Math.max(LARGEST, Math.min(size, wanted));
+  return Math.min(largest, Math.max(SMALLEST, wanted)) / size;
+}
 
 /** Where a point of the computer's screen (0 to 1) is inside the stage. The picture keeps its shape, with bars. */
 export function pointInStage(
@@ -103,9 +118,7 @@ export function TouchPointer({
       picture.removeEventListener("pointermove", used);
     };
   }, [video]);
-  const size = shape
-    ? Math.max(scale, SMALLEST / Math.max(shape.width, shape.height, 1))
-    : 1;
+  const size = shape ? pointerScale(shape, scale) : 1;
   return (
     <div
       ref={mark}
@@ -126,7 +139,7 @@ export function TouchPointer({
           }}
         />
       ) : (
-        <svg width="20" height="28" viewBox="0 0 20 28">
+        <svg width="12" height="17" viewBox="0 0 20 28">
           <path
             d="M1 1v21l5.2-4.8 3.6 8.6 4-1.7-3.6-8.4H18z"
             fill="#fff"

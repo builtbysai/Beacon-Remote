@@ -1,31 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  monitorLabel,
-  nextDisplay,
-  nextMonitor,
-} from "../src/monitor-choice.js";
+import { pointerScale } from "../src/TouchPointer.js";
+import { monitorLabel, nextDisplay } from "../src/monitor-choice.js";
 
-test("the monitor button goes through each monitor, then all at once, then back to the first", () => {
-  const state = { count: 3, index: 0, all: false, canShowAll: true };
-  assert.equal(nextMonitor(state), 1);
-  assert.equal(nextMonitor({ ...state, index: 2 }), "all");
-  assert.equal(nextMonitor({ ...state, index: 3, all: true }), 0);
-  assert.equal(monitorLabel({ ...state, index: 1 }), "Monitor 2 of 3");
-  assert.equal(
-    monitorLabel({ ...state, index: 3, all: true }),
-    "All 3 monitors",
-  );
-});
-
-test("a computer that cannot show all monitors at once is never asked to", () => {
-  const state = { count: 2, index: 1, all: false, canShowAll: false };
-  assert.equal(nextMonitor(state), 0);
-  // One monitor: nothing to combine.
-  assert.equal(
-    nextMonitor({ count: 1, index: 0, all: false, canShowAll: true }),
-    0,
-  );
+test("the display button says what is shown", () => {
+  const state = { count: 3, index: 1, all: false, canShowAll: true };
+  assert.equal(monitorLabel(state), "Display 2");
+  assert.equal(monitorLabel({ ...state, index: 3, all: true }), "All displays");
+  assert.equal(monitorLabel({ ...state, count: 1, index: 0 }), "Display");
 });
 
 test("the display button goes from the main display to all, then to each other one", () => {
@@ -48,4 +30,13 @@ test("the display button goes from the main display to all, then to each other o
     y: undefined,
   }));
   assert.equal(nextDisplay(older, "m"), "s");
+});
+
+test("the pointer is as large as the picture makes it, but findable and never huge", () => {
+  const arrow = { width: 32, height: 32 };
+  assert.equal(pointerScale(arrow, 0.2), 22 / 32);
+  assert.equal(pointerScale(arrow, 1), 1);
+  assert.equal(pointerScale(arrow, 3), 40 / 32);
+  // The computer's own setting for a large pointer is kept.
+  assert.equal(pointerScale({ width: 96, height: 96 }, 1), 1);
 });
