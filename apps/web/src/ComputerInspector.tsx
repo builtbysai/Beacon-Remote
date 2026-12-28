@@ -96,6 +96,7 @@ export function ComputerInspector({
   requesting = false,
   sessionActive = false,
   onRestart,
+  onClear,
   onRequestSignIn,
   replacesRemoved = false,
 }: {
@@ -112,6 +113,7 @@ export function ComputerInspector({
   requesting?: boolean;
   sessionActive?: boolean;
   onRestart?: (previousInstance: string | null) => void;
+  onClear: () => void;
   onRequestSignIn?: () => void;
   /** Whether a removed computer has this one's name (see computer-replacement.ts). */
   replacesRemoved?: boolean;
@@ -853,6 +855,7 @@ export function ComputerInspector({
                   onRevoke={onRevoke}
                   onChanged={onUpdated}
                   onRestart={onRestart}
+                  onClear={onClear}
                 />
               </div>
             </div>

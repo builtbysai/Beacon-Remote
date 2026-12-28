@@ -167,6 +167,7 @@ const vite = await createServer({
             return;
           }
           const body = {
+            "/api/signed-in": { signedIn: true },
             "/api/machines": { machines: empty ? [] : machines },
             "/api/media/config": {
               enabled: true,

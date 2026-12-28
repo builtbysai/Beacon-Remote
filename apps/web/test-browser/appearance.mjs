@@ -316,6 +316,7 @@ const server = await createServer({
             return;
           }
           const body = {
+            "/api/signed-in": { signedIn: Boolean(accountFixture) },
             "/api/shared": {
               shared: [
                 {

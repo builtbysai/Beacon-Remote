@@ -1,6 +1,6 @@
 import { soundSupported } from "./sound-player.js";
 import { TouchPointer } from "./TouchPointer.js";
-import { cameraSupported, openCamera } from "./camera-sender.js";
+import { cameraProblem, cameraSupported, openCamera } from "./camera-sender.js";
 import {
   mayReadUnasked,
   readLocalClipboard,
@@ -623,8 +623,8 @@ export function SignInView({
     let stream: MediaStream;
     try {
       stream = await openCamera();
-    } catch {
-      setStatus("The browser did not give access to your camera.");
+    } catch (error) {
+      setStatus(cameraProblem(error));
       return;
     } finally {
       cameraAsking.current = false;

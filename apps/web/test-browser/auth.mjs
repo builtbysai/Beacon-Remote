@@ -85,6 +85,7 @@ const vite = await createServer({
             });
             return;
           }
+          if (req.url === "/api/signed-in") return send({ signedIn });
           if (req.url === "/api/machines")
             return send({ machines: [] }, signedIn ? 200 : 401);
           const result = {

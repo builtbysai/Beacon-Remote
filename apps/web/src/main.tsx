@@ -907,6 +907,11 @@ function App() {
       pending = true;
       const epoch = assistEpoch.current;
       try {
+        if (
+          !knownSignedIn.current &&
+          !(await api<{ signedIn: boolean }>("signed-in")).signedIn
+        )
+          throw new ApiError(401);
         const data = await api<{ machines: Machine[] }>("machines");
         if (!disposed && epoch === assistEpoch.current) {
           setMachines(data.machines);
@@ -1098,6 +1103,23 @@ function App() {
     } catch {
       if (!controller.signal.aborted)
         setError("Added. Refresh the page to see it.");
+    }
+  }
+
+  /** Takes removed computers off the list: one, or all of them. */
+  async function clearRemoved(id?: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api("machines/clear-removed", id ? { id } : {});
+      setSelected(null);
+      setFilter("all");
+      const result = await api<{ machines: Machine[] }>("machines");
+      setMachines(result.machines);
+    } catch {
+      setError("Could not clear the list. Try again.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1706,6 +1728,16 @@ function App() {
                         </button>
                       ))}
                   </div>
+                  {filter === "revoked" && statusCounts.revoked > 0 && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void clearRemoved()}
+                    >
+                      Clear list
+                    </button>
+                  )}
                   {groups.length + tags.length > 0 && (
                     <select
                       aria-label="Group or tag"
@@ -1988,6 +2020,7 @@ function App() {
                       setMachines(result.machines);
                     }}
                     onRevoke={() => revoke(selected)}
+                    onClear={() => void clearRemoved(selected)}
                   />
                 )}
             </div>

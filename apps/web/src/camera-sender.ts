@@ -83,6 +83,20 @@ export function openCamera(): Promise<MediaStream> {
   });
 }
 
+/** Why the browser gave no camera, and what to do about it. */
+export function cameraProblem(error: unknown): string {
+  switch (error instanceof Error ? error.name : "") {
+    case "NotAllowedError":
+      return "Camera blocked. Allow it from the icon beside the address, then try again.";
+    case "NotFoundError":
+      return "No camera found on this device.";
+    case "NotReadableError":
+      return "Another app is using your camera. Close it there, then try again.";
+    default:
+      return "Your camera could not be started.";
+  }
+}
+
 export class CameraSender {
   private encoder: VideoEncoder | null = null;
   private reader: ReadableStreamDefaultReader<VideoFrame> | null = null;

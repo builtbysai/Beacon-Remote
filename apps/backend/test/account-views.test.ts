@@ -150,6 +150,39 @@ test(
           .name,
         "Renamed computer",
       );
+      const clear = (payload: object, origin = headers.origin) =>
+        app.inject({
+          method: "POST",
+          url: "/api/machines/clear-removed",
+          headers: { ...headers, origin },
+          payload,
+        });
+      const names = async () =>
+        (await app.inject({ url: "/api/machines", headers })).json().machines
+          .length;
+      assert.equal((await clear({}, "https://attacker.test")).statusCode, 403);
+      // Only removed computers can be cleared, and only one's own.
+      assert.equal((await clear({})).json().cleared, 0);
+      assert.equal(await names(), 1);
+      await pool.query(
+        "UPDATE machines SET revoked_at=now() WHERE id=ANY($1)",
+        [[ownMachine, alienMachine]],
+      );
+      assert.equal((await clear({ id: alienMachine })).json().cleared, 0);
+      assert.equal((await clear({ id: ownMachine })).json().cleared, 1);
+      assert.equal(await names(), 0);
+      // Paired again: it is back.
+      await pool.query("UPDATE machines SET revoked_at=NULL WHERE id=$1", [
+        ownMachine,
+      ]);
+      assert.equal(await names(), 1);
+      assert.deepEqual((await app.inject({ url: "/api/signed-in" })).json(), {
+        signedIn: false,
+      });
+      assert.deepEqual(
+        (await app.inject({ url: "/api/signed-in", headers })).json(),
+        { signedIn: true },
+      );
       const ownActivity = await app.inject({
         url: `/api/activity?machineId=${ownMachine}`,
         headers,

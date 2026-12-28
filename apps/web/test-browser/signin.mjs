@@ -97,7 +97,8 @@ const server = await createServer({
             return;
           }
           let body;
-          if (path === "/api/machines")
+          if (path === "/api/signed-in") body = { signedIn: true };
+          else if (path === "/api/machines")
             body = {
               machines: [
                 {
