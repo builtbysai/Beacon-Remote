@@ -16,22 +16,21 @@ Quality over feature count: finish and prove what exists before adding to it.
 
 Merged on December 28, not live yet: health and power (357), these documents (358), taking over from a vanished viewer
 (359), empty files and full disks (360), staying online (361), owner removal with a signed completion (362), connection
-details (363) and a picture that gives way on a weak direct line (364).
+details (363), a picture that gives way on a weak direct line (364), and saving to Google Drive (355), which stays
+switched off.
 
 1. One signed build from the merged commit; try it on the virtual PC.
 2. Website and server, then the Windows and Android apps. Put a dated record in [deployment](deployment.md).
 
 ## What the owner does
 
-| What                                                                                       | Why                                                          |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| Say what Allow and Deny on the phone should cover                                          | Windows and app prompts only, or something else; not started |
-| On the PC: Go online, let it uninstall, install the new release, approve it in the browser | It was removed from the account on December 28               |
-| Sign in to Google once and save one file                                                   | Accepts 355                                                  |
-| One session with a real phone: wake-up, Copy text, a crash report, losing Wi-Fi            | Accepts 354 and 359                                          |
-| One real session with monitors, camera, sound, touch and sleep                             | Nothing in the live release is proven on a physical device   |
-| Look at the emails in Gmail and Outlook                                                    | Accepts the emails                                           |
-| Yes or no on [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md)        | It gives an allowed person everything the owner can do there |
+| What                                                                                       | Why                                                        |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| On the PC: Go online, let it uninstall, install the new release, approve it in the browser | It was removed from the account on December 28             |
+| Sign in to Google once and save one file                                                   | Then Drive can be switched on                              |
+| One session with a real phone: wake-up, Copy text, a crash report, losing Wi-Fi            | Accepts 354 and 359                                        |
+| One real session with monitors, camera, sound, touch and sleep                             | Nothing in the live release is proven on a physical device |
+| Look at the emails in Gmail and Outlook                                                    | Accepts the emails                                         |
 
 ## P0: working remote access
 
@@ -52,20 +51,21 @@ In this order. Effort: S up to a day, M a few days, L more.
 
 ## P1: daily use
 
-| #   | Work                                                | Status                                         | Next step                                                                            |
-| --- | --------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 1   | Files, Terminal and Health without the picture      | Not started                                    | Design a session with no capture and no encoder                                      |
-| 2   | Health and power                                    | 357, merged                                    | Sleep and temperature on a real PC; then say apart asleep, app not connected and off |
-| 3   | Answer a computer's prompts from the phone          | Waits for the owner's answer                   | Decision record: only a fresh tap by the owner, short expiry, each one logged        |
-| 4   | Alerts: finished transfer, back online, quiet hours | Offline and disk alerts exist, some new in 357 | Add what is missing with one setting for each                                        |
-| 5   | Local-only access at home                           | Not started                                    | Decision record                                                                      |
-| 6   | Switching between devices, last view kept           | Partly built                                   | List what is lost on a switch                                                        |
-| 7   | Family support: pointer and drawing                 | Support codes exist                            | Decision record                                                                      |
-| 8   | Travel mode                                         | Not started                                    | After P0 2 and 5                                                                     |
-| 9   | Virtual display; a window for each monitor          | Not started                                    | Check drivers and signing first                                                      |
-| 10  | Game controllers, keyboard shortcuts                | Not started                                    | Decision record                                                                      |
-| 11  | Crash reports from the phone                        | 354, draft                                     | One real phone                                                                       |
-| 12  | Save to Google Drive                                | 355, draft                                     | One real save, then merge main into it                                               |
+| #   | Work                                                | Status                                                                                                      | Next step                                                                                                                                                           |
+| --- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Files, Terminal and Health without the picture      | Not started                                                                                                 | Design a session with no capture and no encoder                                                                                                                     |
+| 2   | Health and power                                    | 357, merged                                                                                                 | Sleep and temperature on a real PC; then say apart asleep, app not connected and off                                                                                |
+| 3   | Answer a computer's prompts from the phone          | Decided December 28                                                                                         | Decision record: Windows and app prompts, a plain description and a snapshot; only a fresh tap by the owner, short expiry, logged; an alert goes away once answered |
+| 4   | Alerts: finished transfer, back online, quiet hours | Offline and disk alerts exist, some new in 357                                                              | Add what is missing with one setting for each                                                                                                                       |
+| 5   | Local-only access at home                           | Not started                                                                                                 | Decision record                                                                                                                                                     |
+| 6   | Switching between devices, last view kept           | Partly built                                                                                                | List what is lost on a switch                                                                                                                                       |
+| 7   | Family support: pointer and drawing                 | Support codes exist                                                                                         | Decision record                                                                                                                                                     |
+| 8   | Travel mode                                         | Not started                                                                                                 | After P0 2 and 5                                                                                                                                                    |
+| 9   | Virtual display; a window for each monitor          | Not started                                                                                                 | Check drivers and signing first                                                                                                                                     |
+| 10  | Game controllers, keyboard shortcuts                | Not started                                                                                                 | Decision record                                                                                                                                                     |
+| 11  | Crash reports from the phone                        | 354, draft                                                                                                  | One real phone                                                                                                                                                      |
+| 12  | Save to Google Drive                                | 355, merged, switched off                                                                                   | One real save, then switch it on                                                                                                                                    |
+| 13  | Administrator prompts for a person you allow        | Decided December 28: [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md) with its limits | Build it; on only after the security review of the sign-in worker                                                                                                   |
 
 ## P2: research first, each with its own plan and cost
 

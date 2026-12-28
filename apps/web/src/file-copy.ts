@@ -3,6 +3,7 @@
 import { DRIVE_CHUNK, type DriveClient, readBlock } from "./drive-client.js";
 import type { Copy, Outcome } from "./file-queue.js";
 import type { FileSender } from "./file-transfer.js";
+import { GoogleDrive } from "./google-drive.js";
 import { MAX_DEPTH, validName } from "./folder-share.js";
 
 export type LocalFile = { file: File; folder: string[] };
@@ -238,7 +239,7 @@ function downloadSink(name: string, size: number): Sink {
 export function saveCopies(
   files: SharedFile[],
   drive: () => DriveClient | null,
-  into: LocalFolder | null,
+  into: LocalFolder | GoogleDrive | null,
 ): Copy[] {
   return files.map(({ path, folder, size }) => {
     const name = path[path.length - 1]!;
@@ -255,9 +256,12 @@ export function saveCopies(
             status: "failed",
             note: "This device cannot use that name.",
           };
-        const sink = into
-          ? await folderSink(into, folder, name)
-          : downloadSink(name, size);
+        const sink =
+          into instanceof GoogleDrive
+            ? await into.sink(folder, name, size, signal)
+            : into
+              ? await folderSink(into, folder, name)
+              : downloadSink(name, size);
         try {
           const waiting: Promise<Uint8Array>[] = [];
           let asked = 0;
@@ -281,7 +285,9 @@ export function saveCopies(
             return { status: "cancelled" };
           }
           await sink.finish();
-          return { status: "done" };
+          return into instanceof GoogleDrive
+            ? { status: "done", note: "Saved to Google Drive" }
+            : { status: "done" };
         } catch (error) {
           await sink.discard();
           if (!client.connected) return { status: "interrupted" };

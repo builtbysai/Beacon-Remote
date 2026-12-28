@@ -43,6 +43,7 @@ export function registerAccountData(
   fresh: (request: FastifyRequest) => Promise<boolean>,
   leaked: LeakCheck,
   tell: Tell,
+  forgetDrive: (account: string) => Promise<void>,
 ) {
   const limit = { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } };
 
@@ -115,6 +116,12 @@ export function registerAccountData(
         (await one("SELECT google_subject FROM accounts WHERE id=$1"))[0]
           ?.google_subject,
       ),
+      googleDriveConnectedAt:
+        (
+          await one(
+            `SELECT connected_at AS "connectedAt" FROM drive_connections WHERE account_id=$1`,
+          )
+        )[0]?.connectedAt ?? null,
       passkeys: await one(
         `SELECT name,created_at AS "createdAt",last_used_at AS "lastUsedAt" FROM passkeys WHERE account_id=$1 ORDER BY created_at`,
       ),
@@ -190,6 +197,7 @@ export function registerAccountData(
       return reply.code(400).send({ error: "Invalid request" });
     const account = await reauthenticate(request, reply, body.data);
     if (!account) return reply;
+    await forgetDrive(account);
     // Foreign keys remove the computers, sessions, helpers, history and sign-in sessions with the account;
     // each computer's next heartbeat is then refused and it shows as unpaired.
     // A connection that ends at this moment holds rows this needs and waits for the account itself. PostgreSQL then

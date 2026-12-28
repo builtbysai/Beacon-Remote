@@ -64,6 +64,7 @@ import { registerNotifications, reportAvailability } from "./notifications.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
 import { createGoogle, type Google } from "./google.js";
+import { registerDrive } from "./drive.js";
 import {
   leakedPassword,
   newPassword,
@@ -93,6 +94,8 @@ export async function createApp(
   options: {
     mailer?: Mailer | null;
     google?: Google | null;
+    /** Google's side of saving to Drive, for a test. */
+    drive?: typeof fetch;
     push?: Push;
     leaked?: LeakCheck;
   } = {},
@@ -329,6 +332,14 @@ export async function createApp(
     setSessionCookie,
     tell,
   );
+  const drive = registerDrive(
+    app,
+    pool,
+    config,
+    owner,
+    sameOrigin,
+    options.drive,
+  );
   registerAccountData(
     app,
     pool,
@@ -339,6 +350,7 @@ export async function createApp(
     fresh,
     leaked,
     tell,
+    drive.forget,
   );
   const sessionRequests = await registerSessions(
     app,

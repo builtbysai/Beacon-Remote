@@ -157,7 +157,7 @@ export type Offer = {
 // Without somewhere to stream to, a received file is held in memory until its checksum is verified, so the size is
 // bounded. Browsers that can write to a file the person chooses (Chrome, Edge) have no such limit: bytes go to disk as
 // they arrive, bounded memory, and the file only appears once the checksum matched.
-const MAX_RECEIVE = 512 * 1024 * 1024;
+export const MAX_RECEIVE = 512 * 1024 * 1024;
 // If the disk falls this far behind the network, the transfer is stopped rather than growing memory without bound.
 const MAX_PENDING_WRITE = 128 * 1024 * 1024;
 
@@ -175,6 +175,8 @@ type Receiving = {
   writes: Promise<void>;
   pending: number;
   writeFailed: boolean;
+  /** Takes the finished file instead of the browser's download. */
+  keep?: (file: Blob, name: string) => void;
   finishing?: boolean;
   committing?: boolean;
 };
@@ -443,7 +445,7 @@ export class FileSender {
    * Takes a file the computer offered. Large files stream to a file the person chooses (where the browser allows it);
    * others are held in memory, checked, then saved through the browser. Either way nothing is kept unless it is intact.
    */
-  async accept(offer: Offer) {
+  async accept(offer: Offer, keep?: (file: Blob, name: string) => void) {
     this.offered(null);
     if (
       this.receiving ||
@@ -457,6 +459,7 @@ export class FileSender {
     const generation = this.generation;
     const resume = this.extras.downloads?.take(offer);
     if (resume) {
+      resume.keep = keep;
       this.receiving = resume;
       await resume.writes;
       if (this.generation !== generation || this.receiving !== resume) return;
@@ -511,6 +514,7 @@ export class FileSender {
     }
     this.receiving = {
       offer,
+      keep,
       chunks: [],
       got: 0,
       hash: new Sha256(),
@@ -636,6 +640,11 @@ export class FileSender {
         this.stopReceive("failed", "The file could not be saved.");
         return;
       }
+    } else if (receiving.keep) {
+      receiving.keep(
+        new Blob(receiving.chunks as BlobPart[]),
+        receiving.offer.name,
+      );
     } else {
       const url = URL.createObjectURL(new Blob(receiving.chunks as BlobPart[]));
       const link = document.createElement("a");
