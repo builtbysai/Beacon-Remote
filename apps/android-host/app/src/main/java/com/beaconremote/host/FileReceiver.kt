@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -134,7 +135,7 @@ class FileReceiver(
         val id = body.optInt("id", -1)
         val sending = outgoing?.takeIf { it.id == id }
         when (body.optString("t")) {
-            "offer" -> offer(id, body.optString("name"), body.optLong("size", 0))
+            "offer" -> offer(id, body.optString("name"), body.optLong("size", -1))
             "end" -> finish(id, body.optString("sha256"))
             "cancel" -> {
                 if (current?.id == id) discard()
@@ -170,7 +171,8 @@ class FileReceiver(
             }
         if (reason != null) return onResult(reason)
         val info = describe(uri) ?: return onResult("That file cannot be read.")
-        if (info.size <= 0 || info.size > MAX_OUTGOING) return onResult("That file is larger than 512 MB.")
+        if (info.size < 0) return onResult("That file cannot be read.")
+        if (info.size > MAX_OUTGOING) return onResult("That file is larger than 512 MB.")
         val id = nextOutgoingId
         if (id > 0x7ffffffe) return onResult("Restart sharing to send more files.")
         nextOutgoingId += 2
@@ -276,9 +278,12 @@ class FileReceiver(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return refuse(id, "disk")
         if (!allowed()) return refuse(id, "paused")
         if (current != null) return refuse(id, "busy")
-        if (size <= 0 || size > MAX_FILE) return refuse(id, "too-large")
+        if (size < 0 || size > MAX_FILE) return refuse(id, "too-large")
         if (total + size > MAX_SESSION) return refuse(id, "session-full")
         val name = safeName(proposed) ?: return refuse(id, "name")
+        // Said before anything is sent, not after most of it has arrived.
+        val free = runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull()
+        if (free != null && free < size) return refuse(id, "full")
         val values =
             ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
