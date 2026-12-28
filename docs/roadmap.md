@@ -30,7 +30,8 @@ and nothing to approve again. The bar for a keystroke to reach the picture is 25
 
 ## Next, in order
 
-1. **Encode once for several viewers**, if a measurement with three viewers says it is worth it.
+1. **Encode once for several viewers**, if a real computer needs it. Three viewers took about 60% of the virtual machine's
+   processor, which has no graphics card to encode with (December 25).
 2. **Response time**, on a real computer with a graphics card: the picture staying on the card
    (`picture-on-card`), 120 Hz, H.265 and AV1.
 3. **The sandboxed network process** ([0069](decisions/0069-signin-network-broker.md)): built, off, waits for a security

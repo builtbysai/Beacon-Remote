@@ -123,8 +123,7 @@ Only an order signed by the server for one computer, component, key and request 
 statuses never do. What runs as administrator is checked against Beacon Remote's certificate while nobody can change it.
 Design and limits: [ADR 0081](decisions/0081-signed-removal.md).
 
-## Dependency advisories under review
+## Dependency advisories
 
-- **GHSA-fc5q-39xc-vjpf (picomatch, high).** Present only in the development tool chain, with no published patch;
-  production dependencies audit clean (`pnpm audit --prod --audit-level high` in CI). Re-review by 2026-12-31 rather
-  than waive it silently; the history is in [history/development-status.md](history/development-status.md).
+None open. CI audits every dependency, development tools included. GHSA-fc5q-39xc-vjpf (picomatch), excepted here until
+December 28, 2026, was withdrawn on November 18.
