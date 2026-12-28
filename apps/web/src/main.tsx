@@ -34,6 +34,7 @@ import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
 import { ApprovedBrowser } from "./ApprovedBrowsers.js";
 import { startEventLog, watchEvents } from "./event-log.js";
+import { Notifications } from "./Notifications.js";
 import { AddDevice, isAddPage } from "./AddDevice.js";
 import { PairComputer } from "./PairComputer.js";
 import { ApproveComputer } from "./ApproveComputer.js";
@@ -1272,6 +1273,7 @@ function App() {
           </nav>
           <div className="header-end">
             <ThemePicker theme={theme} onChange={setTheme} />
+            <Notifications />
             <AccountMenu page={page} onSignOut={() => void logout()} />
           </div>
         </header>

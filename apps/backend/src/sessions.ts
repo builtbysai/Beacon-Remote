@@ -1060,14 +1060,24 @@ export async function registerSessions(
     );
     if (managed.rowCount)
       return reply.code(409).send({ error: "Managed by your team" });
-    const revoked = await pool.query<{ machine_id: string }>(
+    const revoked = await pool.query<{
+      machine_id: string;
+      name: string;
+      helper: string | null;
+    }>(
       `UPDATE support_relationships r SET revoked_at=now()
        FROM machines m WHERE r.id=$1 AND m.id=r.machine_id AND m.account_id=$2 AND r.revoked_at IS NULL
-       RETURNING r.machine_id`,
+       RETURNING r.machine_id,m.name,(SELECT email FROM accounts WHERE id=r.helper_account_id) AS helper`,
       [path.data.id, account],
     );
     if (!revoked.rowCount)
       return reply.code(404).send({ error: "Support access unavailable" });
+    void tell(
+      account,
+      "helper-removed",
+      [revoked.rows[0]!.helper ?? "", revoked.rows[0]!.name].filter(Boolean),
+      request,
+    );
     await pool.query(
       "INSERT INTO audit_events(account_id,machine_id,action) VALUES ($1,$2,'support.relationship.revoked')",
       [account, revoked.rows[0]!.machine_id],
@@ -1781,6 +1791,26 @@ export async function registerSessions(
               if (!consent.rowCount) {
                 await finish(session.id);
                 return;
+              }
+              if (body.accepted) {
+                // The owner is told when somebody else connects to their computer.
+                const guest = (
+                  await pool.query<{
+                    owner: string;
+                    name: string;
+                    email: string;
+                  }>(
+                    `SELECT m.account_id AS owner,m.name,a.email FROM view_sessions s
+                     JOIN machines m ON m.id=s.machine_id JOIN accounts a ON a.id=s.account_id
+                     WHERE s.id=$1 AND m.account_id<>s.account_id`,
+                    [session.id],
+                  )
+                ).rows[0];
+                if (guest)
+                  void tell(guest.owner, "helper-connected", [
+                    guest.email,
+                    guest.name,
+                  ]);
               }
               live.resumable = body.accepted && body.resumable === true;
               live.reattaches = live.resumable && body.reattaches === true;

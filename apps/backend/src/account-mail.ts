@@ -57,7 +57,10 @@ export function requestedMail(
   });
 }
 
-/** Changes the owner hears about. Those marked optional can be switched off in Settings; the rest always go out. */
+/**
+ * What the owner is told, in the list behind the bell and by email. Emails marked optional can be switched off in
+ * Settings; those marked silent are in the list only; the rest always go out.
+ */
 export const NOTICES = {
   "passkey-added": {
     title: "A passkey was added.",
@@ -122,9 +125,39 @@ export const NOTICES = {
     note: "It can no longer be reached through Beacon Remote.",
     optional: true,
   },
+  "helper-connected": {
+    title: "Someone connected to a computer.",
+    subject: "Someone connected to your computer",
+    note: "If you know about it, there is nothing to do.",
+    silent: true,
+  },
+  "helper-removed": {
+    title: "Someone can no longer help on a computer.",
+    subject: "Access to your computer was removed",
+    note: "They can no longer connect to it.",
+    silent: true,
+  },
+  "computer-offline": {
+    title: "A computer went offline.",
+    subject: "A computer went offline",
+    note: "It has not been heard from for five minutes.",
+    silent: true,
+  },
+  "computer-online": {
+    title: "A computer is back online.",
+    subject: "A computer is back online",
+    note: "It can be reached again.",
+    silent: true,
+  },
 } as const satisfies Record<
   string,
-  { title: string; subject: string; note: string; optional?: true }
+  {
+    title: string;
+    subject: string;
+    note: string;
+    optional?: true;
+    silent?: true;
+  }
 >;
 export type NoticeKind = keyof typeof NOTICES;
 
