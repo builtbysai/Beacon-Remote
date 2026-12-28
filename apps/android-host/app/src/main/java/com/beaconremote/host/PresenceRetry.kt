@@ -13,6 +13,7 @@ class PresenceRetry(
     private val lock = Object()
     private var delay = first
     private var changed = false
+    private var waiting = false
 
     /** Presence worked: the next failure starts from the shortest wait again. */
     fun succeeded() = synchronized(lock) { delay = first }
@@ -38,15 +39,23 @@ class PresenceRetry(
             lock.notifyAll()
         }
 
+    /** A push says something is waiting: ends a wait under way. Without one, nothing changes. */
+    fun wakeNow() = synchronized(lock) { if (waiting) networkChanged() }
+
     /** Waits up to [millis], ending early on a network change. True when it ended early. */
     fun pause(millis: Long): Boolean =
         synchronized(lock) {
             val until = System.currentTimeMillis() + millis
-            while (!changed) {
-                val left = until - System.currentTimeMillis()
-                if (left <= 0) return false
-                lock.wait(left)
+            waiting = true
+            try {
+                while (!changed) {
+                    val left = until - System.currentTimeMillis()
+                    if (left <= 0) return false
+                    lock.wait(left)
+                }
+                true
+            } finally {
+                waiting = false
             }
-            true
         }
 }

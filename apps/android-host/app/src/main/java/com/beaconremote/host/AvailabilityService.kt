@@ -39,6 +39,8 @@ class AvailabilityService : Service() {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0L
     private val retry = PresenceRetry()
+    /** The push address may be new: tell the server after the next answer (ADR 0091). */
+    @Volatile private var addressDue = true
     private var networkWatch: android.net.ConnectivityManager.NetworkCallback? = null
 
     /**
@@ -90,6 +92,7 @@ class AvailabilityService : Service() {
             worker?.interrupt()
             unwatchNetwork()
             HostState.status = "Not available"
+            thread(name = "push-forget") { Identity(this).let { Push.forget(applicationContext, it, it.accessBinding()) } }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -100,7 +103,8 @@ class AvailabilityService : Service() {
             return START_NOT_STICKY
         }
         identity.wantsAvailable = true
-        channels()
+        channels(this)
+        getSystemService(NotificationManager::class.java).cancel(WAITING)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, AvailabilityService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification: Notification =
@@ -113,7 +117,17 @@ class AvailabilityService : Service() {
                 .setOngoing(true)
                 .build()
         ServiceCompat.startForeground(this, 1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        if (running) return START_STICKY
+        if (running) {
+            if (intent?.action == ACTION_POKE) {
+                addressDue = true
+                // A healthy call hears of a request by itself; one that died while the phone slept is asked again now.
+                if (Api.presenceStuck()) {
+                    retry.networkChanged()
+                    Api.cancelPresence()
+                } else retry.wakeNow()
+            }
+            return START_STICKY
+        }
         running = true
         watchNetwork()
         val run = ++generation
@@ -185,6 +199,11 @@ class AvailabilityService : Service() {
                         }
                     }
                 }
+                if (addressDue) {
+                    addressDue = false
+                    // On its own: a slow or missing Google service must never hold up presence.
+                    thread(name = "push-address") { runCatching { if (active()) Push.register(applicationContext, identity, binding) } }
+                }
                 val pause = if (early) 500 else reply.optLong("pollAfterMillis", 0)
                 if (pause > 0) Thread.sleep(pause)
             } catch (rejected: Api.Rejected) {
@@ -230,13 +249,6 @@ class AvailabilityService : Service() {
         runCatching { startActivity(consent) }
     }
 
-    private fun channels() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(AVAILABLE, "Availability", NotificationManager.IMPORTANCE_LOW))
-        manager.createNotificationChannel(NotificationChannel(REQUEST, "Requests to see your screen", NotificationManager.IMPORTANCE_HIGH))
-        SharingNotifications.register(this)
-    }
-
     override fun onDestroy() {
         running = false
         generation++
@@ -250,6 +262,21 @@ class AvailabilityService : Service() {
         const val ACTION_STOP = "com.beaconremote.host.STOP_AVAILABILITY"
         const val AVAILABLE = "available"
         const val REQUEST = "request"
+        /** The "tap to check" notice; 1 is availability and 2 a request. */
+        const val WAITING = 3
+        private const val ACTION_POKE = "com.beaconremote.host.POKE_AVAILABILITY"
+
+        /** A push arrived: make sure presence runs and its call is alive. Throws when Android does not allow a start now. */
+        fun poke(context: Context) {
+            context.startForegroundService(Intent(context, AvailabilityService::class.java).setAction(ACTION_POKE))
+        }
+
+        fun channels(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(AVAILABLE, "Availability", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(REQUEST, "Requests to see your screen", NotificationManager.IMPORTANCE_HIGH))
+            SharingNotifications.register(context)
+        }
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, AvailabilityService::class.java))

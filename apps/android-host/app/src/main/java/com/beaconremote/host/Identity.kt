@@ -80,6 +80,11 @@ class Identity(private val context: Context) {
         set(value) { if (value in LOCK_KINDS) prefs.edit().putString("lastLockKind", value).putLong("lastLockKindAt", System.currentTimeMillis()).apply() }
     val lastLockKindAt: Long get() = prefs.getLong("lastLockKindAt", 0L)
 
+    /** The pairing and push address the server last accepted (ADR 0091), so it is told only of a change. */
+    var pushAddress: String
+        get() = prefs.getString("pushAddress", "") ?: ""
+        set(value) = prefs.edit().putString("pushAddress", value).apply()
+
     val paired: Boolean get() = machineId.isNotEmpty() && prefs.contains("seed")
     /** Raised only by the local setup screen. Server policy alone cannot enable capture. */
     var unattended: Boolean

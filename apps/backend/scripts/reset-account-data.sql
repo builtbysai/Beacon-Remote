@@ -17,7 +17,7 @@ DECLARE
     'support_messages','wake_requests','machine_restarts','boot_agents',
     'signin_endpoints','signin_leases','passkeys','signin_links',
     'viewer_browsers','viewer_approvals','account_notices',
-    'error_reports','event_log'
+    'error_reports','event_log','push_registrations'
   ];
   present text[];
   item text;

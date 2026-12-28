@@ -826,7 +826,11 @@ function App() {
     setError("");
     setWaking(machine.id);
     try {
-      await api(`machines/${machine.id}/wake`, {}, attempt.signal);
+      const woken = await api<{ via: string | null }>(
+        `machines/${machine.id}/wake`,
+        {},
+        attempt.signal,
+      );
       const deadline = Date.now() + 120_000;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -850,13 +854,13 @@ function App() {
         }
       }
       setError(
-        `${machine.name} did not wake. Its network card may not be set to wake on a magic packet, or it is on Wi-Fi only.`,
+        woken.via === null
+          ? `${machine.name} did not answer. It may be off or have no internet.`
+          : `${machine.name} did not wake. Its network card may not be set to wake on a magic packet, or it is on Wi-Fi only.`,
       );
     } catch {
       if (!attempt.signal.aborted)
-        setError(
-          `Could not ask another device to wake ${machine.name}. Try again in a moment.`,
-        );
+        setError(`Could not wake ${machine.name}. Try again in a moment.`);
     } finally {
       setWaking((current) => (current === machine.id ? null : current));
     }
