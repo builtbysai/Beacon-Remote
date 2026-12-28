@@ -56,7 +56,8 @@ import { api, ApiError } from "./api.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
 import { DriveClient } from "./drive-client.js";
-import { lockKeyFor, type LockScreen } from "./lock-screen.js";
+import type { LockScreen } from "./lock-screen.js";
+import { UnlockPad } from "./UnlockPad.js";
 import {
   addPermissionLog,
   permissionLogLine,
@@ -348,6 +349,8 @@ export function LiveView({
   const [talkReady, setTalkReady] = useState(false);
   // Whether the phone is at its lock screen, told by the phone. Unlock is only offered then.
   const [phoneLocked, setPhoneLocked] = useState(false);
+  // Its screen is off: no new picture comes until a press turns it on.
+  const [phoneDark, setPhoneDark] = useState(false);
   // Instant local feedback: a ripple where the person pressed, drawn at once, before the device has answered.
   const [ripples, setRipples] = useState<
     { id: number; x: number; y: number }[]
@@ -565,8 +568,6 @@ export function LiveView({
   // What the device allowed or refused during this session, newest last. Kept in this page only.
   const [permissionLog, setPermissionLog] = useState<PermissionLogEntry[]>([]);
   // A pattern being chosen (cells 0-8) or a password being typed. Cleared the moment it is sent; never kept.
-  const [patternCells, setPatternCells] = useState<number[]>([]);
-  const [passwordDraft, setPasswordDraft] = useState("");
   // The layout of the phone's PIN screen, sent by the phone while the pad is open, drawn as a stand-in for the picture.
   const [lockScreen, setLockScreen] = useState<LockScreen | null>(null);
   // Remember a recent picture of this computer, so the next view of it (a reconnect, the sign-in screen, the switch
@@ -675,9 +676,9 @@ export function LiveView({
           : state === "not-locked"
             ? "The phone is not locked."
             : state === "off"
-              ? "Unlock from the viewer is turned off on the phone."
+              ? "Unlocking from afar is off on the phone."
               : state === "no-pad"
-                ? "The phone's keypad did not appear. Try again."
+                ? "The lock screen did not open. Try again."
                 : "That key could not be pressed.",
       );
     };
@@ -704,8 +705,11 @@ export function LiveView({
     const target = video.current;
     if (!target) return;
     const onLock = (event: Event) => {
-      const locked = (event as CustomEvent).detail === true;
+      const { locked, dark } = (
+        event as CustomEvent<{ locked: boolean; dark: boolean }>
+      ).detail;
       setPhoneLocked(locked);
+      setPhoneDark(dark);
       if (!locked) setPadOpen(false);
     };
     target.addEventListener("beacon-lock", onLock);
@@ -1750,6 +1754,7 @@ export function LiveView({
       peerPaused ||
       menuOpen ||
       filesOpen ||
+      phoneLocked ||
       Boolean(offer) ||
       restartStep !== "" ||
       permissionView.canCancel,
@@ -1843,7 +1848,11 @@ export function LiveView({
           className="viewer-menu"
           aria-expanded={menuOpen}
           title={menuOpen ? "Hide the side panel" : "Show the side panel"}
-          onClick={() => setMenuOpen((open) => !open)}
+          onClick={() => {
+            // One panel at a time.
+            setMenuOpen((open) => filesOpen || !open);
+            setFilesOpen(false);
+          }}
         >
           <ViewerIcon name="panel" />
           <span>Details</span>
@@ -2014,6 +2023,20 @@ export function LiveView({
           >
             {controlReady && phoneHost && (
               <>
+                {phoneLocked && (
+                  <>
+                    <RailButton
+                      icon="lock"
+                      label="Unlock phone"
+                      pressed={padOpen}
+                      onClick={() => {
+                        setPadOpen((open) => !open);
+                        setMenuOpen(false);
+                      }}
+                    />
+                    <span className="rail-rule" aria-hidden="true" />
+                  </>
+                )}
                 <RailButton
                   icon="back"
                   label="Back"
@@ -2098,25 +2121,14 @@ export function LiveView({
                 icon="file"
                 label="Files"
                 pressed={filesOpen}
-                onClick={() => setFilesOpen((open) => !open)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setFilesOpen((open) => !open);
+                }}
               />
             )}
             {controlReady && phoneHost && (
               <>
-                {phoneLocked && (
-                  <>
-                    <span className="rail-rule" aria-hidden="true" />
-                    <RailButton
-                      icon="lock"
-                      label="Unlock phone"
-                      pressed={padOpen}
-                      onClick={() => {
-                        setPadOpen((open) => !open);
-                        setMenuOpen(true);
-                      }}
-                    />
-                  </>
-                )}
                 {talkReady && (
                   <RailButton
                     icon="mic"
@@ -2314,6 +2326,21 @@ export function LiveView({
               )}
             </div>
           )}
+          {padOpen && controlReady && phoneHost && !peerPaused && !ended && (
+            <UnlockPad
+              screen={lockScreen}
+              note={padNote}
+              onSend={(event, detail) =>
+                video.current?.dispatchEvent(new CustomEvent(event, { detail }))
+              }
+              onClose={() => setPadOpen(false)}
+            />
+          )}
+          {phoneDark && !padOpen && !peerPaused && !ended && (
+            <p className="viewer-dark" role="status">
+              Screen is off. Tap to wake it.
+            </p>
+          )}
           {peerPaused && !ended && (
             <p className="viewer-paused" role="status">
               They paused sharing.
@@ -2401,17 +2428,12 @@ export function LiveView({
           <p className="viewer-group" data-g="view" data-label>
             View
           </p>
-          {controlReady && phoneHost && padOpen && (
-            <p className="viewer-group" data-g="unlock" data-label>
-              Lock screen
-            </p>
-          )}
           {controlReady && phoneHost && (
             <p className="viewer-group" data-g="chat" data-label>
               Message
             </p>
           )}
-          {printReady && (
+          {(printReady || permissionView.options.includes("files")) && (
             <p className="viewer-group" data-g="files" data-label>
               Files
             </p>
@@ -2649,213 +2671,6 @@ export function LiveView({
               Paste into phone
             </button>
           )}
-          {controlReady && phoneHost && (
-            <button
-              data-dup
-              data-g="unlock"
-              className="viewer-control"
-              aria-expanded={padOpen}
-              title="Type the phone’s passcode. It is not saved."
-              onClick={() => setPadOpen((open) => !open)}
-            >
-              Unlock phone
-            </button>
-          )}
-          {controlReady &&
-            phoneHost &&
-            padOpen &&
-            lockScreen?.state === "pad" &&
-            lockScreen.lock === "pattern" && (
-              <div
-                data-g="unlock"
-                className="viewer-pattern"
-                role="group"
-                aria-label="Pattern entry"
-              >
-                <div className="pattern-grid">
-                  {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((cell) => (
-                    <button
-                      key={cell}
-                      type="button"
-                      className="pattern-dot"
-                      aria-label={`Dot ${cell + 1}`}
-                      aria-pressed={patternCells.includes(cell)}
-                      onClick={() =>
-                        setPatternCells((cells) =>
-                          cells.includes(cell) ? cells : [...cells, cell],
-                        )
-                      }
-                    >
-                      {patternCells.includes(cell)
-                        ? patternCells.indexOf(cell) + 1
-                        : ""}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="viewer-control"
-                  disabled={patternCells.length < 2}
-                  onClick={() => {
-                    video.current?.dispatchEvent(
-                      new CustomEvent("beacon-unlock-pattern", {
-                        detail: patternCells,
-                      }),
-                    );
-                    setPatternCells([]);
-                  }}
-                >
-                  Draw pattern
-                </button>
-                <button
-                  type="button"
-                  className="viewer-control"
-                  onClick={() => setPatternCells([])}
-                >
-                  Clear
-                </button>
-                <p className="note" role="status">
-                  Click the dots in order, then Draw pattern. Not saved.
-                </p>
-              </div>
-            )}
-          {controlReady &&
-            phoneHost &&
-            padOpen &&
-            lockScreen?.state === "pad" &&
-            lockScreen.lock === "password" && (
-              <form
-                data-g="unlock"
-                className="viewer-password"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!passwordDraft) return;
-                  video.current?.dispatchEvent(
-                    new CustomEvent("beacon-unlock-password", {
-                      detail: passwordDraft,
-                    }),
-                  );
-                  setPasswordDraft("");
-                }}
-              >
-                <input
-                  type="password"
-                  autoComplete="off"
-                  aria-label="Phone password"
-                  maxLength={64}
-                  value={passwordDraft}
-                  onChange={(event) => setPasswordDraft(event.target.value)}
-                />
-                <button className="viewer-control" type="submit">
-                  Send password
-                </button>
-                <p className="note" role="status">
-                  Not saved.
-                </p>
-              </form>
-            )}
-          {controlReady &&
-            phoneHost &&
-            padOpen &&
-            lockScreen?.state === "pad" &&
-            lockScreen.lock === "pin" && (
-              <div
-                data-g="unlock"
-                className="viewer-replica"
-                role="group"
-                aria-label="Stand-in for the phone's PIN screen"
-                style={{ aspectRatio: `${lockScreen.w} / ${lockScreen.h}` }}
-              >
-                {lockScreen.nodes.map((node, index) => {
-                  const key =
-                    node.kind === "key" ? lockKeyFor(node.text) : null;
-                  const place = {
-                    left: `${(node.x / lockScreen.w) * 100}%`,
-                    top: `${(node.y / lockScreen.h) * 100}%`,
-                    width: `${(node.w / lockScreen.w) * 100}%`,
-                    height: `${(node.h / lockScreen.h) * 100}%`,
-                  };
-                  const caption = node.text === "Delete" ? "⌫" : node.text;
-                  return node.kind === "key" ? (
-                    <button
-                      key={index}
-                      type="button"
-                      className="replica-key"
-                      style={place}
-                      disabled={key === null}
-                      aria-label={node.text || "key"}
-                      onClick={() =>
-                        key &&
-                        video.current?.dispatchEvent(
-                          new CustomEvent("beacon-unlock-key", { detail: key }),
-                        )
-                      }
-                    >
-                      {caption}
-                    </button>
-                  ) : (
-                    <span key={index} className="replica-text" style={place}>
-                      {caption}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-          {controlReady &&
-            phoneHost &&
-            padOpen &&
-            lockScreen !== null &&
-            lockScreen.state !== "pad" && (
-              <p className="note" role="status">
-                {lockScreen.state === "no-pad"
-                  ? "Bringing up the PIN screen on the phone…"
-                  : lockScreen.state === "not-locked"
-                    ? "The phone is not locked."
-                    : "Unlock from the viewer is turned off on the phone."}
-              </p>
-            )}
-          {controlReady &&
-            phoneHost &&
-            padOpen &&
-            lockScreen?.state !== "pad" && (
-              <div
-                data-g="unlock"
-                className="viewer-unlock"
-                role="group"
-                aria-label="Passcode pad"
-              >
-                {[
-                  "1",
-                  "2",
-                  "3",
-                  "4",
-                  "5",
-                  "6",
-                  "7",
-                  "8",
-                  "9",
-                  "delete",
-                  "0",
-                  "enter",
-                ].map((key) => (
-                  <button
-                    key={key}
-                    className="viewer-control"
-                    type="button"
-                    onClick={() =>
-                      video.current?.dispatchEvent(
-                        new CustomEvent("beacon-unlock-key", { detail: key }),
-                      )
-                    }
-                  >
-                    {key === "delete" ? "⌫" : key === "enter" ? "Enter" : key}
-                  </button>
-                ))}
-                <p className="note" role="status">
-                  {padNote || "Sent as you press. Not saved."}
-                </p>
-              </div>
-            )}
           {lastRecording && (
             <button
               className="viewer-control"
@@ -3055,7 +2870,10 @@ export function LiveView({
                 data-g="files"
                 className="viewer-control"
                 title="Files and folders"
-                onClick={() => setFilesOpen(true)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setFilesOpen(true);
+                }}
               >
                 Files…
               </button>

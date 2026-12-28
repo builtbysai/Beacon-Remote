@@ -1597,7 +1597,12 @@ export function attachRemoteInput(
             return;
           }
           element.dispatchEvent(
-            new CustomEvent("beacon-lock", { detail: locked }),
+            new CustomEvent("beacon-lock", {
+              detail: {
+                locked,
+                dark: (reply as { dark?: unknown }).dark === true,
+              },
+            }),
           );
           return;
         }

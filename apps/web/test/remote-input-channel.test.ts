@@ -545,15 +545,18 @@ test("a message type this page does not know yet is ignored, not fatal", (t) => 
   assert.equal(f.failures(), 1);
 });
 
-test("the phone tells the page when it is locked", (t) => {
+test("the phone tells the page when it is locked or its screen is off", (t) => {
   const f = channelFixture(t);
-  const states: boolean[] = [];
+  const states: unknown[] = [];
   f.video.addEventListener("beacon-lock", (event) =>
-    states.push((event as CustomEvent).detail === true),
+    states.push((event as CustomEvent).detail),
   );
-  f.message({ type: "lock", locked: true });
+  f.message({ type: "lock", locked: true, dark: true });
   f.message({ type: "lock", locked: false });
-  assert.deepEqual(states, [true, false]);
+  assert.deepEqual(states, [
+    { locked: true, dark: true },
+    { locked: false, dark: false },
+  ]);
   assert.equal(f.failures(), 0);
   f.message({ type: "lock", locked: "yes" });
   assert.equal(f.failures(), 1);

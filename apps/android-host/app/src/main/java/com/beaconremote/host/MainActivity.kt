@@ -641,12 +641,6 @@ class MainActivity : Activity() {
             unattended -> "Your account connects without asking. Anyone else needs your approval."
             else -> "You approve each request here."
         }
-        val foot = when {
-            paused -> "Resume or Stop at any time"
-            sharing -> "Pause and Stop stay here and in the notification"
-            offline -> "Go online to be reachable again"
-            else -> "Pause and Stop appear here while sharing"
-        }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = "session-card"
@@ -667,7 +661,6 @@ class MainActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         })
         card.addView(TextView(this).apply { text = sub; tag = "session-detail"; textSize = 15f; typeface = HostUi.font(context, 400); setTextColor(soft); alpha = if (onBlue) 0.9f else 1f; setLineSpacing(0f, 1.18f); setPadding(0, dp(8), 0, 0) })
-        card.addView(TextView(this).apply { text = foot; textSize = 13f; typeface = HostUi.bold(context); setTextColor(soft); alpha = if (onBlue) 0.8f else 1f; setPadding(0, dp(12), 0, 0) })
         if (sharing) {
             // Stop is always the most prominent control while someone can see the screen.
             val actions = LinearLayout(this).apply { setPadding(0, dp(14), 0, 0) }
@@ -789,7 +782,6 @@ class MainActivity : Activity() {
         })
         root.addView(accessRow)
         root.addView(HostUi.divider(this))
-        root.addView(lockTypeLine())
         root.addView(HostUi.divider(this))
         val steps = setupSteps()
         val left = steps.count { !it.done }
@@ -823,19 +815,6 @@ class MainActivity : Activity() {
         if ("Background running allowed" in missing) parts += "Android may stop Beacon while the screen is off."
         if (identity.unattendedAfterSetup && !identity.unattended) parts += "Turns on when these are done."
         return parts.joinToString(" ")
-    }
-
-    /** What kind of lock the phone has, as far as Beacon has seen: shown under the unlock switch. */
-    private fun lockTypeLine(): TextView {
-        val kind = identity.lastLockKind
-        val secure = getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure
-        val text = when {
-            !secure -> "This phone has no screen lock."
-            kind.isEmpty() -> "Lock type: not seen yet"
-            else -> "Lock type: " + when (kind) { "pin" -> "PIN"; "pattern" -> "Pattern"; else -> "Password" } +
-                " (last seen " + android.text.format.DateUtils.getRelativeTimeSpanString(identity.lastLockKindAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS) + ")"
-        }
-        return HostUi.text(this, text, 14f, false, true).apply { tag = "lock-type"; setPadding(0, dp(14), dp(24), dp(14)) }
     }
 
     /** One setup step: a check badge when done; otherwise the whole row is a 48 dp+ button that does the step. */
@@ -1217,7 +1196,7 @@ class MainActivity : Activity() {
     /** Everything on a paired screen that can change by itself. When it changes the screen is drawn again. */
     private fun currentSignature(): String = listOf(
         identity.paired, page, HostState.status, HostState.sharing, HostState.paused, HostState.controlling, identity.wantsAvailable,
-        identity.lastLockKind, identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, StandingScreen.active,
+        identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, StandingScreen.active,
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         if (identity.paired) identity.name else "", notificationsReady(),
         ControlService.enabled(this) && ControlService.instance != null,

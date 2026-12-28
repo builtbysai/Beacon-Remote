@@ -319,6 +319,7 @@
 /* States and prompts over the picture */
 .live-view .viewer-placeholder,
 .live-view .viewer-paused,
+.live-view .viewer-dark,
 .live-view .viewer-sheet {
   border: 1px solid var(--v-line);
   border-radius: 16px;
@@ -368,7 +369,12 @@
     animation: none;
   }
 }
-.live-view .viewer-paused {
+.live-view .viewer-dark {
+  /* The tap goes to the picture under it. */
+  pointer-events: none;
+}
+.live-view .viewer-paused,
+.live-view .viewer-dark {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -422,6 +428,145 @@
 }
 .live-view .viewer-sheet .viewer-control {
   align-self: flex-start;
+}
+
+/* The phone's passcode, over the picture Android leaves black. */
+.live-view .unlock-pad {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 18px;
+  justify-items: center;
+  box-sizing: border-box;
+  width: min(312px, calc(100% - 24px));
+  padding: 24px 20px;
+  border-radius: 28px;
+  background: var(--v-raise);
+  color: var(--v-text);
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.55);
+  outline: none;
+}
+.live-view .unlock-pad p {
+  margin: 0;
+  padding: 0 32px;
+  color: var(--v-text);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  text-wrap: balance;
+}
+.live-view .unlock-pad button {
+  border: 0;
+  background: var(--v-hover);
+  color: var(--v-text);
+  cursor: pointer;
+}
+.live-view .unlock-pad button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.live-view .unlock-pad .unlock-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+}
+.live-view .unlock-keys,
+.live-view .unlock-dots {
+  display: grid;
+  grid-template-columns: repeat(3, 64px);
+  gap: 12px 20px;
+}
+.live-view .unlock-keys button {
+  height: 64px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 24px;
+  font-weight: 600;
+}
+.live-view .unlock-keys button:active {
+  background: var(--v-accent);
+  color: #0c0e11;
+}
+.live-view .unlock-keys [data-key="delete"] {
+  background: none;
+}
+.live-view .unlock-keys [data-key="enter"] {
+  background: var(--v-accent);
+  color: #0c0e11;
+}
+.live-view .unlock-count {
+  height: 20px;
+  margin-top: -10px;
+  color: var(--v-accent);
+  font-size: 22px;
+  line-height: 20px;
+  letter-spacing: 4px;
+}
+.live-view .unlock-dots {
+  gap: 0;
+  grid-template-columns: repeat(3, 84px);
+  touch-action: none;
+}
+.live-view .unlock-dots button {
+  display: grid;
+  place-items: center;
+  height: 84px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+}
+.live-view .unlock-dots button::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--v-muted);
+}
+.live-view .unlock-dots button[aria-pressed="true"]::before {
+  width: 40px;
+  height: 40px;
+  background: var(--v-accent);
+}
+.live-view .unlock-pad form {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.live-view .unlock-pad .unlock-draw,
+.live-view .unlock-pad form button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 750;
+}
+.live-view .unlock-pad form button {
+  background: var(--v-accent);
+  color: #0c0e11;
+}
+.live-view .unlock-pad input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--v-line);
+  border-radius: 14px;
+  background: var(--v-bg, #111);
+  color: var(--v-text);
+  font-size: 16px;
 }
 
 /* ---- Side panel: the session, then the tools ---------------------------------------------------------------- */
@@ -486,9 +631,6 @@
 .live-view .viewer-actions > [data-g="view"] {
   order: 11;
 }
-.live-view .viewer-actions > [data-g="unlock"] {
-  order: 41;
-}
 .live-view .viewer-actions > [data-g="chat"] {
   order: 51;
 }
@@ -505,9 +647,6 @@
 }
 .live-view .viewer-actions > .viewer-group[data-g="view"] {
   order: 10;
-}
-.live-view .viewer-actions > .viewer-group[data-g="unlock"] {
-  order: 40;
 }
 .live-view .viewer-actions > .viewer-group[data-g="chat"] {
   order: 50;
@@ -619,25 +758,6 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.live-view .viewer-replica {
-  background: var(--v-raise);
-  border-color: var(--v-line);
-}
-.live-view .viewer-replica .replica-key,
-.live-view .pattern-dot {
-  border-color: var(--v-line);
-  background: var(--v-hover);
-  color: var(--v-text);
-}
-.live-view .pattern-dot[aria-pressed="true"] {
-  border-color: transparent;
-  background: var(--v-accent);
-  color: #0c0e11;
-}
-.live-view .viewer-replica .replica-text {
-  color: var(--v-text);
-}
-
 /* ---- Laptops: the side panel floats over the picture's edge instead of squeezing it --------------------------- */
 @media (max-width: 1100px) {
   .live-view .viewer-actions {

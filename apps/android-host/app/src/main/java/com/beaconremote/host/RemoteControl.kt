@@ -28,6 +28,8 @@ class RemoteControl(
     private var talking = false
     // Whether the phone is locked, told to the viewer whenever it changes (so Unlock appears only at the lock screen).
     private var lastLocked: Boolean? = null
+    private var lastDark: Boolean? = null
+    private var awake: ScreenAwake? = null
     // The screen's size in pixels; changes when the phone is turned (see [resize]).
     private var width = width
     private var height = height
@@ -174,6 +176,7 @@ class RemoteControl(
                 open = true
                 lastMessage = SystemClock.elapsedRealtime()
                 sendGeometry()
+                awake = ControlService.instance?.let { ScreenAwake(it) }?.also { it.used(lastMessage) }
                 onState(true)
             }
             DataChannel.State.CLOSED, DataChannel.State.CLOSING -> stop()
@@ -236,9 +239,12 @@ class RemoteControl(
     fun quietCheck() {
         val quiet = SystemClock.elapsedRealtime() - lastMessage
         val locked = ControlService.instance?.let { it.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked }
-        if (locked != null && locked != lastLocked) {
+        // Not before the line is open: said too early it is lost, and Unlock is never offered.
+        val dark = awake?.dark ?: false
+        if (open && locked != null && (locked != lastLocked || dark != lastDark)) {
             lastLocked = locked
-            runCatching { sendJson(JSONObject().put("type", "lock").put("locked", locked)) }
+            lastDark = dark
+            runCatching { sendJson(JSONObject().put("type", "lock").put("locked", locked).put("dark", dark)) }
         }
         // Talking stops the moment the phone locks.
         if (talking && ControlService.instance?.let { it.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked } == true) setTalk(false)
@@ -268,6 +274,8 @@ class RemoteControl(
         release()
         touch?.close()
         touch = null
+        awake?.release()
+        awake = null
         if (!wasOpen) return
         if (talking) runCatching { onTalk(false) }
         talking = false
@@ -294,6 +302,13 @@ class RemoteControl(
             input.optInt("scanCode").takeIf { input.optBoolean("extended") }, input.optBoolean("paste"),
         )
         if (touches && !mayTouch()) return release()
+        val type = input.optString("type")
+        if (touches || type == "nav" || type.startsWith("unlock_")) {
+            val dark = awake?.dark == true
+            awake?.used(SystemClock.elapsedRealtime())
+            // The press that turns the screen on does nothing else, as on the phone itself.
+            if (dark && !type.startsWith("unlock_")) return release()
+        }
         when (input.optString("type")) {
             "move_pointer" -> {
                 pointerX = input.getInt("x").coerceIn(0, width - 1)
