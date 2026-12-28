@@ -3339,6 +3339,43 @@ code.hash {
 .app-shell > .error {
   animation: settle-in 0.22s ease-out;
 }
+/* What went wrong floats in view: at the end of a long page nobody would see it. */
+.app-error {
+  position: fixed;
+  z-index: 60;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0;
+  padding: 8px 8px 8px 20px;
+  border-radius: 22px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+  translate: -50% 0;
+}
+.app-error button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font-size: 22px;
+}
+.app-error button:hover {
+  background: rgb(0 0 0 / 0.06);
+}
+@media (max-width: 760px) {
+  .app-error {
+    bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+}
 @keyframes menu-in {
   from {
     opacity: 0;

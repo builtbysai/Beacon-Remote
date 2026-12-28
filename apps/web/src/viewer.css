@@ -1736,10 +1736,10 @@
 .live-view.phone[data-bars="away"] > .signin-notices {
   top: calc(40px + env(safe-area-inset-top));
 }
-/* The session's numbers in one line, then the tools. */
+/* The session's numbers in one line, then the tools. The bar stays above the scrim: End always works at once. */
 .live-view .viewer-scrim {
   position: absolute;
-  inset: 0;
+  inset: calc(60px + env(safe-area-inset-top)) 0 0;
   z-index: 8;
 }
 .live-view.phone .viewer-actions {

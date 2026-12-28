@@ -229,6 +229,7 @@ export function LiveView({
   onState,
   machineId,
   phone,
+  locked = false,
   identityKey,
   onFirstFrame,
   onOpenWindowsSignIn,
@@ -242,6 +243,8 @@ export function LiveView({
   // Picks the computer's own colour so the viewer shows the same character as the list.
   machineId?: string;
   phone?: boolean;
+  // The computer reports its Windows lock screen: that ends a session, and the ending says so.
+  locked?: boolean;
   onClose: () => void;
   // Called once, when the first frame is on screen (the sign-in view waits for it before it goes).
   onFirstFrame?: () => void;
@@ -1850,6 +1853,7 @@ export function LiveView({
         )}
         <button
           className="viewer-menu"
+          aria-label="Details"
           aria-expanded={menuOpen}
           title={menuOpen ? "Hide the side panel" : "Show the side panel"}
           onClick={() => {
@@ -2284,7 +2288,11 @@ export function LiveView({
               className={`viewer-placeholder${machineId && lastFrame(machineId) ? " over-picture" : ""}`}
               role="status"
             >
-              <span>{status || "Connecting…"}</span>
+              <span>
+                {ended && locked && status === "Session ended."
+                  ? `${name} is locked.`
+                  : status || "Connecting…"}
+              </span>
               {ended && onReconnect && (
                 <button
                   type="button"
@@ -2493,7 +2501,11 @@ export function LiveView({
                 data-g="access"
                 className="viewer-control"
                 disabled={permissionView.busy || peerPaused}
-                onClick={() => permissions.current?.request(scope)}
+                onClick={() => {
+                  permissions.current?.request(scope);
+                  // On a phone the sheet would cover "Waiting for them to allow it".
+                  if (bars.phone) setMenuOpen(false);
+                }}
               >
                 {permissionNames[scope]}
               </button>

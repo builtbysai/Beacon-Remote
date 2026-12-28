@@ -807,6 +807,13 @@ function App() {
       );
       return;
     }
+    // Nobody can share a locked screen from here: only unattended access reaches the Windows sign-in screen.
+    if (machine.bootState === "locked" || machine.bootState === "signed-out") {
+      setError(
+        `${machine.name} is ${machine.bootState === "locked" ? "locked" : "signed out"}. Sign in there, or turn on unattended access.`,
+      );
+      return;
+    }
     await testVideo(
       machine,
       controlEnabled ? "desktop:control" : "desktop:view",
@@ -903,7 +910,7 @@ function App() {
         setError(
           failure instanceof ApiError && failure.status === 409
             ? "Already in use. End that session first."
-            : "Could not start video. Check that your computer is online.",
+            : `${machine.name} is not reachable right now. Check that it is on and online.`,
         );
     } finally {
       setBusy(false);
@@ -2120,6 +2127,7 @@ function App() {
           name={view.name}
           machineId={view.machineId}
           phone={viewHost?.phone}
+          locked={viewHost?.bootState === "locked"}
           onFirstFrame={desktopShown}
           identityKey={viewHost?.identityKey}
           minimized={minimized}
@@ -2233,9 +2241,12 @@ function App() {
         </ApprovedBrowser>
       )}
       {error && !entryVisible && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+        <div className="error app-error" role="alert">
+          <span>{error}</span>
+          <button type="button" aria-label="Close" onClick={() => setError("")}>
+            ×
+          </button>
+        </div>
       )}
       {!workspaceOpen && (
         <footer>
