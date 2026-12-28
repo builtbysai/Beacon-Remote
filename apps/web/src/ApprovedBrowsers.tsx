@@ -170,13 +170,14 @@ export function ApprovedBrowser({
             {others && (
               <li>
                 <strong>A browser you already use</strong>
-                <span>Settings › Approved browsers</span>
+                <span>Settings › Security › Approved browsers</span>
               </li>
             )}
             <li>
               <strong>{others ? `Or ${name} itself` : `On ${name}`}</strong>
               <span>
-                Beacon Remote › Unattended › Sign-in access › Approve a browser
+                Beacon Remote › Unattended › Windows sign-in screen › Approve a
+                browser
               </span>
             </li>
           </ul>
@@ -291,7 +292,11 @@ export function BrowserApprovals() {
   return (
     <div className="quiet-panel approved-browsers">
       <h2>Approved browsers</h2>
-      <p>Approve a browser only if its screen shows the same code.</p>
+      <p>
+        {mine.length || !all.machines.length
+          ? "Approve a browser only if its screen shows the same code."
+          : "This browser is not approved itself, so it cannot approve others."}
+      </p>
       {note && (
         <p role="status" className="notice">
           {note}

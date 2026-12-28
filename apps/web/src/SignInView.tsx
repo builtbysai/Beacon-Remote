@@ -8,7 +8,12 @@ import {
   writeLocalClipboard,
 } from "./clipboard-formats.js";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
+import {
+  captureFrame,
+  lastFrame,
+  NO_POSTER,
+  rememberFrame,
+} from "./last-frame.js";
 import { SignInConnection } from "./signin-connection.js";
 import {
   browserPinStore,
@@ -1004,11 +1009,12 @@ export function SignInView({
         endedReason.current === "idle"
       )
         return;
-      // Five attempts in a row. A connection that held its picture for a while starts the count again.
+      // Five attempts in a row, or three when it never showed a picture. A connection that held its picture for a while
+      // starts the count again.
       if (held.current && performance.now() - held.current > 10_000)
         reconnects.current = 0;
       held.current = 0;
-      if (reconnects.current >= 5) {
+      if (reconnects.current >= (everShown.current ? 5 : 3)) {
         if (document.hidden)
           whenSeen(() => {
             reconnects.current = 0;
@@ -1019,7 +1025,7 @@ export function SignInView({
       }
       reconnects.current += 1;
       setEnded(false);
-      setStatus("Reconnecting…");
+      setStatus(everShown.current ? "Reconnecting…" : "Still trying…");
       // A computer that lost its network looks for a while like one that has nothing to connect to. With one connection
       // throughout there is no other way in to turn to, so keep trying until it is back; End stops it.
       const patience: [number, number] = oneConnection.current
@@ -1075,7 +1081,12 @@ export function SignInView({
             setIdentity(verdict);
         },
         status: (message) => {
-          if (!disposed) setStatus(message);
+          if (disposed) return;
+          const again =
+            message === "Connecting…" &&
+            reconnects.current > 0 &&
+            !everShown.current;
+          setStatus(again ? "Still trying…" : message);
         },
         stream: (stream) => {
           const element = video.current;
@@ -1940,7 +1951,7 @@ export function SignInView({
             autoPlay
             muted
             playsInline
-            poster={still}
+            poster={still ?? NO_POSTER}
             tabIndex={input && picture && !ended ? 0 : -1}
             aria-label={`${showingDesktop ? "Desktop" : "Windows sign-in screen"}. Shift+Escape stops control.`}
             onLoadedData={() => {

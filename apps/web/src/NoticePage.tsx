@@ -52,6 +52,7 @@ export function NoticePage({ id }: { id: string }) {
       setBusy(false);
     }
   }
+  const waiting = notice?.kind === "browser-waiting";
   const access =
     notice?.kind.startsWith("computer") || notice?.kind.startsWith("helper");
   return (
@@ -78,12 +79,15 @@ export function NoticePage({ id }: { id: string }) {
               ))}
           </ul>
           <p>
-            If this was you, there is nothing to do.{" "}
+            {waiting
+              ? "It cannot open them until you approve it."
+              : "If this was you, there is nothing to do."}{" "}
             <a href="#activity">See all activity</a>
           </p>
         </div>
       )}
       {missing && <p role="alert">{missing}</p>}
+      {waiting && <BrowserApprovals />}
       <h2 className="notice-steps">If it wasn’t you</h2>
       {error && (
         <p role="alert" className="error">
@@ -113,17 +117,17 @@ export function NoticePage({ id }: { id: string }) {
       {access && (
         <>
           <div className="quiet-panel">
-            <h2>Your computers</h2>
-            <p>Remove any computer you don’t know.</p>
+            <h2>Your devices</h2>
+            <p>Remove any device you don’t know.</p>
             <a className="button secondary" href="#computers">
-              Open computers
+              Open devices
             </a>
           </div>
           <TeamPanel />
         </>
       )}
       <SignInSettings />
-      <BrowserApprovals />
+      {!waiting && <BrowserApprovals />}
       <MfaPanel />
       <div className="quiet-panel">
         <h2>Choose a new password</h2>

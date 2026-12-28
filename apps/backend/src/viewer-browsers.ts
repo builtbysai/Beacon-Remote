@@ -100,7 +100,7 @@ export function registerViewerBrowsers(
           "INSERT INTO audit_events(account_id,action) VALUES ($1,'browser.added')",
           [account],
         );
-      return "ok" as const;
+      return known ? ("ok" as const) : ("new" as const);
     });
     if (outcome === "removed")
       return reply.code(410).send({ error: "This browser was removed" });
@@ -108,6 +108,16 @@ export function registerViewerBrowsers(
       return reply
         .code(409)
         .send({ error: "Too many browsers; remove one first" });
+    if (outcome === "new") {
+      // Said once, and only where another browser is approved already: the first one is approved at the computer.
+      const others = await pool.query(
+        `SELECT 1 FROM machines m JOIN signin_endpoints e ON e.machine_id=m.id
+         WHERE m.account_id=$1 AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND e.enabled
+           AND cardinality(e.approved_viewers)>0 LIMIT 1`,
+        [account],
+      );
+      if (others.rowCount) void tell(account, "browser-waiting", [label]);
+    }
     return { ok: true };
   });
 
@@ -116,7 +126,7 @@ export function registerViewerBrowsers(
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const browsers = await pool.query(
       `SELECT id,viewer_key AS "viewerKey",label,created_at AS "createdAt",last_used_at AS "lastUsedAt"
-       FROM viewer_browsers WHERE account_id=$1 AND removed_at IS NULL ORDER BY created_at`,
+       FROM viewer_browsers WHERE account_id=$1 AND removed_at IS NULL ORDER BY last_used_at DESC,id`,
       [account],
     );
     // The binding lets the approving browser check the service's key against the computer it knows (ADR 0061), so a

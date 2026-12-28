@@ -102,6 +102,12 @@ export const NOTICES = {
     subject: "Wrong sign-in codes were entered for your account",
     note: "They got past the first step, so they may know your password or can read your email. Codes are refused for 15 minutes.",
   },
+  "browser-waiting": {
+    title: "A new browser asks to open your devices.",
+    subject: "A new browser asks to open your devices",
+    note: "It cannot open them until you approve it.",
+    silent: true,
+  },
   "browser-approved": {
     title: "A browser can now open your devices.",
     subject: "A browser was approved for your devices",

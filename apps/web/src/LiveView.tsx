@@ -1,6 +1,11 @@
 import { mayReadUnasked } from "./clipboard-formats.js";
 import { talkMids } from "./talk-line";
-import { captureFrame, lastFrame, rememberFrame } from "./last-frame.js";
+import {
+  captureFrame,
+  lastFrame,
+  NO_POSTER,
+  rememberFrame,
+} from "./last-frame.js";
 import {
   readViewPreferences,
   saveViewPreferences,
@@ -2210,7 +2215,7 @@ export function LiveView({
             playsInline
             onPlaying={() => setNeedsPlay(false)}
             // Continuing from the sign-in screen: show its last picture until the desktop's first frame.
-            poster={machineId ? lastFrame(machineId) : undefined}
+            poster={(machineId && lastFrame(machineId)) || NO_POSTER}
             // 150 % and 200 % draw the picture larger inside the scrollable stage (review R26): scroll to pan, and
             // pointer input still maps through the element's real on-screen size.
             onLoadedMetadata={(event) =>

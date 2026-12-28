@@ -4807,6 +4807,11 @@ html {
   flex: 1;
   min-width: 0;
 }
+@media (max-width: 600px) {
+  .approved-browsers .history-list li > span:has(+ button) {
+    flex-basis: 100%;
+  }
+}
 .password-change {
   margin: 0 0 16px;
 }
