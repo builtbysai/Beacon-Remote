@@ -54,7 +54,11 @@ const OTHER_WAY: usize = 107;
 const AUTOSTART: usize = 120;
 const FILES: usize = 121;
 const BOOT_START: usize = 122;
-const BOOT_START_LABEL: &str = "Show as online before anyone signs in to Windows";
+const BOOT_START_LABEL: &str = "Online before anyone signs in";
+/// The Unattended page: where its settings start, and the room the setup button and its note take above them.
+const OPTIONS_TOP: i32 = 354;
+const SETUP_ROOM: i32 = 98;
+const UNATTENDED_ONLY: u8 = 4;
 const UPDATE: usize = 150;
 const UNATTENDED: usize = 151;
 const UNATTENDED_OFF: usize = 152;
@@ -139,6 +143,7 @@ struct State {
     access_help: HWND,
     helper_help: HWND,
     unattended_status: HWND,
+    unattended_help: HWND,
     version_line: HWND,
     summary: [HWND; 3],
     tray: bool,
@@ -164,6 +169,8 @@ struct State {
     session_ran: bool,
     signin_health: Option<bool>,
     signin_installed: bool,
+    /// Whether the services were asked at least once, so the setup button does not flash up before the answer.
+    signin_known: bool,
     signin_enabled: bool,
     signin_setup_incomplete: bool,
     signin_recheck: bool,
@@ -465,8 +472,8 @@ fn missing_field(server: &str, name: &str) -> Option<&'static str> {
 fn primary_label(paired: bool, busy: bool, stopping: bool) -> &'static str {
     match (paired, busy, stopping) {
         (_, true, true) => "Stopping…",
-        (true, true, false) => "Stop host",
-        (true, false, _) => "Start host",
+        (true, true, false) => "Go offline",
+        (true, false, _) => "Go online",
         (false, true, false) => "Cancel",
         (false, false, _) => "Continue in browser",
     }
@@ -475,7 +482,7 @@ fn primary_label(paired: bool, busy: bool, stopping: bool) -> &'static str {
 /// The one button of the Unattended page: all of it, or the part that was declined or needs an update.
 fn unattended_label(configured: bool) -> &'static str {
     if configured {
-        "Finish setting up the Windows sign-in screen"
+        "Set up the Windows sign-in screen"
     } else {
         "Turn on unattended access"
     }
@@ -544,12 +551,15 @@ impl State {
         let configured = desktop_unattended_configured(self.access, self.autostart_on);
         let on_unattended = self.on_tab(2);
         let signin_missing = cfg!(feature = "signin-media")
-            && (self.signin_setup_incomplete || !self.signin_enabled || self.boot_on != Some(true));
+            && self.signin_known
+            && (self.signin_setup_incomplete || !self.signin_installed);
+        // Turned off on its own page, the sign-in screen is a choice, not a step that is missing.
+        let needs_setup = !configured || signin_missing;
         let set_up = GetDlgItem(self.window, UNATTENDED as i32);
         text(set_up, unattended_label(configured));
         ShowWindow(
             set_up,
-            if on_unattended && (!configured || signin_missing) {
+            if on_unattended && needs_setup {
                 SW_SHOW
             } else {
                 SW_HIDE
@@ -568,18 +578,35 @@ impl State {
                 SW_HIDE
             },
         );
+        ShowWindow(
+            self.unattended_help,
+            if on_unattended && needs_setup {
+                SW_SHOW
+            } else {
+                SW_HIDE
+            },
+        );
+        // The settings follow the card directly once nothing is left to set up.
+        let lift = if needs_setup { 0 } else { SETUP_ROOM };
+        let px = |value: i32| (value as f32 * self.scale).round() as i32;
+        for member in &self.members {
+            let (x, y, w, h) = member.rect;
+            if member.tabs == UNATTENDED_ONLY && y >= OPTIONS_TOP {
+                MoveWindow(member.window, px(x), px(y - lift), px(w), px(h), 1);
+            }
+        }
         text(
             self.unattended_status,
             &if configured && self.signin_setup_incomplete {
-                "On after you sign in to Windows. Sign-in screen not set up.".to_owned()
+                "On after you sign in to Windows".to_owned()
             } else if configured && self.signin_enabled && self.boot_on == Some(true) {
-                "On · connect any time".to_owned()
+                "On, also at the Windows sign-in screen".to_owned()
             } else if configured {
-                "On · after you sign in to Windows".to_owned()
+                "On after you sign in to Windows".to_owned()
             } else if self.access.trusted {
-                "Partly on · finish setup".to_owned()
+                "Partly on".to_owned()
             } else {
-                "Off · always asks first".to_owned()
+                "Off. Someone here allows every connection.".to_owned()
             },
         );
         let who = |level: u8| match level {
@@ -1196,7 +1223,7 @@ impl State {
                 if worker.pairing {
                     "Cancelling…"
                 } else {
-                    "Stopping host and releasing sharing…"
+                    "Going offline…"
                 },
             );
             self.controls();
@@ -1394,6 +1421,7 @@ impl State {
                 .ok()
                 .and_then(Result::ok);
             self.signin_health = signin.as_ref().and_then(|status| status.needs_repair());
+            self.signin_known = true;
             self.signin_installed = signin.as_ref().is_some_and(|status| status.installed);
             self.signin_enabled = signin.is_some_and(|status| {
                 status.installed
@@ -1406,8 +1434,8 @@ impl State {
                 GetDlgItem(window, SIGNIN_SETTINGS as i32),
                 match self.signin_health {
                     Some(true) => "Finish update…",
-                    Some(false) => "Sign-in access…",
-                    None => "Check sign-in access…",
+                    Some(false) => "Windows sign-in screen…",
+                    None => "Windows sign-in screen…",
                 },
             );
             if self.signin_recheck {
@@ -1737,8 +1765,8 @@ unsafe fn paint(window: HWND, state: &State) {
             canvas.line(44.0, 382.0, 476.0, 382.0, p.line, 1.0);
             canvas.line(44.0, 422.0, 476.0, 422.0, p.line, 1.0);
         } else if state.paired && state.tab == 2 {
-            canvas.fill(28.0, 156.0, 464.0, 134.0, 16.0, p.surface);
-            canvas.stroke(28.0, 156.0, 464.0, 134.0, 16.0, p.line, 1.0);
+            canvas.fill(28.0, 156.0, 464.0, 80.0, 16.0, p.surface);
+            canvas.stroke(28.0, 156.0, 464.0, 80.0, 16.0, p.line, 1.0);
         } else if state.paired && state.tab == 1 {
             canvas.line(28.0, 278.0, 492.0, 278.0, p.line, 1.0);
         } else if state.paired && state.tab == 3 {
@@ -1768,19 +1796,22 @@ unsafe fn paint(window: HWND, state: &State) {
             p.surface
         };
         let pill_width = if state.pill_mode() == 4 { 124.0 } else { 100.0 };
-        ui::pill(
-            &canvas,
-            (
-                (if on_home { 476.0 } else { 492.0 }) - pill_width,
-                if on_home { 164.0 } else { 26.0 },
-                pill_width,
-                26.0,
-            ),
-            label,
-            fill,
-            line,
-            ink,
-        );
+        // Once paired the line under the heading says the same on every page, so the capsule is only on the Home tile.
+        if on_home || !state.paired {
+            ui::pill(
+                &canvas,
+                (
+                    (if on_home { 476.0 } else { 492.0 }) - pill_width,
+                    if on_home { 164.0 } else { 26.0 },
+                    pill_width,
+                    26.0,
+                ),
+                label,
+                fill,
+                line,
+                ink,
+            );
+        }
     }
     BitBlt(hdc, 0, 0, w, h, buffer, 0, 0, SRCCOPY);
     SelectObject(buffer, old);
@@ -1909,7 +1940,7 @@ unsafe fn draw_item(state: &State, item: &DRAWITEMSTRUCT) {
         let configured = desktop_unattended_configured(state.access, state.autostart_on);
         let role = match id {
             // Stopping is routine, so it is the quiet button; starting and pairing lead.
-            ACTION if label == "Stop host" || label == "Cancel" => ui::Role::Secondary,
+            ACTION if label == "Go offline" || label == "Cancel" => ui::Role::Secondary,
             ACTION | UNATTENDED => ui::Role::Primary,
             UNATTENDED_OFF if configured => ui::Role::Danger,
             _ => ui::Role::Secondary,
@@ -2216,7 +2247,7 @@ unsafe extern "system" fn procedure(
                             wide(if (*state).signin_health == Some(true) {
                                 "Finish update…"
                             } else {
-                                "Windows sign-in access…"
+                                "Windows sign-in screen…"
                             })
                             .as_ptr(),
                         );
@@ -2228,7 +2259,7 @@ unsafe extern "system" fn procedure(
                         menu,
                         MF_STRING | if stoppable { 0 } else { MF_GRAYED },
                         TRAY_STOP,
-                        wide("Stop host").as_ptr(),
+                        wide("Go offline").as_ptr(),
                     );
                     AppendMenuW(
                         menu,
@@ -2482,6 +2513,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             access_help: null_mut(),
             helper_help: null_mut(),
             unattended_status: null_mut(),
+            unattended_help: null_mut(),
             version_line: null_mut(),
             summary: [null_mut(); 3],
             tray: false,
@@ -2503,6 +2535,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             session_ran: false,
             signin_health: None,
             signin_installed: false,
+            signin_known: false,
             signin_enabled: false,
             signin_setup_incomplete: false,
             signin_recheck: false,
@@ -2715,7 +2748,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             let mut bodies: Vec<HWND> = Vec::new();
             const HOME: u8 = 1;
             const ACCESS: u8 = 2;
-            const UNATT: u8 = 4;
+            const UNATT: u8 = UNATTENDED_ONLY;
             const SUPPORT: u8 = 8;
             const EVERY: u8 = 15;
             let mut add = |class: &str,
@@ -2755,11 +2788,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             )?;
             let info_one = add(
                 "STATIC",
-                &format!(
-                    "{} · Beacon Remote host {}",
-                    windows_name(),
-                    env!("CARGO_PKG_VERSION")
-                ),
+                &windows_name(),
                 HOME,
                 (70, 192, 410, 20),
                 SS_NOPREFIX,
@@ -2922,21 +2951,21 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             // Unattended.
             let unattended_title = add(
                 "STATIC",
-                "Unattended access",
+                "Connect when nobody is here",
                 UNATT,
                 (44, 168, 432, 22),
                 SS_NOPREFIX,
                 H_SECTION as usize,
             )?;
-            let unattended_text = add(
+            state.unattended_help = add(
                 "STATIC",
                 if cfg!(feature = "signin-media") {
-                    "Connect with nobody here, even at the Windows sign-in screen. Needs one administrator approval, which also trusts Beacon Remote's certificate."
+                    "Windows asks an administrator once. This also trusts Beacon Remote's certificate."
                 } else {
-                    "Connect with nobody here, once you have signed in to Windows."
+                    "Works once you have signed in to Windows."
                 },
                 UNATT,
-                (44, 194, 432, 62),
+                (28, 308, 464, 38),
                 SS_NOPREFIX,
                 H_INFO as usize,
             )?;
@@ -2944,7 +2973,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 "STATIC",
                 "",
                 UNATT,
-                (44, 260, 432, 36),
+                (44, 194, 432, 36),
                 SS_NOPREFIX,
                 H_STATUS as usize,
             )?;
@@ -2952,7 +2981,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 "BUTTON",
                 unattended_label(false),
                 UNATT,
-                (28, 304, 464, 48),
+                (28, 252, 464, 48),
                 owner_draw,
                 UNATTENDED,
             )?;
@@ -2960,15 +2989,15 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 "BUTTON",
                 "Turn off unattended access",
                 UNATT,
-                (28, 362, 464, 44),
+                (28, OPTIONS_TOP + 138, 464, 44),
                 owner_draw,
                 UNATTENDED_OFF,
             )?;
             state.autostart = add(
                 "BUTTON",
-                "Start Beacon Remote when I sign in to Windows",
+                "Start with Windows",
                 UNATT,
-                (28, 428, 464, 26),
+                (28, OPTIONS_TOP, 464, 26),
                 owner_draw,
                 AUTOSTART,
             )?;
@@ -2976,7 +3005,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 "BUTTON",
                 BOOT_START_LABEL,
                 UNATT,
-                (28, 462, 464, 26),
+                (28, OPTIONS_TOP + 34, 464, 26),
                 owner_draw,
                 BOOT_START,
             )?;
@@ -3054,9 +3083,9 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             // Sign-in screen access is a page of its own; its entry sits with the setup it belongs to.
             let signin_entry = add(
                 "BUTTON",
-                "Sign-in screen access…",
+                "Windows sign-in screen…",
                 UNATT,
-                (28, 510, 464, 44),
+                (28, OPTIONS_TOP + 82, 464, 44),
                 owner_draw,
                 SIGNIN_SETTINGS,
             )?;
@@ -3079,7 +3108,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 home_hint,
                 state.access_help,
                 state.helper_help,
-                unattended_text,
+                state.unattended_help,
                 state.unattended_status,
                 support_text,
                 state.version_line,
@@ -3149,7 +3178,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
         // Started at sign-in: go straight to the tray and bring the host online. The owner chose
         // this above, and the tray icon and sharing indicator stay visible.
         // Opened by hand on a paired computer: the host goes online at once, with the window showing
-        // its status, so there is no Start button to find. Stop host still stops it, and every
+        // its status, so there is no Start button to find. Go offline still stops it, and every
         // connection still needs local approval.
         if background && state.paired && state.tray {
             ShowWindow(window, SW_HIDE);
