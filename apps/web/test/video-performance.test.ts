@@ -66,3 +66,40 @@ test("missing counters, counter resets and still video do not invent latency", (
     null,
   );
 });
+
+test("packet loss describes the latest sample, not the whole session", () => {
+  const early = { ...before, packetsLost: 500, packetsReceived: 1000 };
+  assert.equal(
+    videoPerformance({ ...now, packetsLost: 505, packetsReceived: 1995 }, early)
+      .lossPct,
+    0.5,
+  );
+  assert.equal(
+    videoPerformance({ ...now, packetsLost: 500, packetsReceived: 2000 }, early)
+      .lossPct,
+    0,
+  );
+});
+
+test("late packets, missing counters and a still picture leave loss unknown or zero, never negative", () => {
+  const early = { ...before, packetsLost: 10, packetsReceived: 1000 };
+  assert.equal(
+    videoPerformance({ ...now, packetsLost: 8, packetsReceived: 1100 }, early)
+      .lossPct,
+    0,
+  );
+  assert.equal(
+    videoPerformance({ ...now, packetsReceived: 1100 }, early).lossPct,
+    null,
+  );
+  assert.equal(
+    videoPerformance({ ...now, packetsLost: 10, packetsReceived: 1000 }, early)
+      .lossPct,
+    null,
+  );
+  assert.equal(
+    videoPerformance({ ...now, packetsLost: 10, packetsReceived: 900 }, early)
+      .lossPct,
+    null,
+  );
+});
