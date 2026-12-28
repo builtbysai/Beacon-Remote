@@ -153,7 +153,8 @@ fn bitrate_for(bitrate: u32, size: (u32, u32)) -> u32 {
     (u64::from(bitrate) * pixels / (u64::from(WIDTH) * u64::from(HEIGHT)))
         .clamp(1_000_000, NATIVE_BITRATE_MAX) as u32
 }
-/// The most the picture may use while the connection goes through the relay (ADR 0079); 0 on a direct connection.
+/// The most the picture may use: the relay's share while the connection goes through it (ADR 0079), or what a direct
+/// path still carries after it showed trouble; 0 for no limit.
 static RELAY_RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 fn within_relay(bitrate: u32) -> u32 {
     match RELAY_RATE.load(Ordering::Acquire) {
@@ -1598,7 +1599,8 @@ async fn peer(
             let mut features=Features::default();
             let mut fast=None::<FastFrames>;
             let mut tick=tokio::time::interval(Duration::from_millis(10));
-            // The relay's share (ADR 0079): which way the connection goes, and how much the picture may use there.
+            // The relay's share (ADR 0079): which way the connection goes, and how much the picture may use there. A direct
+            // connection gets the same rate without a share, so a filling path lowers the picture instead of freezing it.
             RELAY_RATE.store(0,Ordering::Release);
             let mut relays=Vec::<(String,u16)>::new();
             let mut route=None::<bool>;
@@ -1639,13 +1641,14 @@ async fn peer(
                                 route=found;
                                 let through=found==Some(true);
                                 crate::signin_worker::trace(if through {"route: through the relay"} else {"route: direct"});
-                                if !through {relay_rate=None;RELAY_RATE.store(0,Ordering::Release);}
+                                if !through {relay_rate=Some(RelayRate::direct(Instant::now()));RELAY_RATE.store(0,Ordering::Release);}
                                 signaling.send(Command::Route{relayed:through})?;
                             }
                             if let Some(rate)=relay_rate.as_mut() {
                                 if let Ok(Some((loss,trip)))=timeout(Duration::from_millis(100),report(&sender)).await {rate.observe(loss,trip,Instant::now());}
-                                if RELAY_RATE.swap(rate.rate(),Ordering::AcqRel)!=rate.rate() {
-                                    crate::signin_worker::trace(&format!("relay: picture at most {} kbit/s",rate.rate()/1000));
+                                let limit=rate.limit();
+                                if RELAY_RATE.swap(limit,Ordering::AcqRel)!=limit {
+                                    crate::signin_worker::trace(&if limit==0 {"rate: picture no longer limited".to_owned()} else {format!("rate: picture at most {} kbit/s",limit/1000)});
                                 }
                             }
                         }
