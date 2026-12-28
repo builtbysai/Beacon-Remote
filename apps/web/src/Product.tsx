@@ -1,3 +1,4 @@
+import { openContact } from "./Contact.js";
 import { GuestSupport } from "./GuestSupport.js";
 import { Badge, Character, Spark } from "./Characters.js";
 import { DownloadsPage } from "./DownloadsPage.js";
@@ -254,6 +255,13 @@ export function ProductPage({
             <h2>Helping someone</h2>
             <p>Enter the code they read to you. No account needed.</p>
             <GuestSupport />
+          </div>
+          <div>
+            <h2>Contact us</h2>
+            <p>A question, a problem or an idea.</p>
+            <button type="button" className="secondary" onClick={openContact}>
+              Write to us
+            </button>
           </div>
         </div>
       </section>

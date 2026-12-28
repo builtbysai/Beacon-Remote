@@ -27,6 +27,7 @@ import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
 import { Brand, noticeFromHash, ProductPage, pageFromHash } from "./Product.js";
 import { NoticePage } from "./NoticePage.js";
+import { Contact } from "./Contact.js";
 import { LiveCharacter } from "./LiveCharacter.js";
 import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
@@ -1243,6 +1244,7 @@ function App() {
       className={workspaceOpen ? "app-shell" : "public-shell"}
       data-page={page}
     >
+      <Contact signedIn={signedIn} />
       {workspaceOpen ? (
         <header className="workspace-topbar">
           <Brand />

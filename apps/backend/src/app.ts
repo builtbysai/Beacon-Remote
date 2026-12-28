@@ -50,6 +50,7 @@ import { createMailer, type Mailer } from "./mail.js";
 import { createTell, registerAccountNotices } from "./account-notices.js";
 import { askedFrom } from "./asked-from.js";
 import { registerSessionPeople } from "./session-people.js";
+import { registerContact } from "./contact.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
 import { createGoogle, type Google } from "./google.js";
@@ -255,6 +256,7 @@ export async function createApp(
     ),
   );
   registerAccountNotices(app, pool, owner, sameOrigin);
+  registerContact(app, mailer, config.CONTACT_TO, sameOrigin);
   const signup = registerSignup(
     app,
     pool,

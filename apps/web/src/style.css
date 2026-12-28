@@ -2003,6 +2003,7 @@ code.hash {
 .inspector-rename label:first-child {
   margin-top: 0;
 }
+.contact-form textarea,
 .inspector-rename textarea {
   width: 100%;
   padding: 12px 16px;
@@ -2013,6 +2014,7 @@ code.hash {
   resize: vertical;
   background-color: var(--surface);
 }
+.contact-form textarea:focus,
 .inspector-rename textarea:focus {
   outline: none;
   box-shadow: 0 0 0 2.5px var(--accent);
@@ -4278,6 +4280,49 @@ button.dialog-close:hover {
   .dialog-body {
     padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
   }
+}
+/* ---- Contact form ------------------------------------------------------------------------------------------- */
+.contact-form {
+  display: grid;
+  gap: 14px;
+}
+.contact-form textarea {
+  min-height: 130px;
+}
+.contact-form textarea {
+  font-weight: 400;
+  background: var(--tile);
+}
+.contact-form label {
+  margin: 0;
+}
+.contact-form label > :is(input, textarea) {
+  margin-block: 6px 0;
+}
+.support-columns > :nth-child(3) {
+  grid-column: 1 / -1;
+}
+.contact-form label.check input {
+  flex: none;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.contact-form label.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+}
+.contact-website {
+  position: absolute;
+  left: -9999px;
+}
+.contact-sent {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
 }
 @keyframes sheet-in {
   from {
