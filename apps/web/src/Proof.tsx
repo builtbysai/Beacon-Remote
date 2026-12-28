@@ -12,7 +12,6 @@ export function useProof(open = true): Proof | null {
   useEffect(() => {
     if (!open) return;
     let live = true;
-    setProof(null);
     void Promise.all([
       api<{ password: boolean; recent: boolean }>("auth/methods"),
       api<{ enabled: boolean }>("mfa"),
@@ -26,6 +25,8 @@ export function useProof(open = true): Proof | null {
       });
     return () => {
       live = false;
+      // Not left for the next form: its field would show, and go again with what was typed in it.
+      setProof(null);
     };
   }, [open]);
   return proof;

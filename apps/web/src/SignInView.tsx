@@ -21,6 +21,7 @@ import {
   trustChangedKey,
   type IdentityVerdict,
 } from "./peer-trust.js";
+import { useCoversPage } from "./covers-page.js";
 import { api, ApiError } from "./api.js";
 import { signinAuthorityState } from "@beacon-remote/protocol";
 import {
@@ -134,6 +135,7 @@ export function SignInView({
   const desktopSaidAt = useRef(0);
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
+  const [removed, setRemoved] = useState(false);
   /** Whether this page ever had a picture: an end before that is a failed start, not a loss. */
   const everShown = useRef(false);
   // One connection throughout (ADR 0068): no handoff to a second connection; a drop reconnects the same way.
@@ -916,34 +918,7 @@ export function SignInView({
       clearInterval(timer);
     };
   }, [ended, machineId]);
-  // The viewer covers the page: nothing behind it can be reached. While it is minimized the page is there again.
-  useEffect(() => {
-    if (minimized) return;
-    const previous = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const background: { element: HTMLElement; inert: boolean }[] = [];
-    for (
-      let branch: HTMLElement | null = shell.current;
-      branch?.parentElement;
-      branch = branch.parentElement
-    ) {
-      for (const sibling of Array.from(branch.parentElement.children)) {
-        if (sibling instanceof HTMLElement && sibling !== branch) {
-          background.push({ element: sibling, inert: sibling.inert });
-          sibling.inert = true;
-        }
-      }
-      if (branch.parentElement === document.body) break;
-    }
-    stopButton.current?.focus({ preventScroll: true });
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      for (const { element, inert } of background) element.inert = inert;
-      if (previous instanceof HTMLElement && previous.isConnected)
-        previous.focus();
-    };
-  }, [minimized]);
+  useCoversPage(shell, !minimized, stopButton);
   const reconnects = useRef(0);
   /** When this connection's picture came, 0 before that. */
   const held = useRef(0);
@@ -1057,6 +1032,7 @@ export function SignInView({
         if (disposed) return;
         if (gone) {
           setEnded(true);
+          setRemoved(true);
           setStatus("Access to this computer was removed.");
           return;
         }
@@ -1970,11 +1946,14 @@ export function SignInView({
               role="status"
             >
               <span>{status}</span>
-              {ended && identity?.state !== "changed" && !signal.aborted && (
-                <button type="button" onClick={again}>
-                  Connect again
-                </button>
-              )}
+              {ended &&
+                !removed &&
+                identity?.state !== "changed" &&
+                !signal.aborted && (
+                  <button type="button" onClick={again}>
+                    Connect again
+                  </button>
+                )}
             </div>
           )}
           {needsPlay && !ended && (

@@ -52,6 +52,7 @@ import {
   type SessionPermission,
 } from "@beacon-remote/protocol";
 import { logPeer, logSocket } from "./event-log.js";
+import { useCoversPage } from "./covers-page.js";
 import { api, ApiError } from "./api.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
@@ -865,6 +866,7 @@ export function LiveView({
   const [menuOpen, setMenuOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 1200,
   );
+  useCoversPage(shell, !minimized);
   // Coming back from minimized starts at the picture, not at a sheet left open over it.
   useEffect(() => {
     if (minimized && window.innerWidth < 1200) setMenuOpen(false);

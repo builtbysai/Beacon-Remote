@@ -1031,7 +1031,11 @@ impl State {
         }
         text(
             self.introduction,
-            "Sign in and approve this computer in your browser.",
+            if self.manual {
+                "Get a code on the website, under Add a device."
+            } else {
+                "Sign in and approve this computer in your browser."
+            },
         );
         ShowWindow(
             self.introduction,
@@ -1479,6 +1483,7 @@ impl State {
                 .and_then(Result::ok);
             self.signin_health = signin.as_ref().and_then(|status| status.needs_repair());
             self.signin_known = true;
+            self.boot_on = beacon_remote_agent::availability::starts_at_boot().ok();
             self.signin_installed = signin.as_ref().is_some_and(|status| status.installed);
             self.signin_enabled = signin.is_some_and(|status| {
                 status.installed
@@ -2181,10 +2186,7 @@ unsafe extern "system" fn procedure(
                         beacon_remote_agent::open_in_browser(page);
                     } else if (*state).worker.is_none() {
                         (*state).manual = true;
-                        text(
-                            (*state).status,
-                            "Get a code on the website under Add a device.",
-                        );
+                        text((*state).status, "");
                         (*state).controls();
                         SetFocus((*state).code);
                     }
@@ -2221,6 +2223,10 @@ unsafe extern "system" fn procedure(
                     if let Some(index) = TABS.iter().position(|(tab, _)| *tab == id) {
                         (*state).tab = index as u8;
                         (*state).controls();
+                        if id == TAB_UNATTENDED {
+                            // An administrator or an installer may have changed the services meanwhile.
+                            (*state).check_signin();
+                        }
                         SetFocus(GetDlgItem(window, id as i32));
                     }
                 }
@@ -2795,7 +2801,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             let server = labelled("Server", 168, DEFAULT_SERVER, field, SERVER)?;
             // Shown in plain, capital letters: it is short, works once and expires, and a hidden code hides typos.
             let code = labelled(
-                "Pairing code from your workspace, like AB3K-9PQ2",
+                "Code, like AB3K-9PQ2",
                 236,
                 "",
                 field | ES_UPPERCASE as u32,
