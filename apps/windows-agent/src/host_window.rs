@@ -452,10 +452,13 @@ fn pairing_link(typed: &str) -> Option<(Option<String>, String)> {
     if matches!(url.scheme(), "https" | "http") && url.path() == "/add" && url.has_host() {
         let code = url.fragment()?;
         return (code.len() == 9
-            && code
-                .bytes()
-                .enumerate()
-                .all(|(at, byte)| if at == 4 { byte == b'-' } else { byte.is_ascii_alphanumeric() }))
+            && code.bytes().enumerate().all(|(at, byte)| {
+                if at == 4 {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_alphanumeric()
+                }
+            }))
         .then(|| (Some(url.origin().ascii_serialization()), code.to_owned()));
     }
     if url.scheme() != "beaconremote" || url.host_str() != Some("pair") {
