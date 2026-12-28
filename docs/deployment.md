@@ -8,9 +8,18 @@ Computers accept no other key.
 The contact form needs `CONTACT_TO`, the address its messages go to, in `/etc/beacon-remote/production-media.env`. Without
 it the form says it is unavailable.
 
+December 28, fourth release (website, Windows and Android together): `a555a824376c9dc47aa0a27519db1fcc543c42e4` (main
+after PR #350: waking a phone, ADR 0091, and copying text from a picture, ADR 0092) is the current Remote production
+release, published on the owner's word so both can be tested on a real phone. `PUSH_KEY` was added to
+`/etc/beacon-remote/production-media.env` (the file before it is `production-media.env.before-push`); Google accepted a
+validate-only send from the server. All four checks passed. Nobody was connected and no pairing code was waiting. Backup
+success, rollback tags `rollback-f956a4f7`, migration 046 applied, verify passed, about 22 seconds down, `/health` and
+`/ready` 200, no backend errors, ten health checks passed. Downloads last, all from `41c90b08`, byte-identical as served.
+Previous manifest kept as `manifest.json.edee2c62`. Not run: a real phone, and a push to a production device.
+
 December 28, third release (website, Windows and Android together): `f956a4f72fef4e1138acdc4bec4eeb3e28abb768` (main
-after PR #348: notifications on the website, ADR 0090, and the administrator prompt only with the app in front) is the
-current Remote production release. All four checks passed. Nobody was connected and no pairing code was waiting. Backup
+after PR #348: notifications on the website, ADR 0090, and the administrator prompt only with the app in front) came
+before it. All four checks passed. Nobody was connected and no pairing code was waiting. Backup
 success, rollback tags `rollback-0bb6250f`, migration 045 applied, verify passed, about 22 seconds down, `/health` and
 `/ready` 200, no backend errors, ten health checks passed. Downloads last, all from `edee2c62`, whose app code is the
 release's, byte-identical as served. Previous manifest kept as `manifest.json.bd4aa57c`. On the lab computer the prompt
