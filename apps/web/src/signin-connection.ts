@@ -16,6 +16,7 @@ import { answerProof, viewerKey } from "./viewer-key.js";
 import { SignInLease, type SignInEndReason } from "./signin-lease.js";
 import type { SignInInputScope } from "./signin-input.js";
 import { reportEnded, reportError } from "./error-reports.js";
+import { logEvent, logPeer, logSocket } from "./event-log.js";
 import { SoundPlayer } from "./sound-player.js";
 import { FolderShare, type FolderStatus } from "./folder-share.js";
 import { CameraSender } from "./camera-sender.js";
@@ -83,8 +84,8 @@ export type SignInConnectionPorts = {
 };
 const defaults = (): SignInConnectionPorts => ({
   reserve: SignInLease.reserve,
-  socket: (url) => new WebSocket(url),
-  peer: (config) => new RTCPeerConnection(config),
+  socket: (url) => logSocket(new WebSocket(url)),
+  peer: (config) => logPeer(new RTCPeerConnection(config)),
   schedule: (callback) => {
     const timer = setInterval(callback, 100);
     return () => clearInterval(timer);
@@ -772,6 +773,7 @@ export class SignInConnection {
     if (this.ended) return;
     this.ended = true;
     this.cause = cause;
+    logEvent("connection ended", cause || reason);
     if (reason !== "stopped") reportEnded(cause || reason);
     this.abort.abort();
     this.cancelTimer?.();

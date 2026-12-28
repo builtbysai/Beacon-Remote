@@ -1,3 +1,5 @@
+import { logEvent } from "./event-log.js";
+
 export class ApiError extends Error {
   constructor(public readonly status: number) {
     super(
@@ -29,6 +31,12 @@ export async function api<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
   });
+  // Its name without ids; reading a list that worked every few seconds says nothing.
+  if (body !== undefined || !response.ok)
+    logEvent(
+      "request",
+      `${path.replace(/[?].*$/, "").replace(/[0-9a-f-]{36}/g, "id")} ${response.status}`,
+    );
   if (!response.ok) throw new ApiError(response.status);
   return response.json() as Promise<T>;
 }
