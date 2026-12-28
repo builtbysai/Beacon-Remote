@@ -49,7 +49,6 @@ import {
   ALL_DISPLAYS,
   canShowAllDisplays,
   type DisplayInfo,
-  type SessionPermission,
 } from "@beacon-remote/protocol";
 import { logPeer, logSocket } from "./event-log.js";
 import { useCoversPage } from "./covers-page.js";
