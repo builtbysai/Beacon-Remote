@@ -276,12 +276,11 @@ console change, worker exit and the request deadline are checked again before
 the API call. Duplicate sequences and arbitrary commands/fields are rejected.
 
 Only the installed Session 0 service loads `sas.dll`, using System32-only lookup,
-and calls Windows `SendSAS(FALSE)`. For session targeting it temporarily
-impersonates the restricted SYSTEM token it created for its own fixed worker;
-it never obtains a user's/process-selected token or changes desktop ACLs. An
-existing thread impersonation prevents the call. Failure to revert the temporary
-identity terminates the process rather than continuing network service under an
-unexpected identity.
+and calls Windows `SendSAS(FALSE)` as itself, which reaches the console; the
+worker's console must be the active one up to the last moment. (Until December 28
+it impersonated its worker's restricted token for this, and Windows ignored the
+request without an error.) It never obtains a user's/process-selected token or
+changes desktop ACLs. An existing thread impersonation prevents the call.
 
 The 64-bit machine `SoftwareSASGeneration` DWORD must explicitly allow services
 (1 or 3). Missing/unreadable/wrong-type/other values fail closed. This path does
@@ -299,9 +298,7 @@ policy combinations, expiry/Stop during invocation and recovery require real
 SYSTEM/device acceptance. Browser fixtures exercise synthetic RTC request/reply
 bytes and rendered feedback only. Readiness remains false. See Microsoft's
 [SendSAS contract](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas),
-[machine policy](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-winlogon#softwaresasgeneration),
-[token impersonation](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-impersonateloggedonuser)
-and [reversion failure requirement](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-reverttoself).
+and [machine policy](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-winlogon#softwaresasgeneration).
 
 ## Backend boundary
 

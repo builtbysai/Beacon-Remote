@@ -856,7 +856,6 @@ fn fresh_ready(observed: Option<Instant>, now: Instant) -> bool {
 }
 pub(crate) struct Worker {
     process: OwnedHandle,
-    token: OwnedHandle,
     job: Option<Job>,
     channel: Option<SignInChannel>,
     pub instance: String,
@@ -1191,7 +1190,6 @@ impl Worker {
         };
         let mut worker = Self {
             process,
-            token,
             job: Some(job),
             channel: None,
             instance,
@@ -1450,7 +1448,7 @@ impl Worker {
             // Only after a fresh backend authorization, and check local revoke,
             // console and absolute expiry again immediately before Windows SAS.
             let outcome = crate::signin_attention::request(
-                self.token.as_handle(),
+                self.console,
                 deadline.min(self.lease_deadline),
                 || {
                     allowed()
@@ -2109,13 +2107,11 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
     // Windows ignores injected key presses on the lock-screen picture; Ctrl+Alt+Del (allowed for services by the
     // owner's setup) is what takes it to the password prompt. Sent only on a locked console, checked just above; the
     // helper below then looks whether the prompt came up and, if it did not, presses as before and says so.
-    // The same fixed-purpose path as the viewer's Ctrl+Alt+Del: SendSAS aimed at the console session through this
-    // service's own restricted worker token.
+    // The same fixed-purpose path as the viewer's Ctrl+Alt+Del.
     let token = worker_token(console)?;
     let deadline = crate::signin_scope::tick() + 2000 * crate::signin_scope::TICKS_PER_MILLISECOND;
-    match crate::signin_attention::request(token.as_handle(), deadline, || {
-        locked_console() == Some(console)
-    }) {
+    match crate::signin_attention::request(console, deadline, || locked_console() == Some(console))
+    {
         crate::signin_attention::Outcome::Requested => {
             // The helper below looks for the prompt every 100 ms, so only a short head start is needed.
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -2621,14 +2617,8 @@ mod tests {
         assert!(
             matches!(channel.receive(Duration::from_secs(2)).unwrap(),SignInMessage::Ready{instance_id,..} if instance_id==instance)
         );
-        let mut token = null_mut();
-        assert_ne!(
-            unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) },
-            0
-        );
         Worker {
             process,
-            token: owned(token).unwrap(),
             job: Some(job),
             channel: Some(channel),
             instance,

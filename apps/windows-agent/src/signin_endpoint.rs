@@ -930,7 +930,7 @@ fn ask_about_browser(window: isize) -> impl Fn(&str, &str) -> bool {
         crate::question::ask_from(
             window,
             "Is this your browser?",
-            &format!("{label}\n\n{code}\n\nApprove it only if Beacon Remote in that browser shows the same code, on the page you are connecting from or in Settings under Approved browsers. It can then connect to this computer without asking.\n\nWindows asks for administrator approval next."),
+            &format!("{label}\n\n{code}\n\nApprove it only if that browser shows the same code. It can then connect without asking.\n\nWindows asks for administrator approval next."),
             "Approve",
             "Not this one",
         )
