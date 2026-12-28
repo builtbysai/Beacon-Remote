@@ -3,8 +3,7 @@
 Your own Windows computers and Android phones, reachable from a browser. Part of Beacon, maintained independently from
 [Beacon View](https://github.com/builtbysai/Beacon-View).
 
-Start with [docs/workspace.md](docs/workspace.md), then the [roadmap](docs/roadmap.md) (the one current plan, with a
-handoff section for the next agent). What is live is in [deployment.md](docs/deployment.md); what still needs a device
+Start with [docs/workspace.md](docs/workspace.md), then the [roadmap](docs/roadmap.md) (the one current plan). What is live is in [deployment.md](docs/deployment.md); what still needs a device
 run is the roadmap's testing queue.
 
 ## What it does today
