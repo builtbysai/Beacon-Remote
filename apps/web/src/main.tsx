@@ -27,6 +27,7 @@ import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
 import { Brand, noticeFromHash, ProductPage, pageFromHash } from "./Product.js";
 import { NoticePage } from "./NoticePage.js";
+import { LiveCharacter } from "./LiveCharacter.js";
 import { Character, toneFor } from "./Characters.js";
 import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
@@ -1393,7 +1394,7 @@ function App() {
         verifyToken ||
         loginToken ? (
         <section className="login" aria-busy={busy}>
-          <Character tone="blue" mood="wave" className="login-char" />
+          <LiveCharacter worried={Boolean(error)} className="login-char" />
           {error && (
             <p id="entry-error" className="error" role="alert">
               {error}

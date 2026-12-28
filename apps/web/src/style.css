@@ -472,10 +472,48 @@ input[type="radio"] {
 .char .zzz {
   animation: snooze 3.2s ease-in-out infinite;
 }
-.char.mood-wave .arm:nth-of-type(2) {
+.char.mood-wave .waving {
   transform-box: fill-box;
   transform-origin: 0% 100%;
   animation: wave 1.5s ease-in-out infinite;
+}
+/* The one that looks around (LiveCharacter.tsx): --look-x and --look-y are -1 to 1. */
+.live-char {
+  --look-x: 0;
+  --look-y: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.live-char .char-body {
+  transform-origin: 60px 104px;
+  transform: rotate(calc(var(--look-x) * 5deg));
+}
+.live-char .face {
+  transform: translate(calc(var(--look-x) * 9px), calc(var(--look-y) * 7px));
+}
+.live-char .face .cheek {
+  transform: translate(calc(var(--look-x) * -3px), calc(var(--look-y) * -2px));
+}
+.live-char .hiding {
+  transform-origin: 60px 80px;
+  animation: hide-eyes 260ms cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.live-char .poked {
+  transform-origin: 50% 90%;
+  animation: poke 520ms cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+@keyframes hide-eyes {
+  from {
+    transform: translateY(26px);
+  }
+}
+@keyframes poke {
+  25% {
+    transform: scale(1.12, 0.84);
+  }
+  55% {
+    transform: scale(0.94, 1.08) translateY(-6px);
+  }
 }
 @keyframes blink {
   0%,
@@ -3952,11 +3990,11 @@ label {
    details nothing moves on its own. The online signal plays once when it appears, so movement means a change. */
 .inventory-layout .char .eyes,
 .inventory-layout .char .zzz,
-.inventory-layout .char.mood-wave .arm,
+.inventory-layout .char.mood-wave .waving,
 .inventory-layout .inspector-char,
 .device-inspector .char .eyes,
 .device-inspector .char .zzz,
-.device-inspector .char.mood-wave .arm,
+.device-inspector .char.mood-wave .waving,
 .inspector-char {
   animation: none;
 }
