@@ -81,6 +81,8 @@ const signals = z.discriminatedUnion("type", [
       sdp: z.string().min(1).max(32768),
       // Which browser answers, and its signature (ADR 0078), relayed unchanged; the computer checks it.
       peer: viewerProofWire.optional(),
+      // The viewer opens with the terminal in front (ADR 0080): the computer sends hardly any picture.
+      picture: z.literal(false).optional(),
     })
     .strict(),
   z

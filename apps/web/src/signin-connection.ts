@@ -46,6 +46,8 @@ type Callbacks = {
   feature?: (channel: RTCDataChannel) => void;
   /** A live permission step for those features (options, pending, result, unavailable). */
   permission?: (message: unknown) => void;
+  /** Whether the page opens with something in front of the picture, so that the computer need not send much of it. */
+  pictureBehind?: () => boolean;
   /** The computer's sound stopped by itself (its player gave up). */
   soundEnded?: () => void;
 };
@@ -633,7 +635,12 @@ export class SignInConnection {
           answer.sdp,
         ),
       );
-      this.send({ type: "answer", sdp: answer.sdp, peer: proof });
+      this.send({
+        type: "answer",
+        sdp: answer.sdp,
+        peer: proof,
+        ...(this.callbacks.pictureBehind?.() ? { picture: false } : {}),
+      });
       this.answered = true;
       this.publish();
     } else if (message.type === "candidate") {

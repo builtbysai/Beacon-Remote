@@ -16,7 +16,9 @@ browser ([0078](0078-approve-each-browser.md)), as agreed.
 4. **It opens only when the person asks,** on a channel of its own, `beacon-terminal-v1`. The notice on the computer says that a
    terminal is open.
 5. **Without the desktop.** "Terminal" on the computer's page connects and shows the terminal instead of the picture. While
-   the picture is hidden the computer sends one picture a second instead of up to 60.
+   the picture is hidden the computer sends one picture a second instead of up to 60, and at most 100 kbit/s of them,
+   from the first one on (December 28, 2026): the first picture alone kept a terminal waiting for over half a minute on a
+   connection of 256 kbit/s. Shown again, the picture is sharp at once.
 6. **Output waits for the reader.** The page confirms what it has shown, and at most 256 KB are under way. A program that
    prints without end cannot fill the connection, and Ctrl+C works at once.
 7. **It ends with the connection,** like closing a terminal window: the shell and its console programs stop. Programs with a

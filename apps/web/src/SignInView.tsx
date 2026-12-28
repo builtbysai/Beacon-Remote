@@ -605,17 +605,14 @@ export function SignInView({
   const terminalInFront = terminalOpen && terminalShown && showingDesktop;
   const pictureBehind = terminalInFront || minimized;
   useEffect(() => {
-    if (!terminalOffered || !pictureBehind) return;
-    const element = video.current;
-    element?.dispatchEvent(
-      new CustomEvent("beacon-picture", { detail: false }),
-    );
-    return () => {
-      element?.dispatchEvent(
-        new CustomEvent("beacon-picture", { detail: true }),
+    // Said either way: the connection may have begun without the picture.
+    if (terminalOffered)
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-picture", { detail: !pictureBehind }),
       );
-    };
   }, [terminalOffered, pictureBehind]);
+  const beginsBehind = useRef(false);
+  beginsBehind.current = (terminalOpen && terminalShown) || minimized;
   // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
   const [cameraOffered, setCameraOffered] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -1049,6 +1046,7 @@ export function SignInView({
       machineId,
       {
         identityKey: listedKey.current,
+        pictureBehind: () => beginsBehind.current,
         identity: (verdict) => {
           identityVerdict.current = verdict;
           if (disposed) return;
