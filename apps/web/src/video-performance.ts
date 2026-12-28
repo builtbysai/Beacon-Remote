@@ -10,6 +10,8 @@ export type VideoCounters = {
   totalProcessingDelay?: number;
   jitterBufferDelay?: number;
   jitterBufferEmittedCount?: number;
+  packetsLost?: number;
+  packetsReceived?: number;
 };
 
 export type VideoPerformance = {
@@ -18,6 +20,8 @@ export type VideoPerformance = {
   receiveToDecodeMs: number | null;
   jitterBufferMs: number | null;
   droppedFrames: number | null;
+  /** Packets lost in this sample, as a share of those expected; an early burst does not colour the whole session. */
+  lossPct: number | null;
 };
 
 function difference(now?: number, before?: number): number | null {
@@ -43,6 +47,7 @@ export function videoPerformance(
     receiveToDecodeMs: null,
     jitterBufferMs: null,
     droppedFrames: null,
+    lossPct: null,
   };
   if (!before || now.id !== before.id) return unavailable;
   const elapsed = difference(now.timestamp, before.timestamp);
@@ -73,5 +78,23 @@ export function videoPerformance(
       emitted,
     ),
     droppedFrames: difference(now.framesDropped, before.framesDropped),
+    lossPct: sampleLoss(now, before),
   };
+}
+
+// packetsLost can go down when late packets arrive after being counted lost; a sample like that reads as no loss
+// rather than being dropped, while a missing or reset counter stays unknown.
+function sampleLoss(now: VideoCounters, before: VideoCounters): number | null {
+  const received = difference(now.packetsReceived, before.packetsReceived);
+  if (
+    received === null ||
+    now.packetsLost === undefined ||
+    before.packetsLost === undefined ||
+    !Number.isFinite(now.packetsLost) ||
+    !Number.isFinite(before.packetsLost)
+  )
+    return null;
+  const lost = Math.max(0, now.packetsLost - before.packetsLost);
+  if (lost + received === 0) return null;
+  return (lost / (lost + received)) * 100;
 }
