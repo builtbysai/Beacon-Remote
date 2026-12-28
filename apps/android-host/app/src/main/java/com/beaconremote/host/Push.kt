@@ -1,9 +1,12 @@
 package com.beaconremote.host
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
@@ -58,6 +61,8 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val identity = Identity(this)
         if (!identity.paired || !identity.wantsAvailable) return
+        // Stopped by its person in Android's own list of active apps: only they start it again.
+        if (!AvailabilityService.alive && stoppedByPerson()) return
         // Android allows a service to start from an urgent message. When it lowered this one's urgency, the person is
         // asked to open the app instead; what waits is shown only after the server confirmed it.
         if (runCatching { AvailabilityService.poke(this) }.isFailure) {
@@ -78,9 +83,14 @@ class PushService : FirebaseMessagingService() {
         }
     }
 
+    private fun stoppedByPerson(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val last = runCatching { getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull() }.getOrNull()
+        return last?.reason == ApplicationExitInfo.REASON_USER_REQUESTED
+    }
+
     override fun onNewToken(token: String) {
-        // The next presence reply registers it.
-        val identity = Identity(this)
-        if (identity.paired && identity.wantsAvailable) runCatching { AvailabilityService.poke(this) }
+        // The next presence reply registers it. Only a running service: this alone is no reason to start one.
+        if (AvailabilityService.alive) runCatching { AvailabilityService.poke(this) }
     }
 }

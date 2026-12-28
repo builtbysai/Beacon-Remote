@@ -39,8 +39,8 @@ class AvailabilityService : Service() {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0L
     private val retry = PresenceRetry()
-    /** The push address may be new: tell the server after the next answer (ADR 0091). */
-    @Volatile private var addressDue = true
+    /** When to tell the server the push address, by the phone's running clock (ADR 0091): now, or a while after a failure. */
+    @Volatile private var addressDue = 0L
     private var networkWatch: android.net.ConnectivityManager.NetworkCallback? = null
 
     /**
@@ -119,7 +119,7 @@ class AvailabilityService : Service() {
         ServiceCompat.startForeground(this, 1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (running) {
             if (intent?.action == ACTION_POKE) {
-                addressDue = true
+                addressDue = 0L
                 // A healthy call hears of a request by itself; one that died while the phone slept is asked again now.
                 if (Api.presenceStuck()) {
                     retry.networkChanged()
@@ -129,6 +129,7 @@ class AvailabilityService : Service() {
             return START_STICKY
         }
         running = true
+        alive = true
         watchNetwork()
         val run = ++generation
         val binding = identity.accessBinding()
@@ -199,10 +200,14 @@ class AvailabilityService : Service() {
                         }
                     }
                 }
-                if (addressDue) {
-                    addressDue = false
+                if (addressDue <= android.os.SystemClock.elapsedRealtime()) {
+                    addressDue = Long.MAX_VALUE
                     // On its own: a slow or missing Google service must never hold up presence.
-                    thread(name = "push-address") { runCatching { if (active()) Push.register(applicationContext, identity, binding) } }
+                    thread(name = "push-address") {
+                        if (runCatching { if (active()) Push.register(applicationContext, identity, binding) }.isFailure) {
+                            addressDue = android.os.SystemClock.elapsedRealtime() + ADDRESS_RETRY_MILLIS
+                        }
+                    }
                 }
                 val pause = if (early) 500 else reply.optLong("pollAfterMillis", 0)
                 if (pause > 0) Thread.sleep(pause)
@@ -251,6 +256,7 @@ class AvailabilityService : Service() {
 
     override fun onDestroy() {
         running = false
+        alive = false
         generation++
         worker?.interrupt()
         unwatchNetwork()
@@ -264,6 +270,11 @@ class AvailabilityService : Service() {
         const val REQUEST = "request"
         /** The "tap to check" notice; 1 is availability and 2 a request. */
         const val WAITING = 3
+        private const val ADDRESS_RETRY_MILLIS = 10 * 60_000L
+
+        /** Whether the service runs in this process. */
+        @Volatile var alive = false
+            private set
         private const val ACTION_POKE = "com.beaconremote.host.POKE_AVAILABILITY"
 
         /** A push arrived: make sure presence runs and its call is alive. Throws when Android does not allow a start now. */

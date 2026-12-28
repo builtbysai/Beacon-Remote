@@ -17,6 +17,4 @@ computers going offline, a short history, and settings, without spam.
 
 ## Still to come
 
-Push to a phone (Firebase Cloud Messaging) as a wake-up only: the app then asks the server what is current, and a request
-is still answered on the authenticated consent screen. It brings per-kind switches and quiet hours, which have no meaning
-for a list that makes no sound. It waits for the owner's steps in the Google console.
+Waking a phone is ADR 0091. Notices on the phone itself, with per-kind switches and quiet hours, come after it.

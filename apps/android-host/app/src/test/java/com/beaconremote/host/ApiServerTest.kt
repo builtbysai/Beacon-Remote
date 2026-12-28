@@ -34,4 +34,11 @@ class ApiServerTest {
         assertNull(Api.validServer("https://remote.example.com#frag"))
         assertNull(Api.validServer("not a url"))
     }
+
+    /** The exact text the server checks (apps/backend/src/push.ts). */
+    @Test
+    fun thePushAddressIsSignedInTheServersForm() {
+        assertEquals("beacon-remote:push:v1\nm\n5\nn\ntok", Api.pushMessage("m", 5, "n", "tok"))
+        assertEquals("beacon-remote:push:v1\nm\n5\nn\n", Api.pushMessage("m", 5, "n", null))
+    }
 }
