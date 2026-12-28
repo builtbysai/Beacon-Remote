@@ -71,7 +71,8 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:144.7559.08")
     // Scans the pairing QR code without needing the camera permission; Google Play services does the camera part.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
-    // Reads text in a picture on the phone itself (ADR 0092); the model is part of the app.
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Reads text in a picture on the phone itself (ADR 0092). Google Play services holds the model: inside the app it
+    // would add 43 MB.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
     testImplementation("junit:junit:4.13.2")
 }

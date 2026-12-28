@@ -18,7 +18,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.content.IntentCompat
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -98,11 +100,16 @@ class ReadTextActivity : Activity() {
         read.setOnClickListener {
             read.isEnabled = false
             read.text = "Reading…"
-            recognize(opened, area.area()) { found ->
+            recognize(opened, area.area()) { found, waiting ->
                 read.isEnabled = true
                 read.text = "Read text"
-                if (found.isNullOrBlank()) android.widget.Toast.makeText(this, if (found == null) "Could not read it. Try again." else "No text there.", android.widget.Toast.LENGTH_LONG).show()
-                else preview(found)
+                val problem = when {
+                    waiting -> "Getting the reader ready. Try again in a minute."
+                    found == null -> "Could not read it. Try again."
+                    found.isBlank() -> "No text there."
+                    else -> return@recognize preview(found)
+                }
+                Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
             }
         }
         root.addView(read, wide(12))
@@ -110,12 +117,14 @@ class ReadTextActivity : Activity() {
         HostUi.screen(this, root)
     }
 
-    private fun recognize(whole: Bitmap, area: Rect, done: (String?) -> Unit) {
+    private fun recognize(whole: Bitmap, area: Rect, done: (String?, Boolean) -> Unit) {
         val part = Bitmap.createBitmap(whole, area.left, area.top, area.width(), area.height())
-        val reader = runCatching { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }.getOrNull() ?: return done(null)
+        val reader = runCatching { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }.getOrNull() ?: return done(null, false)
         reader.process(InputImage.fromBitmap(part, 0)).addOnCompleteListener { task ->
             reader.close()
-            if (!closed) done(if (task.isSuccessful) task.result.text else null)
+            // Until Google Play services has fetched the model, it answers "unavailable".
+            val waiting = (task.exception as? MlKitException)?.errorCode == MlKitException.UNAVAILABLE
+            if (!closed) done(if (task.isSuccessful) task.result.text else null, waiting)
         }
     }
 

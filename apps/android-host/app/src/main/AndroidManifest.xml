@@ -55,6 +55,8 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
+        <!-- Lets Google Play services fetch the reading model when the app is installed. -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />
         <!-- Reads the text in a picture the person chose or shared to it (ADR 0092). -->
         <activity
             android:name=".ReadTextActivity"
