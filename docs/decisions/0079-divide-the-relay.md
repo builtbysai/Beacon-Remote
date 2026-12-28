@@ -18,7 +18,9 @@ picture also never slowed down for a full path: only a person's shared session d
    and at least 1 Mbit/s. So up to four connections run at full speed.
 3. **The computer keeps its picture within the share,** in the running encoder, without a new large keyframe. Within the
    share it gives way by 30% when more than 4% of the packets get lost or they arrive 150 ms later than at best, and comes
-   back by 20% after six good seconds. A direct connection is not limited.
+   back by 20% after six good seconds. A direct connection is not limited by a share, but since December 28 it gives way
+   the same way when its own path shows trouble, from 16 Mbit/s down to 1, and the limit goes away once it is back at
+   16 Mbit/s. On a good direct path nothing changes.
    Some content weighs more than its share even at the lowest quality; then pictures wait, so the share holds and the
    frame rate drops.
 4. **More places, the same total.** Coturn admits 40 allocations, one per relay port. The total stays 16 MB/s and is now a

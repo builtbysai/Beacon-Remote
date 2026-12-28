@@ -1,5 +1,8 @@
 //! ADR 0079: how much of the relay the picture of a relayed connection may use. The server divides the relay between the
 //! connections that use it; within that share, the rate gives way when packets get lost or late.
+//!
+//! A direct connection has no share to keep to, but its path can fill up just the same (a busy Wi-Fi, a mobile
+//! connection): it gets the same rate, starting at the ceiling, and holds nothing back until trouble is seen.
 use std::time::{Duration, Instant};
 
 /// Below this the picture is not usable, so nothing pushes it lower.
@@ -18,6 +21,8 @@ pub(crate) struct RelayRate {
     changed: Instant,
     good_since: Option<Instant>,
     quickest: f64,
+    /// A direct connection: no share from the server, so a rate back at the ceiling means no limit at all.
+    direct: bool,
 }
 impl RelayRate {
     pub(crate) fn new(share: u32, now: Instant) -> Self {
@@ -28,13 +33,34 @@ impl RelayRate {
             changed: now,
             good_since: None,
             quickest: f64::INFINITY,
+            direct: false,
         }
     }
-    pub(crate) fn rate(&self) -> u32 {
+    /// A direct connection's rate: the ceiling, given way only when its own path shows trouble.
+    pub(crate) fn direct(now: Instant) -> Self {
+        Self {
+            direct: true,
+            ..Self::new(CEILING, now)
+        }
+    }
+    /// The rate itself; the picture is held to `limit`.
+    #[cfg(test)]
+    fn rate(&self) -> u32 {
         self.rate
+    }
+    /// What the picture is held to: 0 for no limit, which is a direct connection whose path has had no trouble, or
+    /// has come back from it. The encoder then keeps the rate of what is on screen, as before.
+    pub(crate) fn limit(&self) -> u32 {
+        if self.direct && self.rate >= CEILING {
+            0
+        } else {
+            self.rate
+        }
     }
     /// The server's new division: less takes effect at once; more is reached step by step if the path had trouble.
     pub(crate) fn share(&mut self, share: u32) {
+        // A share means the connection now goes through the relay; what the path taught stays.
+        self.direct = false;
         let share = share.clamp(FLOOR, CEILING);
         self.rate = if self.rate == self.share {
             share
@@ -141,6 +167,53 @@ mod tests {
             rate.observe(1.0, 0.05, after(start, second));
         }
         assert_eq!(rate.rate(), FLOOR);
+    }
+    #[test]
+    fn a_direct_connection_is_unlimited_until_its_path_has_trouble() {
+        let start = Instant::now();
+        let mut rate = RelayRate::direct(start);
+        assert_eq!(rate.limit(), 0, "nothing held back on a good path");
+        for second in 1..30 {
+            rate.observe(0.0, 0.01, after(start, second));
+        }
+        assert_eq!(rate.limit(), 0, "a good path never adds a limit");
+        // 5 % loss, as on a poor mobile connection: the picture gives way within seconds.
+        rate.observe(0.05, 0.01, after(start, 30));
+        assert_eq!(rate.limit(), 11_200_000);
+        for second in 31..60 {
+            rate.observe(0.05, 0.01, after(start, second));
+        }
+        assert_eq!(rate.limit(), FLOOR, "down to the floor, never below");
+        // Late packets with no loss count as trouble too.
+        let mut late = RelayRate::direct(start);
+        late.observe(0.0, 0.02, after(start, 1));
+        late.observe(0.0, 0.5, after(start, 4));
+        assert_eq!(late.limit(), 11_200_000);
+        // Back to good: step by step up to the ceiling, where the limit goes away again.
+        for second in 60..200 {
+            rate.observe(0.0, 0.01, after(start, second));
+        }
+        assert_eq!(rate.rate(), CEILING);
+        assert_eq!(rate.limit(), 0);
+    }
+    #[test]
+    fn a_direct_connection_that_turns_relayed_keeps_to_the_share() {
+        let start = Instant::now();
+        let mut rate = RelayRate::direct(start);
+        rate.share(6_000_000);
+        assert_eq!(rate.limit(), 6_000_000);
+        rate.share(16_000_000);
+        assert_eq!(
+            rate.limit(),
+            16_000_000,
+            "a relayed connection is always held to its share"
+        );
+        // What the direct path taught is kept when the share arrives.
+        let mut taught = RelayRate::direct(start);
+        taught.observe(0.2, 0.01, after(start, 4));
+        assert_eq!(taught.limit(), 11_200_000);
+        taught.share(16_000_000);
+        assert_eq!(taught.limit(), 11_200_000);
     }
     #[test]
     fn the_budget_holds_whatever_the_pictures_weigh() {
