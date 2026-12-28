@@ -30,12 +30,10 @@ and nothing to approve again. The bar for a keystroke to reach the picture is 25
 
 ## Next, in order
 
-1. **Administrator prompts for a person you allow.** Today only the owner sees and answers them. Needs its own decision
-   record: off unless the owner turns it on for one person, whose browser is approved at the computer.
-2. **Encode once for several viewers**, if a measurement with three viewers says it is worth it.
-3. **Response time**, on a real computer with a graphics card: the picture staying on the card
+1. **Encode once for several viewers**, if a measurement with three viewers says it is worth it.
+2. **Response time**, on a real computer with a graphics card: the picture staying on the card
    (`picture-on-card`), 120 Hz, H.265 and AV1.
-4. **The sandboxed network process** ([0069](decisions/0069-signin-network-broker.md)): built, off, waits for a security
+3. **The sandboxed network process** ([0069](decisions/0069-signin-network-broker.md)): built, off, waits for a security
    review.
 
 ## Testing queue
@@ -69,6 +67,9 @@ Each needs its own decision record first.
 
 ## Needs the owner
 
+- Administrator prompts for a person you allow: designed in
+  [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md), not built. It would give that person everything
+  the owner can do on that computer.
 - Crashlytics, Performance Monitoring and export to Google Drive: each waits for a yes.
 - A relay near both ends (Cloudflare or own servers): a cost.
 - Driver signing, for the viewer's microphone, USB, smart cards and serial ports: a certificate and a Microsoft account.

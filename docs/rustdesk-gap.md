@@ -22,7 +22,8 @@ VM run of December 25 (Windows build `f947dc0c`, server `bb6a6bd`; repeated with
 PC, on the lab network. The VM's processor was 38 to 100% busy, about 60% on average, with one capture per person.
 
 - [x] Several sessions on one computer at once, each with its own identity check
-- [ ] Roles set by the owner: view only, control, full access (files and administrator prompts)
+- [ ] Roles set by the owner: view only, control and the tools for each person are live. Full access, with administrator
+      prompts, is designed and waits for the owner ([0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md))
 - [x] Ask for control, hand it over, take it back
 - [x] Who is connected, on the computer's sharing notice and in the viewer; the owner can remove anyone
 - [ ] Capture and encode once for all viewers
