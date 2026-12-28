@@ -14,8 +14,9 @@ at least as hard to do by accident or by someone else as control is.
   refused. The computer checks its own local setting again before acting, so a stale server value cannot restart it.
 - **How.** `POST /api/machines/:id/restart` records one request (valid two minutes, delivered once) that the computer's own agent
   receives in its signed heartbeat response. The agent runs Windows' own `shutdown /r /t 30` with a message naming the
-  reason, so Windows shows a countdown and anyone at the computer can cancel it with `shutdown /a`. Applications are not
-  forced closed, so unsaved work can still stop a restart.
+  reason, so Windows shows a countdown and anyone at the computer can cancel it with `shutdown /a`. Correction, December
+  28, 2026: with a countdown Windows does force applications closed at its end, so unsaved work is lost unless somebody
+  cancels. The website says so before it asks.
 - **After the restart.** Beacon Remote runs in a signed-in session (ADR 0022), so the computer is reachable again once Windows
   has started, the owner (or automatic sign-in) has signed in, and the host starts at sign-in. A session is not resumed
   automatically: the viewer connects again, which under the owner's trusted policy needs no prompt.

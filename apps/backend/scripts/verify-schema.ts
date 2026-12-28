@@ -208,6 +208,8 @@ try {
       "idle_end",
       "reported_offline",
       "phone",
+      "health",
+      "low_drives",
     ],
     heartbeat_nonces: ["machine_id", "nonce", "received_at"],
     audit_events: ["id", "account_id", "machine_id", "action", "occurred_at"],

@@ -155,6 +155,12 @@ export const NOTICES = {
     note: "It can be reached again.",
     silent: true,
   },
+  "drive-low": {
+    title: "A drive is almost full.",
+    subject: "A drive is almost full",
+    note: "Free up some space on it.",
+    silent: true,
+  },
 } as const satisfies Record<
   string,
   {

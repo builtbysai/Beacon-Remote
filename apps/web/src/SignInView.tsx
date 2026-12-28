@@ -86,10 +86,9 @@ const hasMouse = has("(any-pointer: fine)");
 /** The program at this end of a tunnel is Beacon Remote for Windows. */
 const onWindows = /Windows/.test(navigator.userAgent);
 const TOUCH_HINT = "beacon-remote:touch-explained-2";
+const loadTerminal = () => import("./TerminalPanel.js");
 const TerminalPanel = lazy(() =>
-  import("./TerminalPanel.js").then((module) => ({
-    default: module.TerminalPanel,
-  })),
+  loadTerminal().then((module) => ({ default: module.TerminalPanel })),
 );
 
 export function SignInView({
@@ -518,6 +517,10 @@ export function SignInView({
   // connection.
   const [terminalOffered, setTerminalOffered] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(startWithTerminal);
+  // While it connects, so that a slow connection does not wait for one after the other.
+  useEffect(() => {
+    if (startWithTerminal) void loadTerminal().catch(() => undefined);
+  }, [startWithTerminal]);
   const [terminalShown, setTerminalShown] = useState(true);
   const [terminalClient, setTerminalClient] = useState<TerminalClient | null>(
     null,
@@ -610,17 +613,14 @@ export function SignInView({
   const terminalInFront = terminalOpen && terminalShown && showingDesktop;
   const pictureBehind = terminalInFront || minimized;
   useEffect(() => {
-    if (!terminalOffered || !pictureBehind) return;
-    const element = video.current;
-    element?.dispatchEvent(
-      new CustomEvent("beacon-picture", { detail: false }),
-    );
-    return () => {
-      element?.dispatchEvent(
-        new CustomEvent("beacon-picture", { detail: true }),
+    // Said either way: the connection may have begun without the picture.
+    if (terminalOffered)
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-picture", { detail: !pictureBehind }),
       );
-    };
   }, [terminalOffered, pictureBehind]);
+  const beginsBehind = useRef(false);
+  beginsBehind.current = (terminalOpen && terminalShown) || minimized;
   // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
   const [cameraOffered, setCameraOffered] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -1054,6 +1054,7 @@ export function SignInView({
       machineId,
       {
         identityKey: listedKey.current,
+        pictureBehind: () => beginsBehind.current,
         identity: (verdict) => {
           identityVerdict.current = verdict;
           if (disposed) return;

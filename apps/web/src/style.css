@@ -4126,6 +4126,84 @@ label {
   width: 100%;
   min-height: 44px;
 }
+/* How a computer is doing (ADR 0101), and what can be done to it from here (ADR 0102). */
+.health {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 8px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--surface);
+}
+.health-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  align-items: baseline;
+}
+.health-row dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.health-row dd {
+  margin: 0;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.health-bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+.health-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 0.4s ease;
+}
+[dir="rtl"] .health-bar > span {
+  transform-origin: right;
+}
+.health-row[data-low] dt,
+.health-row[data-low] dd {
+  color: var(--red);
+}
+.health-row[data-low] .health-bar > span {
+  background: var(--red);
+}
+.power-actions {
+  margin-bottom: 8px;
+  padding: 12px;
+  border-radius: 20px;
+  background: var(--surface);
+}
+.power-actions .actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.power-actions button {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.power-actions button.secondary {
+  background: var(--tile);
+}
+.power-actions > p {
+  margin: 4px 4px 12px;
+}
+.power-actions > .actions + p {
+  margin: 12px 4px 2px;
+}
+.power-actions > .check-line {
+  margin: 0 4px 12px;
+}
 .idle-end {
   margin-block: 12px;
 }

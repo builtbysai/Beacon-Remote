@@ -24,6 +24,7 @@ import {
   helpersMessage,
   helpersRequest,
   IDLE_MINUTES,
+  type PowerAction,
   WARNING_ACTIONS,
   SUPPORT_CODE_ALPHABET,
   supportMessage,
@@ -31,6 +32,7 @@ import {
 } from "../../../packages/protocol/src/index.js";
 import type { Config } from "./config.js";
 import { machinePolling } from "./machine-polling.js";
+import { keepHealth } from "./health.js";
 import { registerSessions } from "./sessions.js";
 import { registerAccountData } from "./account-data.js";
 import { registerTeam, syncTeam } from "./team.js";
@@ -611,10 +613,8 @@ export async function createApp(
        translate(encode(m.public_key,'base64'),'+/=','-_') AS "identityKey",
        ${interactiveReadySql} AS online,
        COALESCE(a.mode,'attended') AS "accessMode",COALESCE(a.allow_control,false) AS "allowControl",COALESCE(a.helpers_unattended,'off') AS "helpersUnattended",m.displays,m.idle_minutes AS "idleMinutes",m.idle_end AS "canEndIdle",(m.support_link_id IS NOT NULL) AS temporary,
-       (m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false) AND COALESCE(cardinality(m.macs),0)>0
-         AND EXISTS (SELECT 1 FROM machines v WHERE v.account_id=m.account_id AND v.id<>m.id AND v.revoked_at IS NULL
-           AND v.support_link_id IS NULL AND v.lan_key=m.lan_key AND v.public_ip_hash=m.public_ip_hash
-           AND v.last_seen_at>now()-interval '45 seconds')
+       m.health,m.low_drives AS "lowDrives",(m.revoked_at IS NULL AND n.found) AS wakeable,
+       (m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false) AND n.found
          OR ($2 AND m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
            AND EXISTS (SELECT 1 FROM push_registrations p WHERE p.machine_id=m.id))) AS "canWake",
        (m.uninstall_requested_at IS NOT NULL AND m.uninstalled_at IS NULL) AS "uninstallPending",
@@ -624,6 +624,10 @@ export async function createApp(
          THEN b.state ELSE NULL END AS "bootState"
        FROM machines m LEFT JOIN machine_access a ON a.machine_id=m.id
        LEFT JOIN boot_agents b ON b.machine_id=m.id
+       CROSS JOIN LATERAL (SELECT COALESCE(cardinality(m.macs),0)>0
+         AND EXISTS (SELECT 1 FROM machines v WHERE v.account_id=m.account_id AND v.id<>m.id AND v.revoked_at IS NULL
+           AND v.support_link_id IS NULL AND v.lan_key=m.lan_key AND v.public_ip_hash=m.public_ip_hash
+           AND v.last_seen_at>now()-interval '45 seconds') AS found) n
        WHERE m.account_id=$1 AND (m.revoked_at IS NULL OR m.cleared_at IS NULL OR m.cleared_at<m.revoked_at) ORDER BY m.created_at`,
       [account, push !== null],
     );
@@ -1006,6 +1010,7 @@ export async function createApp(
     // Row lock serializes heartbeat and revocation. A replay cannot refresh presence.
     const client = await pool.connect();
     let restarted: boolean;
+    let full: Awaited<ReturnType<typeof keepHealth>> = null;
     try {
       await client.query("BEGIN");
       const active = await client.query<{ host_instance_id: string | null }>(
@@ -1048,6 +1053,8 @@ export async function createApp(
           body.phone === true,
         ],
       );
+      if (body.health)
+        full = await keepHealth(client, body.machineId, body.health);
       // A host/context change permanently ends pinned grants. Returning to a
       // previous console or downgrading/upgrading heartbeat domains cannot
       // revive one that was never observed by the signaling timer in between.
@@ -1080,6 +1087,7 @@ export async function createApp(
     } finally {
       client.release();
     }
+    if (full) void tell(full.account, "drive-low", full.detail);
     // Before asking what waits for this computer, so its new run is offered the session at once.
     if (restarted) await sessionRequests.hostRestarted(body.machineId);
     const aborted = new AbortController();
@@ -1110,18 +1118,25 @@ export async function createApp(
          RETURNING id,mac`,
         [body.machineId],
       );
-      // A restart the owner asked for (ADR 0043), delivered once and only while it is fresh.
-      const restart = await pool.query<{ id: string; byHelper: boolean }>(
+      // A restart the owner asked for (ADR 0043), or to lock, sleep or sign out (ADR 0102), delivered once and only while
+      // it is fresh.
+      const asked = await pool.query<{
+        id: string;
+        action: "restart" | PowerAction;
+        byHelper: boolean;
+      }>(
         `UPDATE machine_restarts SET delivered_at=now()
          WHERE machine_id=$1 AND delivered_at IS NULL AND created_at>now()-interval '2 minutes'
-         RETURNING id,by_helper AS "byHelper"`,
+         RETURNING id,action,by_helper AS "byHelper"`,
         [body.machineId],
       );
+      const { id, action, byHelper } = asked.rows[0] ?? {};
       return {
         ok: true,
         version: 1,
         wake: wake.rows,
-        restart: restart.rows[0] ?? null,
+        restart: action === "restart" ? { id, byHelper } : null,
+        power: action && action !== "restart" ? { id, action } : null,
         // The computer follows a lowering done from the web; it never raises itself from this.
         access: {
           mode: policy.rows[0]?.mode ?? "attended",
