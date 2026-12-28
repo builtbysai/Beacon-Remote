@@ -30,7 +30,10 @@ export function createPush(
   key: PushKey,
   failed: (reason: string) => void,
   http: typeof fetch = fetch,
+  pause: (millis: number) => Promise<unknown> = (millis) =>
+    new Promise((resolve) => setTimeout(resolve, millis)),
 ): Push {
+  const underWay = new Map<string, Promise<boolean>>();
   let access: { token: string; until: number } | null = null;
   async function accessToken() {
     if (access && Date.now() < access.until) return access.token;
@@ -66,58 +69,87 @@ export function createPush(
     };
     return access.token;
   }
-  return {
-    // Resolves to whether a message went out. Never throws: a push is a help, not a condition.
-    async wake(machineId) {
-      try {
-        const row = await pool.query<{ token: string }>(
-          `SELECT p.token FROM push_registrations p JOIN machines m ON m.id=p.machine_id
+  type Outcome = "sent" | "no" | { again: number };
+  async function send(machineId: string): Promise<Outcome> {
+    try {
+      const row = await pool.query<{ token: string }>(
+        `SELECT p.token FROM push_registrations p JOIN machines m ON m.id=p.machine_id
            WHERE p.machine_id=$1 AND m.revoked_at IS NULL`,
-          [machineId],
-        );
-        const token = row.rows[0]?.token;
-        if (!token) return false;
-        const reply = await http(
-          `https://fcm.googleapis.com/v1/projects/${key.project_id}/messages:send`,
-          {
-            method: "POST",
-            signal: AbortSignal.timeout(8000),
-            headers: {
-              authorization: `Bearer ${await accessToken()}`,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({
-              message: {
-                token,
-                data: { v: "1" },
-                // A request waits two minutes; later the message would only wake the phone for nothing.
-                android: {
-                  priority: "HIGH",
-                  ttl: "120s",
-                  collapse_key: "ask",
-                },
-              },
-            }),
+        [machineId],
+      );
+      const token = row.rows[0]?.token;
+      if (!token) return "no";
+      const reply = await http(
+        `https://fcm.googleapis.com/v1/projects/${key.project_id}/messages:send`,
+        {
+          method: "POST",
+          signal: AbortSignal.timeout(8000),
+          headers: {
+            authorization: `Bearer ${await accessToken()}`,
+            "content-type": "application/json",
           },
-        );
-        if (reply.ok) return true;
-        if (reply.status === 401) access = null;
-        // The app was removed or got a new address. Only this address goes: a newer one may already be there.
-        if (reply.status === 404)
-          await pool.query(
-            "DELETE FROM push_registrations WHERE machine_id=$1 AND token=$2",
-            [machineId, token],
-          );
-        failed(`push refused (${reply.status})`);
-        return false;
-      } catch (error) {
-        failed(
-          error instanceof Error && error.message.startsWith("no access")
-            ? error.message
-            : "push did not go out",
-        );
-        return false;
+          body: JSON.stringify({
+            message: {
+              token,
+              data: { v: "1" },
+              // A request waits two minutes; later the message would only wake the phone for nothing.
+              android: {
+                priority: "HIGH",
+                ttl: "120s",
+                collapse_key: "ask",
+              },
+            },
+          }),
+        },
+      );
+      if (reply.ok) return "sent";
+      if (reply.status === 401) access = null;
+      // Google is busy or our access ran out: worth another try. Anything else would fail the same way.
+      if ([401, 429].includes(reply.status) || reply.status >= 500) {
+        failed(`push delayed (${reply.status})`);
+        return {
+          again: (Number(reply.headers.get("retry-after")) || 0) * 1000,
+        };
       }
+      // The app was removed or got a new address. Only this address goes: a newer one may already be there.
+      if (reply.status === 404)
+        await pool.query(
+          "DELETE FROM push_registrations WHERE machine_id=$1 AND token=$2",
+          [machineId, token],
+        );
+      failed(`push refused (${reply.status})`);
+      return "no";
+    } catch (error) {
+      failed(
+        error instanceof Error && error.message.startsWith("no access")
+          ? error.message
+          : "push did not go out",
+      );
+      return { again: 0 };
+    }
+  }
+  /** Three tries within a few seconds. A person is waiting, and the request itself ends after two minutes. */
+  async function deliver(machineId: string) {
+    for (const wait of [1000, 3000, 0]) {
+      const outcome = await send(machineId);
+      if (typeof outcome === "string") return outcome === "sent";
+      // Asked to stay away longer than that: do.
+      if (!wait || outcome.again > 5000) return false;
+      await pause(Math.max(wait, outcome.again));
+    }
+    return false;
+  }
+  return {
+    // Resolves to whether a message went out. Never throws: a push is a help, not a condition. Asked twice at once, it
+    // sends one: the phone asks the server for whatever is current.
+    wake(machineId) {
+      const already = underWay.get(machineId);
+      if (already) return already;
+      const sending = deliver(machineId).finally(() =>
+        underWay.delete(machineId),
+      );
+      underWay.set(machineId, sending);
+      return sending;
     },
   };
 }

@@ -37,6 +37,8 @@ test(
     });
     const sent: string[] = [];
     let answer = 200;
+    const answers: (number | "down")[] = [];
+    const pauses: number[] = [];
     const failures: string[] = [];
     const push = createPush(
       pool,
@@ -51,8 +53,17 @@ test(
         if (address.includes("oauth2"))
           return Response.json({ access_token: "a", expires_in: 3600 });
         sent.push(String(init.body));
-        return Response.json({}, { status: answer });
+        const next = answers.shift() ?? answer;
+        if (next === "down") throw new TypeError("fetch failed");
+        return Response.json(
+          {},
+          {
+            status: next,
+            headers: next === 429 ? { "retry-after": "60" } : {},
+          },
+        );
       }) as typeof fetch,
+      async (millis) => void pauses.push(millis),
     );
     const origin = "https://remote.example.test";
     const app = await createApp(
@@ -164,6 +175,27 @@ test(
       for (const secret of [first.id, first.name, account])
         assert.ok(!sent[0]!.includes(secret));
 
+      // Google busy, or the network down: tried again, and only then given up. The address stays.
+      answers.push(503, "down");
+      assert.equal(await push.wake(first.id), true);
+      assert.equal(sent.length, 4);
+      assert.deepEqual(pauses, [1000, 3000]);
+      answers.push(500, 500, 500);
+      assert.equal(await push.wake(first.id), false);
+      assert.equal(sent.length, 7);
+      // Told to stay away for a minute: no second try.
+      answers.push(429);
+      assert.equal(await push.wake(first.id), false);
+      assert.equal(sent.length, 8);
+      assert.equal((await addresses()).length, 1);
+      // Two requests at once ring once.
+      assert.deepEqual(
+        await Promise.all([push.wake(first.id), push.wake(first.id)]),
+        [true, true],
+      );
+      assert.equal(sent.length, 9);
+      sent.length = 0;
+
       // Paired again: the address follows the newest pairing, so the old one can no longer ring this phone.
       assert.equal((await register(second, token)).statusCode, 200);
       assert.deepEqual(await addresses(), [{ machine_id: second.id, token }]);
@@ -185,7 +217,7 @@ test(
       assert.equal(await push.wake(first.id), false);
       assert.equal((await register(second, null)).statusCode, 200);
       assert.equal(await push.wake(second.id), false);
-      assert.equal(sent.length, 2);
+      assert.equal(sent.length, 1);
     } finally {
       await app.close();
       await pool.query("DELETE FROM machines WHERE account_id=$1", [account]);
