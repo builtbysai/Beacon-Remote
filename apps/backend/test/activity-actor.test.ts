@@ -139,9 +139,10 @@ test(
       viewer.terminate();
       computer.terminate();
     } finally {
+      // First the server, which still ends the session, then what it writes to.
+      await app.close();
       for (const who of [owner, helper])
         await pool.query("DELETE FROM accounts WHERE id=$1", [who.id]);
-      await app.close();
       await pool.end();
     }
   },
