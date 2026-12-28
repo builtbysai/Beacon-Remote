@@ -28,6 +28,26 @@ Effort: S is up to a day, M a few days, L more. "Real device" means the owner's 
 | 8   | One capture for several viewers                  | Three viewers cost three encoders                                    | Three viewers cost under 1.3 times one; each keeps its own permission and quality                                       | L, high                             |
 | 9   | Security review of the sandboxed network process | It lowers what an attacker could reach                               | Reviewed, then on by default                                                                                            | M, high                             |
 
+### Where each stands (December 28, 19:40 UTC)
+
+Nothing below is merged or live. The owner has not yet answered whether to merge and release them together.
+
+| Pull request         | Done                                                                                  | Left                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 357 health and power | Built; checks pass; tried on the virtual PC                                           | Sleep and graphics temperature on a real computer                                                |
+| 358 these documents  | Checks pass                                                                           | Small conflicts with 357: roadmap, features, five decision records                               |
+| 359 item 4, recovery | A viewer that vanished can be replaced after 12 s; server tests pass                  | A real phone and a real network loss; Wi-Fi to mobile                                            |
+| 360 item 5, files    | Empty files both ways; no space is said first; checks pass                            | A transfer between two running apps; a really full disk; equal checksums for a list after a drop |
+| 361 stay online      | One broken answer no longer ends the connection; the notice no longer hides "offline" | Its last check; the 30-second restart in the app window; an installed build                      |
+| 354 crash reports    | Built                                                                                 | A real phone                                                                                     |
+| 355 save to Drive    | Built                                                                                 | One real save with the owner signed in; then merge main into it                                  |
+
+Next step after the answer: merge, one signed build from the merged commit, the virtual PC, then website, server and
+apps together. Then item 2.
+
+Also open: answering a computer's prompts from the owner's phone (Allow and Deny, only by a fresh tap). Not started: the
+owner still has to say whether it covers only Windows and app prompts.
+
 ## After that
 
 Each needs a decision record first: local-only access on the home network; a virtual display; monitors in windows of
