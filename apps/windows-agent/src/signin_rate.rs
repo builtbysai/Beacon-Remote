@@ -43,7 +43,9 @@ impl RelayRate {
             ..Self::new(CEILING, now)
         }
     }
-    pub(crate) fn rate(&self) -> u32 {
+    /// The rate itself; the picture is held to `limit`.
+    #[cfg(test)]
+    fn rate(&self) -> u32 {
         self.rate
     }
     /// What the picture is held to: 0 for no limit, which is a direct connection whose path has had no trouble, or
