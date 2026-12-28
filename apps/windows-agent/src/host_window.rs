@@ -2214,7 +2214,17 @@ unsafe extern "system" fn procedure(
                     }
                 }
                 UNATTENDED_OFF => {
-                    if (*state).unattended_job.is_none() && (*state).access_job.is_none() {
+                    // Asked first: pressed from afar, it cuts off the person who pressed it. Stop is always at hand.
+                    if (*state).unattended_job.is_none()
+                        && (*state).access_job.is_none()
+                        && (*state).ask(&question::Question {
+                            title: "Turn off unattended access?",
+                            body: "Nobody can connect while you are away. A connection that is open now may end.",
+                            accept: Some("Turn off"),
+                            decline: Some("Cancel"),
+                            caution: true,
+                        })
+                    {
                         text((*state).status, "Turning off unattended access…");
                         (*state).start_after_setup = None;
                         (*state).unattended_job = Some(thread::spawn(|| {
