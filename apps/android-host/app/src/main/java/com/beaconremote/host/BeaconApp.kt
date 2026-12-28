@@ -8,6 +8,7 @@ import android.os.Bundle
 class BeaconApp : Application(), Application.ActivityLifecycleCallbacks {
     override fun onCreate() {
         super.onCreate()
+        CrashReports.start(this)
         registerActivityLifecycleCallbacks(this)
     }
 

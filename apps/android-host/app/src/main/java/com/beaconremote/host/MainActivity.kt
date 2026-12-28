@@ -926,6 +926,17 @@ class MainActivity : Activity() {
         }
         root.addView(talkRow)
         root.addView(HostUi.divider(this))
+        if (BuildConfig.FIREBASE_APP_ID.isNotEmpty()) {
+            val on = CrashReports.enabled(this)
+            val (crashRow, crashSwitch) = HostUi.switchRow(
+                this, "Crash reports",
+                "If the app fails, tell Google where in the code, with the phone’s model. Never your screen, files or names.",
+                "crash-toggle", on,
+            )
+            crashSwitch.setOnClickListener { CrashReports.set(this, !on); render() }
+            root.addView(crashRow)
+            root.addView(HostUi.divider(this))
+        }
         root.addView(HostUi.text(this, "Received files go to Downloads/Beacon Remote.", 14f, false, true).apply { setPadding(0, dp(14), dp(24), 0) })
     }
 

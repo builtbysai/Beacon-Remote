@@ -91,7 +91,7 @@ class FileReceiver(
 
     private fun post(block: () -> Unit) {
         try {
-            io.execute { runCatching(block).onFailure { Log.w(TAG, "File transfer step failed", it) } }
+            io.execute { runCatching(block).onFailure { Log.w(TAG, "File transfer step failed", it); CrashReports.note(context, it) } }
         } catch (_: RejectedExecutionException) {
         }
     }

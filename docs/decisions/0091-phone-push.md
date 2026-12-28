@@ -11,7 +11,7 @@ opened the app.
 ## Decision
 
 - **Firebase Cloud Messaging, messaging only.** Google lists it as free of charge. The project
-  has billing linked, which the owner accepted for this alone: no other Firebase product is switched on. No analytics, no Google
+  has billing linked, which the owner accepted for this alone (crash reports followed later: [0098](0098-crash-reports-from-the-android-app.md)). No analytics, no Google
   build plugin, no start-up code: Google is contacted only once a phone is paired and available.
 - **A push is a knock, not a message.** Its whole content is `v: 1`. It names no person, computer or session. The app
   starts its availability service, which asks the server with the phone's own signature, as it always did. A request is

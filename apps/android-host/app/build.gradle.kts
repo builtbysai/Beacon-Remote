@@ -90,5 +90,10 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
     // Wakes the sleeping app for a request (ADR 0091). Messaging only: no analytics.
     implementation("com.google.firebase:firebase-messaging:26.0.3")
+    // Crash reports, only when the person switched them on (ADR 0098). Without Google's build plugin: the code is not
+    // renamed, so a report is readable as it is. Do not update: from 21.1.0 it uploads a copy of the app's memory when
+    // that runs out, which can hold the screen and keys, and documents no switch for it.
+    //noinspection GradleDependency
+    implementation("com.google.firebase:firebase-crashlytics:20.0.6")
     testImplementation("junit:junit:4.13.2")
 }

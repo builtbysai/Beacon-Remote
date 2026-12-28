@@ -30,11 +30,14 @@ and nothing to approve again. The bar for a keystroke to reach the picture is 25
 
 ## Next, in order
 
-1. **Encode once for several viewers**, if a real computer needs it. Three viewers took about 60% of the virtual machine's
+1. **Google, within its free services:** crash reports from the Android app are built
+   ([0098](decisions/0098-crash-reports-from-the-android-app.md)). Then speed measurement, then saving a file to Google
+   Drive.
+2. **Encode once for several viewers**, if a real computer needs it. Three viewers took about 60% of the virtual machine's
    processor, which has no graphics card to encode with (December 25).
-2. **Response time**, on a real computer with a graphics card: the picture staying on the card
+3. **Response time**, on a real computer with a graphics card: the picture staying on the card
    (`picture-on-card`), 120 Hz, H.265 and AV1.
-3. **The sandboxed network process** ([0069](decisions/0069-signin-network-broker.md)): built, off, waits for a security
+4. **The sandboxed network process** ([0069](decisions/0069-signin-network-broker.md)): built, off, waits for a security
    review.
 
 ## Testing queue
@@ -71,7 +74,6 @@ Each needs its own decision record first.
 - Administrator prompts for a person you allow: designed in
   [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md), not built. It would give that person everything
   the owner can do on that computer.
-- Crashlytics, Performance Monitoring and export to Google Drive: each waits for a yes.
 - A relay near both ends (Cloudflare or own servers): a cost.
 - Driver signing, for the viewer's microphone, USB, smart cards and serial ports: a certificate and a Microsoft account.
 - A publicly trusted signing certificate: a cost.
@@ -91,7 +93,8 @@ Each needs its own decision record first.
   ([0081](decisions/0081-signed-removal.md)).
 - A SYSTEM service is approved subject to its own security review. Services may send Ctrl+Alt+Del; uninstall restores the
   setting.
-- Google: free push only. No Analytics, no paid products. No media is stored on the server.
+- Google: free push, crash reports, speed measurement and export to Drive (December 28). No Analytics, no paid products.
+  No media is stored on the server.
 
 ## For whoever continues
 

@@ -108,6 +108,7 @@ class AccessibilityCapturer(
                                     }.onFailure {
                                         // Only the kind of failure is logged, never screen content.
                                         android.util.Log.w("BeaconHost", "Screenshot conversion failed: ${it.javaClass.simpleName}: ${it.message?.take(80)}")
+                                        CrashReports.note(context, it)
                                         failed("Screen access failed"); return@execute
                                     }
                                 }
