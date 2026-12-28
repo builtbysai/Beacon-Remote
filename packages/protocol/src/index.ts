@@ -287,6 +287,7 @@ export interface Machine {
   /** An Android phone or tablet. */
   phone?: boolean;
   uninstallPending?: boolean;
+  removalStage?: "unknown" | "incomplete" | "finalizing" | "verified" | null;
   uninstalledAt?: string | null;
 }
 
@@ -433,6 +434,25 @@ export function supportEndMessage(
 }
 
 // The computer confirms it removed itself after the owner asked (ADR 0039); same shape as the support-end request.
+export const removalReceipt = supportEndRequest.extend({
+  version: z.literal(2),
+  requestedAt: z.number().int().positive(),
+  stage: z.enum(["incomplete", "finalizing", "verified"]),
+});
+
+export function receiptMessage(
+  r: Omit<z.infer<typeof removalReceipt>, "signature">,
+) {
+  return [
+    "beacon-remote:uninstall:v2",
+    r.machineId,
+    r.requestedAt,
+    r.stage,
+    r.timestamp,
+    r.nonce,
+  ].join("\n");
+}
+
 export function uninstallMessage(
   machineId: string,
   timestamp: number,
