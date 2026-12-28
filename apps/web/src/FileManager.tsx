@@ -17,6 +17,8 @@ import {
 } from "./file-copy.js";
 import { FileQueue, type Job, queueSummary } from "./file-queue.js";
 import type { FileSender } from "./file-transfer.js";
+import { googleDrive } from "./google-drive.js";
+import { type DriveLink, DriveWaiting } from "./GoogleDrive.js";
 
 /** Rows shown of a long list; the summary counts them all. */
 const ROWS = 200;
@@ -131,6 +133,7 @@ export function FileManager({
   drive,
   hasDrive,
   onAskForFolder,
+  google,
   queue,
   jobs,
   onClose,
@@ -143,6 +146,7 @@ export function FileManager({
   hasDrive: boolean;
   /** Asks the computer to share a folder; left out when it cannot be asked for. */
   onAskForFolder?: () => void;
+  google: DriveLink;
   queue: { current: FileQueue | null };
   jobs: Job[];
   onClose: () => void;
@@ -255,9 +259,10 @@ export function FileManager({
       throw failure;
     }
   };
-  const saveChosen = async () => {
+  const saveChosen = async (toGoogle: boolean) => {
     // Asked while this click still counts as one, before any waiting.
-    if (
+    if (toGoogle) await google.ready();
+    else if (
       here?.requestPermission &&
       (await here.requestPermission({ mode: "readwrite" })) !== "granted"
     )
@@ -270,7 +275,7 @@ export function FileManager({
       else files.push({ path: at, folder: [], size: row.size });
     }
     if (!files.length) throw new Error("There are no files in there.");
-    queue.current?.add(saveCopies(files, drive, here));
+    queue.current?.add(saveCopies(files, drive, toGoogle ? googleDrive : here));
     setChosen(new Set());
   };
   const change = (work: () => Promise<unknown>) =>
@@ -360,6 +365,7 @@ export function FileManager({
         </button>
       </header>
       {error && <p role="alert">{error}</p>}
+      <DriveWaiting drive={google} />
       <div className="files-sides">
         <div>
           <h3>This device</h3>
@@ -485,10 +491,20 @@ export function FileManager({
                     disabled={
                       busy || chosen.size === 0 || (folderChosen && !here)
                     }
-                    onClick={() => void attempt(saveChosen)}
+                    onClick={() => void attempt(() => saveChosen(false))}
                   >
                     {here ? `Save to ${here.name}` : "Download chosen"}
                   </button>
+                  {google.available && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy || chosen.size === 0}
+                      onClick={() => void attempt(() => saveChosen(true))}
+                    >
+                      Save to Google Drive
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="secondary"

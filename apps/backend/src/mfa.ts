@@ -1,9 +1,6 @@
 import {
-  createCipheriv,
-  createDecipheriv,
   createHash,
   createHmac,
-  hkdfSync,
   randomBytes,
   randomInt,
   timingSafeEqual,
@@ -14,6 +11,7 @@ import { z } from "zod";
 import type { Tell } from "./account-notices.js";
 import type { Config } from "./config.js";
 import { NO_PASSWORD, passwordMatches } from "./passwords.js";
+import { keyFor, seal, unseal } from "./sealed.js";
 
 // Two-step sign-in with an authenticator app (RFC 6238) and one-time recovery codes (ADR 0025).
 // The secret is stored encrypted under a key derived from SESSION_SECRET, so a copy of the
@@ -81,35 +79,7 @@ export function registerMfa(
   tell: Tell,
 ) {
   const master = config.SESSION_SECRET;
-  const key = master
-    ? Buffer.from(
-        hkdfSync(
-          "sha256",
-          Buffer.from(master, "hex"),
-          "",
-          "beacon-remote-mfa",
-          32,
-        ),
-      )
-    : null;
-  const seal = (secret: Buffer) => {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key!, iv);
-    const body = Buffer.concat([cipher.update(secret), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), body]);
-  };
-  const open = (stored: Buffer) => {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      key!,
-      stored.subarray(0, 12),
-    );
-    decipher.setAuthTag(stored.subarray(12, 28));
-    return Buffer.concat([
-      decipher.update(stored.subarray(28)),
-      decipher.final(),
-    ]);
-  };
+  const key = master ? keyFor(master, "beacon-remote-mfa") : null;
   const sign = (text: string) =>
     createHmac("sha256", key!).update(`challenge:${text}`).digest("base64url");
   const challengeFor = (account: string) => {
@@ -159,7 +129,7 @@ export function registerMfa(
         await client.query("ROLLBACK");
         return false;
       }
-      const secret = open(row.secret);
+      const secret = unseal(key!, row.secret);
       let ok = false;
       let step = Number(row.last_step ?? -1);
       const normalized = code.trim().toLowerCase();
@@ -244,7 +214,7 @@ export function registerMfa(
     await pool.query(
       `INSERT INTO account_mfa(account_id,secret) VALUES ($1,$2)
        ON CONFLICT (account_id) DO UPDATE SET secret=$2,enabled_at=NULL,last_step=NULL,failures=0,locked_until=NULL,recovery='{}'`,
-      [account, seal(secret)],
+      [account, seal(key!, secret)],
     );
     const email = (
       await pool.query<{ email: string }>(

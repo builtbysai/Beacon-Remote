@@ -98,6 +98,7 @@ try {
       "created_at",
       "ended_at",
     ],
+    drive_connections: ["account_id", "refresh_token", "connected_at"],
     push_registrations: ["machine_id", "token", "updated_at"],
     phone_alerts: [
       "machine_id",
