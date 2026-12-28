@@ -32,6 +32,18 @@ const machines = [
     ).toString("base64url"),
     accessMode: "trusted",
     allowControl: true,
+    wakeable: true,
+    lowDrives: ["C:"],
+    health: {
+      cpu: 12,
+      memory: { used: 9.6 * 1024 ** 3, total: 31.7 * 1024 ** 3 },
+      drives: [
+        { name: "C:", free: 2.79 * 1024 ** 3, total: 238 * 1024 ** 3 },
+        { name: "D:", free: 1210 * 1024 ** 3, total: 1863 * 1024 ** 3 },
+      ],
+      graphics: 52,
+      canSleep: true,
+    },
   },
   {
     id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",

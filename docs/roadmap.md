@@ -15,18 +15,18 @@ and nothing to approve again. The bar for a keystroke to reach the picture is 25
 
 ## Where it stands
 
-| Area                | State                                                                                                                                                                      |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production          | What is live, and since when, is only in [deployment.md](deployment.md)                                                                                                    |
-| Signing in          | Passkey, emailed link, password with a leak check, two-step codes. Google: the button is live, a real sign-in is still to be done                                          |
-| Adding a device     | One address with a code, for Windows and Android ([0088](decisions/0088-one-address-for-a-new-device.md)); one installer question, one administrator prompt                |
-| One connection      | Lock screen, password, desktop, administrator prompts and Switch user on one connection ([0068](decisions/0068-one-continuous-console-connection.md))                      |
-| Attended sharing    | Asks at the computer or phone; a Windows prompt pauses it ([0096](decisions/0096-a-windows-prompt-pauses-a-session.md)); nobody allows their own request (0095)            |
-| Several people      | One desktop, one driver at a time, permissions per person, hand over and take back (0076, 0077)                                                                            |
-| Tools               | Files, clipboard with pictures and files, shared folder, printing, sound, camera, terminal, port tunnel, recording, privacy screen, restart, wake, chat, monitors, windows |
-| Android host        | Video, touch, typing, files, unattended connect, wake-up by push (0091), copy text from a picture (0092)                                                                   |
-| Alerts and activity | Website, email and phone alerts (0090, 0094), activity log and warnings, event log without contents (0089)                                                                 |
-| Response time       | 71 ms at the median on the test VM, about 38 ms of it the VM's own screen ([0071](decisions/0071-latency-budget-and-direct-video.md))                                      |
+| Area                | State                                                                                                                                                                                                    |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Production          | What is live, and since when, is only in [deployment.md](deployment.md)                                                                                                                                  |
+| Signing in          | Passkey, emailed link, password with a leak check, two-step codes. Google: the button is live, a real sign-in is still to be done                                                                        |
+| Adding a device     | One address with a code, for Windows and Android ([0088](decisions/0088-one-address-for-a-new-device.md)); one installer question, one administrator prompt                                              |
+| One connection      | Lock screen, password, desktop, administrator prompts and Switch user on one connection ([0068](decisions/0068-one-continuous-console-connection.md))                                                    |
+| Attended sharing    | Asks at the computer or phone; a Windows prompt pauses it ([0096](decisions/0096-a-windows-prompt-pauses-a-session.md)); nobody allows their own request (0095)                                          |
+| Several people      | One desktop, one driver at a time, permissions per person, hand over and take back (0076, 0077)                                                                                                          |
+| Tools               | Files, clipboard with pictures and files, shared folder, printing, sound, camera, terminal, port tunnel, recording, privacy screen, restart, wake, lock, sleep, sign out (0102), chat, monitors, windows |
+| Android host        | Video, touch, typing, files, unattended connect, wake-up by push (0091), copy text from a picture (0092)                                                                                                 |
+| Alerts and activity | Website, email and phone alerts (0090, 0094), activity log and warnings, event log without contents (0089), health and nearly full drives (0101)                                                         |
+| Response time       | 71 ms at the median on the test VM, about 38 ms of it the VM's own screen ([0071](decisions/0071-latency-budget-and-direct-video.md))                                                                    |
 
 ## Next, in order
 

@@ -207,6 +207,12 @@ export function activityLabel(action: string) {
       return "Device disconnected";
     case "machine.restart.requested":
       return "Restart requested";
+    case "machine.lock.requested":
+      return "Lock requested";
+    case "machine.sleep.requested":
+      return "Sleep requested";
+    case "machine.signout.requested":
+      return "Sign out of Windows requested";
     case "machine.wake.requested":
       return "Wake requested";
     case "machine.uninstall.requested":

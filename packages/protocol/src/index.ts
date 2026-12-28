@@ -107,6 +107,38 @@ export function canShowAllDisplays(
   );
 }
 
+const percent = z.number().int().min(0).max(100);
+const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const celsius = z.number().int().min(1).max(150);
+/** How a computer is doing (ADR 0101): numbers and drive letters, nothing about what is on it. */
+export const machineHealth = z
+  .object({
+    /** Null until it has measured twice. */
+    cpu: percent.nullable(),
+    memory: z.object({ used: bytes, total: bytes }).strict(),
+    /** Built-in and connected drives, not network drives or discs. */
+    drives: z
+      .array(
+        z
+          .object({
+            name: z.string().regex(/^[A-Z]:$/),
+            free: bytes,
+            total: bytes,
+          })
+          .strict(),
+      )
+      .max(26),
+    /** The graphics card's temperature, where it says so. Windows tells programs nothing reliable about the processor's. */
+    graphics: celsius.nullable(),
+    canSleep: z.boolean(),
+  })
+  .strict();
+export type MachineHealth = z.infer<typeof machineHealth>;
+
+/** What an owner can do to a computer without connecting to it (ADR 0102). */
+export const POWER_ACTIONS = ["lock", "sleep", "signout"] as const;
+export type PowerAction = (typeof POWER_ACTIONS)[number];
+
 export const heartbeat = z
   .object({
     version: z.literal(PROTOCOL_VERSION),
@@ -133,6 +165,7 @@ export const heartbeat = z
     phone: z.literal(true).optional(),
     // This computer can end the owner's connection when it is not used; left out means it cannot.
     idleEnd: z.boolean().optional(),
+    health: machineHealth.optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
     network: z
       .object({
@@ -284,6 +317,12 @@ export interface Machine {
   note?: string | null;
   favourite?: boolean;
   canWake?: boolean;
+  /** Whether that would work once it is asleep. */
+  wakeable?: boolean;
+  /** Its last report, for its owner only; null from an app that does not send one. */
+  health?: MachineHealth | null;
+  /** The drives in it that are nearly full. */
+  lowDrives?: string[];
   /** An Android phone or tablet. */
   phone?: boolean;
   uninstallPending?: boolean;

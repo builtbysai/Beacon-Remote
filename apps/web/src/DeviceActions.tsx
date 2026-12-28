@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Machine } from "@beacon-remote/protocol";
 import { api } from "./api.js";
 
-type Action = "disconnect" | "revoke" | "uninstall" | "restart";
+type Action = "disconnect" | "revoke" | "uninstall";
 
 // The three ways to take access away from a computer, kept distinct (ADR 0039): end what is happening now, remove its
 // authority, or remove Beacon Remote from it as well.
@@ -10,13 +10,11 @@ export function DeviceActions({
   machine,
   onRevoke,
   onChanged,
-  onRestart,
   onClear,
 }: {
   machine: Machine;
   onRevoke: () => Promise<void>;
   onChanged: () => Promise<void>;
-  onRestart?: (previousInstance: string | null) => void;
   /** Takes a removed computer off the list. */
   onClear: () => void;
 }) {
@@ -24,14 +22,6 @@ export function DeviceActions({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const [reconnect, setReconnect] = useState(true);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   const clear = (
     <button className="secondary" onClick={onClear}>
@@ -58,20 +48,16 @@ export function DeviceActions({
     try {
       if (action === "revoke") await onRevoke();
       else {
-        const result = await api<{
-          online?: boolean;
-          hostInstanceId?: string | null;
-        }>(`machines/${machine.id}/${action}`, {});
-        if (action === "restart" && reconnect && mounted.current)
-          onRestart?.(result.hostInstanceId ?? null);
+        const result = await api<{ online?: boolean }>(
+          `machines/${machine.id}/${action}`,
+          {},
+        );
         setNote(
-          action === "restart"
-            ? "Restarting in 30 seconds. It can be cancelled at the computer."
-            : action === "disconnect"
-              ? "Session ended"
-              : result.online
-                ? "Removal started. Beacon Remote is uninstalling itself."
-                : "Access ended. Beacon Remote uninstalls when the device is online.",
+          action === "disconnect"
+            ? "Session ended"
+            : result.online
+              ? "Removal started. Beacon Remote is uninstalling itself."
+              : "Access ended. Beacon Remote uninstalls when the device is online.",
         );
         await onChanged();
       }
@@ -94,11 +80,6 @@ export function DeviceActions({
       text: "Remove it from your account? You must add it again to connect.",
       go: "Remove",
     },
-    restart: {
-      label: "Restart…",
-      text: "Restart in 30 seconds? Unsaved work can be lost.",
-      go: "Restart",
-    },
     uninstall: {
       label: "Remove and uninstall…",
       text: "Remove it and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
@@ -110,18 +91,6 @@ export function DeviceActions({
       {asking ? (
         <>
           <p>{copy[asking].text}</p>
-          {asking === "restart" && onRestart && (
-            <label>
-              <input
-                type="checkbox"
-                checked={reconnect}
-                disabled={busy}
-                onChange={(event) => setReconnect(event.target.checked)}
-              />
-              Reconnect automatically when this device returns
-              <span className="field-help"> Uses current permissions.</span>
-            </label>
-          )}
           <div className="actions">
             <button
               className={
@@ -148,12 +117,6 @@ export function DeviceActions({
             ? (["uninstall"] as Action[])
             : ([
                 ...(machine.online ? ["disconnect"] : []),
-                ...(machine.online &&
-                !machine.phone &&
-                machine.accessMode === "trusted" &&
-                machine.allowControl
-                  ? ["restart"]
-                  : []),
                 "revoke",
                 "uninstall",
               ] as Action[])
