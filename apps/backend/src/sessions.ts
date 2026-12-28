@@ -184,9 +184,15 @@ const signal = z.discriminatedUnion("type", [
       control: z.boolean().optional(),
     })
     .strict(),
-  // The person at the computer paused or resumed sharing; the viewer is told so it can say why the
-  // picture stopped.
-  z.object({ type: z.literal("paused"), paused: z.boolean() }).strict(),
+  // The person at the computer paused or resumed sharing, or Windows asks them for an administrator (`prompt`); the
+  // viewer is told so it can say why the picture stopped.
+  z
+    .object({
+      type: z.literal("paused"),
+      paused: z.boolean(),
+      prompt: z.boolean().optional(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal("renew"),

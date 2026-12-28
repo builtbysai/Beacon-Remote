@@ -314,6 +314,8 @@ export function LiveView({
   const [needsPlay, setNeedsPlay] = useState(false);
   // The person at the computer paused sharing; screen and input are off until they resume.
   const [peerPaused, setPeerPaused] = useState(false);
+  // Windows asks the person at the computer for an administrator; the picture comes back once they answered.
+  const [atPrompt, setAtPrompt] = useState(false);
   const [displayError, setDisplayError] = useState("");
   useEffect(() => {
     if (!displayError) return;
@@ -1611,6 +1613,7 @@ export function LiveView({
               if (typeof message.paused !== "boolean")
                 throw new Error("Invalid pause");
               setPeerPaused(message.paused);
+              setAtPrompt(message.paused && message.prompt === true);
               if (message.paused) {
                 downloads.current.clear();
                 sender.current?.cancel();
@@ -2344,7 +2347,9 @@ export function LiveView({
           )}
           {peerPaused && !ended && (
             <p className="viewer-paused" role="status">
-              They paused sharing.
+              {atPrompt
+                ? "Windows is asking them for permission."
+                : "They paused sharing."}
             </p>
           )}
           {permissionView.canCancel && !ended && (

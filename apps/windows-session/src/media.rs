@@ -1140,7 +1140,7 @@ impl SignalSocket {
             let mut next = Instant::now();
             let mut generation = 0;
             // What the viewer has been told about pausing; None means "tell it the current state".
-            let mut told_paused: Option<bool> = None;
+            let mut told_paused: Option<(bool, bool)> = None;
             let result: Result<(), Error> = async {
                 loop {
                     let elapsed = epoch.elapsed().as_millis() as u64;
@@ -1156,10 +1156,11 @@ impl SignalSocket {
                     }
                     tokio::select! {
                         _ = tick.tick() => {
-                            let paused = crate::pause::is_paused();
+                            let prompt = crate::pause::at_prompt();
+                            let paused = (prompt || crate::pause::is_paused(), prompt);
                             if told_paused != Some(paused) {
-                                if told_paused.is_some() || paused {
-                                    timeout(Duration::from_millis(500), raw.send(Message::Text(json!({"type":"paused","paused":paused}).to_string().into()))).await??;
+                                if told_paused.is_some() || paused.0 {
+                                    timeout(Duration::from_millis(500), raw.send(Message::Text(json!({"type":"paused","paused":paused.0,"prompt":paused.1}).to_string().into()))).await??;
                                 }
                                 told_paused = Some(paused);
                             }
@@ -1461,6 +1462,7 @@ async fn media_cycle(
         end_session_on_input_loss,
         waits_for_unlock: false,
     };
+    crate::pause::prompts_pause();
     let mut input_worker = if grant.capability == "desktop:control" && control_allowed {
         let channel = pc
             .create_data_channel(
@@ -1732,19 +1734,30 @@ async fn media_cycle(
             backed_up = None;
             let started = Instant::now();
             if desktop {
-                if capture.is_none() {
-                    capture = Some(crate::capture::Screens::start(
+                let drawn = match capture.as_mut() {
+                    Some(screens) => screens.draw(&mut nv12, (tier.width, tier.height)),
+                    None => crate::capture::Screens::start(
                         &worker_session_active,
                         worker_display.as_deref(),
-                    )?);
-                }
-                if !capture
-                    .as_mut()
-                    .ok_or("Capture unavailable")?
-                    .draw(&mut nv12, (tier.width, tier.height))?
-                {
-                    std::thread::sleep(Duration::from_millis(10));
-                    continue;
+                    )
+                    .map(|screens| {
+                        capture = Some(screens);
+                        false
+                    }),
+                };
+                match drawn {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    // A prompt came up just now, or closed since this picture failed: start over, without ending.
+                    Err(_) if crate::pause::settling() => {
+                        capture.take();
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(error) => return Err(error),
                 }
             } else {
                 let row = tier.width as usize;
