@@ -14,6 +14,11 @@
 
 #[cfg(windows)]
 mod install;
+#[cfg(any(windows, test))]
+mod inventory;
+#[cfg(any(windows, test))]
+#[path = "../../windows-session/src/partial_name.rs"]
+mod partial_name;
 // The same drawing and question page as the host program, so the installer looks and behaves like it.
 #[cfg(windows)]
 #[path = "../../windows-agent/src/native_ui.rs"]

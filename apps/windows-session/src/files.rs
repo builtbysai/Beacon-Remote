@@ -3,6 +3,9 @@
 //! The viewer proposes a name and a size; this computer decides where the bytes go. Nothing is written
 //! outside one folder, nothing is overwritten, a half-received file never has its final name, and the
 //! finished file is marked as coming from the internet so Windows warns before it is run.
+#[path = "partial_name.rs"]
+mod partial_name;
+use partial_name::is_partial;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -72,13 +75,8 @@ pub fn safe_name(proposed: &str) -> Option<String> {
 
 /// The partial file that goes with a final name.
 fn part_of(target: &Path) -> PathBuf {
-    target.with_file_name(format!(
-        "{}.beaconpart",
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-    ))
+    let digest = Sha256::digest(target.file_name().unwrap_or_default().as_encoded_bytes());
+    target.with_file_name(format!("BeaconRemote-part-{}.beaconpart", hex(&digest)))
 }
 
 /// `name`, or `name (1)`, `name (2)`… the first that neither exists in `folder` nor is being received there
@@ -223,11 +221,7 @@ pub fn sweep_stale(folder: &Path) {
             .ok()
             .and_then(|modified| modified.elapsed().ok())
             .is_some_and(|age| age > std::time::Duration::from_secs(24 * 3600));
-        if old
-            && path
-                .extension()
-                .is_some_and(|extension| extension == "beaconpart")
-        {
+        if old && entry.file_name().to_str().is_some_and(is_partial) {
             let _ = fs::remove_file(path);
         }
     }
@@ -241,13 +235,10 @@ impl Incoming {
         let name = safe_name(proposed).ok_or(Refusal::Name)?;
         fs::create_dir_all(folder).map_err(|_| Refusal::Disk)?;
         let target = unique_path(folder, &name);
-        let part = target.with_file_name(format!(
-            "{}.beaconpart",
-            target
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("file")
-        ));
+        if is_partial(&name) {
+            return Err(Refusal::Name);
+        }
+        let part = part_of(&target);
         // create_new: never reuse or overwrite anything that is already there.
         let file = OpenOptions::new()
             .write(true)

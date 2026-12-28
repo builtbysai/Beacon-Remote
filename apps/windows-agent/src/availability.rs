@@ -705,6 +705,18 @@ pub(crate) fn service_exists(name: &str) -> bool {
     !matches!(exists(), Err(windows_service::Error::Winapi(error)) if error.raw_os_error() == Some(1060))
 }
 
+pub(crate) fn removal_complete(machine: &str) -> Result<bool, HostError> {
+    use windows_sys::Win32::UI::Shell::FOLDERID_ProgramFiles;
+    let (programs, data) = roots()?;
+    let cleanup = known_folder(&FOLDERID_ProgramFiles)?.join("Beacon Remote Cleanup");
+    if cleanup.try_exists()? && fs::read_dir(cleanup)?.next().is_some() {
+        return Ok(false);
+    }
+    Ok(!service_exists(&name(machine))
+        && !programs.join(machine).try_exists()?
+        && !data.join(machine).try_exists()?)
+}
+
 /// Whether anything of this computer's boot service is still installed.
 pub(crate) fn installed(machine: &str) -> bool {
     roots().is_ok_and(|(programs, _)| programs.join(machine).join("public.json").exists())
