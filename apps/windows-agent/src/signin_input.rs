@@ -311,6 +311,11 @@ trait Sink: Send {
     fn follow_displays(&self) -> bool {
         false
     }
+    /// Whether keys are held as the person holds them (the owner's own desktop), or each is one complete tap (the
+    /// sign-in screen and Windows' administrator prompt).
+    fn holds_keys(&self) -> bool {
+        false
+    }
     /// The viewer let go of everything (true: it holds something down).
     fn holds(&self, _something: bool) {}
     /// The keyboard layout's key for a typed character, when it has one (see `text_keys`). None types it as Unicode.
@@ -467,6 +472,9 @@ impl Sink for WindowsSink {
     fn layout(&self) -> Result<Layout, HostError> {
         Layout::read()
     }
+    fn holds_keys(&self) -> bool {
+        crate::signin_worker::continuing() && crate::signin_worker::on_user_desktop()
+    }
     fn layout_key(&self, unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
         beacon_remote_session::text_keys::for_unit(unit)
     }
@@ -591,7 +599,7 @@ struct Tracked<S: Sink> {
     gate: Arc<dyn Gate>,
     layout: Layout,
     keys: BTreeSet<(u16, bool)>,
-    /// Modifiers the viewer holds. They are pressed only around each key tap, never left down on the sign-in desktop.
+    /// Modifiers the viewer holds. On the sign-in desktop they are pressed only around each key tap, never left down.
     modifiers: BTreeSet<(u16, bool)>,
     buttons: BTreeSet<MouseButton>,
     unicode: BTreeSet<u16>,
@@ -764,6 +772,31 @@ impl<S: Sink> Tracked<S> {
         }
         Ok(())
     }
+    /// The owner's desktop: a key goes down and up when the person's does, so Alt+Tab, the Windows key by itself,
+    /// Ctrl with the mouse and a key held in a game work as at the computer.
+    fn hold(&mut self, key: (u16, bool), down: bool) -> Result<(), HostError> {
+        let is_modifier = modifier(key.0, key.1);
+        if !down {
+            self.modifiers.remove(&key);
+            if self.keys.contains(&key) {
+                self.live_send(Event::Scan(key.0, key.1, false))?;
+                self.keys.remove(&key);
+            }
+            return Ok(());
+        }
+        if !is_modifier {
+            // Held since before Windows came to this desktop: down now, before the key it goes with.
+            for (scan, ext) in self.modifiers.clone() {
+                if self.keys.insert((scan, ext)) {
+                    self.live_send(Event::Scan(scan, ext, true))?;
+                }
+            }
+        } else {
+            self.modifiers.insert(key);
+        }
+        self.keys.insert(key);
+        self.live_send(Event::Scan(key.0, key.1, true))
+    }
     fn process(&mut self, sequence: u64, input: &Input, now: u64) -> Result<(), HostError> {
         let result = (|| {
             if self.ended.is_some()
@@ -797,6 +830,19 @@ impl<S: Sink> Tracked<S> {
                     down,
                 } => {
                     let key = (*scan_code, *extended);
+                    if self.sink.holds_keys() {
+                        return self.hold(key, *down);
+                    }
+                    // Held on the owner's desktop when Windows left it: let go before anything is pressed here.
+                    if *down {
+                        for (scan, ext) in self.keys.clone() {
+                            self.live_send(Event::Scan(scan, ext, false))?;
+                            self.keys.remove(&(scan, ext));
+                        }
+                    } else if self.keys.contains(&key) {
+                        self.live_send(Event::Scan(key.0, key.1, false))?;
+                        self.keys.remove(&key);
+                    }
                     if modifier(*scan_code, *extended) {
                         // Shift, Ctrl, Alt and Windows are remembered, not pressed: a password screen never needs one
                         // held on its own, and nothing may be left down when Windows leaves this desktop on sign-in.
@@ -822,9 +868,6 @@ impl<S: Sink> Tracked<S> {
                             self.live_send(Event::Scan(scan, ext, false))?;
                             self.keys.remove(&(scan, ext));
                         }
-                    } else if self.keys.contains(&(*scan_code, *extended)) {
-                        self.live_send(Event::Scan(*scan_code, *extended, false))?;
-                        self.keys.remove(&(*scan_code, *extended));
                     }
                 }
                 Input::Button { button, down } => {
@@ -855,7 +898,10 @@ impl<S: Sink> Tracked<S> {
                     for unit in text.encode_utf16() {
                         // A character the layout has is pressed as its key (with Shift if needed), as a person types
                         // it; Unicode keys in a burst can all arrive as the latest character in some apps.
-                        if let Some(key) = self.sink.layout_key(unit) {
+                        // Not while a key is held: a held Shift or Ctrl would change it.
+                        if let Some(key) =
+                            self.sink.layout_key(unit).filter(|_| self.keys.is_empty())
+                        {
                             let shift = (SHIFT_SCAN, false);
                             let pressed = (key.scan, key.extended);
                             if key.shift {
@@ -1448,6 +1494,8 @@ mod tests {
         /// A one-key layout for the text tests: 'a' (scan 0x1e) and 'A' (with Shift); everything else is Unicode.
         layout_keys: bool,
         shown: String,
+        /// Whether the owner's own desktop is shown, where keys are held.
+        desktop: Arc<AtomicBool>,
     }
     impl Sink for TestSink {
         fn layout(&self) -> Result<Layout, HostError> {
@@ -1455,6 +1503,9 @@ mod tests {
         }
         fn display_id(&self) -> String {
             self.shown.clone()
+        }
+        fn holds_keys(&self) -> bool {
+            self.desktop.load(Ordering::Acquire)
         }
         fn layout_key(&self, unit: u16) -> Option<beacon_remote_session::text_keys::LayoutKey> {
             (self.layout_keys && (unit == 'a' as u16 || unit == 'A' as u16)).then_some(
@@ -1513,6 +1564,7 @@ mod tests {
             expire_after_down: None,
             layout_keys: false,
             shown: crate::signin_capture::DISPLAY.into(),
+            desktop: Arc::new(AtomicBool::new(false)),
         };
         (Tracked::new(sink, gate.clone(), 1000).unwrap(), gate)
     }
@@ -1814,6 +1866,74 @@ mod tests {
         ] {
             assert!(!delivered_across_a_switch(aimed));
         }
+    }
+    #[test]
+    fn on_the_owners_desktop_keys_are_held_and_let_go_when_windows_leaves_it() {
+        let (mut state, _gate) = fixture();
+        state.sink.desktop.store(true, Ordering::Release);
+        let key = |scan_code, extended, down| Input::Key {
+            scan_code,
+            extended,
+            down,
+        };
+        let (alt, tab, win) = ((0x38, false), (0x0f, false), (0x5b, true));
+        let mut at = 0;
+        let mut press = |state: &mut Tracked<TestSink>, (scan, ext): (u16, bool), down| {
+            at += 1;
+            state.process(at, &key(scan, ext, down), 1000 + at).unwrap();
+        };
+        // The Windows key by itself; then Alt stays down while Tab is pressed twice.
+        press(&mut state, win, true);
+        press(&mut state, win, false);
+        press(&mut state, alt, true);
+        for _ in 0..2 {
+            press(&mut state, tab, true);
+            press(&mut state, tab, false);
+        }
+        assert!(state.held());
+        press(&mut state, alt, false);
+        assert!(!state.held());
+        let scan = |(scan, ext), down| Event::Scan(scan, ext, down);
+        assert!(
+            std::mem::take(&mut *state.sink.events.lock().unwrap())
+                == [
+                    scan(win, true),
+                    scan(win, false),
+                    scan(alt, true),
+                    scan(tab, true),
+                    scan(tab, false),
+                    scan(tab, true),
+                    scan(tab, false),
+                    scan(alt, false),
+                ]
+        );
+        // The administrator prompt comes while Alt is down: Alt goes up before the first key there, which is one tap.
+        press(&mut state, alt, true);
+        state.sink.desktop.store(false, Ordering::Release);
+        press(&mut state, tab, true);
+        assert!(!state.held());
+        press(&mut state, alt, false);
+        // Back on the desktop, nothing is remembered from before.
+        state.sink.desktop.store(true, Ordering::Release);
+        press(&mut state, tab, true);
+        press(&mut state, tab, false);
+        assert!(
+            state.sink.events.lock().unwrap().as_slice()
+                == [
+                    scan(alt, true),
+                    scan(alt, false),
+                    scan(alt, true),
+                    scan(tab, true),
+                    scan(tab, false),
+                    scan(alt, false),
+                    scan(tab, true),
+                    scan(tab, false),
+                ]
+        );
+        // Nothing heard for a while: whatever is held is let go.
+        press(&mut state, alt, true);
+        state.poll(1000 + 100 + super::IDLE);
+        assert!(!state.held());
     }
     #[test]
     fn enter_is_a_complete_tap_so_nothing_is_left_held_when_signing_in_leaves_the_desktop() {

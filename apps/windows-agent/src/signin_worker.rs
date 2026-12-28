@@ -453,6 +453,13 @@ fn confirm(at: std::time::Instant, console: u32, user: Option<String>, sign_in: 
     }
 }
 
+/// This thread follows the user's own desktop now, not the sign-in screen or Windows' administrator prompt.
+pub(crate) fn on_user_desktop() -> bool {
+    follow_input_desktop();
+    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    object_name(desktop).is_some_and(|name| name.eq_ignore_ascii_case("Default"))
+}
+
 fn on_owner_input_desktop(console: u32) -> bool {
     if !owner_desktop_console(console) {
         if !owner_arrives(console) {
