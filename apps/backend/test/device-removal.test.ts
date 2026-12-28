@@ -17,6 +17,7 @@ import {
   heartbeatMessage,
   removalOrderMessage,
   uninstallMessage,
+  receiptMessage,
 } from "../../../packages/protocol/src/index.js";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -167,8 +168,80 @@ test(
       assert.equal((await beat(other.privateKey)).statusCode, 401);
       assert.equal((await done(other.privateKey)).statusCode, 401);
 
-      // It confirms once removed; afterwards it is simply a revoked computer.
       assert.equal((await done()).statusCode, 200);
+      assert.equal((await beat()).json().uninstall, true);
+      const notices = async () =>
+        (
+          await pool.query(
+            "SELECT 1 FROM account_notices WHERE account_id=$1 AND kind='computer-removed'",
+            [owner.id],
+          )
+        ).rowCount;
+      assert.equal(await notices(), 0);
+      let challenge = randomUUID();
+      const receipt = (
+        stage: "incomplete" | "finalizing" | "verified",
+        key = keys.privateKey,
+        requestedAt = Number(instruction.json().removal.requestedAt),
+      ) => {
+        const r = {
+          version: 2 as const,
+          machineId: machine,
+          timestamp: Date.now(),
+          nonce: stage === "verified" ? challenge : randomUUID(),
+          stage,
+          requestedAt,
+        };
+        return app.inject({
+          method: "POST",
+          url: "/api/agent/removal-receipt",
+          payload: { ...r, signature: signWith(key, receiptMessage(r)) },
+        });
+      };
+      assert.equal(
+        (await receipt("incomplete", other.privateKey)).statusCode,
+        401,
+      );
+      assert.equal(
+        (await receipt("incomplete", keys.privateKey, 1)).statusCode,
+        409,
+      );
+      assert.equal((await receipt("verified")).statusCode, 409);
+      assert.equal((await receipt("incomplete")).statusCode, 200);
+      const first = await receipt("finalizing");
+      assert.equal(first.statusCode, 200);
+      assert.equal((await receipt("verified")).statusCode, 409);
+      challenge = first.json().challenge;
+      await pool.query(
+        "UPDATE machines SET removal_deadline=now()-interval '1 second' WHERE id=$1",
+        [machine],
+      );
+      assert.equal((await receipt("verified")).statusCode, 409);
+      const pending = await app.inject({
+        method: "GET",
+        url: "/api/machines",
+        headers: owner.headers,
+      });
+      assert.equal(pending.json().machines[0].removalStage, "unknown");
+      const next = await receipt("finalizing");
+      assert.notEqual(next.json().challenge, challenge);
+      assert.equal((await receipt("verified")).statusCode, 409);
+      assert.equal(await notices(), 0);
+      challenge = next.json().challenge;
+      for (const response of await Promise.all([
+        receipt("verified"),
+        receipt("verified"),
+      ]))
+        assert.equal(response.statusCode, 200);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM audit_events WHERE machine_id=$1 AND action='machine.uninstalled'",
+            [machine],
+          )
+        ).rowCount,
+        1,
+      );
       assert.equal((await beat()).statusCode, 401);
       const listed = await app.inject({
         method: "GET",
@@ -177,11 +250,13 @@ test(
       });
       const row = listed.json().machines[0];
       assert.equal(row.uninstallPending, false);
+      assert.equal(row.removalStage, "verified");
+      assert.equal(await notices(), 1);
       assert.notEqual(row.uninstalledAt, null);
 
       // Removed at the device itself: it leaves the list, its sessions are over, and saying it twice changes nothing.
       await pool.query(
-        "UPDATE machines SET revoked_at=NULL,uninstalled_at=NULL,uninstall_requested_at=NULL WHERE id=$1",
+        "UPDATE machines SET removal_stage=NULL,revoked_at=NULL,uninstalled_at=NULL,uninstall_requested_at=NULL WHERE id=$1",
         [machine],
       );
       assert.equal((await beat()).statusCode, 200);

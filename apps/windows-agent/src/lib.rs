@@ -1061,8 +1061,11 @@ fn watch_for_removal(rejected: &Identity) {
     }
     let machine = rejected.machine_id.clone();
     std::thread::spawn(move || {
-        while load_identity().is_ok_and(|identity| identity.machine_id == machine) {
-            if ask_for_removal().unwrap_or(false) {
+        while let Ok(id) = load_identity() {
+            if id.machine_id != machine {
+                break;
+            }
+            if ask_for_removal(&id).is_ok() {
                 remove_this_computer(&machine);
                 break;
             }
@@ -1090,8 +1093,7 @@ fn keep_server_key(machine: &str, key: &[u8]) -> bool {
     })
 }
 
-fn ask_for_removal() -> Result<bool, HostError> {
-    let identity = load_identity()?;
+fn ask_for_removal(identity: &Identity) -> Result<u64, HostError> {
     let server = validate_server(&identity.server)?;
     let key = SigningKey::from_bytes(&identity.secret_key);
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
@@ -1115,7 +1117,13 @@ fn ask_for_removal() -> Result<bool, HostError> {
         nonce: &nonce,
         server_key: kept.get(),
     };
-    Ok(removal::read_answer(answer).is_some_and(|answer| asked.ordered(&answer)))
+    let bytes = removal::read_answer(answer).ok_or("Missing removal order")?;
+    if !asked.ordered(&bytes) {
+        return Err("Invalid removal order".into());
+    }
+    serde_json::from_slice::<serde_json::Value>(&bytes)?["removal"]["requestedAt"]
+        .as_u64()
+        .ok_or_else(|| "Missing order time".into())
 }
 
 /// Tells the server that this computer is removed, signed with its own key. `Ok(false)`: the server does not wait for it.
@@ -1163,13 +1171,12 @@ pub fn resume_removal() -> bool {
     }
 }
 
-/// Whether the installed uninstaller ends with `removal-finish`: setup since ADR 0081 notes that in its Apps entry.
 #[cfg(windows)]
-fn uninstaller_finishes() -> bool {
+fn supports_receipts() -> bool {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BeaconRemote");
-    let name = wide("BeaconRemovalStep");
+    let name = wide("BeaconReceiptVersion");
     let mut value = [0u16; 8];
     let mut size = std::mem::size_of_val(&value) as u32;
     let status = unsafe {
@@ -1183,81 +1190,146 @@ fn uninstaller_finishes() -> bool {
             &mut size,
         )
     };
-    status == 0 && value[..2] == [u16::from(b'1'), 0]
+    status == 0 && value[..2] == [u16::from(b'2'), 0]
 }
 
-/// Removes Beacon Remote from this computer: the installed copy through its own uninstaller (which says so on screen),
-/// otherwise just this computer's saved sign-in. Only Beacon-owned files are touched.
 fn remove_this_computer(machine: &str) {
-    if let Ok(path) = state_path() {
-        let _ = fs::write(path.with_file_name(REMOVAL_ORDERED), machine);
+    #[cfg(windows)]
+    if !supports_receipts() {
+        return;
     }
-    let uninstaller = std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            exe.parent()
-                .map(|dir| dir.join("Uninstall Beacon Remote.exe"))
-        })
-        .filter(|path| path.is_file());
-    match uninstaller {
-        Some(path) => {
-            // An older uninstaller (an update replaces the programs, not it) deletes everything without a last question,
-            // so the server has to be told now.
-            #[cfg(windows)]
-            if !uninstaller_finishes() {
-                if let Ok(identity) = load_identity() {
-                    let _ = confirm_removal(&identity);
-                }
-            }
-            let _ = std::process::Command::new(path)
-                .args(["--uninstall", "--removed-by-owner"])
-                .spawn();
-        }
-        None => {
-            if let Ok(identity) = load_identity() {
-                let _ = confirm_removal(&identity);
-            }
-            for path in [state_path(), access_path()].into_iter().flatten() {
-                let _ = fs::remove_file(path);
-            }
-            if let Ok(path) = state_path() {
-                let _ = fs::remove_file(path.with_file_name(REMOVAL_ORDERED));
-            }
-        }
+    if !load_identity().is_ok_and(|id| id.machine_id == machine) {
+        return;
+    }
+    let Ok(path) = state_path() else {
+        return;
+    };
+    if fs::write(path.with_file_name(REMOVAL_ORDERED), machine).is_err() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let path = exe.with_file_name("Uninstall Beacon Remote.exe");
+    if path.is_file() {
+        let _ = std::process::Command::new(path)
+            .args(["--uninstall", "--removed-by-owner"])
+            .spawn();
     }
 }
 
-/// The uninstaller's last question, when only this program and the saved sign-in are left (ADR 0081): are this computer's
-/// services gone, and does the server know? The services remove themselves on their own signed order; this waits a while
-/// for them. An error means "not yet": the uninstaller then keeps what is needed to ask again at the next sign-in.
-fn finish_removal() -> Result<(), HostError> {
-    // Nothing that can be read: there is no pairing left to finish.
-    let Ok(identity) = load_identity() else {
-        return Ok(());
-    };
-    #[cfg(windows)]
+fn removal_receipt(
+    identity: &Identity,
+    requested: u64,
+    stage: &str,
+    nonce: uuid::Uuid,
+) -> Result<serde_json::Value, HostError> {
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let message = format!(
+        "beacon-remote:uninstall:v2\n{}\n{requested}\n{stage}\n{timestamp}\n{nonce}",
+        identity.machine_id
+    );
+    let key = SigningKey::from_bytes(&identity.secret_key);
+    Ok(
+        serde_json::json!({"version":2,"machineId":identity.machine_id,"requestedAt":requested,
+        "stage":stage,"timestamp":timestamp,"nonce":nonce.to_string(),"signature":STANDARD.encode(key.sign(message.as_bytes()).to_bytes())}),
+    )
+}
+
+// A receipt is only prepared for installed setup, after the ordinary host payload is gone.
+// This guards against premature CLI use. A local process controlling this pairing is still trusted.
+#[cfg(windows)]
+fn check_finalizer_context() -> Result<(), HostError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
+    if unsafe { GetFileType(std::io::stdout().as_raw_handle()) } != FILE_TYPE_PIPE {
+        return Err("Setup receipt pipe required".into());
+    }
+    let local = std::env::var_os("LOCALAPPDATA").ok_or("Missing profile")?;
+    let folder = PathBuf::from(local).join("Programs").join("Beacon Remote");
+    if !supports_receipts()
+        || std::env::current_exe()? != folder.join("beacon-remote-agent.exe")
+        || !folder.join("Uninstall Beacon Remote.exe").is_file()
     {
-        let started = std::time::Instant::now();
-        while signin_endpoint::installed(&identity.machine_id)
-            || availability::installed(&identity.machine_id)
+        return Err("Installed setup required".into());
+    }
+    for file in [
+        "beacon-remote-host.exe",
+        "beacon-remote-session.exe",
+        "manifest.json",
+        "previous",
+        "installed.json",
+        "update.log",
+    ] {
+        if folder.join(file).try_exists()? {
+            return Err("Host cleanup incomplete".into());
+        }
+    }
+    if access_path()?.try_exists()? {
+        return Err("Access settings remain".into());
+    }
+    Ok(())
+}
+
+// A marker by itself is never authority. Recheck the server order against the current DPAPI pairing.
+fn removal_step(finalizing: bool) -> Result<(), HostError> {
+    let identity = load_identity()?;
+    let marker = fs::read_to_string(state_path()?.with_file_name(REMOVAL_ORDERED))?;
+    if marker != identity.machine_id {
+        return Err("Pairing changed".into());
+    }
+    let requested = ask_for_removal(&identity)?;
+    let endpoint = validate_server(&identity.server)?.join("/api/agent/removal-receipt")?;
+    if finalizing {
+        #[cfg(windows)]
         {
-            if started.elapsed() > Duration::from_secs(90) {
-                return Err("The services of this computer are still being removed".into());
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
-    }
-    let mut tries = 0;
-    loop {
-        match confirm_removal(&identity) {
-            Ok(_) => return Ok(()),
-            Err(error) if tries >= 5 => return Err(error),
-            Err(_) => {
-                tries += 1;
-                std::thread::sleep(Duration::from_secs(2));
+            check_finalizer_context()?;
+            let started = std::time::Instant::now();
+            while !signin_endpoint::removal_complete(&marker)?
+                || !availability::removal_complete(&marker)?
+            {
+                if started.elapsed() > Duration::from_secs(90) {
+                    return Err("Service cleanup incomplete".into());
+                }
+                std::thread::sleep(Duration::from_secs(1));
             }
         }
     }
+    if load_identity()?.machine_id != marker {
+        return Err("Pairing changed".into());
+    }
+    let stage = if finalizing {
+        "finalizing"
+    } else {
+        "incomplete"
+    };
+    let response = client()?
+        .post(endpoint.clone())
+        .json(&removal_receipt(
+            &identity,
+            requested,
+            stage,
+            uuid::Uuid::new_v4(),
+        )?)
+        .send()?;
+    let status = response.status();
+    let reply = response.json::<serde_json::Value>()?;
+    if !status.is_success() || reply["ok"] != true {
+        return Err("Server did not accept removal progress".into());
+    }
+    if finalizing {
+        let challenge = uuid::Uuid::parse_str(
+            reply["challenge"]
+                .as_str()
+                .ok_or("Missing completion challenge")?,
+        )?;
+        // The private key never leaves this process. Only the one-use envelope travels over the setup pipe.
+        println!(
+            "{}",
+            serde_json::json!({"endpoint":endpoint.as_str(),"receipt":removal_receipt(&identity,requested,"verified",challenge)?})
+        );
+    }
+    Ok(())
 }
 
 /// Restarts Windows after 30 seconds. Windows shows the countdown, and `shutdown /a` cancels it.
@@ -1330,7 +1402,9 @@ pub fn cli() -> Result<(), HostError> {
             Ok(())
         }
         // Started by the uninstaller after the owner removed this computer; does nothing to an ordinary installation.
-        "removal-finish" => finish_removal(),
+        "removal-check" => removal_step(false),
+        "removal-prepare" => removal_step(true),
+        "removal-finish" => Err("Update setup to verify final cleanup".into()),
         // Started by the uninstaller when its person removes Beacon Remote here: the computer leaves the owner's list.
         // An error means that the server could not be told.
         "leave" => match load_identity() {

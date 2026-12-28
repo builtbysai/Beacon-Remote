@@ -167,6 +167,45 @@ pub(crate) fn install() -> Result<(), HostError> {
     Ok(())
 }
 
+/// A reboot-deferred DLL is still present. Never infer absence from denied access.
+pub(crate) fn removed() -> Result<bool, HostError> {
+    use windows_sys::Win32::System::Registry::{RegOpenKeyExW, KEY_QUERY_VALUE};
+    let mut key = null_mut();
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            wide(&class_key()).as_ptr(),
+            0,
+            KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+            &mut key,
+        )
+    };
+    if status == 0 {
+        unsafe { RegCloseKey(key) };
+        return Ok(false);
+    }
+    if status != 2 {
+        return Err(io::Error::from_raw_os_error(status as i32).into());
+    }
+    let root = root()?;
+    if !root.try_exists()? {
+        return Ok(true);
+    }
+    availability::reject_reparse(&root)?;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            availability::reject_reparse(&entry.path())?;
+            if entry.path().join(FILE).try_exists()? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// After the last sign-in installation is gone.
 pub(crate) fn remove() -> Result<(), HostError> {
     unregister(HKEY_LOCAL_MACHINE, &class_key())?;

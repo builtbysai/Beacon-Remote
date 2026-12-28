@@ -32,9 +32,17 @@ export function DeviceActions({
     return (
       <div className="inspector-revoke">
         <p className="note">
-          {machine.uninstalledAt
-            ? "Beacon Remote was removed from this device."
-            : "Access ended. Beacon Remote uninstalls when the device is online."}
+          {machine.removalStage === "verified"
+            ? "This device reported that Beacon Remote was removed."
+            : machine.removalStage === "unknown"
+              ? "Access ended. Final cleanup status is unknown."
+              : machine.uninstalledAt
+                ? "Access ended. Cleanup was not verified."
+                : machine.removalStage === "finalizing"
+                  ? "Access ended. Waiting for final file deletion to be confirmed."
+                  : machine.removalStage === "incomplete"
+                    ? "Access ended. Cleanup is incomplete."
+                    : "Access ended. Waiting for the device to come online and confirm cleanup."}
         </p>
         <div className="actions">{clear}</div>
       </div>
@@ -56,8 +64,8 @@ export function DeviceActions({
           action === "disconnect"
             ? "Session ended"
             : result.online
-              ? "Removal started. Beacon Remote is uninstalling itself."
-              : "Access ended. Beacon Remote uninstalls when the device is online.",
+              ? "Access ended. Waiting for cleanup confirmation."
+              : "Access ended. Removal is pending until the device reconnects.",
         );
         await onChanged();
       }
