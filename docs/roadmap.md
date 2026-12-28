@@ -15,8 +15,8 @@ Quality over feature count: finish and prove what exists before adding to it.
 ## Now: one release
 
 Merged on December 28, not live yet: health and power (357), these documents (358), taking over from a vanished viewer
-(359), empty files and full disks (360), staying online (361), owner removal with a signed completion (362) and connection
-details (363).
+(359), empty files and full disks (360), staying online (361), owner removal with a signed completion (362), connection
+details (363) and a picture that gives way on a weak direct line (364).
 
 1. One signed build from the merged commit; try it on the virtual PC.
 2. Website and server, then the Windows and Android apps. Put a dated record in [deployment](deployment.md).
@@ -25,7 +25,6 @@ details (363).
 
 | What                                                                                       | Why                                                          |
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| Say whether 364, 354 and 355 should follow                                                 | They are not part of this release                            |
 | Say what Allow and Deny on the phone should cover                                          | Windows and app prompts only, or something else; not started |
 | On the PC: Go online, let it uninstall, install the new release, approve it in the browser | It was removed from the account on December 28               |
 | Sign in to Google once and save one file                                                   | Accepts 355                                                  |
@@ -44,7 +43,7 @@ In this order. Effort: S up to a day, M a few days, L more.
 | 2   | Take over after a lost connection | 359, merged           | Wi-Fi to mobile, sleep, restart and browser crash on real devices   | A new browser of the owner takes over at once; a revoked session never returns                         | M      |
 | 3   | Files that always arrive          | 360, merged           | Resume a list and a phone's file after a drop, between running apps | Equal checksums after a drop; conflicts, a full disk and Cancel are handled                            | M      |
 | 4   | A new baseline                    | Not started           | Measure the release above on the virtual PC, then a real one        | Median and p95 for first picture, keystroke, reconnect, CPU, memory and bit rate; one viewer and three | S      |
-| 5   | Adaptive picture                  | 364, open             | Review it and measure on a weak direct line                         | At 1 Mbit/s with 5 % loss the picture stays and input answers within a second                          | M      |
+| 5   | Adaptive picture                  | 364, merged           | Measure it on a weak direct line                                    | At 1 Mbit/s with 5 % loss the picture stays and input answers within a second                          | M      |
 | 6   | Connection details                | 363, merged           | Compare it with the list on the right                               | Route, delay, bit rate, loss, frames, decode time, last reconnect                                      | S      |
 | 7   | One capture for several viewers   | Not started           | Decide the design after the baseline                                | Three viewers cost under 1.3 times one; each keeps its own permission and quality                      | L      |
 | 8   | Graphics card pipeline            | Partly built          | Use the baseline to find what is worth changing                     | Fewer copies and a safe fallback, shown by numbers                                                     | M      |
