@@ -513,7 +513,8 @@ impl SignInListener {
         worker: BorrowedHandle<'_>,
         console: u32,
     ) -> io::Result<SignInChannel> {
-        self.accept_peer(worker, console, Duration::from_secs(2), false)
+        // Starting the stand-in program takes longer than two seconds on a busy computer.
+        self.accept_peer(worker, console, Duration::from_secs(15), false)
     }
     pub fn create() -> io::Result<Self> {
         if !is_system(unsafe { GetCurrentProcess() })? {

@@ -1,7 +1,7 @@
 # Beacon Remote development workspace
 
-> **Start here:** the [roadmap](roadmap.md) is the one current plan; its "Handoff for the next agent" section says what
-> is live, what is in flight and how to release. Dated checkpoints are in [history](history/README.md); where anything
+> **Start here:** the [roadmap](roadmap.md) is the one current plan; its last sections say
+> how to work and release. Dated checkpoints are in [history](history/README.md); where anything
 > disagrees with the roadmap, the roadmap wins.
 
 Beacon Remote is the remote access product. This checkout is D:/Dev/Beacon-Remote. Start each change on a new branch from `origin/main`; source publication does not establish release acceptance.
