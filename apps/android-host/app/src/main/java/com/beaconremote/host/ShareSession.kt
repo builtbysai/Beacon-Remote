@@ -758,7 +758,10 @@ class ShareSession(
         Log.i("BeaconHost", "Input channel opened for an approved control request")
         control = RemoteControl(channel, grant.id, screenWidth, screenHeight, {
             permitted() && canShare(generation) && localActionsAllowed()
-        }, { uri -> files?.sendFile(uri) { reason -> if (reason.isNotEmpty()) Log.i("BeaconHost", "Copied file not offered: $reason") } }, onTalk = ::setTalk) { active -> post { if (viewer.owns(generation)) onControl(active) } }.also { it.start() }
+        }, mayTouch = {
+            // Let in by hand, they stay out of this app's screens; the owner's own trusted access already has them.
+            !permissions.asking && (unattended || !BeaconApp.ownScreenInFront)
+        }, offerFile = { uri -> files?.sendFile(uri) { reason -> if (reason.isNotEmpty()) Log.i("BeaconHost", "Copied file not offered: $reason") } }, onTalk = ::setTalk) { active -> post { if (viewer.owns(generation)) onControl(active) } }.also { it.start() }
     }
 
     private fun localActionsAllowed(): Boolean = Identity(context).let { identity ->

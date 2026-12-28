@@ -2404,7 +2404,7 @@ export function LiveView({
               Message
             </p>
           )}
-          {(driveReady || printReady) && (
+          {printReady && (
             <p className="viewer-group" data-g="files" data-label>
               Files
             </p>
@@ -2454,7 +2454,7 @@ export function LiveView({
             <button
               data-dup
               data-g="view"
-              className="secondary viewer-sound"
+              className="viewer-control"
               aria-pressed={soundOn}
               title="Hear what is playing on the remote computer"
               onClick={() => {
@@ -3044,6 +3044,7 @@ export function LiveView({
               driveReady ||
               permissionView.options.includes("files")) && (
               <button
+                data-dup={fileReady || driveReady || undefined}
                 data-g="files"
                 className="viewer-control"
                 title="Files and folders"

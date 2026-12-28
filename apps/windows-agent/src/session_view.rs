@@ -18,7 +18,8 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-        DeleteObject, EndPaint, FillRect, InvalidateRect, SelectObject, PAINTSTRUCT, SRCCOPY,
+        DeleteObject, EndPaint, FillRect, InvalidateRect, RedrawWindow, SelectObject, PAINTSTRUCT,
+        RDW_ALLCHILDREN, RDW_INVALIDATE, SRCCOPY,
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
@@ -693,7 +694,8 @@ unsafe extern "system" fn procedure(
                 }
                 _ => {}
             }
-            InvalidateRect(window, null(), 0);
+            // The buttons too: the choice that was left has to go dark.
+            RedrawWindow(window, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
             return 0;
         }
         WM_DESTROY => {

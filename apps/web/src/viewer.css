@@ -553,18 +553,8 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
-.live-view .viewer-actions .viewer-sound {
-  display: flex;
-  align-items: center;
-  min-height: 38px;
-  padding: 0 14px;
-  border: 1px solid var(--v-line);
-  border-radius: 9px;
-  background: var(--v-raise);
-  color: var(--v-text);
-  font-weight: 600;
-}
 .live-view .viewer-scale {
+  margin: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -911,11 +901,6 @@
   border-radius: 999px;
   font-size: 14px;
   font-weight: 700;
-}
-.live-view .viewer-actions .viewer-sound {
-  min-height: 46px;
-  border: 0;
-  border-radius: 999px;
 }
 .live-view .viewer-scale select,
 .live-view .viewer-actions input[type="text"],

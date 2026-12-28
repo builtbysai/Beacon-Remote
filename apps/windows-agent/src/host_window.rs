@@ -2539,6 +2539,8 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             PAIRED_HEIGHT as f32,
         );
         let scale = move |value: i32| (value as f32 * factor).round() as i32;
+        // Before the first window: whoever is connected cannot answer for the person here (ADR 0095).
+        beacon_remote_session::own_windows::local_only()?;
         let instance = GetModuleHandleW(null());
         let class = wide("BeaconRemoteHostWindow");
         let registration = WNDCLASSW {

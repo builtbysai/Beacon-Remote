@@ -559,6 +559,8 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
         let factor = GetDpiForSystem().max(96) as f32 / 96.0;
         let px = move |value: i32| (value as f32 * factor).round() as i32;
+        // Before the first window: whoever is connected cannot answer for the person here (ADR 0095).
+        beacon_remote_session::own_windows::local_only()?;
         let instance = GetModuleHandleW(null());
         let class = wide("BeaconRemoteSupportWindow");
         let registration = WNDCLASSW {

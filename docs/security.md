@@ -49,7 +49,9 @@ after peer connection and a live lease. Viewing grants confer no input access.
 `desktop:control` is a separate capability, enabled by an operator switch in the
 hosted alpha. Viewing alone grants no input authority. File reception and
 recording have separate local permission; attended helpers cannot inherit an
-owner's unattended setting. The native adapter validates the server grant and
+owner's unattended setting. A connected person's own presses are ignored by the
+windows that ask for or change permission
+([ADR 0095](decisions/0095-nobody-allows-their-own-request.md)). The native adapter validates the server grant and
 local permission before creating a lease.
 
 A matching attended helper may preserve an ongoing approval through a short
