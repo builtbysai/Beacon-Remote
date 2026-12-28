@@ -164,6 +164,9 @@ struct State {
         Option<JoinHandle<Result<beacon_remote_agent::signin_endpoint::Status, HostError>>>,
     /// Whether this run already brought the "finish the update" step forward (review R13): once per run.
     repair_offered: bool,
+    /// That step waits to start until this window is in front. Windows puts a prompt from a program behind others on the
+    /// taskbar only, where it runs out unseen.
+    repair_due: bool,
     /// Whether the session page currently open saw an actual session (not only a request that was declined or
     /// expired): only then may "lock when a remote session ends" lock Windows.
     session_ran: bool,
@@ -1474,13 +1477,21 @@ impl State {
                     self.controls();
                 }
                 restore(window);
-                // The update's one remaining step starts by itself (review R13): Windows shows its administrator
-                // prompt now instead of waiting for someone to find Repair. Declining leaves the note and Repair.
-                if self.unattended_job.is_none() && self.access_job.is_none() {
-                    self.start_after_setup = None;
-                    self.unattended_job =
-                        Some(thread::spawn(beacon_remote_agent::signin_endpoint::repair));
-                }
+                self.repair_due = true;
+            }
+        }
+        // The update's one remaining step starts by itself (review R13) as soon as this window is in front, instead of
+        // waiting for someone to find the button. Declining leaves the note and the button.
+        if self.repair_due
+            && GetForegroundWindow() == window
+            && self.unattended_job.is_none()
+            && self.access_job.is_none()
+        {
+            self.repair_due = false;
+            if self.signin_health == Some(true) && self.session_page.is_null() {
+                self.start_after_setup = None;
+                self.unattended_job =
+                    Some(thread::spawn(beacon_remote_agent::signin_endpoint::repair));
             }
         }
         // Kept on the Unattended page while the services still run the previous build, so a later status report
@@ -2552,6 +2563,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             update_install: None,
             signin_check: None,
             repair_offered: false,
+            repair_due: false,
             session_ran: false,
             signin_health: None,
             signin_installed: false,

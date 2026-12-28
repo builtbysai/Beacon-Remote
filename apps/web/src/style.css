@@ -3988,6 +3988,78 @@ label {
     min-width: 200px;
   }
 }
+/* The smallest phones: light and dark are also in Settings. */
+@media (max-width: 370px) {
+  .workspace-topbar .header-end > .theme-trigger {
+    display: none;
+  }
+}
+.notifications .account-trigger {
+  position: relative;
+}
+.unread-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--red);
+}
+.notifications-list {
+  width: min(360px, calc(100vw - 24px));
+}
+.notifications-list h2,
+.notifications-list > p {
+  margin: 0;
+  padding: 10px 16px 6px;
+  font-size: 16px;
+}
+.notifications-list > p {
+  color: var(--muted);
+}
+.notifications-list ul {
+  max-height: min(420px, 60vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.notifications-list li a {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  padding: 10px 16px;
+  font-size: 15px;
+}
+.notifications-list li strong {
+  font-weight: 600;
+}
+.notifications-list li time,
+.notifications-list li span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.notifications-list li time {
+  grid-row: 1;
+  grid-column: 2;
+}
+.notifications-list li span {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.notifications-list li .is-new {
+  background: var(--accent-wash);
+}
+@media (max-width: 600px) {
+  .notifications-list {
+    position: fixed;
+    top: 68px;
+    right: 12px;
+  }
+}
 .account-popover a,
 .account-popover button {
   justify-content: flex-start;

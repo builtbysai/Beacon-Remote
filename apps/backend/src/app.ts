@@ -52,6 +52,7 @@ import { askedFrom } from "./asked-from.js";
 import { registerSessionPeople } from "./session-people.js";
 import { registerContact } from "./contact.js";
 import { registerEventLog } from "./event-log.js";
+import { registerNotifications, reportAvailability } from "./notifications.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
 import { createGoogle, type Google } from "./google.js";
@@ -257,6 +258,15 @@ export async function createApp(
     ),
   );
   registerAccountNotices(app, pool, owner, sameOrigin);
+  registerNotifications(app, pool, owner, sameOrigin);
+  // Not in the first minutes: after a long stop of this server every computer looks gone until it reports again.
+  const started = Date.now();
+  const availabilityTimer = setInterval(() => {
+    if (Date.now() - started > 6 * 60 * 1000)
+      void reportAvailability(pool, tell).catch(() => undefined);
+  }, 60 * 1000);
+  availabilityTimer.unref();
+  app.addHook("onClose", async () => clearInterval(availabilityTimer));
   registerEventLog(app, pool, owner, sameOrigin);
   registerContact(app, mailer, config.CONTACT_TO, sameOrigin);
   const signup = registerSignup(

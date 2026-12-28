@@ -25,42 +25,68 @@ type BrowserSession = {
   current: boolean;
 };
 
-function MailChoice() {
-  const [optional, setOptional] = useState<boolean | null>(null);
+/** One switch that is saved as soon as it is pressed. */
+function Choice({
+  path,
+  name,
+  label,
+}: {
+  path: string;
+  name: string;
+  label: string;
+}) {
+  const [on, setOn] = useState<boolean | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
-    api<{ optional: boolean }>("account/mail")
-      .then((result) => setOptional(result.optional))
+    api<Record<string, boolean>>(path)
+      .then((result) => setOn(result[name] === true))
       .catch(() => setError(true));
-  }, []);
+  }, [path, name]);
   async function change(next: boolean) {
     setError(false);
-    setOptional(next);
+    setOn(next);
     try {
-      await api("account/mail", { optional: next });
+      await api(path, { [name]: next });
     } catch {
-      setOptional(!next);
+      setOn(!next);
       setError(true);
     }
   }
   return (
-    <div className="quiet-panel settings-strict-identity">
-      <h2>Emails</h2>
+    <>
       <label>
         <input
           type="checkbox"
-          checked={optional ?? true}
-          disabled={optional === null}
+          checked={on ?? false}
+          disabled={on === null}
           onChange={(event) => void change(event.target.checked)}
         />
-        A computer is added or removed, or someone gets access
+        {label}
       </label>
-      <p>Security changes are always emailed.</p>
       {error && (
         <p role="alert" className="error">
           That did not work. Please try again.
         </p>
       )}
+    </>
+  );
+}
+
+function NotificationChoices() {
+  return (
+    <div className="quiet-panel settings-strict-identity">
+      <h2>Notifications</h2>
+      <Choice
+        path="notifications/settings"
+        name="status"
+        label="Tell me when a computer goes offline or comes back"
+      />
+      <Choice
+        path="account/mail"
+        name="optional"
+        label="Email me when a computer is added or removed, or someone gets access"
+      />
+      <p>Security changes are always emailed.</p>
     </div>
   );
 }
@@ -501,7 +527,7 @@ export function AccountPanels({
               <h2>Appearance</h2>
               <ThemeChoice theme={theme} onChange={onTheme} />
             </div>
-            <MailChoice />
+            <NotificationChoices />
             <DataPanel />
           </section>
           <section

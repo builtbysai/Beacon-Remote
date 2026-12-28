@@ -9,13 +9,16 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::{
-    Foundation::CloseHandle,
+    Foundation::{CloseHandle, HWND},
     Storage::FileSystem::{GetFinalPathNameByHandleW, FILE_SHARE_READ},
     System::{
         LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32},
         Threading::{GetExitCodeProcess, WaitForSingleObject},
     },
-    UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+    UI::{
+        Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+        WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+    },
 };
 
 pub(crate) const AGENT: &str = "beacon-remote-agent.exe";
@@ -58,7 +61,7 @@ impl Program {
         Ok(bytes)
     }
 
-    /// Asks Windows for administrator approval once, runs this program and waits. `None` if approval was not given,
+    /// Asks Windows for administrator approval once, in front when this program is, runs this program and waits. `None` if approval was not given,
     /// otherwise whether it succeeded.
     pub(crate) fn run_as_administrator(&self, parameters: &str) -> Option<bool> {
         let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
@@ -68,6 +71,7 @@ impl Program {
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS,
+            hwnd: own_front_window(),
             lpVerb: verb.as_ptr(),
             lpFile: file.as_ptr(),
             lpParameters: parameters.as_ptr(),
@@ -82,6 +86,18 @@ impl Program {
         let known = unsafe { GetExitCodeProcess(info.hProcess, &mut code) };
         unsafe { CloseHandle(info.hProcess) };
         Some(waited == 0 && known != 0 && code == 0)
+    }
+}
+
+/// The window in front, when it is ours. Without it Windows may leave its prompt on the taskbar.
+fn own_front_window() -> HWND {
+    let window = unsafe { GetForegroundWindow() };
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut process) };
+    if process == std::process::id() {
+        window
+    } else {
+        std::ptr::null_mut()
     }
 }
 

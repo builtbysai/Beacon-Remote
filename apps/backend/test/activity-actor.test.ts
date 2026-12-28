@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { test } from "node:test";
 import { Pool } from "pg";
 import { createApp } from "../src/app.js";
@@ -16,13 +17,15 @@ test(
     const pool = new Pool({ connectionString: url });
     await applyMigrations(pool);
     const origin = "https://remote.example.test";
+    const secret = randomBytes(32).toString("hex");
+    const machine = randomUUID();
     const app = await createApp(pool, {
       DATABASE_URL: url,
       WEB_ORIGIN: origin,
       NODE_ENV: "test",
       HOST: "127.0.0.1",
       PORT: 3024,
-      SESSION_SECRET: randomBytes(32).toString("hex"),
+      SESSION_SECRET: secret,
     });
     await app.ready();
     const person = async () => {
@@ -55,7 +58,7 @@ test(
     try {
       await pool.query(
         "INSERT INTO machines(id,account_id,name,public_key,last_seen_at) VALUES ($1,$2,'Desk',$3,now())",
-        [randomUUID(), owner.id, randomBytes(32)],
+        [machine, owner.id, randomBytes(32)],
       );
       await app.inject({
         method: "POST",
@@ -89,6 +92,52 @@ test(
       );
       assert.equal(seenByHelper.length, 1);
       assert.equal(seenByHelper[0]!.actor, null);
+
+      // Once the computer lets them in, the owner's bell says who it was; the helper's says nothing.
+      const { id } = started.json();
+      const viewer = await app.injectWS(
+        `/api/sessions/${id}/signal?role=viewer`,
+        { headers: helper.headers },
+      );
+      const computer = await app.injectWS(
+        `/api/sessions/${id}/signal?role=machine`,
+        {
+          headers: {
+            authorization: `Bearer ${createHmac(
+              "sha256",
+              Buffer.from(secret, "hex"),
+            )
+              .update(`beacon-remote:view:v1\n${id}\n${machine}\ndesktop\n0`)
+              .digest("base64url")}`,
+          },
+        },
+      );
+      const answered = once(viewer, "message", {
+        signal: AbortSignal.timeout(3000),
+      });
+      computer.send(JSON.stringify({ type: "consent", accepted: true }));
+      await answered;
+      const bell = async (who: typeof owner) =>
+        (
+          await app.inject({
+            method: "GET",
+            url: "/api/notifications",
+            headers: who.headers,
+          })
+        )
+          .json()
+          .notifications.filter(
+            (item: { kind: string }) => item.kind === "helper-connected",
+          ) as { detail: string[] }[];
+      for (let tries = 0; !(await bell(owner)).length && tries < 50; tries++)
+        await new Promise((done) => setTimeout(done, 20));
+      assert.deepEqual(
+        (await bell(owner)).map((item) => item.detail),
+        [[helper.email, "Desk"]],
+      );
+      assert.deepEqual(await bell(helper), []);
+      viewer.terminate();
+      computer.terminate();
     } finally {
       for (const who of [owner, helper])
         await pool.query("DELETE FROM accounts WHERE id=$1", [who.id]);

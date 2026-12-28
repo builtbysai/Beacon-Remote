@@ -48,7 +48,7 @@ export function createTell(
           [id, account, kind, shown, from.browser],
         )
       ).rows[0];
-      if (!owner || !mailer) return;
+      if (!owner || !mailer || "silent" in NOTICES[kind]) return;
       if ("optional" in NOTICES[kind] && !owner.optional_mail) return;
       await mailer.send({
         to: owner.email,
