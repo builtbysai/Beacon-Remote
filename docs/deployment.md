@@ -8,9 +8,18 @@ Computers accept no other key.
 The contact form needs `CONTACT_TO`, the address its messages go to, in `/etc/beacon-remote/production-media.env`. Without
 it the form says it is unavailable.
 
+December 28, third release (website, Windows and Android together): `f956a4f72fef4e1138acdc4bec4eeb3e28abb768` (main
+after PR #348: notifications on the website, ADR 0090, and the administrator prompt only with the app in front) is the
+current Remote production release. All four checks passed. Nobody was connected and no pairing code was waiting. Backup
+success, rollback tags `rollback-0bb6250f`, migration 045 applied, verify passed, about 22 seconds down, `/health` and
+`/ready` 200, no backend errors, ten health checks passed. Downloads last, all from `edee2c62`, whose app code is the
+release's, byte-identical as served. Previous manifest kept as `manifest.json.bd4aa57c`. On the lab computer the prompt
+followed the app's window coming to the front and was shown in full; that it waits while the app is behind another
+window was not reproduced there.
+
 December 28, second release (website, Windows and Android together): `0bb6250f323f7c6cfec6c6af8b4069f5cb7fd3c8` (main
-after PR #347: adding a device by one address, settings in three tabs, the event log, ADR 0088 and 0089) is the current
-Remote production release. All four checks passed. Nobody was connected and no pairing code was waiting. Backup success,
+after PR #347: adding a device by one address, settings in three tabs, the event log, ADR 0088 and 0089) came before
+it. All four checks passed. Nobody was connected and no pairing code was waiting. Backup success,
 rollback tags `rollback-6f925cd7`, migration 044 applied, verify passed, about 22 seconds down, `/health` and `/ready`
 200, no backend errors, ten health checks passed. Downloads last, all from `bd4aa57c`, whose app code is the release's.
 The files served by the site are byte-identical to the built ones. Previous manifest kept as `manifest.json.2736547c`.
