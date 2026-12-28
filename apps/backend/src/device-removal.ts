@@ -1,6 +1,7 @@
 // Disconnect now, and uninstall and remove a computer (ADR 0039). Revoking (existing route) is the third action.
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
+import type { Push } from "./push.js";
 import type { Tell } from "./account-notices.js";
 import { z } from "zod";
 import {
@@ -26,6 +27,7 @@ export function registerDeviceRemoval(
   endRelationshipSessions: (relationships: string[]) => Promise<void>,
   syncTeam: (pool: Pool, owner: string) => Promise<string[]>,
   tell: Tell,
+  push: Push | null = null,
 ) {
   const limit = { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } };
 
@@ -71,8 +73,10 @@ export function registerDeviceRemoval(
         lan_key: string | null;
         public_ip_hash: string | null;
         online: boolean;
+        push: boolean;
       }>(
-        `SELECT macs,lan_key,public_ip_hash,COALESCE(last_seen_at>now()-interval '45 seconds',false) AS online
+        `SELECT macs,lan_key,public_ip_hash,COALESCE(last_seen_at>now()-interval '45 seconds',false) AS online,
+           EXISTS (SELECT 1 FROM push_registrations p WHERE p.machine_id=machines.id) AS push
          FROM machines WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL AND support_link_id IS NULL FOR UPDATE`,
         [path.data.id, account],
       );
@@ -92,6 +96,17 @@ export function registerDeviceRemoval(
       if (recent.rowCount) {
         await client.query("ROLLBACK");
         return reply.code(429).send({ error: "Wake already requested" });
+      }
+      // A phone is woken through its push address, not by another computer on its network.
+      if (push && row.push) {
+        await client.query(
+          "INSERT INTO audit_events(account_id,machine_id,action) VALUES ($1,$2,'machine.wake.requested')",
+          [account, path.data.id],
+        );
+        await client.query("COMMIT");
+        return (await push.wake(path.data.id))
+          ? { ok: true, via: null }
+          : reply.code(409).send({ error: "Could not reach it" });
       }
       const neighbour = row.macs?.length
         ? await client.query<{ id: string; name: string }>(

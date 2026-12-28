@@ -52,6 +52,7 @@ import { askedFrom } from "./asked-from.js";
 import { registerSessionPeople } from "./session-people.js";
 import { registerContact } from "./contact.js";
 import { registerEventLog } from "./event-log.js";
+import { createPush, readPushKey, registerPush, type Push } from "./push.js";
 import { registerNotifications, reportAvailability } from "./notifications.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
@@ -85,6 +86,7 @@ export async function createApp(
   options: {
     mailer?: Mailer | null;
     google?: Google | null;
+    push?: Push;
     leaked?: LeakCheck;
   } = {},
 ) {
@@ -313,6 +315,13 @@ export async function createApp(
     (reply) => reply.clearCookie("remote_session", { path: "/" }),
     fresh,
   );
+  const push =
+    options.push ??
+    (config.PUSH_KEY
+      ? createPush(pool, readPushKey(config.PUSH_KEY), (reason) =>
+          app.log.warn({ reason }, "A phone could not be woken"),
+        )
+      : null);
   const sessionRequests = await registerSessions(
     app,
     pool,
@@ -320,7 +329,9 @@ export async function createApp(
     accountOrGuest,
     guests,
     tell,
+    (machineId) => void push?.wake(machineId),
   );
+  registerPush(app, pool, signedByMachine);
 
   const signRemoval = createRemovalSigner(config);
   registerRemovalKey(app, config);
@@ -387,6 +398,7 @@ export async function createApp(
     sessionRequests.endRelationshipSessions,
     syncTeam,
     tell,
+    push,
   );
 
   app.get("/health", async () => ({ status: "ok", service: "beacon-remote" }));
@@ -574,7 +586,9 @@ export async function createApp(
        (m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false) AND COALESCE(cardinality(m.macs),0)>0
          AND EXISTS (SELECT 1 FROM machines v WHERE v.account_id=m.account_id AND v.id<>m.id AND v.revoked_at IS NULL
            AND v.support_link_id IS NULL AND v.lan_key=m.lan_key AND v.public_ip_hash=m.public_ip_hash
-           AND v.last_seen_at>now()-interval '45 seconds')) AS "canWake",
+           AND v.last_seen_at>now()-interval '45 seconds')
+         OR ($2 AND m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
+           AND EXISTS (SELECT 1 FROM push_registrations p WHERE p.machine_id=m.id))) AS "canWake",
        (m.uninstall_requested_at IS NOT NULL AND m.uninstalled_at IS NULL) AS "uninstallPending",
        m.uninstalled_at AS "uninstalledAt",
        CASE WHEN m.revoked_at IS NULL AND b.last_seen_at>now()-interval '45 seconds'
@@ -582,7 +596,7 @@ export async function createApp(
        FROM machines m LEFT JOIN machine_access a ON a.machine_id=m.id
        LEFT JOIN boot_agents b ON b.machine_id=m.id
        WHERE m.account_id=$1 AND (m.revoked_at IS NULL OR m.cleared_at IS NULL OR m.cleared_at<m.revoked_at) ORDER BY m.created_at`,
-      [account],
+      [account, push !== null],
     );
     return { machines: result.rows };
   });

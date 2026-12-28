@@ -40,4 +40,16 @@ class PresenceRetryTest {
         val quiet = PresenceRetry()
         assertFalse(quiet.pause(50))
     }
+
+    @Test
+    fun aPushEndsAWaitButChangesNothingWhilePresenceWorks() {
+        val retry = PresenceRetry()
+        retry.wakeNow()
+        assertEquals(2_000L, retry.afterFailure())
+        val waiter = thread { assertTrue(retry.pause(20_000)) }
+        while (waiter.state != Thread.State.TIMED_WAITING) Thread.sleep(5)
+        retry.wakeNow()
+        waiter.join(2_000)
+        assertFalse(waiter.isAlive)
+    }
 }

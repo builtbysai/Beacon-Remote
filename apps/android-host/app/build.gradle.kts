@@ -19,6 +19,20 @@ android {
         // Set by scripts/Beacon-Android.ps1, so that each release is newer than the last.
         versionCode = (findProperty("beaconVersionCode") as String?)?.toInt() ?: 1
         versionName = "0.1.0" + ((findProperty("beaconCommit") as String?)?.let { "-$it" } ?: "")
+        // Push (ADR 0091): four public values from the owner's google-services.json, kept outside the repository. Without
+        // the file (CI, someone else's build) they are empty and the app has no push.
+        val firebase = System.getenv("BEACON_PRIVATE_DIR")?.let { file("$it/remote/firebase/google-services.json") }?.takeIf { it.isFile }
+            ?.let { groovy.json.JsonSlurper().parse(it) as Map<*, *> }
+        val google = firebase?.get("project_info") as Map<*, *>?
+        val client = (firebase?.get("client") as List<*>?)?.map { it as Map<*, *> }?.single {
+            ((it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>)["package_name"] == "com.beaconremote.host"
+        }
+        val appId = (client?.get("client_info") as Map<*, *>?)?.get("mobilesdk_app_id")
+        val apiKey = ((client?.get("api_key") as List<*>?)?.first() as Map<*, *>?)?.get("current_key")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"${appId ?: ""}\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"${apiKey ?: ""}\"")
+        buildConfigField("String", "FIREBASE_PROJECT", "\"${google?.get("project_id") ?: ""}\"")
+        buildConfigField("String", "FIREBASE_SENDER", "\"${google?.get("project_number") ?: ""}\"")
         testInstrumentationRunner = when {
             project.findProperty("beaconReadText") == "true" -> "com.beaconremote.host.ReadTextBenchmark"
             project.findProperty("beaconUiReview") == "true" -> "com.beaconremote.host.UiLayoutAcceptance"
@@ -74,5 +88,7 @@ dependencies {
     // Reads text in a picture on the phone itself (ADR 0092). Google Play services holds the model: inside the app it
     // would add 43 MB.
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
+    // Wakes the sleeping app for a request (ADR 0091). Messaging only: no analytics.
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     testImplementation("junit:junit:4.13.2")
 }

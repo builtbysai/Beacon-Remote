@@ -110,12 +110,14 @@ export function DeviceActions({
     setError("");
     setNote("");
     try {
-      const result = await api<{ via?: string }>(
+      const result = await api<{ via?: string | null }>(
         `machines/${machine.id}/wake`,
         {},
       );
       setNote(
-        `Asked ${result.via ?? "another computer on its network"} to wake it. It can take a minute.`,
+        result.via
+          ? `Asked ${result.via} to wake it. It can take a minute.`
+          : "Asked it to wake. It can take a minute.",
       );
     } catch {
       setError("Could not send the wake signal. Try again in a moment.");

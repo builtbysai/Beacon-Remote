@@ -1,6 +1,6 @@
 # 0092: Copying text from a picture
 
-Status: built December 28, 2026; not deployed. Waits for a test on a real phone.
+Status: accepted December 28, 2026. Published on the owner's word so it can be tested on a real phone.
 
 ## Decision
 
