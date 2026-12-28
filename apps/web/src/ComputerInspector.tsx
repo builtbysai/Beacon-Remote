@@ -13,6 +13,8 @@ import {
   keyFingerprint,
   type Machine,
 } from "@beacon-remote/protocol";
+import { AccessChoice } from "./AccessChoice.js";
+import { lasted } from "./day-groups.js";
 import { parseTags } from "./address-book.js";
 import { api } from "./api.js";
 import { activityLabel, type Activity } from "./AccountPanels.js";
@@ -62,7 +64,7 @@ function IdentityKeyRow({
     <>
       <div
         className="inspector-id"
-        title="Should match the code in Beacon Remote on the computer"
+        title="Should match the code in Beacon Remote on the device"
       >
         <span>Identity key</span>
         <code>{code}</code>
@@ -149,6 +151,8 @@ export function ComputerInspector({
   const [tab, setTab] = useState<"overview" | "sharing" | "history" | "more">(
     "overview",
   );
+  // Stays once it was there, so lowering it does not make it vanish.
+  const [helpersShown] = useState(machine.helpersUnattended !== "off");
   const historyOpen = tab === "history";
   // The way the next details come from: +1 from the right, -1 from the left.
   const [way, setWay] = useState(1);
@@ -172,7 +176,7 @@ export function ComputerInspector({
   const [historyError, setHistoryError] = useState("");
   const [historyLoading, setHistoryLoading] = useState(false);
   const unavailable = machine.revokedAt
-    ? "Access revoked. Pair this computer again to connect."
+    ? "Removed. Add it again to connect."
     : stale
       ? "Status unavailable. Refresh before connecting."
       : !machine.online
@@ -184,7 +188,9 @@ export function ComputerInspector({
               ? hostReturning(machine.lastSeenAt)
                 ? "Reconnecting…"
                 : "Waiting for the desktop host to start."
-              : "Offline. Check its power, network and host app."
+              : machine.phone
+                ? "Offline. Open Beacon Remote on the phone."
+                : "Offline. Check its power and network."
         : sessionActive
           ? "End the current session first."
           : !viewEnabled
@@ -299,7 +305,7 @@ export function ComputerInspector({
   }
   const online = machine.online && !stale && !machine.revokedAt;
   const stateLabel = machine.revokedAt
-    ? "Access revoked"
+    ? "Removed"
     : stale
       ? "Status unavailable"
       : machine.online
@@ -313,13 +319,6 @@ export function ComputerInspector({
                 ? "Reconnecting…"
                 : "Starting desktop host"
               : "Offline";
-  const accessLabel = trusted
-    ? machine.allowControl
-      ? "Trusted · view and control"
-      : "Trusted · view only"
-    : controlEnabled
-      ? "Attended · view or control"
-      : "Attended · view only";
   const panel = useRef<HTMLElement>(null);
   const sheet = useMediaQuery("(max-width: 1100px)");
   useModalSheet(panel, sheet);
@@ -342,7 +341,7 @@ export function ComputerInspector({
     <aside
       ref={panel}
       className="device-inspector"
-      aria-label="Computer details"
+      aria-label="Device details"
       // Shown as a bottom sheet over a dimmed page on narrow screens: a modal dialog there, a side panel otherwise.
       role={sheet ? "dialog" : undefined}
       aria-modal={sheet ? true : undefined}
@@ -359,6 +358,7 @@ export function ComputerInspector({
         <Character
           className="inspector-char"
           tone={toneFor(machine.id)}
+          phone={machine.phone}
           mood={machine.revokedAt ? "locked" : online ? "awake" : "asleep"}
         />
         <div className="inspector-title">
@@ -419,7 +419,7 @@ export function ComputerInspector({
           <button
             className="secondary"
             ref={closeButton}
-            aria-label="Close computer details"
+            aria-label="Close device details"
             onClick={close}
           >
             ×
@@ -433,7 +433,7 @@ export function ComputerInspector({
             void rename(event);
           }}
         >
-          <label htmlFor="computer-name">Computer name</label>
+          <label htmlFor="computer-name">Name</label>
           <input
             id="computer-name"
             value={name}
@@ -534,7 +534,7 @@ export function ComputerInspector({
               ? "Control is off on this server"
               : trusted && machine.allowControl
                 ? "Connect with control, no prompt"
-                : "Request control; approve on the computer"
+                : "Request control; approve on the device"
           }
         >
           <WorkspaceIcon name="computers" /> Connect
@@ -546,16 +546,19 @@ export function ComputerInspector({
         >
           {requesting ? "Requesting…" : "View only"}
         </button>
-        {trusted && machine.allowControl && controlEnabled && (
-          <button
-            className="secondary"
-            disabled={cannotConnect || !onRequestTerminal}
-            onClick={() => connecting(onRequestTerminal)}
-            title="Open PowerShell on this computer without its desktop"
-          >
-            Terminal
-          </button>
-        )}
+        {trusted &&
+          machine.allowControl &&
+          controlEnabled &&
+          !machine.phone && (
+            <button
+              className="secondary"
+              disabled={cannotConnect || !onRequestTerminal}
+              onClick={() => connecting(onRequestTerminal)}
+              title="Open PowerShell on this computer without its desktop"
+            >
+              Terminal
+            </button>
+          )}
       </div>
       {unavailable && (
         <p className="inspector-availability" role="status">
@@ -636,67 +639,39 @@ export function ComputerInspector({
               className="inspector-panel"
             >
               <div className="access-rows">
-                <div>
-                  <p>
-                    <span>You</span>
-                    <strong>{accessLabel}</strong>
-                  </p>
-                  {trusted && !machine.revokedAt && (
-                    <div>
-                      {machine.allowControl && (
-                        <button
-                          className="secondary"
-                          aria-label="Let me view only"
-                          disabled={busy}
-                          onClick={() => void lower({ allowControl: false })}
-                        >
-                          View only
-                        </button>
-                      )}
-                      <button
-                        className="secondary"
-                        aria-label="Ask me each time"
-                        disabled={busy}
-                        onClick={() => void lower({ mode: "attended" })}
-                      >
-                        Ask each time
-                      </button>
-                    </div>
-                  )}
-                </div>
-                {machine.helpersUnattended !== "off" && (
-                  <div>
-                    <p>
-                      <span>Helpers</span>
-                      <strong>
-                        {machine.helpersUnattended === "control"
-                          ? "View and control"
-                          : "View without asking"}
-                      </strong>
-                    </p>
-                    {!machine.revokedAt && (
-                      <div>
-                        {machine.helpersUnattended === "control" && (
-                          <button
-                            className="secondary"
-                            aria-label="Let helpers view only"
-                            disabled={busy}
-                            onClick={() => void lower({ helpers: "view" })}
-                          >
-                            View only
-                          </button>
-                        )}
-                        <button
-                          className="secondary"
-                          aria-label="Ask for helpers each time"
-                          disabled={busy}
-                          onClick={() => void lower({ helpers: "off" })}
-                        >
-                          Ask each time
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                {!machine.revokedAt && (
+                  <AccessChoice
+                    label="When you connect"
+                    level={
+                      !trusted
+                        ? "ask"
+                        : machine.allowControl
+                          ? "control"
+                          : "view"
+                    }
+                    disabled={busy}
+                    onLower={(level) =>
+                      void lower(
+                        level === "ask"
+                          ? { mode: "attended" }
+                          : { allowControl: false },
+                      )
+                    }
+                  />
+                )}
+                {!machine.revokedAt && helpersShown && (
+                  <AccessChoice
+                    label="When helpers connect"
+                    level={
+                      machine.helpersUnattended === "off"
+                        ? "ask"
+                        : machine.helpersUnattended
+                    }
+                    disabled={busy}
+                    onLower={(level) =>
+                      void lower({ helpers: level === "ask" ? "off" : "view" })
+                    }
+                  />
                 )}
                 {!online && (
                   <div>
@@ -743,7 +718,11 @@ export function ComputerInspector({
                   </label>
                 )}
               {!trusted && !machine.revokedAt && (
-                <p className="note">Turned on from the computer itself.</p>
+                <p className="note">
+                  {machine.phone
+                    ? "Turn on more in the app on the phone."
+                    : "Turn on more in the Beacon Remote app there."}
+                </p>
               )}
             </div>
           )}
@@ -788,7 +767,9 @@ export function ComputerInspector({
                 <>
                   {history.events.length ? (
                     <ul className="timeline">
-                      {withoutRepeats(history.events)
+                      {withoutRepeats(history.events, ({ action }) =>
+                        activityLabel(action),
+                      )
                         .slice(0, 6)
                         .map((event) => (
                           <li key={event.id}>
@@ -811,7 +792,15 @@ export function ComputerInspector({
                     <ul className="timeline">
                       {history.sessions.slice(0, 6).map((session) => (
                         <li key={session.id}>
-                          <strong>{sessionState(session.status)}</strong>
+                          <strong>
+                            {session.capability === "desktop:control"
+                              ? "Control"
+                              : "View only"}
+                            {" · "}
+                            {(session.status === "ended" &&
+                              lasted(session.createdAt, session.endedAt)) ||
+                              sessionState(session.status)}
+                          </strong>
                           <time dateTime={session.createdAt}>
                             {when(session.createdAt)}
                           </time>

@@ -14,15 +14,15 @@ export function when(iso: string, now = new Date()): string {
   });
 }
 
-/** Newest first. The same thing recorded twice within a few seconds (both ends report it) is shown once. */
+/** Newest first. What reads the same twice within a few seconds (both ends report it) is shown once. */
 export function withoutRepeats<
   T extends { action: string; occurredAt: string },
->(events: T[]): T[] {
+>(events: T[], words: (event: T) => string = ({ action }) => action): T[] {
   return events.filter((event, at) => {
     const newer = events[at - 1];
     return (
       !newer ||
-      newer.action !== event.action ||
+      words(newer) !== words(event) ||
       Math.abs(Date.parse(newer.occurredAt) - Date.parse(event.occurredAt)) >
         5000
     );

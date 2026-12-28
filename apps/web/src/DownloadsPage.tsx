@@ -59,7 +59,7 @@ function Steps({ children }: { children: ReactNode[] }) {
   );
 }
 
-export function DownloadsPage({ workspace }: { workspace: string }) {
+export function DownloadsPage() {
   const [install, askToInstall] = useInstall();
   const { release, failed, retry } = useReleaseStatus();
   const windows = release?.installer ?? release;
@@ -74,9 +74,6 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
             Install on the device you want to reach. Connect from any browser.
           </p>
         </div>
-        <a className="button secondary" href={workspace}>
-          Open workspace
-        </a>
       </div>
       {failed && (
         <p className="error" role="alert">
@@ -108,7 +105,9 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
               Download for Windows
             </a>
           ) : (
-            <button disabled>{pending ? "Checking…" : "Unavailable"}</button>
+            <button disabled>
+              {pending ? "Checking…" : failed ? "Not loaded" : "Unavailable"}
+            </button>
           )}
           {release && windows && (
             <>
@@ -188,7 +187,9 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
               Download for Android
             </a>
           ) : (
-            <button disabled>{pending ? "Checking…" : "Unavailable"}</button>
+            <button disabled>
+              {pending ? "Checking…" : failed ? "Not loaded" : "Unavailable"}
+            </button>
           )}
           {android && (
             <>
@@ -218,7 +219,7 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
             <h2>This site as an app</h2>
             <p>
               {install === "ask"
-                ? "Your computers, one tap away."
+                ? "Your devices, one tap away."
                 : "In Safari, tap Share, then Add to Home Screen."}
             </p>
           </div>
@@ -239,9 +240,7 @@ export function DownloadsPage({ workspace }: { workspace: string }) {
               {new Date(release.publishedAt).toISOString().slice(0, 10)}
             </time>
           </>
-        ) : failed ? (
-          "Downloads are temporarily unavailable."
-        ) : (
+        ) : failed ? null : (
           "No release is published right now."
         )}
       </p>

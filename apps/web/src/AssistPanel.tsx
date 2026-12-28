@@ -70,9 +70,9 @@ export function AssistPanel({
     } catch (failure) {
       setError(
         failure instanceof ApiError && failure.status === 409
-          ? "That computer is full right now."
+          ? "That device is full right now."
           : failure instanceof ApiError && failure.status === 412
-            ? "That computer needs to update Beacon Remote first."
+            ? "That device needs to update Beacon Remote first."
             : "Could not connect. It may be offline.",
       );
     } finally {
@@ -99,7 +99,7 @@ export function AssistPanel({
         failure instanceof ApiError && failure.status === 404
           ? "That code didn’t work. Check it or ask for a new one."
           : failure instanceof ApiError && failure.status === 409
-            ? "That computer is full right now."
+            ? "That device is full right now."
             : failure instanceof ApiError
               ? failure.message
               : "Could not connect. Try again.",
@@ -165,7 +165,7 @@ export function AssistPanel({
               <p>They approve each connection.</p>
               {sharedError && (
                 <p className="error" role="alert">
-                  Could not load shared computers.{" "}
+                  Could not load shared devices.{" "}
                   <button
                     className="secondary"
                     onClick={() => setSharedAttempt((value) => value + 1)}
@@ -175,7 +175,7 @@ export function AssistPanel({
                 </p>
               )}
               {shared === null && !sharedError && (
-                <p role="status">Loading shared computers...</p>
+                <p role="status">Loading shared devices...</p>
               )}
               <ul className="support-list">
                 {(shared ?? []).map((entry) => (
@@ -231,7 +231,7 @@ export function AssistPanel({
         )}
         <section className="workspace-panel">
           <div className="workspace-panel-heading">
-            <h2>Share this computer</h2>
+            <h2>Share this device</h2>
           </div>
           <div className="assist-panel-body">
             <p>

@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api.js";
+import { PairingQr } from "./PairComputer.js";
+import { useProof } from "./Proof.js";
 
 type State = { available: boolean; enabled: boolean };
 
-// Two-step sign-in with an authenticator app (ADR 0025). Entering the key by hand works in every
-// authenticator app, so no QR code library is needed.
+// Two-step sign-in with an authenticator app (ADR 0025). The QR code is drawn here, so the key
+// goes nowhere else; it can also be typed.
 export function MfaPanel() {
+  const proof = useProof();
   const [state, setState] = useState<State | null>(null);
   const [secret, setSecret] = useState<{ key: string; url: string } | null>(
     null,
@@ -107,14 +110,17 @@ export function MfaPanel() {
         </>
       ) : state.enabled ? (
         <form onSubmit={disable} className="mfa-form">
-          <label>
-            Password, if you have one
-            <input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-            />
-          </label>
+          {proof?.password !== false && (
+            <label>
+              Current password
+              <input
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+              />
+            </label>
+          )}
           <label>
             Authenticator or recovery code
             <input name="code" autoComplete="one-time-code" required />
@@ -131,12 +137,13 @@ export function MfaPanel() {
         </form>
       ) : secret ? (
         <form onSubmit={enable} className="mfa-form">
-          <p>Add this key to your authenticator app, then enter its code.</p>
+          <p>Scan this with your authenticator app, then enter its code.</p>
+          <PairingQr link={secret.url} label="QR code for your authenticator" />
           <p>
-            <code className="mfa-key">{secret.key}</code>
+            Or type <code className="mfa-key">{secret.key}</code>
           </p>
-          <p>
-            <a href={secret.url}>Open in an authenticator app</a>
+          <p className="mfa-open">
+            <a href={secret.url}>Open in an app on this device</a>
           </p>
           <label>
             Six-digit code
@@ -149,6 +156,17 @@ export function MfaPanel() {
             />
           </label>
           <button disabled={busy}>{busy ? "Turning on…" : "Turn on"}</button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => {
+              setSecret(null);
+              setError("");
+            }}
+          >
+            Cancel
+          </button>
         </form>
       ) : (
         <>

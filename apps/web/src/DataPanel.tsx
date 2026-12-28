@@ -1,15 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { api, ApiError } from "./api.js";
-
-/** An account without a password proves itself by having just signed in. */
-const signInAgain = (failure: unknown) =>
-  failure instanceof ApiError && failure.status === 403
-    ? "Sign out and in again first."
-    : null;
+import { api } from "./api.js";
+import { ProofFields, proofFailure, proofOf, useProof } from "./Proof.js";
 
 // Export and deletion of the account's own data. Both ask for the password again, and the authenticator
 // code when two-step sign-in is on, so a borrowed browser session cannot take or erase the account.
 export function DataPanel() {
+  const proof = useProof();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -17,25 +13,15 @@ export function DataPanel() {
   const [deleting, setDeleting] = useState(false);
   const [errorAction, setErrorAction] = useState<"export" | "delete">("export");
 
-  const fields = (form: HTMLFormElement) => {
-    const data = new FormData(form);
-    const code = String(data.get("code") ?? "").trim();
-    return {
-      password: String(data.get("password") ?? "") || undefined,
-      ...(code ? { code } : {}),
-      word: String(data.get("confirm") ?? ""),
-    };
-  };
-
   async function download(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { password, code } = fields(event.currentTarget);
+    const shown = proofOf(event.currentTarget);
     setBusy(true);
     setError("");
     setErrorAction("export");
     setNotice("");
     try {
-      const data = await api<unknown>("account/export", { password, code });
+      const data = await api<unknown>("account/export", shown);
       const url = URL.createObjectURL(
         new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
       );
@@ -47,7 +33,7 @@ export function DataPanel() {
       setNotice("Your export is ready.");
       setExporting(false);
     } catch (failure) {
-      setError(signInAgain(failure) ?? "The password or code did not work.");
+      setError(proofFailure(failure, "The password or code did not work."));
     } finally {
       setBusy(false);
     }
@@ -55,18 +41,23 @@ export function DataPanel() {
 
   async function erase(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const { password, code, word } = fields(event.currentTarget);
+    const shown = {
+      ...proofOf(event.currentTarget),
+      confirm: String(new FormData(event.currentTarget).get("confirm") ?? ""),
+    };
     setBusy(true);
     setError("");
     setErrorAction("delete");
     try {
-      await api("account/delete", { password, code, confirm: word });
+      await api("account/delete", shown);
       window.location.hash = "#home";
       window.location.reload();
     } catch (failure) {
       setError(
-        signInAgain(failure) ??
+        proofFailure(
+          failure,
           "The password, code or confirmation did not work.",
+        ),
       );
       setBusy(false);
     }
@@ -77,19 +68,8 @@ export function DataPanel() {
       <h2>Your data</h2>
       {exporting ? (
         <form onSubmit={download} className="mfa-form">
-          <label>
-            Password, if you have one
-            <input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-            />
-          </label>
-          <label>
-            Authenticator code (if two-step is on)
-            <input name="code" autoComplete="one-time-code" />
-          </label>
-          <button disabled={busy}>
+          {proof && <ProofFields proof={proof} />}
+          <button disabled={busy || !proof}>
             {busy && errorAction === "export"
               ? "Preparing download…"
               : "Download"}
@@ -132,20 +112,9 @@ export function DataPanel() {
         {deleting ? (
           <form onSubmit={erase} className="mfa-form">
             <p>
-              Removes your account, computers and history. It can’t be undone.
+              Removes your account, devices and history. It can’t be undone.
             </p>
-            <label>
-              Password, if you have one
-              <input
-                name="password"
-                type="password"
-                autoComplete="current-password"
-              />
-            </label>
-            <label>
-              Authenticator code (if two-step is on)
-              <input name="code" autoComplete="one-time-code" />
-            </label>
+            {proof && <ProofFields proof={proof} />}
             <label>
               Type DELETE to confirm
               <input
@@ -155,7 +124,7 @@ export function DataPanel() {
                 required
               />
             </label>
-            <button className="danger" disabled={busy}>
+            <button className="danger" disabled={busy || !proof}>
               {busy && errorAction === "delete"
                 ? "Deleting…"
                 : "Delete my account"}

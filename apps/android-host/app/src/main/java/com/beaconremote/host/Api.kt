@@ -129,6 +129,7 @@ object Api {
                 .put("timestamp", timestamp)
                 .put("nonce", nonce)
                 .put("instanceId", run)
+                .put("phone", true)
                 .put("signature", signature)
         // The local network's name, so the phone can wake the owner's computers on it (ADR 0042). No addresses of its
         // own: a phone cannot be woken this way.

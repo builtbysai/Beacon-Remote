@@ -245,7 +245,7 @@ export function VerifyEmail({
       {state === "ok" && (
         <>
           <p role="status">Your account is ready and you are signed in.</p>
-          <button onClick={onDone}>Open workspace</button>
+          <button onClick={onDone}>Continue</button>
         </>
       )}
       {state === "failed" && (

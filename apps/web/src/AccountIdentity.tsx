@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api.js";
-import { useEntryConfig } from "./AccountEntry.js";
+import { fullDate } from "./day-groups.js";
 
 type Account = {
   email: string;
@@ -11,7 +11,6 @@ export function AccountIdentity() {
   const [account, setAccount] = useState<Account | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const config = useEntryConfig();
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
@@ -44,19 +43,12 @@ export function AccountIdentity() {
           <dt>{account.guestExpiresAt ? "Guest access expires" : "Joined"}</dt>
           <dd>
             <time dateTime={account.guestExpiresAt ?? account.createdAt}>
-              {new Date(
-                account.guestExpiresAt ?? account.createdAt,
-              ).toLocaleDateString()}
+              {fullDate(account.guestExpiresAt ?? account.createdAt)}
             </time>
           </dd>
         </dl>
       ) : (
         <p role="status">Loading account…</p>
-      )}
-      {config.emailRecovery && account && !account.guestExpiresAt && (
-        <a className="button secondary" href="#forgot">
-          Reset password
-        </a>
       )}
     </div>
   );

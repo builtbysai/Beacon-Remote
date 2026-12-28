@@ -1,12 +1,13 @@
 import { WARNING_ACTIONS } from "@beacon-remote/protocol";
 import { BrowserApprovals } from "./ApprovedBrowsers.js";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Empty } from "./Characters.js";
 import { DataPanel } from "./DataPanel.js";
 import { MfaPanel } from "./MfaPanel.js";
 import { SignInSettings } from "./SignInMethods.js";
 import { TeamPanel } from "./TeamPanel.js";
-import { when } from "./when.js";
+import { when, withoutRepeats } from "./when.js";
+import { byDay, clock } from "./day-groups.js";
 import { api } from "./api.js";
 import { AccountIdentity } from "./AccountIdentity.js";
 import { ThemeChoice, type Theme } from "./ThemePicker.js";
@@ -19,6 +20,7 @@ const settingsSections = [
 ] as const;
 
 type BrowserSession = {
+  id: string;
   expiresAt: string;
   signedInAt: string;
   browser: string | null;
@@ -79,12 +81,12 @@ function NotificationChoices() {
       <Choice
         path="notifications/settings"
         name="status"
-        label="Tell me when a computer goes offline or comes back"
+        label="Tell me when a device goes offline or comes back"
       />
       <Choice
         path="account/mail"
         name="optional"
-        label="Email me when a computer is added or removed, or someone gets access"
+        label="Email me when a device is added or removed, or someone gets access"
       />
       <p>Security changes are always emailed.</p>
     </div>
@@ -104,7 +106,10 @@ export const isWarning = (action: string) => WARNING_ACTIONS.includes(action);
 /** What a row is about when it is not a computer. */
 const subject = (event: Activity) =>
   event.machineName ??
-  (event.action.startsWith("account.") ? "Your account" : "Computer");
+  (event.action.startsWith("account.") ? "Your account" : "Device");
+/** Being connected, whichever way: with approval there, or straight to one's own computer. */
+export const isConnection = (action: string) =>
+  /^(desktop|signin\.(lease|transport|wake|handoff))\./.test(action);
 
 export function activityLabel(action: string) {
   switch (action) {
@@ -113,7 +118,7 @@ export function activityLabel(action: string) {
     case "account.signin.code-failed":
       return "Repeated wrong codes. Not you? Change your password";
     case "machine.enrolled":
-      return "Computer paired";
+      return "Device added";
     case "machine.boot.enabled":
       return "Availability before Windows sign-in enabled";
     case "machine.boot.disabled":
@@ -121,13 +126,13 @@ export function activityLabel(action: string) {
     case "machine.revoked":
       return "Access revoked";
     case "machine.renamed":
-      return "Computer renamed";
+      return "Device renamed";
     case "desktop.left":
-      return "Left the computer";
+      return "Left the device";
     case "desktop.driver.changed":
       return "Took the mouse and keyboard";
     case "desktop.person.removed":
-      return "Removed from the computer";
+      return "Removed from the device";
     case "desktop.view.accepted":
       return "Viewing approved";
     case "desktop.control.accepted":
@@ -195,19 +200,19 @@ export function activityLabel(action: string) {
     case "browser.added":
       return "New browser signed in";
     case "browser.approved":
-      return "Browser approved for a computer";
+      return "Browser approved for a device";
     case "browser.removed":
       return "Browser removed";
     case "machine.disconnected":
-      return "Computer disconnected";
+      return "Device disconnected";
     case "machine.restart.requested":
       return "Restart requested";
     case "machine.wake.requested":
       return "Wake requested";
     case "machine.uninstall.requested":
-      return "Removal from the computer requested";
+      return "Removal from the device requested";
     case "machine.uninstalled":
-      return "Beacon Remote removed from the computer";
+      return "Beacon Remote removed from the device";
     case "signin.authority.enabled":
       return "Access to the Windows sign-in screen turned on";
     case "signin.authority.disabled":
@@ -259,7 +264,7 @@ function StrictIdentityChoice() {
             setOn(next);
           }}
         />
-        Only connect to computers that prove who they are
+        Only connect to devices that prove who they are
       </label>
       <p className="muted">
         Phones can’t, so they are refused. This browser only.
@@ -356,13 +361,32 @@ export function AccountPanels({
       setBusy(false);
     }
   }
-  const visibleEvents = (events ?? []).filter(
+  async function endOne(id: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api("account/sessions/end", { id });
+      setSessions(
+        (await api<{ sessions: BrowserSession[] }>("account/sessions"))
+          .sessions,
+      );
+    } catch {
+      setError("Could not sign it out. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const visibleEvents = withoutRepeats(
+    events ?? [],
+    (event) => `${activityLabel(event.action)} ${event.machineName}`,
+  ).filter(
     (event) =>
       eventFilter === "all" ||
       eventFilter === "warnings" ||
       (eventFilter === "sessions"
-        ? event.action.startsWith("desktop.")
-        : event.action.startsWith("machine.")),
+        ? isConnection(event.action)
+        : event.machineName !== null && !isConnection(event.action)),
   );
   function exportEvents() {
     const safeCell = (value: string) => {
@@ -370,7 +394,7 @@ export function AccountPanels({
       return `"${safe.replace(/"/g, '""')}"`;
     };
     const rows = [
-      ["Event", "Action", "Computer", "By", "Time"],
+      ["Event", "Action", "Device", "By", "Time"],
       ...visibleEvents.map((event) => [
         activityLabel(event.action),
         event.action,
@@ -426,7 +450,7 @@ export function AccountPanels({
                 [
                   ["all", "All"],
                   ["sessions", "Sessions"],
-                  ["devices", "Computers"],
+                  ["devices", "Devices"],
                   ["warnings", "Warnings"],
                 ] as const
               ).map(([id, label]) => (
@@ -466,32 +490,39 @@ export function AccountPanels({
                   : "Pairing, approvals and sessions are listed here."}
             </Empty>
           ) : (
-            <ol className="activity-rows">
-              {visibleEvents.map((event) => (
-                <li
-                  key={event.id}
-                  data-kind={
-                    isWarning(event.action)
-                      ? "warning"
-                      : event.action.startsWith("desktop.")
-                        ? "session"
-                        : "device"
-                  }
-                >
-                  <strong>{activityLabel(event.action)}</strong>
-                  <span>
-                    {subject(event)}
-                    {event.actor ? ` · by ${event.actor}` : ""}
-                  </span>
-                  <time
-                    dateTime={event.occurredAt}
-                    title={new Date(event.occurredAt).toLocaleString()}
-                  >
-                    {when(event.occurredAt)}
-                  </time>
-                </li>
-              ))}
-            </ol>
+            byDay(visibleEvents, ({ occurredAt }) => occurredAt).map(
+              (group) => (
+                <Fragment key={group.day}>
+                  <h2 className="list-label">{group.day}</h2>
+                  <ol className="activity-rows">
+                    {group.items.map((event) => (
+                      <li
+                        key={event.id}
+                        data-kind={
+                          isWarning(event.action)
+                            ? "warning"
+                            : isConnection(event.action)
+                              ? "session"
+                              : "device"
+                        }
+                      >
+                        <strong>{activityLabel(event.action)}</strong>
+                        <span>
+                          {subject(event)}
+                          {event.actor ? ` · by ${event.actor}` : ""}
+                        </span>
+                        <time
+                          dateTime={event.occurredAt}
+                          title={new Date(event.occurredAt).toLocaleString()}
+                        >
+                          {clock(event.occurredAt)}
+                        </time>
+                      </li>
+                    ))}
+                  </ol>
+                </Fragment>
+              ),
+            )
           )}
         </div>
       </section>
@@ -563,8 +594,8 @@ export function AccountPanels({
                 <p role="status">Loading…</p>
               ) : (
                 <ul className="history-list">
-                  {sessions?.map((session, index) => (
-                    <li key={`${session.expiresAt}-${index}`}>
+                  {sessions?.map((session) => (
+                    <li key={session.id}>
                       <strong>
                         {session.browser ??
                           (session.current
@@ -575,20 +606,30 @@ export function AccountPanels({
                           : ""}
                       </strong>
                       <span>Signed in {when(session.signedInAt)}</span>
+                      {!session.current && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void endOne(session.id)}
+                        >
+                          Sign out
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
               )}
-              <button
-                disabled={
-                  busy || !sessions?.some((session) => !session.current)
-                }
-                onClick={() => {
-                  void endOthers();
-                }}
-              >
-                {busy ? "Signing out…" : "Sign out other browsers"}
-              </button>
+              {(sessions?.filter((session) => !session.current).length ?? 0) >
+                1 && (
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void endOthers()}
+                >
+                  {busy ? "Signing out…" : "Sign out all others"}
+                </button>
+              )}
               <StrictIdentityChoice />
             </div>
             <BrowserApprovals />

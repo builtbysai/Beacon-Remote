@@ -1300,7 +1300,7 @@ function App() {
               className="button header-workspace"
               href={signedIn ? "#computers" : "#signin"}
             >
-              {signedIn ? "Open workspace" : "Sign in"}
+              {signedIn ? "My devices" : "Sign in"}
             </a>
             <button
               className="public-menu-toggle"
@@ -1391,7 +1391,7 @@ function App() {
           />
           <p role="status">
             {firstAnswer === "awaited" ? (
-              <span className="starting-late">Opening your computers…</span>
+              <span className="starting-late">Opening your devices…</span>
             ) : online ? (
               "Can’t reach Beacon Remote. Trying again…"
             ) : (
@@ -1622,13 +1622,13 @@ function App() {
         <section>
           <div className="heading">
             <div>
-              <h1>Computers</h1>
+              <h1>Devices</h1>
               <p className="workspace-summary">
                 {activeCount === 0
-                  ? "Nothing paired yet"
+                  ? "Nothing added yet"
                   : !stale
                     ? `${onlineCount} of ${activeCount} online`
-                    : `${activeCount} ${activeCount === 1 ? "computer" : "computers"}`}
+                    : `${activeCount} ${activeCount === 1 ? "device" : "devices"}`}
               </p>
             </div>
             <button
@@ -1697,8 +1697,8 @@ function App() {
                 <div className="inventory-tools" hidden={machines.length === 0}>
                   <input
                     type="search"
-                    aria-label="Search computers"
-                    placeholder="Search computers"
+                    aria-label="Search devices"
+                    placeholder="Search devices"
                     value={search}
                     onChange={(event) => {
                       setSearch(event.target.value);
@@ -1709,7 +1709,7 @@ function App() {
                     className="filter-chips slides"
                     ref={chipRow}
                     role="group"
-                    aria-label="Computer status"
+                    aria-label="Device status"
                   >
                     {(
                       [
@@ -1796,13 +1796,13 @@ function App() {
                       mood="asleep"
                       className="empty-char"
                     />
-                    <h2>No computers yet</h2>
-                    <p>Pair a Windows or Android device to see it here.</p>
+                    <h2>No devices yet</h2>
+                    <p>Add a Windows PC or an Android phone.</p>
                   </div>
                 )}
                 {machines.length > 0 && visibleMachines.length === 0 && (
                   <div className="inventory-empty">
-                    <h2>No matching computers</h2>
+                    <h2>No matching devices</h2>
                     <p>Try a different search or filter.</p>
                     <button
                       className="secondary"
@@ -1818,7 +1818,7 @@ function App() {
                 )}
                 {visibleMachines.length > 0 && (
                   <div className="device-head" aria-hidden="true">
-                    <span>Computer</span>
+                    <span>Device</span>
                     <span>Access</span>
                     <span>Last seen</span>
                   </div>
@@ -1847,6 +1847,7 @@ function App() {
                       >
                         <Character
                           tone={toneFor(machine.id)}
+                          phone={machine.phone}
                           mood={
                             live
                               ? "awake"
@@ -1892,14 +1893,14 @@ function App() {
                         }
                       >
                         {machine.revokedAt
-                          ? "Revoked"
+                          ? "Removed"
                           : machine.accessMode === "trusted"
                             ? "Trusted"
-                            : "Ask each time"}
+                            : "Ask first"}
                       </span>
                       <span className="device-seen">
                         {machine.revokedAt
-                          ? "—"
+                          ? lastSeen(machine.revokedAt)
                           : live
                             ? "Now"
                             : machine.bootState === "locked"

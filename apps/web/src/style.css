@@ -4706,3 +4706,110 @@ button.pairing-code-copy:hover {
     navigation: auto;
   }
 }
+
+/* ---- Detail pass, December 28 -------------------------------------------------------------------------------- */
+html {
+  scrollbar-gutter: stable;
+}
+.access-who {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.access-choice {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--tile);
+}
+.device-inspector .access-choice button.secondary {
+  min-height: 40px;
+  padding: 0 6px;
+  background: transparent;
+  color: var(--text);
+}
+.device-inspector .access-choice button.secondary[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+.device-inspector .access-choice button.secondary:disabled {
+  opacity: 1;
+  color: var(--muted);
+  cursor: default;
+}
+.device-inspector .access-choice button[aria-pressed="true"]:disabled {
+  color: var(--on-ink);
+}
+.inspector-top {
+  gap: 10px;
+}
+.inspector-char {
+  width: 64px;
+}
+.inspector-heading {
+  gap: 4px;
+}
+.inspector-name {
+  font-size: 24px;
+  line-height: 1.1;
+}
+/* A row of a settings list: words at the left, what can be done at the right. */
+.history-list li > button {
+  min-height: 40px;
+  padding: 0 16px;
+}
+.history-list li > button:first-of-type {
+  margin-left: auto;
+}
+.approved-browsers .history-list span {
+  flex-basis: 100%;
+}
+.approved-browsers .history-list li > span:has(+ button) {
+  flex: 1;
+  min-width: 0;
+}
+.password-change {
+  margin: 0 0 16px;
+}
+.mfa-form label {
+  margin-top: 4px;
+}
+.mfa-form .pairing-qr {
+  justify-self: start;
+}
+.support-form select,
+.support-form-row select {
+  background-color: var(--surface);
+}
+.support-form .person-tools input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+}
+.person-tools small {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+@media (min-width: 1100px) {
+  /* The public pages start and end where the bar above them does. */
+  .section,
+  .public-section {
+    max-width: calc(var(--page) + 48px);
+  }
+}
+.dialog.pairing-panel label {
+  margin: 0;
+}
+.assist-form label {
+  margin-top: 0;
+}
+@media (min-width: 1100px) {
+  .cta-block {
+    max-width: var(--page);
+  }
+}
+.support-form .person-tools label:last-of-type:nth-of-type(odd) {
+  grid-column: 1 / -1;
+}

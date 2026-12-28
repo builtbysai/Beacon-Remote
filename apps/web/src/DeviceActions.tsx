@@ -43,8 +43,8 @@ export function DeviceActions({
       <div className="inspector-revoke">
         <p className="note">
           {machine.uninstalledAt
-            ? "Beacon Remote was removed from this computer."
-            : "Access ended. Beacon Remote uninstalls when the computer is online."}
+            ? "Beacon Remote was removed from this device."
+            : "Access ended. Beacon Remote uninstalls when the device is online."}
         </p>
         <div className="actions">{clear}</div>
       </div>
@@ -71,7 +71,7 @@ export function DeviceActions({
               ? "Session ended"
               : result.online
                 ? "Removal started. Beacon Remote is uninstalling itself."
-                : "Access ended. Beacon Remote uninstalls when the computer is online.",
+                : "Access ended. Beacon Remote uninstalls when the device is online.",
         );
         await onChanged();
       }
@@ -86,12 +86,12 @@ export function DeviceActions({
   const copy: Record<Action, { label: string; text: string; go: string }> = {
     disconnect: {
       label: "Disconnect now",
-      text: "End any session on this computer.",
+      text: "End any session on this device.",
       go: "Disconnect",
     },
     revoke: {
       label: "Revoke access…",
-      text: "Revoke access? You must add the computer again to connect.",
+      text: "Remove access? You must add the device again to connect.",
       go: "Revoke access",
     },
     restart: {
@@ -131,7 +131,7 @@ export function DeviceActions({
       {machine.canWake && !machine.online && !machine.revokedAt && (
         <div className="actions">
           <button disabled={busy} onClick={() => void wakeUp()}>
-            Wake this computer
+            Wake this device
           </button>
         </div>
       )}
@@ -146,7 +146,7 @@ export function DeviceActions({
                 disabled={busy}
                 onChange={(event) => setReconnect(event.target.checked)}
               />
-              Reconnect automatically when this computer returns
+              Reconnect automatically when this device returns
               <span className="field-help"> Uses current permissions.</span>
             </label>
           )}
