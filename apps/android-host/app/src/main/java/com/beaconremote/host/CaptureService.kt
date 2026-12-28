@@ -130,8 +130,8 @@ class CaptureService : Service() {
 
     private fun refresh() = getSystemService(NotificationManager::class.java).notify(3, build())
 
-    // The request waiting for the person's answer. It is also shown on the ongoing sharing notification, because
-    // Do Not Disturb / Bedtime can hide an ordinary notification from the shade while an ongoing one stays visible.
+    // The request waiting for the person's answer, when Do Not Disturb or Bedtime may hide its own notification from the
+    // shade. The ongoing sharing notification stays visible then, so it asks instead.
     @Volatile private var prompting: LivePermissionPrompt? = null
 
     private fun permissionAction(prompt: LivePermissionPrompt, name: String): PendingIntent {
@@ -145,7 +145,7 @@ class CaptureService : Service() {
 
     private fun showPermissionPrompt(prompt: LivePermissionPrompt?) {
         val manager = getSystemService(NotificationManager::class.java)
-        prompting = prompt
+        prompting = prompt?.takeIf { manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }
         if (prompt == null) {
             AvailabilityService.answered(this, PERMISSION_NOTIFICATION)
             if (session != null) refresh()
