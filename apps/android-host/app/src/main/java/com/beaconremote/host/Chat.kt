@@ -38,6 +38,8 @@ internal object Chat {
             Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_beacon)
                 .setContentTitle(note ?: "Message from the viewer").setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
+                // Android hides private text while the screen is shared, which is exactly when messages come.
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(false).setOnlyAlertOnce(false).addAction(action).build(),
         )
     }

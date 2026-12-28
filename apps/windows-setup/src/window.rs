@@ -106,7 +106,7 @@ unsafe fn run(ready: &mpsc::Sender<isize>) {
         left: 0,
         top: 0,
         right: px(480),
-        bottom: px(280),
+        bottom: px(226),
     };
     AdjustWindowRectEx(&mut bounds, style, 0, 0);
     let (w, h) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
@@ -137,20 +137,33 @@ unsafe fn run(ready: &mpsc::Sender<isize>) {
     while !window.is_null() && GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
         if message.hwnd == window && message.message == SHOW {
             let page = Box::from_raw(message.lParam as *mut Page);
+            // As high as what it says. A page without buttons keeps their room, so the next one does not jump.
+            let question = Question {
+                title: &page.title,
+                body: &page.body,
+                accept: page.accept,
+                decline: page.decline,
+                caution: page.caution,
+            };
+            let mut bounds = RECT {
+                right: px(480),
+                bottom: question::height(window, scale, px(480), &question).max(px(200)),
+                ..Default::default()
+            };
+            AdjustWindowRectEx(&mut bounds, style, 0, 0);
+            SetWindowPos(
+                window,
+                null_mut(),
+                0,
+                0,
+                bounds.right - bounds.left,
+                bounds.bottom - bounds.top,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             let answer = if page.accept.is_none() && page.decline.is_none() {
                 question::inform(window, scale, &page.title, &page.body).is_ok()
             } else {
-                question::ask(
-                    window,
-                    scale,
-                    &Question {
-                        title: &page.title,
-                        body: &page.body,
-                        accept: page.accept,
-                        decline: page.decline,
-                        caution: page.caution,
-                    },
-                )
+                question::ask(window, scale, &question)
             };
             let _ = page.reply.send(answer);
         } else {

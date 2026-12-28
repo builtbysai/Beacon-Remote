@@ -2192,7 +2192,16 @@ unsafe extern "system" fn procedure(
                         && !(*state).closing
                     {
                         restore(window);
-                        (*state).open_signin();
+                        // Windows' own prompt is the question; a page of ours before it would only ask twice.
+                        if (*state).signin_health == Some(true) {
+                            text((*state).status, "Approve the Windows prompt…");
+                            (*state).start_after_setup = None;
+                            (*state).unattended_job =
+                                Some(thread::spawn(beacon_remote_agent::signin_endpoint::repair));
+                            (*state).show_access();
+                        } else {
+                            (*state).open_signin();
+                        }
                     }
                 }
                 UNATTENDED_OFF => {
@@ -3082,7 +3091,10 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             )?;
             state.version_line = add(
                 "STATIC",
-                &format!("Version {}", env!("CARGO_PKG_VERSION")),
+                &beacon_remote_agent::installed_build().map_or_else(
+                    || format!("Version {}", env!("CARGO_PKG_VERSION")),
+                    |commit| format!("Version {} ({commit})", env!("CARGO_PKG_VERSION")),
+                ),
                 SUPPORT,
                 (28, 388, 464, 40),
                 SS_NOPREFIX,

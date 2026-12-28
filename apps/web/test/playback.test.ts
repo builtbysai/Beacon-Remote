@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { playForSession } from "../src/playback.js";
 
+const refused = () =>
+  new DOMException("a tap is needed first", "NotAllowedError");
+
 test("late playback cannot change an ended or replacement session", async () => {
   for (const rejectPlayback of [false, true]) {
     let settle!: () => void;
     const pending = new Promise<void>((resolve, reject) => {
-      settle = () =>
-        rejectPlayback ? reject(new Error("browser blocked play")) : resolve();
+      settle = () => (rejectPlayback ? reject(refused()) : resolve());
     });
     let live = true;
     let status = "Connecting";
@@ -41,7 +43,7 @@ test("a live blocked stream can be retried; an ended stream cannot play", async 
   let attempts = 0;
   let needsPlay = false;
   const play = async () => {
-    if (++attempts === 1) throw new Error("gesture required");
+    if (++attempts === 1) throw refused();
   };
   const request = () =>
     playForSession(
@@ -61,4 +63,15 @@ test("a live blocked stream can be retried; an ended stream cannot play", async 
   live = false;
   await request();
   assert.equal(attempts, 2);
+});
+
+test("sound joining a picture that is starting does not ask for a tap", async () => {
+  await playForSession(
+    async () => {
+      throw new DOMException("interrupted by a new load", "AbortError");
+    },
+    () => true,
+    () => assert.fail("not playing yet"),
+    () => assert.fail("nobody refused"),
+  );
 });

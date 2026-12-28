@@ -2119,6 +2119,7 @@ function App() {
           grant={view.grant}
           name={view.name}
           machineId={view.machineId}
+          phone={viewHost?.phone}
           onFirstFrame={desktopShown}
           identityKey={viewHost?.identityKey}
           minimized={minimized}

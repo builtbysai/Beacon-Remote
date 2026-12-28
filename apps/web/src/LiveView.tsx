@@ -154,7 +154,7 @@ const shortLabels: Record<string, string> = {
   "Recent apps": "Recents",
   "Copy from phone": "Copy",
   "Copy from computer": "Copy",
-  "Send clipboard to phone": "Paste",
+  "Paste into phone": "Paste",
   "Send a file": "Send file",
   "Unlock phone": "Unlock",
   "Talk through phone": "Talk",
@@ -221,6 +221,7 @@ export function LiveView({
   minimized = false,
   onState,
   machineId,
+  phone,
   identityKey,
   onFirstFrame,
   onOpenWindowsSignIn,
@@ -233,6 +234,7 @@ export function LiveView({
   identityKey?: string;
   // Picks the computer's own colour so the viewer shows the same character as the list.
   machineId?: string;
+  phone?: boolean;
   onClose: () => void;
   // Called once, when the first frame is on screen (the sign-in view waits for it before it goes).
   onFirstFrame?: () => void;
@@ -312,6 +314,18 @@ export function LiveView({
   // The person at the computer paused sharing; screen and input are off until they resume.
   const [peerPaused, setPeerPaused] = useState(false);
   const [displayError, setDisplayError] = useState("");
+  useEffect(() => {
+    if (!displayError) return;
+    const timer = setTimeout(() => setDisplayError(""), 12_000);
+    return () => clearTimeout(timer);
+  }, [displayError]);
+  // What copying and pasting came to.
+  const [told, setTold] = useState("");
+  useEffect(() => {
+    if (!told) return;
+    const timer = setTimeout(() => setTold(""), 6_000);
+    return () => clearTimeout(timer);
+  }, [told]);
   const [restartStep, setRestartStep] = useState<
     "" | "asking" | "sending" | "requested"
   >("");
@@ -484,6 +498,16 @@ export function LiveView({
   // The last text this viewer sent, so Automatic never sends the same thing twice.
   const lastClipSent = useRef("");
   const [transfer, setTransfer] = useState<Transfer | null>(null);
+  // Said, then gone: the Files panel keeps the list.
+  useEffect(() => {
+    if (!transfer || !["done", "cancelled", "failed"].includes(transfer.status))
+      return;
+    const timer = setTimeout(
+      () => setTransfer((now) => (now === transfer ? null : now)),
+      transfer.status === "failed" ? 12_000 : 5_000,
+    );
+    return () => clearTimeout(timer);
+  }, [transfer]);
   const [offer, setOffer] = useState<Offer | null>(null);
   const downloads = useRef(new DownloadResume());
   // Recording happens in this browser only, and only when the person at the computer allowed it. The computer is
@@ -831,6 +855,11 @@ export function LiveView({
   const [menuOpen, setMenuOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 1200,
   );
+  // A panel that closes gives the keyboard back to the device.
+  useEffect(() => {
+    if (!filesOpen && !menuOpen && inputLive.current)
+      video.current?.focus({ preventScroll: true });
+  }, [filesOpen, menuOpen]);
   useEffect(() => {
     if (!compact) {
       setMenuOpen(false);
@@ -1082,7 +1111,7 @@ export function LiveView({
           }
         },
         () => touchModeRef.current,
-        setDisplayError,
+        setTold,
         (platform) => {
           setPhoneHost(platform === "android");
           // A phone defaults to direct touch unless this browser remembers another choice for it.
@@ -1323,6 +1352,7 @@ export function LiveView({
         void element.play().catch(() => {
           element.muted = true;
           setSoundOn(false);
+          void play.current();
         });
         return;
       }
@@ -1684,6 +1714,7 @@ export function LiveView({
     Boolean(offer) ||
     Boolean(transfer) ||
     Boolean(displayError) ||
+    Boolean(told) ||
     restartStep !== "" ||
     Boolean(restartError);
   const [again, setAgain] = useState(false);
@@ -1754,6 +1785,7 @@ export function LiveView({
           <Character
             className="viewer-avatar"
             tone={toneFor(machineId ?? name)}
+            phone={phone}
             mood={
               ended
                 ? "asleep"
@@ -1914,6 +1946,7 @@ export function LiveView({
             )}
           </span>
         )}
+        {told && <span role="status">{told}</span>}
         {displayError && <span role="alert">{displayError}</span>}
         {(restartStep === "asking" || restartStep === "sending") && (
           <span role="status" className="viewer-transfer">
@@ -1955,6 +1988,8 @@ export function LiveView({
         {!ended && !minimized && frames > 0 && (
           <div
             className="viewer-rail"
+            // The keyboard stays with the device after a press here.
+            onMouseDown={(event) => event.preventDefault()}
             role="toolbar"
             aria-label="Device controls"
           >
@@ -2002,7 +2037,7 @@ export function LiveView({
             {controlReady && phoneHost && (
               <RailButton
                 icon="sendTo"
-                label="Send clipboard to phone"
+                label="Paste into phone"
                 disabled={clipboardMode === "off"}
                 onClick={() =>
                   video.current?.dispatchEvent(
@@ -2166,6 +2201,7 @@ export function LiveView({
             autoPlay
             muted
             playsInline
+            onPlaying={() => setNeedsPlay(false)}
             // Continuing from the sign-in screen: show its last picture until the desktop's first frame.
             poster={machineId ? lastFrame(machineId) : undefined}
             // 150 % and 200 % draw the picture larger inside the scrollable stage (review R26): scroll to pan, and
@@ -2591,7 +2627,7 @@ export function LiveView({
                 )
               }
             >
-              Send clipboard to phone
+              Paste into phone
             </button>
           )}
           {controlReady && phoneHost && (
@@ -3006,7 +3042,8 @@ export function LiveView({
             )}
           <details className="viewer-diagnostics">
             <summary>
-              Connection · {connectionAdvice(route, iceState, presentedFps)}
+              Connection ·{" "}
+              {connectionAdvice(route, iceState, roundTripMillis, lossPct)}
             </summary>
             <div className="viewer-diagnostics-panel">
               <p>Decoded frames: {frames}</p>

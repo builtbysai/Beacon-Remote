@@ -61,6 +61,11 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val identity = Identity(this)
         if (!identity.paired || !identity.wantsAvailable) return
+        // An alert needs no service: it is fetched and shown here. If that fails, the next presence brings it.
+        if (message.data["k"] == "alerts") {
+            runCatching { Alerts.show(this, identity, identity.accessBinding()) }
+            return
+        }
         // Stopped by its person in Android's own list of active apps: only they start it again.
         if (!AvailabilityService.alive && stoppedByPerson()) return
         // Android allows a service to start from an urgent message. When it lowered this one's urgency, the person is

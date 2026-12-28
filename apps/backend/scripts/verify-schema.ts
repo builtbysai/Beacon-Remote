@@ -99,6 +99,18 @@ try {
       "ended_at",
     ],
     push_registrations: ["machine_id", "token", "updated_at"],
+    phone_alerts: [
+      "machine_id",
+      "security",
+      "devices",
+      "people",
+      "quiet_from",
+      "quiet_to",
+      "time_zone",
+      "since",
+      "shown",
+      "knocked",
+    ],
     event_log: ["id", "account_id", "visit", "at", "name", "detail", "times"],
     error_reports: [
       "fingerprint",

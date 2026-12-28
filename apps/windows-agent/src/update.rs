@@ -109,6 +109,11 @@ fn install_dir() -> Result<PathBuf, Error> {
         .to_path_buf())
 }
 
+/// Which build this is ("c0aa666b"), when it was installed from a package.
+pub fn build() -> Option<String> {
+    installed(&install_dir().ok()?).commit
+}
+
 fn installed(dir: &Path) -> Installed {
     let read = |name: &str| fs::read(dir.join(name)).ok();
     let commit = read("manifest.json")

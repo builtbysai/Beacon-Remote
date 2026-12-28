@@ -40,5 +40,7 @@ class ApiServerTest {
     fun thePushAddressIsSignedInTheServersForm() {
         assertEquals("beacon-remote:push:v1\nm\n5\nn\ntok", Api.pushMessage("m", 5, "n", "tok"))
         assertEquals("beacon-remote:push:v1\nm\n5\nn\n", Api.pushMessage("m", 5, "n", null))
+        assertEquals("beacon-remote:alerts:v1\nm\n5\nn\n", Api.alertsMessage("m", 5, "n", emptyList()))
+        assertEquals("beacon-remote:alerts:v1\nm\n5\nn\ns,t", Api.alertsMessage("m", 5, "n", listOf("s", "t")))
     }
 }

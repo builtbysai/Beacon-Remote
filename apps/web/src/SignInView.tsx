@@ -1573,6 +1573,8 @@ export function SignInView({
         {!ended && (
           <div
             className="viewer-rail"
+            // The keyboard stays with the computer after a press here.
+            onMouseDown={(event) => event.preventDefault()}
             role="toolbar"
             aria-label="Sign-in controls"
           >

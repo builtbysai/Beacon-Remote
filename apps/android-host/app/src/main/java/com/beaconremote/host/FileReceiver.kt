@@ -38,6 +38,7 @@ class FileReceiver(
     private val io = Executors.newSingleThreadExecutor()
     private var current: Incoming? = null
     private var total = 0L
+    private var received = 0
     // The phone's own offers use even ids. `abortRequested` is set from the channel thread so a viewer cancel reaches a stream in progress.
     @Volatile private var outgoing: Outgoing? = null
     private var nextOutgoingId = 2
@@ -327,6 +328,8 @@ class FileReceiver(
         current = null
         total += incoming.size
         HostState.status = "Received ${incoming.name}"
+        received++
+        runCatching { Alerts.received(context, incoming.name, received) }
         send(JSONObject().put("t", "done").put("id", id).put("name", incoming.name))
     }
 

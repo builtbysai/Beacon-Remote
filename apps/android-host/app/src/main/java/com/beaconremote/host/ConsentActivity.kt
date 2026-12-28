@@ -276,7 +276,7 @@ class ConsentActivity : Activity() {
         // at startup, and clearing on that moment would leave control unticked after the service connects.
         if (!ControlService.enabled(this)) box.isChecked = false
         controlNote?.text =
-            if (on) "Off unless you tick it."
+            if (on) "Untick to only show your screen."
             else "Needs Beacon Remote’s accessibility service. Turn it on once in Settings."
         controlSettings?.visibility = if (on) android.view.View.GONE else android.view.View.VISIBLE
         controlSettings?.isEnabled = !awaitingCapture

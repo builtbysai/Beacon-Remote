@@ -8,8 +8,7 @@ import android.graphics.RectF
 import android.view.View
 
 /**
- * The cast from the web workspace (apps/web/src/Characters.tsx), drawn natively: a small monitor with a face and stub
- * arms. The signal arcs mean "reachable": awake and waving computers have them, sleeping and locked ones do not. State is
+ * The cast from the web workspace (apps/web/src/Characters.tsx), drawn natively: a small phone with a face and stub arms. The signal arcs mean "reachable": awake and waving computers have them, sleeping and locked ones do not. State is
  * told by the face and the arcs, never by colour alone. Purely decorative for accessibility; the text beside it says the
  * state. It does not move (work screens stay still, review R17).
  */
@@ -37,12 +36,12 @@ class Character(context: Context, tone: Tone = Tone.BLUE, mood: Mood = Mood.AWAK
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // The web viewBox is "-12 -22 144 150"; fit it, centred, into the view.
+        // The web viewBox is "-12 -22 144 150"; fit it, centred, into the view, with room for the outer arc's line at the top.
         val scale = minOf(width / VIEW_W, height / VIEW_H)
         canvas.save()
         canvas.translate((width - VIEW_W * scale) / 2f, (height - VIEW_H * scale) / 2f)
         canvas.scale(scale, scale)
-        canvas.translate(12f, 22f)
+        canvas.translate(12f, 26f)
         val sleeping = mood == Mood.ASLEEP || mood == Mood.LOCKED
         val (shell, screen, deep) = if (sleeping) Triple(
             context.getColor(R.color.beacon_sleep_shell), context.getColor(R.color.beacon_sleep_screen), context.getColor(R.color.beacon_sleep_deep),
@@ -54,20 +53,23 @@ class Character(context: Context, tone: Tone = Tone.BLUE, mood: Mood = Mood.AWAK
         }
         // Arms, hands, neck and foot in the deep shade.
         stroke.color = deep; stroke.strokeWidth = 5f
+        canvas.save(); canvas.translate(18f, 0f)
         path.reset(); path.moveTo(14f, 56f); path.cubicTo(2f, 58f, 0f, 70f, 6f, 78f); canvas.drawPath(path, stroke)
+        fill.color = deep
+        canvas.drawCircle(6f, 78f, 6f, fill)
+        canvas.translate(-36f, 0f)
         path.reset()
         if (mood == Mood.WAVE) { path.moveTo(106f, 50f); path.cubicTo(120f, 44f, 122f, 30f, 116f, 20f) }
         else { path.moveTo(106f, 56f); path.cubicTo(118f, 58f, 120f, 70f, 114f, 78f) }
         canvas.drawPath(path, stroke)
-        fill.color = deep
-        canvas.drawCircle(6f, 78f, 6f, fill)
         if (mood == Mood.WAVE) canvas.drawCircle(116f, 20f, 6f, fill) else canvas.drawCircle(114f, 78f, 6f, fill)
-        canvas.drawRect(52f, 82f, 68f, 96f, fill)
-        rect.set(36f, 94f, 84f, 104f); canvas.drawRoundRect(rect, 5f, 5f, fill)
-        // The monitor and its screen.
-        fill.color = shell; rect.set(10f, 8f, 110f, 86f); canvas.drawRoundRect(rect, 18f, 18f, fill)
-        fill.color = screen; rect.set(19f, 17f, 101f, 77f); canvas.drawRoundRect(rect, 11f, 11f, fill)
+        canvas.restore()
+        // The phone and its screen.
+        fill.color = shell; rect.set(28f, -4f, 92f, 104f); canvas.drawRoundRect(rect, 16f, 16f, fill)
+        fill.color = screen; rect.set(35f, 4f, 85f, 90f); canvas.drawRoundRect(rect, 10f, 10f, fill)
+        rect.set(52f, 94.5f, 68f, 98.5f); canvas.drawRoundRect(rect, 2f, 2f, fill)
         // The face.
+        canvas.save(); canvas.translate(18f, 14f); canvas.scale(0.7f, 0.7f)
         fill.color = FACE; stroke.color = FACE; stroke.strokeWidth = 3.6f
         when (mood) {
             Mood.ASLEEP -> {
@@ -95,15 +97,19 @@ class Character(context: Context, tone: Tone = Tone.BLUE, mood: Mood = Mood.AWAK
                 fill.alpha = 255
             }
         }
+        canvas.restore()
         if (!sleeping) {
+            canvas.save(); canvas.translate(-16f, -10f)
             val arc = context.getColor(R.color.beacon_arc)
             fill.color = arc; canvas.drawCircle(113f, 7f, 3.6f, fill)
             stroke.color = arc; stroke.strokeWidth = 4.5f
             rect.set(103f, -3f, 123f, 17f); canvas.drawArc(rect, -90f, 90f, false, stroke)
             rect.set(93f, -13f, 133f, 27f); canvas.drawArc(rect, -90f, 90f, false, stroke)
+            canvas.restore()
         }
         if (mood == Mood.ASLEEP) {
             stroke.color = deep; stroke.strokeWidth = 4f
+            canvas.translate(-6f, -2f)
             path.reset()
             path.moveTo(96f, 6f); path.rLineTo(10f, 0f); path.rLineTo(-10f, 12f); path.rLineTo(10f, 0f)
             path.moveTo(110f, -10f); path.rLineTo(7f, 0f); path.rLineTo(-7f, 8f); path.rLineTo(7f, 0f)
@@ -114,7 +120,7 @@ class Character(context: Context, tone: Tone = Tone.BLUE, mood: Mood = Mood.AWAK
 
     companion object {
         private const val VIEW_W = 144f
-        private const val VIEW_H = 150f
+        private const val VIEW_H = 154f
         private const val FACE = 0xFF1D1E24.toInt()
 
         /** The same stable colour per computer as the web workspace's toneFor(machine.id), so the phone matches its tile there. */

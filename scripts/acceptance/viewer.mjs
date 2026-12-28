@@ -213,6 +213,8 @@ export async function openViewer({
         expression,
         awaitPromise: true,
         returnByValue: true,
+      }).catch((error) => {
+        throw Error(`${error.message}: ${expression.slice(0, 200)}`);
       });
       if (result.result?.exceptionDetails)
         throw Error(

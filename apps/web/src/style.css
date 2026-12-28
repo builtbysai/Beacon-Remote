@@ -4161,6 +4161,43 @@ label {
 .idle-end {
   margin-block: 12px;
 }
+.phone-alerts {
+  display: grid;
+  gap: 4px;
+  margin-top: 20px;
+}
+.phone-alerts h3 {
+  margin: 0;
+}
+.phone-alerts .check-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin: 0;
+  font-weight: 400;
+}
+.phone-alerts input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.quiet-hours {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.quiet-hours label {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quiet-hours select {
+  width: auto;
+  min-height: 44px;
+}
 .approve-browser {
   max-width: 36rem;
   margin: 2rem auto;

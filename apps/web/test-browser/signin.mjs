@@ -450,6 +450,7 @@ try {
   const openSignIn =
     "[...document.querySelectorAll('button')].some(button=>button.textContent==='Open sign-in'&&!button.disabled)";
   await browser.goto(`${origin}/#computers`);
+  await waitFor(`!!document.getElementById('device-${machine}')`);
   await browser.evaluate(
     `document.getElementById('device-${machine}').click()`,
   );
@@ -775,7 +776,7 @@ try {
   );
   // It rests for a moment after the session before it, and a small screen closed the details.
   await browser.evaluate(
-    "document.querySelector('.device-inspector:not(.leaving)')||document.querySelector('.device-name').click()",
+    "if(!document.querySelector('.device-inspector:not(.leaving)'))document.querySelector('.device-name').click()",
   );
   await waitFor(
     "[...document.querySelectorAll('button')].some(button=>button.textContent==='Open sign-in'&&!button.disabled)",

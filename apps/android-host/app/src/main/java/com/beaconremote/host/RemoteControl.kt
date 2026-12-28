@@ -362,6 +362,7 @@ class RemoteControl(
                     clipboardHtml.setLength(0)
                     if (text.isNotEmpty() && service.writeClipboardText(text, html)) {
                         lastClipboard = text
+                        if (input.optBoolean("paste")) service.paste()
                         Log.i(TAG, "Clipboard written from the viewer: ${text.length} characters")
                     }
                 }

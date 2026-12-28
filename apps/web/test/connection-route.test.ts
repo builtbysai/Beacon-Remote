@@ -26,22 +26,22 @@ test("unknown or missing candidate types stay Unavailable instead of guessing", 
 });
 
 test("the Connection panel leads with a plain answer", () => {
-  assert.equal(connectionAdvice("Direct", "connected", 30), "Good · direct");
+  assert.equal(connectionAdvice("Direct", "connected", 14, 0), "Good · direct");
   assert.equal(
-    connectionAdvice("Relayed", "completed", 24),
+    connectionAdvice("Relayed", "completed", 60, 1),
     "Good · through the relay",
   );
   assert.equal(
-    connectionAdvice("Direct", "connected", 3),
-    "Picture is slow · the network is busy",
+    connectionAdvice("Direct", "connected", 700, 0),
+    "Slow · the network is busy",
   );
   assert.equal(
-    connectionAdvice("Direct", "disconnected", 30),
+    connectionAdvice("Direct", "disconnected", 14, 0),
     "Interrupted · reconnecting",
   );
-  assert.match(connectionAdvice("Unavailable", "failed", null), /^Lost/);
+  assert.match(connectionAdvice("Unavailable", "failed", null, null), /^Lost/);
   assert.equal(
-    connectionAdvice("Not established", "checking", null),
+    connectionAdvice("Not established", "checking", null, null),
     "Connecting…",
   );
 });

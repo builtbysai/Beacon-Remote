@@ -20,6 +20,7 @@ import { api } from "./api.js";
 import { activityLabel, type Activity } from "./AccountPanels.js";
 import { sessionState, type SessionRecord } from "./SessionHistory.js";
 import { WorkspaceIcon } from "./WorkspaceIcon.js";
+import { PhoneAlerts } from "./PhoneAlerts.js";
 import { SupportAccess } from "./SupportAccess.js";
 import { DeviceActions } from "./DeviceActions.js";
 import { SignInAccess } from "./SignInAccess.js";
@@ -741,6 +742,9 @@ export function ComputerInspector({
                       ? "Turn on more in the app on the phone."
                       : "Turn on more in the Beacon Remote app there."}
                   </p>
+                )}
+                {machine.phone && !machine.revokedAt && (
+                  <PhoneAlerts machineId={machine.id} />
                 )}
               </div>
             )}

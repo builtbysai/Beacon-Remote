@@ -142,6 +142,42 @@ unsafe fn covered_children(parent: HWND) -> Vec<HWND> {
     children
 }
 
+unsafe fn text_height(window: HWND, font: HFONT, text: &[u16], width: i32) -> i32 {
+    let mut bounds = RECT {
+        right: width,
+        ..Default::default()
+    };
+    let dc = GetDC(window);
+    let previous = SelectObject(dc, font as _);
+    DrawTextW(
+        dc,
+        text.as_ptr(),
+        -1,
+        &mut bounds,
+        DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
+    );
+    SelectObject(dc, previous);
+    ReleaseDC(window, dc);
+    bounds.bottom
+}
+
+fn lines(text: &str) -> Vec<u16> {
+    wide(&text.replace("\r\n", "\n").replace('\n', "\r\n"))
+}
+
+/// How high a window `width` wide has to be for this page, for a window that shows nothing else.
+#[allow(dead_code)] // Only the installer's window is one.
+pub unsafe fn height(window: HWND, scale: f32, width: i32, question: &Question) -> i32 {
+    let px = |value: i32| (value as f32 * scale).round() as i32;
+    let mut y = px(28);
+    for (text, size, weight) in [(question.title, 20, 700), (question.body, 14, 400)] {
+        let font = ui::gdi_font(px(size), weight);
+        y += text_height(window, font, &lines(text), width - px(56)) + px(16);
+        ui::delete_font(font);
+    }
+    y + px(8 + 44 + 28)
+}
+
 /// Shows `question` over everything in `parent`, whose controls come back when the page closes.
 /// `accepted` receives the answer; it must outlive the page.
 unsafe fn open(
@@ -204,22 +240,8 @@ unsafe fn open(
         (TITLE, question.title, (*page).fonts[0]),
         (BODY, question.body, (*page).fonts[1]),
     ] {
-        let text = wide(&text.replace("\r\n", "\n").replace('\n', "\r\n"));
-        let mut bounds = RECT {
-            right: width,
-            ..Default::default()
-        };
-        let dc = GetDC(window);
-        let previous = SelectObject(dc, font as _);
-        DrawTextW(
-            dc,
-            text.as_ptr(),
-            -1,
-            &mut bounds,
-            DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
-        );
-        SelectObject(dc, previous);
-        ReleaseDC(window, dc);
+        let text = lines(text);
+        let high = text_height(window, font, &text, width);
         let control = CreateWindowExW(
             0,
             wide("STATIC").as_ptr(),
@@ -228,14 +250,14 @@ unsafe fn open(
             px(28),
             y,
             width,
-            bounds.bottom + px(4),
+            high + px(4),
             window,
             id as usize as _,
             instance,
             null(),
         );
         SendMessageW(control, WM_SETFONT, font as usize, 0);
-        y += bounds.bottom + px(16);
+        y += high + px(16);
     }
     y += px(8);
     // The careful answer first, as on the sharing page. One button alone takes the whole row.

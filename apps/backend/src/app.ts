@@ -53,6 +53,11 @@ import { registerSessionPeople } from "./session-people.js";
 import { registerContact } from "./contact.js";
 import { registerEventLog } from "./event-log.js";
 import { createPush, readPushKey, registerPush, type Push } from "./push.js";
+import {
+  alertPhones,
+  alertsWait,
+  registerPhoneAlerts,
+} from "./phone-alerts.js";
 import { registerNotifications, reportAvailability } from "./notifications.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
@@ -253,12 +258,25 @@ export async function createApp(
       maxAge: 8 * 3600,
     });
   }
-  const tell = createTell(pool, mailer, config.WEB_ORIGIN, (error) =>
-    app.log.error(
-      { reason: error instanceof Error ? error.message : "unknown" },
-      "Could not tell an owner about a change",
-    ),
+  const push =
+    options.push ??
+    (config.PUSH_KEY
+      ? createPush(pool, readPushKey(config.PUSH_KEY), (reason) =>
+          app.log.warn({ reason }, "A phone could not be woken"),
+        )
+      : null);
+  const tell = createTell(
+    pool,
+    mailer,
+    config.WEB_ORIGIN,
+    (error) =>
+      app.log.error(
+        { reason: error instanceof Error ? error.message : "unknown" },
+        "Could not tell an owner about a change",
+      ),
+    async (account) => push && alertPhones(pool, push, account),
   );
+  registerPhoneAlerts(app, pool, owner, sameOrigin, signedByMachine);
   registerAccountNotices(app, pool, owner, sameOrigin);
   registerNotifications(app, pool, owner, sameOrigin);
   // Not in the first minutes: after a long stop of this server every computer looks gone until it reports again.
@@ -266,6 +284,7 @@ export async function createApp(
   const availabilityTimer = setInterval(() => {
     if (Date.now() - started > 6 * 60 * 1000)
       void reportAvailability(pool, tell).catch(() => undefined);
+    if (push) void alertPhones(pool, push).catch(() => undefined);
   }, 60 * 1000);
   availabilityTimer.unref();
   app.addHook("onClose", async () => clearInterval(availabilityTimer));
@@ -317,13 +336,6 @@ export async function createApp(
     leaked,
     tell,
   );
-  const push =
-    options.push ??
-    (config.PUSH_KEY
-      ? createPush(pool, readPushKey(config.PUSH_KEY), (reason) =>
-          app.log.warn({ reason }, "A phone could not be woken"),
-        )
-      : null);
   const sessionRequests = await registerSessions(
     app,
     pool,
@@ -1102,6 +1114,7 @@ export async function createApp(
           helpers: policy.rows[0]?.helpers_unattended ?? "off",
           version: policy.rows[0]?.version ?? 0,
         },
+        alerts: body.phone === true && (await alertsWait(pool, body.machineId)),
         pollAfterMillis: wait ? 0 : 15000,
         sessions,
       };

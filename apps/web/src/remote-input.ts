@@ -1155,6 +1155,8 @@ export function attachRemoteInput(
         type: "clipboard_write",
         text: sent.slice(at, at + CLIPBOARD_PIECE).join(""),
         more: at + CLIPBOARD_PIECE < sent.length,
+        // Pressed, not synced by itself: it also goes into the text field that has the cursor.
+        paste: explicit,
       });
     lastSentClipboard = text;
     if (explicit)

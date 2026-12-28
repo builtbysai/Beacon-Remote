@@ -355,7 +355,7 @@ export function FileManager({
           <h3>This device</h3>
           {canSend ? (
             <>
-              <p>Files you send arrive in Downloads\Beacon Remote.</p>
+              <p>Files you send arrive in Downloads › Beacon Remote.</p>
               <div className="files-actions">
                 <button
                   type="button"

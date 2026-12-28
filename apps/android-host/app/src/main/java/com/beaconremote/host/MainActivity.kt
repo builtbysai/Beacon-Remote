@@ -61,6 +61,11 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int) = HostUi.dp(this, value)
+
+    /** The name its person gave this phone in Android, which says more than a model number. */
+    private fun phoneName(): String =
+        android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+            ?.trim()?.take(80)?.ifEmpty { null } ?: Build.MODEL
     private fun color(id: Int) = getColor(id)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -174,7 +179,7 @@ class MainActivity : Activity() {
     private fun renderDeviceCode(origin: String, deviceName: String, code: Api.DevicePairing) {
         root.removeAllViews()
         root.addView(Character(this, Character.Tone.BLUE, Character.Mood.WAVE), LinearLayout.LayoutParams(dp(84), dp(88)).apply { topMargin = dp(12) })
-        root.addView(HostUi.kicker(this, "Type this code in your workspace"))
+        root.addView(HostUi.kicker(this, "Type this code on the website"))
         root.addView(HostUi.headline(this, code.userCode).apply { typeface = HostUi.mono(context); letterSpacing = 0.02f })
         root.addView(HostUi.text(this, "On a computer, open ${origin.removePrefix("https://")}, sign in, choose Add a device, and type this code. Then approve $deviceName.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(16)) })
         root.addView(HostUi.text(this, "Waiting for you to approve it…", 15f, true).apply { tag = "device-code-status"; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
@@ -260,6 +265,7 @@ class MainActivity : Activity() {
         refreshTask.run()
         // Allowed in Android's settings instead of in its question.
         if (permissionStartsAvailability && identity.paired && notificationsReady()) comeOnline()
+        setupWaits = false
         continueGuidedSetup()
         finishAccessIfWanted()
         handler.postDelayed({ if (!isDestroyed && !isFinishing) resumeFastVideo() }, 1200)
@@ -339,7 +345,11 @@ class MainActivity : Activity() {
         page = id
         render()
         // A new tab starts at its top; a refresh of the same tab keeps the person's place.
-        if (changed) (root.parent as? android.widget.ScrollView)?.let { scroll -> scroll.post { scroll.scrollTo(0, 0) } }
+        if (changed) toTop()
+    }
+
+    private fun toTop() {
+        (root.parent as? android.widget.ScrollView)?.let { scroll -> scroll.post { scroll.scrollTo(0, 0) } }
     }
 
     private fun updateNav() {
@@ -356,6 +366,8 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        // Pairing and being removed start at the top of the other page.
+        if (renderedPaired != identity.paired) toTop()
         renderedPaired = identity.paired
         root.removeAllViews()
         nav.visibility = if (renderedPaired) View.VISIBLE else View.GONE
@@ -406,7 +418,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(HostUi.button(this, "Paste code from clipboard").apply { tag = "pair-paste"; setOnClickListener { pasteFromClipboard() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        val name = fieldBox(R.id.pair_name, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 80).apply { setText(Build.MODEL) }
+        val name = fieldBox(R.id.pair_name, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS, 80).apply { setText(phoneName()) }
         val code = fieldBox(R.id.pair_code, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, 32).apply {
             hint = "One-use code"
             imeOptions = EditorInfo.IME_ACTION_DONE
@@ -462,7 +474,7 @@ class MainActivity : Activity() {
             val pairingCode = code.text.toString().trim()
             if (origin == null) { server.visibility = View.VISIBLE; serverLabel.visibility = View.VISIBLE; server.error = "Enter a server origin, such as ${PairingText.DEFAULT_SERVER}"; server.requestFocus(); return@setOnClickListener }
             if (deviceName.isEmpty()) { name.error = "Enter a device name"; name.requestFocus(); return@setOnClickListener }
-            if (pairingCode.isEmpty()) { code.error = "Enter the code from your workspace"; code.requestFocus(); return@setOnClickListener }
+            if (pairingCode.isEmpty()) { code.error = "Enter the code from the website"; code.requestFocus(); return@setOnClickListener }
             if (!pairing.compareAndSet(false, true)) return@setOnClickListener
             pairingNotice = null
             listOf(server, name, code, pair).forEach { it.isEnabled = false }
@@ -505,7 +517,7 @@ class MainActivity : Activity() {
                 val origin = Api.validServer(server.text.toString())
                 if (origin == null) { server.visibility = View.VISIBLE; serverLabel.visibility = View.VISIBLE; server.error = "Enter a server origin, such as ${PairingText.DEFAULT_SERVER}"; server.requestFocus(); return@setOnClickListener }
                 identity.unattendedAfterSetup = autoSwitch.isChecked
-                startDeviceCode(origin, name.text.toString().trim().ifEmpty { Build.MODEL })
+                startDeviceCode(origin, name.text.toString().trim().ifEmpty { phoneName() })
             }
         })
         listOf(server, name, code, pair).forEach { it.isEnabled = !pairing.get() }
@@ -1089,6 +1101,7 @@ class MainActivity : Activity() {
     private fun openAccessibilityPage() {
         val component = ComponentName(this, ControlService::class.java).flattenToString()
         val direct = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra("android.provider.extra.COMPONENT_NAME", component)
+        setupWaits = true
         if (runCatching { startActivity(direct) }.isFailure) startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
@@ -1124,9 +1137,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, dp(12))
             contentDescription = "$done of ${steps.size} setup steps done"
         }
-        for ((index, step) in steps.withIndex()) {
+        for (index in steps.indices) {
             bars.addView(View(this).apply {
-                background = HostUi.pill(this@MainActivity, color(if (step.done) R.color.beacon_ink else R.color.beacon_line_strong))
+                background = HostUi.pill(this@MainActivity, color(if (index < done) R.color.beacon_ink else R.color.beacon_line_strong))
             }, LinearLayout.LayoutParams(0, dp(5), 1f).apply { if (index > 0) marginStart = dp(5) })
         }
         card.addView(bars)
@@ -1150,7 +1163,7 @@ class MainActivity : Activity() {
         val binding = identity.accessBinding()
         val enable = !identity.unattended && !AccessIntents.fence.pending(binding)
         if (enable && !SharingNotifications.ready(this)) { notificationSettings(); return }
-        if (enable && !UnattendedAccess.ready(this)) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); return }
+        if (enable && !UnattendedAccess.ready(this)) { setupWaits = true; startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); return }
         if (!enable) {
             stopCapture()
             startService(Intent(this, StandingCaptureService::class.java).setAction(StandingCaptureService.ACTION_STOP))
@@ -1224,12 +1237,14 @@ class MainActivity : Activity() {
         render()
     }
 
-    private companion object {
-        val pairing = AtomicBoolean(false)
+    companion object {
+        /** The accessibility step is open in Android's settings: once it is on, the app comes back by itself. */
+        @Volatile var setupWaits = false
+        private val pairing = AtomicBoolean(false)
         private const val REQUEST_FAST = 21
         /** The one combined unattended setting, said the same way on pairing and on Access (review R14). */
-        const val UNATTENDED_SUMMARY = "Your account can see, control and unlock this phone without asking. Pause and Stop stay on screen."
-        @Volatile var pairingNotice: String? = null
-        @Volatile var page = "device"
+        private const val UNATTENDED_SUMMARY = "Your account can see, control and unlock this phone without asking. Pause and Stop stay on screen."
+        @Volatile private var pairingNotice: String? = null
+        @Volatile private var page = "device"
     }
 }

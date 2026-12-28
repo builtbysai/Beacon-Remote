@@ -24,7 +24,12 @@ export function cdpConnection(socket, timeoutMs = 10_000) {
     if (!entry) return;
     pending.delete(message.id);
     clearTimeout(entry.timer);
-    if (message.error) entry.reject(Error("Browser command failed"));
+    if (message.error)
+      entry.reject(
+        Error(
+          `Browser command failed: ${entry.method ?? ""} ${message.error.message ?? ""}`,
+        ),
+      );
     else entry.resolve(message);
   };
   return (method, params = {}) =>
@@ -38,7 +43,7 @@ export function cdpConnection(socket, timeoutMs = 10_000) {
         pending.delete(id);
         reject(Error("Browser command timed out"));
       }, timeoutMs);
-      pending.set(id, { resolve, reject, timer });
+      pending.set(id, { method, resolve, reject, timer });
       try {
         socket.send(JSON.stringify({ id, method, params }));
       } catch {

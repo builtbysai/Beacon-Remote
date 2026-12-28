@@ -209,6 +209,9 @@ class AvailabilityService : Service() {
                         }
                     }
                 }
+                if (reply.optBoolean("alerts")) {
+                    thread(name = "alerts") { runCatching { if (active()) Alerts.show(applicationContext, identity, binding) } }
+                }
                 val pause = if (early) 500 else reply.optLong("pollAfterMillis", 0)
                 if (pause > 0) Thread.sleep(pause)
             } catch (rejected: Api.Rejected) {

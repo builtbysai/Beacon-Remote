@@ -216,17 +216,30 @@ fn add(context: &Context) -> Result<(), Error> {
     if AGENT.is_empty() || HOST.is_empty() || SESSION.is_empty() {
         return Err("This is a development stub without the Beacon Remote programs inside.".into());
     }
-    if !context.ask(
-        "Install Beacon Remote?",
-        "It is installed for this Windows account and starts when you sign in to Windows. Next, your browser opens so you can add this computer \
-         to your account.",
-        "Install",
-        false,
-    ) {
+    let fresh = !context.install.exists();
+    let update = !fresh
+        && context.credentials.join("identity.dpapi").exists()
+        && !context.credentials.join(REMOVAL_ORDERED).exists();
+    let (title, body, accept, working) = if update {
+        (
+            "Update Beacon Remote?",
+            "This computer stays in your account and keeps its settings.",
+            "Update",
+            "Updating Beacon Remote…",
+        )
+    } else {
+        (
+            "Install Beacon Remote?",
+            "It is installed for this Windows account and starts when you sign in to Windows. Next, your browser opens so you can add this computer \
+             to your account.",
+            "Install",
+            "Installing Beacon Remote…",
+        )
+    };
+    if !context.ask(title, body, accept, false) {
         return Ok(());
     }
-    context.working("Installing Beacon Remote…", "This takes a few seconds.");
-    let fresh = !context.install.exists();
+    context.working(working, "This takes a few seconds.");
     if !fresh {
         // An uninstaller that still shows its last message is about to be deleted once it ends. One from before ADR 0081
         // would then take the new uninstaller with it, so that has to be over first.
@@ -261,10 +274,14 @@ fn add(context: &Context) -> Result<(), Error> {
     }
     if !context.silent {
         // Straight on to adding this computer; an install that is already paired just opens its window.
-        Command::new(context.install.join("beacon-remote-host.exe"))
+        let host = Command::new(context.install.join("beacon-remote-host.exe"))
             .arg("--first-run")
             .current_dir(&context.install)
             .spawn()?;
+        // This window is in front now; the app's own takes its place instead of opening behind the others.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(host.id());
+        }
     }
     Ok(())
 }

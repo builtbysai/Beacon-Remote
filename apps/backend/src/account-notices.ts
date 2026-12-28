@@ -20,6 +20,8 @@ export function createTell(
   mailer: Mailer | null,
   origin: string,
   failed: (error: unknown) => void,
+  /** The notice is in the list: phones may want to show it. */
+  listed: (account: string) => Promise<unknown> = async () => undefined,
 ): Tell {
   // The change itself has already happened: nothing here may undo it or turn its answer into an error.
   return async (account, kind, detail = [], request) => {
@@ -48,6 +50,7 @@ export function createTell(
           [id, account, kind, shown, from.browser],
         )
       ).rows[0];
+      if (owner) void listed(account).catch(failed);
       if (!owner || !mailer || "silent" in NOTICES[kind]) return;
       if ("optional" in NOTICES[kind] && !owner.optional_mail) return;
       await mailer.send({

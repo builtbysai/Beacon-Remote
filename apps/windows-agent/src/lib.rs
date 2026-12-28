@@ -284,6 +284,8 @@ mod server_label_tests {
     }
 }
 
+pub use update::build as installed_build;
+
 /// A newer signed build of this host (ADR 0028). Nothing is downloaded until the person asks.
 pub struct UpdateOffer(update::Feed);
 impl UpdateOffer {

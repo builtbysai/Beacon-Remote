@@ -23,6 +23,16 @@ class ControlService : AccessibilityService() {
         // After a crash Android brings this service and availability back up to ten seconds apart. The first starts the other.
         val identity = Identity(this)
         if (identity.paired && identity.wantsAvailable) runCatching { AvailabilityService.start(this) }
+        // Just switched on from the app's setup: go back there for the next step, instead of leaving the way to be found.
+        if (MainActivity.setupWaits) {
+            MainActivity.setupWaits = false
+            runCatching {
+                startActivity(
+                    android.content.Intent(this, MainActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                )
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -352,6 +362,17 @@ class ControlService : AccessibilityService() {
         var node = target
         while (node != null && !node.isClickable) node = node.parent
         return if (node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "ok" else "no-key"
+    }
+
+    /** Pastes the clipboard where the cursor is; with no text field in front it only stays on the clipboard. */
+    fun paste(): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return try {
+            focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } finally {
+            lastSet = null
+            @Suppress("DEPRECATION") focused.recycle()
+        }
     }
 
     /** Deletes the last character of the focused text field. */
