@@ -106,7 +106,7 @@ class AvailabilityService : Service() {
         }
         identity.wantsAvailable = true
         channels(this)
-        getSystemService(NotificationManager::class.java).cancel(WAITING)
+        answered(this, WAITING)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, AvailabilityService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification: Notification =
@@ -242,8 +242,8 @@ class AvailabilityService : Service() {
     private fun askForConsent(grant: JSONObject, binding: AccessBinding) {
         val consent = ConsentActivity.requestIntent(this, grant, binding)
         val pending = PendingIntent.getActivity(this, 2, consent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(
+        ask(
+            this,
             2,
             NotificationCompat.Builder(this, REQUEST)
                 .setSmallIcon(R.drawable.ic_stat_beacon)
@@ -253,9 +253,8 @@ class AvailabilityService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setContentIntent(pending)
                 .setFullScreenIntent(pending, true)
-                .setTimeoutAfter(120_000)
-                .setAutoCancel(true)
-                .build(),
+                .setAutoCancel(true),
+            120_000,
         )
         // With the app already in front, show the request at once as well.
         runCatching { startActivity(consent) }
@@ -276,7 +275,7 @@ class AvailabilityService : Service() {
         const val AVAILABLE = "available"
         const val REQUEST = "request"
         /** The "tap to check" notice; 1 is availability and 2 a request. */
-        const val WAITING = 3
+        const val WAITING = 7
         private const val ADDRESS_RETRY_MILLIS = 10 * 60_000L
 
         /** Whether the service runs in this process. */
@@ -287,6 +286,35 @@ class AvailabilityService : Service() {
         /** A push arrived: make sure presence runs and its call is alive. Throws when Android does not allow a start now. */
         fun poke(context: Context) {
             context.startForegroundService(Intent(context, AvailabilityService::class.java).setAction(ACTION_POKE))
+        }
+
+        private const val QUESTIONS = "questions"
+        private const val QUESTIONS_SUMMARY = 6
+
+        /**
+         * Shows a question the person must answer. Questions are a complete group, summary included: otherwise Android
+         * bundles them with any other notification of this app that is still in the shade, and mutes them.
+         */
+        fun ask(context: Context, id: Int, question: NotificationCompat.Builder, forMs: Long) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.notify(
+                QUESTIONS_SUMMARY,
+                NotificationCompat.Builder(context, REQUEST)
+                    .setSmallIcon(R.drawable.ic_stat_beacon)
+                    .setGroup(QUESTIONS).setGroupSummary(true)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(forMs).build(),
+            )
+            manager.notify(id, question.setGroup(QUESTIONS).setTimeoutAfter(forMs).build())
+        }
+
+        /** Takes a question away; the summary goes with the last one. */
+        fun answered(context: Context, id: Int) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.cancel(id)
+            val left = manager.activeNotifications.any { it.id != id && it.id != QUESTIONS_SUMMARY && it.notification.group == QUESTIONS }
+            if (!left) manager.cancel(QUESTIONS_SUMMARY)
         }
 
         fun channels(context: Context) {

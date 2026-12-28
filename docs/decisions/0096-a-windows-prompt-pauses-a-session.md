@@ -18,6 +18,8 @@ ordinary help, and coming back needed a new request and a new approval.
   back then needs a new request.
 - The prompt itself is never shown or pressed from afar in an attended session. The owner's one console connection does
   show it and is unchanged ([ADR 0068](0068-one-continuous-console-connection.md)).
+- A session may also start, and a question to the person stay open, while a prompt is up. It can still only be answered
+  on the person's own desktop.
 - The time limit, the renewal every second and the local Stop go on during the pause.
 
 ## Not changed

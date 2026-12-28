@@ -39,7 +39,7 @@ test("permission requests are correlated to the current viewer and remain cancel
     generation: 0,
     id,
     scope: "files",
-    timeoutMs: 30_000,
+    timeoutMs: 60_000,
   };
   requests.receive({ ...acknowledgement, attempt: first.attempt });
   assert.equal(views.at(-1)?.canCancel, false);

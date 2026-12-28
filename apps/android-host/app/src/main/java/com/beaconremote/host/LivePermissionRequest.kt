@@ -32,7 +32,7 @@ internal class LivePermissionRequest {
         pending?.takeIf { it.id == id && it.generation == generation }
 
     fun begin(prompt: LivePermissionPrompt, now: Long): Boolean {
-        if (pending != null || allowed(prompt.generation, prompt.scope) || prompt.timeoutMs !in 1..30_000) return false
+        if (pending != null || allowed(prompt.generation, prompt.scope) || prompt.timeoutMs !in 1..60_000) return false
         pending = prompt
         deadline = now + prompt.timeoutMs
         locallyApproved = false

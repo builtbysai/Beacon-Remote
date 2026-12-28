@@ -147,7 +147,7 @@ class CaptureService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         prompting = prompt
         if (prompt == null) {
-            manager.cancel(PERMISSION_NOTIFICATION)
+            AvailabilityService.answered(this, PERMISSION_NOTIFICATION)
             if (session != null) refresh()
             return
         }
@@ -158,17 +158,15 @@ class CaptureService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(AvailabilityService.REQUEST, "Requests to see your screen", NotificationManager.IMPORTANCE_HIGH),
         )
-        manager.notify(PERMISSION_NOTIFICATION, NotificationCompat.Builder(this, AvailabilityService.REQUEST)
+        AvailabilityService.ask(this, PERMISSION_NOTIFICATION, NotificationCompat.Builder(this, AvailabilityService.REQUEST)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_beacon)
             .setContentTitle(words.title)
             .setContentText(words.text)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setTimeoutAfter(prompt.timeoutMs)
             .addAction(0, "Decline", action(ACTION_DECLINE_PERMISSION))
-            .addAction(0, words.allow, action(ACTION_ALLOW_PERMISSION))
-            .build())
+            .addAction(0, words.allow, action(ACTION_ALLOW_PERMISSION)), prompt.timeoutMs)
         refresh()
     }
 

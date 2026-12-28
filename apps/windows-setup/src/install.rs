@@ -350,7 +350,9 @@ fn remove(context: &Context, by_owner: bool) -> Result<(), Error> {
                 command.arg("cleanup-local");
             }
             if !command.status()?.success() {
-                return Err("Beacon Remote's services could not be removed. Run uninstall again and approve the Windows administrator prompt; your files were preserved.".into());
+                return Err(
+                    "Nothing was removed. Try again and choose Yes when Windows asks.".into(),
+                );
             }
         }
     }

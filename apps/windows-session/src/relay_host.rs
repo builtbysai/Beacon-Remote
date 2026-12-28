@@ -281,7 +281,7 @@ where
                         }
                         Some("permission-prompt") => {
                             let (Some(id), Some(scope)) = (id, LiveScope::parse(&body["scope"])) else { continue };
-                            let Some(timeout_ms) = body["timeoutMs"].as_u64().filter(|ms| (1..=30_000).contains(ms)) else { continue };
+                            let Some(timeout_ms) = body["timeoutMs"].as_u64().filter(|ms| (1..=60_000).contains(ms)) else { continue };
                             if prompt.is_some() || !allows(scope, extras.load(Ordering::Acquire)) {
                                 tell(&control, json!({"type":"permission-decision","id":id.to_string(),"approved":false})).await?;
                                 continue;

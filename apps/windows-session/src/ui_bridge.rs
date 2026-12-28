@@ -163,6 +163,10 @@ impl Link {
     fn desktop_ok(&self) -> bool {
         !self.check_desktop || crate::capture::desktop_receives_input()
     }
+    /// The person's own desktop, or a Windows prompt over it (ADR 0096): sharing and open questions wait for them.
+    fn desktop_theirs(&self) -> bool {
+        self.desktop_ok() || crate::pause::at_prompt()
+    }
 
     /// Fail closed: the host is gone, or said something this helper does not accept.
     fn stop(&self) {
@@ -263,7 +267,7 @@ impl Link {
 
     /// Asks the host's person one question. Anything but an explicit allow, in time, while still pending, is `None`.
     fn ask(&self, mut prompt: Prompt, pending: &AtomicBool, deadline: Instant) -> Option<Answer> {
-        if !self.hosted() || !self.active.load(Ordering::Acquire) || !self.desktop_ok() {
+        if !self.hosted() || !self.active.load(Ordering::Acquire) || !self.desktop_theirs() {
             return None;
         }
         let id = {
@@ -289,7 +293,7 @@ impl Link {
             if !pending.load(Ordering::Acquire)
                 || !self.active.load(Ordering::Acquire)
                 || Instant::now() >= deadline
-                || !self.desktop_ok()
+                || !self.desktop_theirs()
             {
                 break None;
             }
@@ -479,7 +483,7 @@ impl Session {
         let Some(link) = link().filter(|link| link.hosted()) else {
             return refuse("No host window to show the sharing card and Stop");
         };
-        if desktop && !link.desktop_ok() {
+        if desktop && !link.desktop_theirs() {
             return refuse("The input desktop is not the one being shared");
         }
         let shared = Arc::new(Shared {
@@ -505,7 +509,7 @@ impl Session {
             while !watch_stop.load(Ordering::Acquire) {
                 let live = watch.active.load(Ordering::Acquire)
                     && watch.deadline().is_none_or(|end| Instant::now() < end)
-                    && (!watch.desktop || watch_link.desktop_ok());
+                    && (!watch.desktop || watch_link.desktop_theirs());
                 if !live {
                     // Say why: a session that ends with no other message is hard to diagnose.
                     let still_active = watch.active.load(Ordering::Acquire);

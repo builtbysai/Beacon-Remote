@@ -1,7 +1,6 @@
 package com.beaconremote.host
 
 import android.app.Activity
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -58,7 +57,7 @@ class ConsentActivity : Activity() {
         selectedFiles = savedInstanceState?.getBoolean("selectedFiles") == true
         expiresAt = intent.getLongExtra("deadline", 0)
         if (SystemClock.elapsedRealtime() >= expiresAt) { decline(); return }
-        getSystemService(NotificationManager::class.java).cancel(2)
+        AvailabilityService.answered(this, 2)
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         val layout = HostUi.column(this)

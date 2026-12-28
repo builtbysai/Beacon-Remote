@@ -5,7 +5,7 @@ import type {
   ViewerPermissionSignal,
 } from "../../../packages/protocol/src/session-permissions.js";
 
-const REQUEST_MS = 30_000;
+const REQUEST_MS = 60_000;
 const REQUEST_GAP_MS = 5_000;
 type Request = { id: string; scope: SessionPermission; expires: number };
 

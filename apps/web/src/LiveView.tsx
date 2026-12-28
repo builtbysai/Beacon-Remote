@@ -2576,7 +2576,11 @@ export function LiveView({
           {lastRecording && playback && (
             <div data-g="view" className="viewer-playback">
               <video controls src={lastRecording.url} />
-              <a href={lastRecording.url} download={lastRecording.name}>
+              <a
+                className="viewer-control"
+                href={lastRecording.url}
+                download={lastRecording.name}
+              >
                 Save again
               </a>
             </div>

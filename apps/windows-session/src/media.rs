@@ -399,6 +399,7 @@ pub fn run_host() -> Result<(), Error> {
     // The host window owns every piece of local UI (ADR 0059): its messages arrive on the rest of stdin, ours go out
     // on stdout. Stop, a malformed line, a silent host or pipe EOF all fail closed.
     crate::ui_bridge::connect_host(reader, active.clone())?;
+    crate::pause::prompts_pause();
     run_grant(input, active)
 }
 
@@ -1462,7 +1463,6 @@ async fn media_cycle(
         end_session_on_input_loss,
         waits_for_unlock: false,
     };
-    crate::pause::prompts_pause();
     let mut input_worker = if grant.capability == "desktop:control" && control_allowed {
         let channel = pc
             .create_data_channel(
@@ -2059,7 +2059,7 @@ async fn media_cycle(
                             match body["type"].as_str() {
                                 Some("permission-prompt") => {
                                     let Some(scope) = LiveScope::parse(&body["scope"]) else {continue;};
-                                    let Some(timeout_ms) = body["timeoutMs"].as_u64().filter(|ms| (1..=30_000).contains(ms)) else {continue;};
+                                    let Some(timeout_ms) = body["timeoutMs"].as_u64().filter(|ms| (1..=60_000).contains(ms)) else {continue;};
                                     let now_state = live_state(input_worker.is_some(), files_worker.as_ref().is_some_and(|worker| !worker.is_finished()), drive_worker.as_ref().is_some_and(|worker| !worker.is_finished()), print_worker.as_ref().is_some_and(|worker| !worker.is_finished()));
                                     if permission_prompt.is_some() || !now_state.allows(scope) {
                                         send_control_decision(socket, generation, id, false).await?;

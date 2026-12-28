@@ -2859,9 +2859,9 @@ code.hash {
   gap: 0.4rem;
 }
 .viewer-playback video {
-  max-width: 22rem;
-  max-height: 14rem;
-  border-radius: 0.5rem;
+  width: 100%;
+  max-height: 60vh;
+  border-radius: 12px;
   background: #000;
 }
 .signin-access {
