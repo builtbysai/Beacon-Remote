@@ -15,6 +15,9 @@ const schema = z.object({
   // Google sign-in (ADR 0075): Remote's own OAuth client, never Beacon View's.
   GOOGLE_CLIENT_ID: z.string().min(10).max(256).optional(),
   GOOGLE_CLIENT_SECRET: z.string().min(10).max(256).optional(),
+  // Waking phones (ADR 0091): the Firebase sending account's key file, base64. Without it phones are only reached while
+  // their app is awake.
+  PUSH_KEY: z.string().min(100).max(8000).optional(),
   SIGNUPS_PER_DAY: z.coerce.number().int().min(1).max(10000).optional(),
   // Remote control is off until an operator turns it on; viewing needs only SESSION_SECRET.
   CONTROL_ENABLED: z.literal("true").optional(),

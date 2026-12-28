@@ -8,6 +8,7 @@ import {
 // the loopback address it is allowed to use over plain HTTP. A fresh pairing code is written to the state folder every
 // few minutes until a computer is paired. The schema is dropped when this stops.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Pool } from "pg";
@@ -112,6 +113,10 @@ try {
     ...(process.env.LAB_CONTINUITY === "off"
       ? {}
       : { CONSOLE_CONTINUITY_ENABLED: "true" as const }),
+    // LAB_PUSH_KEY, the path of the Firebase sending key, wakes phones for real (ADR 0091).
+    ...(process.env.LAB_PUSH_KEY
+      ? { PUSH_KEY: readFileSync(process.env.LAB_PUSH_KEY).toString("base64") }
+      : {}),
     // LAB_TURN_URL and LAB_TURN_SECRET send every connection through a relay (ADR 0079); LAB_RELAY_BPS is its total.
     ...(process.env.LAB_TURN_URL
       ? {

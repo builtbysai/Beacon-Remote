@@ -570,6 +570,7 @@ class MainActivity : Activity() {
         val left = steps.count { !it.done }
         root.addView(overviewRow("Connect without asking", accessSummary()) { selectPage("access") }.also { (it.layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(16) })
         root.addView(overviewRow("Clipboard", clipboardName(identity.clipboardMode)) { selectPage("privacy") })
+        root.addView(overviewRow("Copy text", "From a screenshot or photo") { startActivity(Intent(this, ReadTextActivity::class.java)) })
         root.addView(overviewRow("Phone setup", if (left == 0) "Ready: all ${steps.size} steps done" else "${steps.size - left} of ${steps.size} done · ${stepsLeft(left)}") { selectPage("access") })
     }
 

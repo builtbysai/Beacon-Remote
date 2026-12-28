@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Also installable on tablets and Android TV (view only there: a TV has no touch screen to control). -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -30,6 +31,21 @@
         android:networkSecurityConfig="@xml/network_security"
         android:theme="@style/Theme.BeaconRemote">
 
+        <!-- Push (ADR 0091): Google is contacted only once this phone is paired and available, never at app start, and is
+             sent no usage or delivery statistics. -->
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+        <meta-data android:name="delivery_metrics_exported_to_big_query_enabled" android:value="false" />
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+        <service android:name=".PushService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"
@@ -54,6 +70,21 @@
             android:launchMode="singleTask"
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
+
+        <!-- Lets Google Play services fetch the reading model when the app is installed. -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />
+        <!-- Reads the text in a picture the person chose or shared to it (ADR 0092). -->
+        <activity
+            android:name=".ReadTextActivity"
+            android:exported="true"
+            android:label="Copy text"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".SendFileActivity"

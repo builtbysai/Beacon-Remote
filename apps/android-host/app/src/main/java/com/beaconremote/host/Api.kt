@@ -143,6 +143,7 @@ object Api {
         val request = Request.Builder().url("${expected.server}/api/agent/heartbeat$query").post(body.toString().toRequestBody(json)).build()
         val call = http.newCall(request)
         presence = call
+        presenceSince = android.os.SystemClock.elapsedRealtime()
         try {
             call.execute().use { response ->
                 if (response.code == 401 || response.code == 409) throw Rejected()
@@ -156,6 +157,28 @@ object Api {
 
     /** The presence call being held open, if any: a change of network ends it (it is stuck on the old network). */
     @Volatile private var presence: okhttp3.Call? = null
+
+    @Volatile private var presenceSince = 0L
+
+    /** The server answers a held call within 15 seconds; one open for longer was cut off while the phone slept. */
+    fun presenceStuck(): Boolean = presence != null && android.os.SystemClock.elapsedRealtime() - presenceSince > 17_000
+
+    internal fun pushMessage(machine: String, timestamp: Long, nonce: String, token: String?) =
+        "beacon-remote:push:v1\n$machine\n$timestamp\n$nonce\n${token ?: ""}"
+
+    /** Where the server can wake this phone (ADR 0091), or null to be taken off its list. */
+    fun setPushAddress(identity: Identity, token: String?, expected: AccessBinding) {
+        if (identity.accessBinding() != expected || !identity.paired) throw java.io.IOException("Pairing changed")
+        val timestamp = System.currentTimeMillis()
+        val nonce = UUID.randomUUID().toString()
+        val body = JSONObject().put("version", 1).put("machineId", expected.machineId)
+            .put("timestamp", timestamp).put("nonce", nonce).put("token", token ?: JSONObject.NULL)
+            .put("signature", identity.sign(pushMessage(expected.machineId, timestamp, nonce, token)))
+        val request = Request.Builder().url("${expected.server}/api/agent/push").post(body.toString().toRequestBody(json)).build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("The server did not accept the push address")
+        }
+    }
 
     /** Ends the held presence call at once (it fails, and the caller asks again on the new network). */
     fun cancelPresence() {

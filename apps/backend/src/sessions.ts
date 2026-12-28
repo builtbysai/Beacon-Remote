@@ -224,6 +224,8 @@ export async function registerSessions(
     setCookie(reply: FastifyReply, token: string): void;
   },
   tell: Tell = async () => undefined,
+  /** Reaches a phone whose app may be asleep. */
+  push: (machineId: string) => void = () => undefined,
 ) {
   await app.register(websocket, {
     options: { maxPayload: 65536, perMessageDeflate: false },
@@ -800,6 +802,7 @@ export async function registerSessions(
         await client.query("COMMIT");
         await endReplaced(opened.replaced);
         wake(session.machine_id);
+        push(session.machine_id);
         return {
           id: session.id,
           machineId: session.machine_id,
@@ -902,6 +905,7 @@ export async function registerSessions(
         if (guestToken) guests!.setCookie(reply, guestToken);
         await endReplaced(opened.replaced);
         wake(opened.session.machine_id);
+        push(opened.session.machine_id);
         return {
           id: opened.session.id,
           machineId: opened.session.machine_id,
@@ -1189,6 +1193,7 @@ export async function registerSessions(
         await client.query("COMMIT");
         await endReplaced(opened.replaced);
         wake(opened.session.machine_id);
+        push(opened.session.machine_id);
         return {
           id: opened.session.id,
           machineId: opened.session.machine_id,
