@@ -45,7 +45,7 @@ indicator, key storage and packaging, in the same split as the Windows agent (id
 Linux X11, then Wayland, then Raspberry Pi, then macOS. For each: the protocol conformance tests the Windows host already
 passes; capture and input tests under a virtual X server in CI for X11; and, for Wayland, Raspberry Pi and macOS, a recorded
 run on real hardware before any claim is made. Nothing is announced as supported until that run is recorded in
-`testing-remaining.md`.
+`testing.md`.
 
 ## Not decided here
 

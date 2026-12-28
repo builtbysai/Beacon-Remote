@@ -112,7 +112,7 @@ export function viewerAttachGraceOpen(createdAt: number, now: number) {
   return now - createdAt <= VIEWER_ATTACH_GRACE_MS;
 }
 // An unattended host whose own connection drops may re-attach this long before the session ends.
-// Capture and input stay stopped while it is detached (docs/host-reconnect-design.md).
+// Capture and input stay stopped while it is detached (ADR 0086).
 const HOST_RECONNECT_MS = 120_000;
 // An app that starts again this often within this time is failing, not returning.
 const MAX_HAND_OVERS = 3;

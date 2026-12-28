@@ -1,0 +1,117 @@
+# What Beacon Remote does
+
+The one inventory: every feature, how far it is proven, and what is missing. Checked against the code on December 28,
+2026 (`b5cf3bfc`, apps `a29207e0`). The order of work is in the [roadmap](roadmap.md), how to test in
+[testing](testing.md).
+
+**No feature has been verified on physical hardware in the current release.** The device results below are from older
+builds, the newest of December 1, 2026. They show that the feature worked there, not that it works now.
+
+| State         | Meaning                                                                       |
+| ------------- | ----------------------------------------------------------------------------- |
+| **Device**    | Live. Worked on a real computer or phone, in the older build and month named  |
+| **Virtual**   | Live. Run end to end on the virtual PC or the emulator, never on real devices |
+| **Automated** | Live. Covered by tests; no recorded run of the whole feature on any device    |
+| **In a PR**   | Built, not live                                                               |
+| **Missing**   | Not built                                                                     |
+
+Code paths: `agent` = `apps/windows-agent/src`, `session` = `apps/windows-session/src`, `web` = `apps/web/src`,
+`backend` = `apps/backend/src`, `android` = `apps/android-host/app/src/main/java/com/beaconremote/host`. Tests are beside
+the code in Rust, and in each app's `test` folder otherwise.
+
+## Connecting
+
+| Feature                                                    | State                                   | Code                                                            | Tests                                     | Still open                                                        |
+| ---------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------- |
+| Lock screen, password and desktop on one connection (0068) | Device: lab laptop, Nov 30–Dec 1        | `agent/signin_media.rs`, `web/SignInView.tsx`                   | `signin-continuity`, browser `signin.mjs` | Current release                                                   |
+| Administrator prompts and Switch user in the view          | Device: lab laptop, Nov 30              | `agent/signin_worker.rs`, `signin_attention.rs`                 | in `signin_worker.rs`                     | Current release                                                   |
+| Attended sharing with Allow, Pause and Stop (0013, 0059)   | Device: lab laptop Nov 26, Pixel Nov 19 | `session/ui_bridge.rs`, `android/ConsentActivity.kt`            | `sessions`, `ConsentRequestDeliveryTest`  | Current release                                                   |
+| Direct connection, else the relay (0007, 0079)             | Device: phone on mobile data, October   | `backend/relay.ts`, `web/connection-route.ts`                   | `relay`, `connection-route`               | Lossy networks; change of network in the middle                   |
+| Reconnect after a drop or an app restart (0015, 0086)      | Virtual                                 | `backend/sessions.ts`, `web/reconnect.ts`                       | `viewer-reconnect`, `session-restart`     | Real Wi-Fi to mobile                                              |
+| Take over your own abandoned session                       | Automated                               | `backend/sessions.ts` (`replaced`)                              | `sessions`                                | A browser that crashed held the place 5 minutes on Dec 23; retest |
+| Wake a computer through another device (0042)              | Automated                               | `backend/device-removal.ts`, `android/WakeNeighbour.kt`         | `wake-on-lan`, `WakeNeighbourTest`        | Needs a real computer with a network cable                        |
+| Wake a sleeping phone by push (0091)                       | Virtual                                 | `backend/push.ts`, `android/Push.kt`                            | `push`                                    | A real phone asleep for an hour                                   |
+| Restart and reconnect (0043, 0083)                         | Virtual                                 | `backend/device-removal.ts`, `web/restart-reconnect.ts`         | `remote-restart`, `restart-reconnect`     | A real cold boot                                                  |
+| Temporary support without installing (0038, 0040)          | Automated                               | `apps/windows-setup/src/support.rs`, `backend/support-links.ts` | `support-links`, `support-workflow`       | A run with a second person's computer                             |
+| Several people, one driver (0076)                          | Virtual                                 | `agent/signin_viewers.rs`, `backend/session-people.ts`          | `session-people`                          | One capture and encode per person: about 60 % CPU for three       |
+
+## Picture and input
+
+| Feature                                                      | State                             | Code                                                   | Tests                            | Still open                                                |
+| ------------------------------------------------------------ | --------------------------------- | ------------------------------------------------------ | -------------------------------- | --------------------------------------------------------- |
+| H.264 with the graphics card's encoder, else software        | Device: Intel Iris Xe, October    | `session/encoder.rs`                                   | in `encoder.rs`                  | NVIDIA and AMD                                            |
+| Direct video path without a jitter buffer (0071)             | Device: lab laptop, Dec 1         | `agent/signin_fast.rs`, `web/direct-video.ts`          | `direct-video`                   | Current release                                           |
+| Picture stays on the graphics card                           | Automated, off by default         | `agent/signin_gpu.rs`                                  | in `signin_gpu.rs`               | A real graphics card                                      |
+| Quality that adapts                                          | Virtual, relayed connections only | `session/adapt.rs`, `agent/signin_rate.rs`             | in both files                    | Direct connections to an unattended computer do not adapt |
+| Each monitor, or all in one picture (0041)                   | Device: lab laptop, Nov 30        | `session/display_layout.rs`, `web/monitor-choice.ts`   | `displays`, `monitor-choice`     | Mixed scales, plugging in and out                         |
+| One application window (0087)                                | Virtual                           | `agent/signin_window.rs`                               | in `signin_window.rs`            | A real computer                                           |
+| Mouse, keyboard, wheel                                       | Device: lab laptop, Nov 28        | `agent/signin_input.rs`, `web/remote-input.ts`         | `remote-input`, `signin-input`   | The [input matrix](testing.md#input-matrix)               |
+| Physical keys, shortcuts, input method text, paste as typing | Automated                         | `session/text_keys.rs`, `web/paste.ts`, `modifiers.ts` | `paste`, `modifiers`             | Real layouts, AltGr, dead keys, IME                       |
+| Touch                                                        | Device: Pixel, Nov 17             | `web/touch-input.ts`, `android/TouchStream.kt`         | `touch-input`, `TouchStreamTest` | A phone controlling Windows                               |
+| Pen with pressure, relative mouse                            | Automated                         | `agent/signin_input.rs`                                | in `signin_input.rs`             | A real pen; a 3D game                                     |
+| Ctrl+Alt+Del                                                 | Virtual                           | `agent/sas_policy.rs`, `signin_attention.rs`           | in both files                    | A real computer                                           |
+| Privacy screen with local input blocked                      | Automated                         | `agent/signin_privacy.rs`, `session/local_block.rs`    | in both files                    | A real screen                                             |
+
+## Tools
+
+| Feature                                                        | State                                   | Code                                                      | Tests                                   | Still open                                                  |
+| -------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------- |
+| Files and folders both ways, with a queue and checksums (0031) | Device: Pixel Nov 17, lab laptop Nov 30 | `session/files_transport.rs`, `web/file-transfer.ts`      | `file-transfer`, `file-copy`            | Empty files are refused                                     |
+| Resume a file after a drop                                     | Automated                               | `session/files_transport.rs`, `web/file-transfer.ts`      | `file-transfer`                         | A real drop; resuming a whole list                          |
+| Clipboard: text, formatted text, pictures, files (0053, 0060)  | Virtual                                 | `session/clipboard.rs`, `web/clipboard-client.ts`         | `clipboard-client`, `clipboard-formats` | Real apps on real devices                                   |
+| Shared folder, read only (0072)                                | Virtual                                 | `session/cloud_folder.rs`, `web/folder-share.ts`          | `folder-share`                          | Writing back                                                |
+| Printing on a printer there                                    | Automated                               | `session/print_session.rs`, `web/print-client.ts`         | `print-client`                          | A real printer                                              |
+| Sound from the computer or phone (0044, 0054)                  | Virtual                                 | `session/audio.rs`, `android/SoundCapture.kt`             | `sound-player`                          | Listening on a real device                                  |
+| Camera of this device over there (0073)                        | Virtual                                 | `apps/windows-camera`, `web/camera-sender.ts`             | `camera-sender`                         | A real camera in a real call                                |
+| Recording, kept only by the viewer (0033)                      | Virtual                                 | `web/playback.ts`                                         | `playback`                              |                                                             |
+| Terminal as the signed-in owner (0080)                         | Virtual                                 | `session/terminal_transport.rs`, `web/terminal-client.ts` | `terminal-client`                       | Runs beside a picture, so it needs a line that carries both |
+| Tunnel to a port (0082)                                        | Virtual                                 | `agent/tunnel_client.rs`, `session/port_transport.rs`     | `port-tunnels`                          |                                                             |
+| Text chat                                                      | Automated                               | `android/Chat.kt`, `web/SupportSessionPanel.tsx`          | `support-workflow`                      |                                                             |
+| Copy text from a picture of the phone (0092)                   | Virtual                                 | `android/ReadTextActivity.kt`                             | `ReadTextTest`                          | A real phone                                                |
+| Connection figures: route, delay, frames, loss                 | Virtual                                 | `web/LiveView.tsx`, `web/video-performance.ts`            | `video-performance`, `session-quality`  | No single view with every figure or an export               |
+
+## Accounts, trust and alerts
+
+| Feature                                                    | State     | Code                                                    | Tests                              | Still open                                         |
+| ---------------------------------------------------------- | --------- | ------------------------------------------------------- | ---------------------------------- | -------------------------------------------------- |
+| Passkey, emailed link, password, two-step codes (0075)     | Virtual   | `backend/sign-in-methods.ts`, `mfa.ts`                  | `sign-in-methods`, `mfa`           |                                                    |
+| Google sign-in                                             | Automated | `backend/google.ts`                                     | `sign-in-methods`                  | One real sign-in                                   |
+| Add a device by one address or QR code (0088)              | Virtual   | `backend/device-pairing.ts`, `web/AddDevice.tsx`        | `device-pairing`, `pairing-link`   | A real new device                                  |
+| The computer proves itself to the browser (0061)           | Virtual   | `web/peer-trust.ts`, `android/PeerProof.kt`             | `peer-trust`, `PeerProofTest`      |                                                    |
+| The computer approves each browser (0078)                  | Virtual   | `backend/viewer-browsers.ts`, `agent/signin_viewers.rs` | `viewer-browsers`, `viewer-key`    | People let in by hand are named by the server      |
+| Permissions per person and per tool (0077, 0083)           | Virtual   | `backend/session-permissions.ts`                        | `session-permissions`              |                                                    |
+| Teams (0037)                                               | Automated | `backend/team.ts`                                       | `team`                             |                                                    |
+| Notes, tags, favourites, groups                            | Virtual   | `web/address-book.ts`                                   | `address-book`, `machine-groups`   |                                                    |
+| End after idle time                                        | Virtual   | `backend/sessions.ts`                                   | `access-policy`                    |                                                    |
+| History, activity log and warnings (0089, 0093)            | Virtual   | `backend/event-log.ts`, `sign-in-warnings.ts`           | `event-log`, `history`             |                                                    |
+| Alerts on the website, by email and on phones (0090, 0094) | Virtual   | `backend/notifications.ts`, `phone-alerts.ts`           | `notifications`, `phone-alerts`    | Real Gmail and Outlook; a finished transfer        |
+| Signed updates, install and removal (0028, 0074, 0081)     | Virtual   | `agent/update.rs`, `removal.rs`, `apps/windows-setup`   | in each file, `Test-Installer.ps1` | A real computer; self-signed certificate; rollback |
+| Your own server ([guide](self-hosting.md))                 | Automated | `deploy/self-hosted`                                    |                                    | A run on a rented server                           |
+| View-only access for an AI tool (0046)                     | Automated | `tools/mcp`                                             | `tools/mcp/test`                   |                                                    |
+
+## Built, not live
+
+| Feature                                                                          | Where                                                                                 | Before it goes live                           |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Health with an almost-full alert; lock, sleep, sign out; terminal on a weak line | [PR 357](https://github.com/builtbysai/Beacon-Remote/pull/357), run on the virtual PC | Sleep on a real computer                      |
+| Save files to the person's own Google Drive                                      | [PR 355](https://github.com/builtbysai/Beacon-Remote/pull/355)                        | One real save with the owner's Google account |
+| Android crash reports, off until switched on                                     | [PR 354](https://github.com/builtbysai/Beacon-Remote/pull/354)                        | A real phone                                  |
+| Sandboxed network process (0069)                                                 | `agent/broker*.rs`, switched off                                                      | A security review                             |
+
+## Missing
+
+- Terminal, files, health and power **without starting the picture**. The terminal's hidden picture is only reduced.
+- Local-only access when the internet or the server is down.
+- A virtual display for a computer without a monitor.
+- Monitors in windows of their own; game controllers; pointing and drawing on the picture for support.
+- H.265, AV1, 4:4:4 colour, 120 Hz, HDR.
+- One capture and encode shared by several viewers.
+- A native viewer; iPhone or iPad as anything but a browser; macOS and Linux computers (0066).
+- Microphone of this device over there, USB, smart cards, serial ports: these need signed drivers.
+- RDP, VNC and SSH through a gateway; Intel AMT.
+
+## Compared with others
+
+No claim of being ahead is made here. A comparison needs the same task on the same hardware and network, or the
+vendor's own current documentation, with the date. The last reading of RustDesk's settings pages was on December 25, 2026,
+partly from a summary; the older RDP and VNC audit is in git history before this page (`docs/rdp-vnc-parity-roadmap.md`).

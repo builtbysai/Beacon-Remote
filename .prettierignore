@@ -6,4 +6,3 @@ apps/android-host/build
 apps/android-host/app/build
 Cargo.lock
 pnpm-lock.yaml
-design/screenshots/README.md

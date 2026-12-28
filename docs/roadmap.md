@@ -1,110 +1,101 @@
 # Beacon Remote roadmap
 
-Updated December 28, 2026. This is the one current plan. The previous version, with the measurements and the story of each
-milestone, is [in history](history/roadmap-2026-12-28-before-cleanup.md); do not copy a status from history without
-checking it. Every feature compared with RustDesk is ticked off in [rustdesk-gap.md](rustdesk-gap.md).
-
-Source, CI and virtual devices do not prove a real device, network or person: what still needs one is in the testing
-queue below.
+Updated December 28, 2026, from the owner's product brief of that day. This is the one current plan. What exists and how
+far it is proven is in [features](features.md); how to test is in [testing](testing.md); what is live is in
+[deployment](deployment.md).
 
 ## Goal
 
-After a one-time setup, the owner's computers and phones are reachable from anywhere with one click and one connection:
-powered off, locked or signed out, through the Windows password, onto the desktop, with everything behaving as if local
-and nothing to approve again. The bar for a keystroke to reach the picture is 25 ms.
+A person reaches their own device quickly, does the task, recovers from a failure and disconnects safely: from a browser,
+without cost, with sharing always visible. After a one-time setup the owner's computers answer from anywhere with one click,
+locked or signed out included. The stretch goal for a keystroke to reach the picture is 25 ms on the same network.
 
-## Where it stands
+Quality over feature count: finish and prove what exists before adding to it.
 
-| Area                | State                                                                                                                                                                                                    |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production          | What is live, and since when, is only in [deployment.md](deployment.md)                                                                                                                                  |
-| Signing in          | Passkey, emailed link, password with a leak check, two-step codes. Google: the button is live, a real sign-in is still to be done                                                                        |
-| Adding a device     | One address with a code, for Windows and Android ([0088](decisions/0088-one-address-for-a-new-device.md)); one installer question, one administrator prompt                                              |
-| One connection      | Lock screen, password, desktop, administrator prompts and Switch user on one connection ([0068](decisions/0068-one-continuous-console-connection.md))                                                    |
-| Attended sharing    | Asks at the computer or phone; a Windows prompt pauses it ([0096](decisions/0096-a-windows-prompt-pauses-a-session.md)); nobody allows their own request (0095)                                          |
-| Several people      | One desktop, one driver at a time, permissions per person, hand over and take back (0076, 0077)                                                                                                          |
-| Tools               | Files, clipboard with pictures and files, shared folder, printing, sound, camera, terminal, port tunnel, recording, privacy screen, restart, wake, lock, sleep, sign out (0102), chat, monitors, windows |
-| Android host        | Video, touch, typing, files, unattended connect, wake-up by push (0091), copy text from a picture (0092)                                                                                                 |
-| Alerts and activity | Website, email and phone alerts (0090, 0094), activity log and warnings, event log without contents (0089), health and nearly full drives (0101)                                                         |
-| Response time       | 71 ms at the median on the test VM, about 38 ms of it the VM's own screen ([0071](decisions/0071-latency-budget-and-direct-video.md))                                                                    |
+## Now: one release
 
-## Next, in order
+Merged on December 28, not live yet: health and power (357), these documents (358), taking over from a vanished viewer
+(359), empty files and full disks (360), staying online (361), owner removal with a signed completion (362) and connection
+details (363).
 
-1. **Encode once for several viewers**, if a real computer needs it. Three viewers took about 60% of the virtual machine's
-   processor, which has no graphics card to encode with (December 25).
-2. **Response time**, on a real computer with a graphics card: the picture staying on the card
-   (`picture-on-card`), 120 Hz, H.265 and AV1.
-3. **The sandboxed network process** ([0069](decisions/0069-signin-network-broker.md)): built, off, waits for a security
-   review.
+1. One signed build from the merged commit; try it on the virtual PC.
+2. Website and server, then the Windows and Android apps. Put a dated record in [deployment](deployment.md).
 
-## Testing queue
+## What the owner does
 
-Built and tested as far as a virtual machine or phone allows. How to run and record a result:
-[testing-remaining.md](testing-remaining.md).
+| What                                                                                       | Why                                                          |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| Say whether 364, 354 and 355 should follow                                                 | They are not part of this release                            |
+| Say what Allow and Deny on the phone should cover                                          | Windows and app prompts only, or something else; not started |
+| On the PC: Go online, let it uninstall, install the new release, approve it in the browser | It was removed from the account on December 28               |
+| Sign in to Google once and save one file                                                   | Accepts 355                                                  |
+| One session with a real phone: wake-up, Copy text, a crash report, losing Wi-Fi            | Accepts 354 and 359                                          |
+| One real session with monitors, camera, sound, touch and sleep                             | Nothing in the live release is proven on a physical device   |
+| Look at the emails in Gmail and Outlook                                                    | Accepts the emails                                           |
+| Yes or no on [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md)        | It gives an allowed person everything the owner can do there |
 
-| What                       | Needs                        | Passes when                                                                                                              |
-| -------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Phone wake-up              | A real phone                 | Asleep for an hour, it answers Connect; also with the maker's battery saver on                                           |
-| Copy text from a picture   | A real phone                 | Text from a screenshot is right and lands on the clipboard                                                               |
-| Touch, pen, relative mouse | A phone, a stylus, a 3D game | Pinch and scroll as on Windows; pressure changes the line; the view turns without hitting an edge                        |
-| Several monitors           | A real computer with two     | Each alone and all together, also with different scales                                                                  |
-| Camera and sound           | A real camera, headphones    | The camera is offered in a video call; sound is in step with the picture                                                 |
-| Cold boot and wake         | A real computer              | Off, then Wake and connect reaches the desktop                                                                           |
-| Picture stays on the card  | A graphics card              | The log says "picture stays on it", right through a lock, an administrator prompt and a monitor switch, and it is faster |
-| A lossy network            | A mobile connection          | The picture recovers at once; the relay takes over when no direct path exists                                            |
-| Emails                     | Gmail, Outlook, a phone      | Readable in dark mode and with pictures off                                                                              |
-| Google sign-in             | The owner                    | One full sign-in                                                                                                         |
+## P0: working remote access
 
-## Later
+In this order. Effort: S up to a day, M a few days, L more.
 
-Each needs its own decision record first.
+| #   | Work                              | Status                | Next step                                                           | Done when                                                                                              | Effort |
+| --- | --------------------------------- | --------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ |
+| 1   | Stay online                       | 361, merged           | Try the 30-second restart in an installed app                       | One broken answer or a crash never leaves a computer offline                                           | S      |
+| 2   | Take over after a lost connection | 359, merged           | Wi-Fi to mobile, sleep, restart and browser crash on real devices   | A new browser of the owner takes over at once; a revoked session never returns                         | M      |
+| 3   | Files that always arrive          | 360, merged           | Resume a list and a phone's file after a drop, between running apps | Equal checksums after a drop; conflicts, a full disk and Cancel are handled                            | M      |
+| 4   | A new baseline                    | Not started           | Measure the release above on the virtual PC, then a real one        | Median and p95 for first picture, keystroke, reconnect, CPU, memory and bit rate; one viewer and three | S      |
+| 5   | Adaptive picture                  | 364, open             | Review it and measure on a weak direct line                         | At 1 Mbit/s with 5 % loss the picture stays and input answers within a second                          | M      |
+| 6   | Connection details                | 363, merged           | Compare it with the list on the right                               | Route, delay, bit rate, loss, frames, decode time, last reconnect                                      | S      |
+| 7   | One capture for several viewers   | Not started           | Decide the design after the baseline                                | Three viewers cost under 1.3 times one; each keeps its own permission and quality                      | L      |
+| 8   | Graphics card pipeline            | Partly built          | Use the baseline to find what is worth changing                     | Fewer copies and a safe fallback, shown by numbers                                                     | M      |
+| 9   | Network process review            | Built, off by default | Security review                                                     | Reviewed, then on                                                                                      | M      |
+| 10  | Input on real devices             | Tested by program     | Run the input matrix in [testing](testing.md)                       | Every row passes on a real PC and phone                                                                | S      |
 
-1. A publicly trusted signing certificate, updates with rollback, an independent security review.
-2. A native viewer for Windows and macOS.
-3. macOS and Linux computers ([0066](decisions/0066-hosting-beyond-windows-and-android.md)), an iPhone viewer, a one-step
-   own server.
-4. Teams with access requests and audit export ([0065](decisions/0065-organization-roles-policy-and-audit.md)).
-5. Scoped, revocable access for an AI agent ([0064](decisions/0064-semantic-ui-targets-for-agents.md)).
+## P1: daily use
 
-## Needs the owner
+| #   | Work                                                | Status                                         | Next step                                                                            |
+| --- | --------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 1   | Files, Terminal and Health without the picture      | Not started                                    | Design a session with no capture and no encoder                                      |
+| 2   | Health and power                                    | 357, merged                                    | Sleep and temperature on a real PC; then say apart asleep, app not connected and off |
+| 3   | Answer a computer's prompts from the phone          | Waits for the owner's answer                   | Decision record: only a fresh tap by the owner, short expiry, each one logged        |
+| 4   | Alerts: finished transfer, back online, quiet hours | Offline and disk alerts exist, some new in 357 | Add what is missing with one setting for each                                        |
+| 5   | Local-only access at home                           | Not started                                    | Decision record                                                                      |
+| 6   | Switching between devices, last view kept           | Partly built                                   | List what is lost on a switch                                                        |
+| 7   | Family support: pointer and drawing                 | Support codes exist                            | Decision record                                                                      |
+| 8   | Travel mode                                         | Not started                                    | After P0 2 and 5                                                                     |
+| 9   | Virtual display; a window for each monitor          | Not started                                    | Check drivers and signing first                                                      |
+| 10  | Game controllers, keyboard shortcuts                | Not started                                    | Decision record                                                                      |
+| 11  | Crash reports from the phone                        | 354, draft                                     | One real phone                                                                       |
+| 12  | Save to Google Drive                                | 355, draft                                     | One real save, then merge main into it                                               |
 
-- Administrator prompts for a person you allow: designed in
-  [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md), not built. It would give that person everything
-  the owner can do on that computer.
-- Crashlytics, Performance Monitoring and export to Google Drive: each waits for a yes.
-- A relay near both ends (Cloudflare or own servers): a cost.
-- Driver signing, for the viewer's microphone, USB, smart cards and serial ports: a certificate and a Microsoft account.
-- A publicly trusted signing certificate: a cost.
-- Windows Server with Remote Desktop licences, only if several desktops at once on one computer are wanted.
+## P2: research first, each with its own plan and cost
+
+- RDP, VNC or SSH through a gateway: the gateway would see the session, unlike a Beacon connection.
+- Recovery below Windows: Intel AMT or the owner's own KVM.
+- Native viewers; macOS, Linux, iPhone and iPad.
+- A self-hosting kit; a relay near both ends or a second server costs money.
+- A troubleshooting assistant, starting with fixed rules.
+- More for small teams.
+- Microphone, USB, smart cards and serial ports, and a publicly trusted certificate: signing costs money.
+- Separate desktops for several people, only where Windows licensing allows it.
 
 ## Decisions already made
 
 - Every release ships every app from one commit: website, Windows and Android. There are no users yet, so nothing is kept
-  for older versions (December 27).
-- Production deploys follow [deployment.md](deployment.md) under the owner's standing approval.
-- Screens say only what a person needs: a label, and at most one line. What is shared, what is lost and what cannot be
-  undone is always said (December 27).
-- With trusted control, the owner's tools are set up once. The clipboard is automatic for the owner's own connection.
+  for older versions.
+- No unexpected costs: free push, opt-in crash reports and the standard tier of Google Drive only. No Analytics, no paid
+  monitoring ([0100](decisions/0100-no-google-performance-monitoring.md)). No media is stored on the server.
+- Screens say only what a person needs. What is shared, what is lost and what cannot be undone is always said.
+- A terminal and a tunnel come after the one-time approval of each new browser or phone.
 - Closing the Windows window sends it to the tray; Quit is in the tray menu.
-- A terminal and a tunnel to a port, each after the one-time approval of each new browser or phone.
-- Removing a computer works while it is offline, by the server's signed order only
-  ([0081](decisions/0081-signed-removal.md)).
-- A SYSTEM service is approved subject to its own security review. Services may send Ctrl+Alt+Del; uninstall restores the
-  setting.
-- Google: free push only. No Analytics, no paid products. No media is stored on the server.
+- Removing a computer works while it is offline, by the server's signed order only.
+- A major redesign starts with three different directions to choose from.
 
 ## For whoever continues
 
 - Work in a branch from `origin/main`; draft pull request; four checks (control-plane, native, android, security); merge.
-- Release: website and server first, then the installers and the Android app, the manifest last; then a dated record at the
-  top of [deployment.md](deployment.md).
-- The test computer is the virtual machine BeaconLabVm, the test phone an Android emulator; both reach a local server
-  started from `scripts/lab/`. Never type the owner's PIN or password, and never act in their Windows session.
+- Website and server first, then the installers and the Android app, the manifest last; then a dated record at the top of
+  [deployment.md](deployment.md).
+- When a feature is proven or changes, change its row in [features.md](features.md). There is no second list.
+- Never type the owner's PIN or password, and never act in their Windows session.
 - `ws` is pinned to 8.23.0 in `pnpm-workspace.yaml`: 8.23.1 failed four backend WebSocket tests.
-
-## Working boundaries
-
-Keep visible sharing, a single driver, Stop at the device, short leases, a fresh policy check at every reconnect and
-protected-content handling. Never bypass Windows credentials, secure desktop rules, Android's lock or protected content.
-Keep View on the shared server, independent databases and dedicated relay ownership. Read [security.md](security.md),
-[architecture.md](architecture.md) and [workspace.md](workspace.md) before changing any of it.

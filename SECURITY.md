@@ -1,9 +1,7 @@
 # Security policy
 
-Beacon Remote is a development private alpha. Publishing its source does not
-make it a supported consumer release. Production desktop media remains gated;
-remote input, a signed installer, automatic updates, public registration, MFA,
-account recovery and account deletion are not shipping features.
+Beacon Remote is a private alpha that runs at remote.builtbysai.com. Its source is
+public; that does not make it a supported consumer release.
 
 ## Reporting a vulnerability
 
@@ -13,9 +11,8 @@ private infrastructure data or exploitable details in public issues. If private
 reporting is unavailable, ask the maintainer to enable a private reporting channel
 without disclosing the vulnerability publicly.
 
-Only the current development branch is maintained. There are no supported
-versioned binaries; CI artifacts are unsigned development builds and must not be
-treated as trusted releases.
+Only the latest release is maintained. Its apps are signed with Beacon's own
+self-signed certificate. CI artifacts are unsigned and are not releases.
 
 ## Contributor requirements
 
