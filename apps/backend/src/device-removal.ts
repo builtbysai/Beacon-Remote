@@ -5,6 +5,10 @@ import type { Push } from "./push.js";
 import type { Tell } from "./account-notices.js";
 import { z } from "zod";
 import {
+  POWER_ACTIONS,
+  type PowerAction,
+} from "../../../packages/protocol/src/index.js";
+import {
   supportEndRequest,
   removalReceipt,
   receiptMessage,
@@ -144,13 +148,14 @@ export function registerDeviceRemoval(
     }
   });
 
-  // Records one restart for a computer its owner trusts with control (ADR 0043), delivered with its next heartbeat. The
+  // Records one restart, or lock, sleep or sign-out (ADR 0102), for a computer its owner trusts with control (ADR 0043), delivered with its next heartbeat. The
   // computer checks its own setting again. `actor` is the person asking when that is not the owner (ADR 0083).
   const recordRestart = async (
     client: PoolClient,
     machine: string,
     account: string,
     actor: string | null,
+    action: "restart" | PowerAction = "restart",
   ) => {
     const found = await client.query<{ host_instance_id: string | null }>(
       `SELECT m.host_instance_id FROM machines m JOIN machine_access a ON a.machine_id=m.id
@@ -159,20 +164,22 @@ export function registerDeviceRemoval(
       [machine, account],
     );
     if (!found.rowCount)
-      return { status: 409, error: "Restart unavailable" } as const;
+      return { status: 409, error: "Not available" } as const;
+    // One at a time, and nothing more while a restart counts down.
     const recent = await client.query(
-      "SELECT 1 FROM machine_restarts WHERE machine_id=$1 AND created_at>now()-interval '2 minutes'",
+      `SELECT 1 FROM machine_restarts WHERE machine_id=$1 AND created_at>now()-interval '2 minutes'
+         AND (action='restart' OR delivered_at IS NULL)`,
       [machine],
     );
     if (recent.rowCount)
-      return { status: 429, error: "Restart already requested" } as const;
+      return { status: 429, error: "Already requested" } as const;
     await client.query(
-      "INSERT INTO machine_restarts(id,machine_id,by_helper) VALUES (gen_random_uuid(),$1,$2)",
-      [machine, actor !== null],
+      "INSERT INTO machine_restarts(id,machine_id,by_helper,action) VALUES (gen_random_uuid(),$1,$2,$3)",
+      [machine, actor !== null, action],
     );
     await client.query(
-      "INSERT INTO audit_events(account_id,machine_id,action,actor_account_id) VALUES ($1,$2,'machine.restart.requested',$3)",
-      [account, machine, actor],
+      "INSERT INTO audit_events(account_id,machine_id,action,actor_account_id) VALUES ($1,$2,$4,$3)",
+      [account, machine, actor, `machine.${action}.requested`],
     );
     return {
       status: 200,
@@ -180,34 +187,41 @@ export function registerDeviceRemoval(
     } as const;
   };
 
-  // Only the owner's own trusted-with-control policy permits it: a restart ends everything on the computer, so it needs
-  // at least the authority of control.
-  app.post("/api/machines/:id/restart", limit, async (request, reply) => {
-    if (!sameOrigin(request))
-      return reply.code(403).send({ error: "Origin rejected" });
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    const path = idParams.safeParse(request.params);
-    if (!path.success)
-      return reply.code(400).send({ error: "Invalid machine" });
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const done = await recordRestart(client, path.data.id, account, null);
-      if (done.status !== 200) {
+  // Only the owner's own trusted-with-control policy permits it: a restart ends everything on the computer, and the
+  // others end or stop what someone there is doing, so they need at least the authority of control.
+  for (const action of ["restart", ...POWER_ACTIONS] as const)
+    app.post(`/api/machines/:id/${action}`, limit, async (request, reply) => {
+      if (!sameOrigin(request))
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const path = idParams.safeParse(request.params);
+      if (!path.success)
+        return reply.code(400).send({ error: "Invalid machine" });
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const done = await recordRestart(
+          client,
+          path.data.id,
+          account,
+          null,
+          action,
+        );
+        if (done.status !== 200) {
+          await client.query("ROLLBACK");
+          return reply.code(done.status).send({ error: done.error });
+        }
+        await client.query("COMMIT");
+        wake(path.data.id);
+        return { ok: true, hostInstanceId: done.hostInstanceId };
+      } catch (error) {
         await client.query("ROLLBACK");
-        return reply.code(done.status).send({ error: done.error });
+        throw error;
+      } finally {
+        client.release();
       }
-      await client.query("COMMIT");
-      wake(path.data.id);
-      return { ok: true, hostInstanceId: done.hostInstanceId };
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
-  });
+    });
 
   // A person the owner allowed to (ADR 0083), only from their own open connection and only while they drive.
   app.post("/api/sessions/:id/restart", limit, async (request, reply) => {

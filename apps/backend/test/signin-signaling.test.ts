@@ -416,6 +416,7 @@ test(
       const answer = {
         type: "answer",
         sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n",
+        picture: false,
       };
       viewer.send(JSON.stringify(answer));
       assert.deepEqual(await next(host, "answer"), answer);

@@ -841,14 +841,13 @@ try {
   );
   machineOnline = true;
   handoffReady = false;
-  // Device actions live on the inspector's More tab.
   // Opening a session on a small screen closed the details; they are opened again.
   await browser.evaluate(
     "document.querySelector('.device-inspector')||document.querySelector('.device-name').click()",
   );
-  await waitFor("!!document.querySelector('#inspector-tab-more')");
+  await waitFor("!!document.querySelector('#inspector-tab-overview')");
   await browser.evaluate(
-    "document.querySelector('#inspector-tab-more').click()",
+    "document.querySelector('#inspector-tab-overview').click()",
   );
   await waitFor(
     "[...document.querySelectorAll('button')].some(button=>button.textContent==='Restart…')",
@@ -1012,9 +1011,9 @@ try {
   await browser.evaluate(
     "document.querySelector('.device-inspector')||document.querySelector('.device-name').click()",
   );
-  await waitFor("!!document.querySelector('#inspector-tab-more')");
+  await waitFor("!!document.querySelector('#inspector-tab-overview')");
   await browser.evaluate(
-    "document.querySelector('#inspector-tab-more').click()",
+    "document.querySelector('#inspector-tab-overview').click()",
   );
   await waitFor(
     "[...document.querySelectorAll('button')].some(button=>button.textContent==='Restart…')",
