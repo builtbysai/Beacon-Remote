@@ -24,6 +24,7 @@ pub enum Refusal {
     Busy,
     Name,
     Disk,
+    Full,
 }
 impl Refusal {
     pub fn code(&self) -> &'static str {
@@ -33,6 +34,7 @@ impl Refusal {
             Self::Busy => "busy",
             Self::Name => "name",
             Self::Disk => "disk",
+            Self::Full => "full",
         }
     }
 }
@@ -148,6 +150,23 @@ fn when_free(limit: Duration, mut change: impl FnMut() -> io::Result<()>) -> io:
     }
 }
 
+/// What this user may still write in `folder`, or None if Windows does not say.
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    unsafe {
+        windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            Some(&mut free),
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    Some(free)
+}
+
 /// Renames without ever replacing a file that is already there (`fs::rename` would).
 fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -235,11 +254,15 @@ pub fn sweep_stale(folder: &Path) {
 
 impl Incoming {
     pub fn begin(folder: &Path, proposed: &str, size: u64) -> Result<Self, Refusal> {
-        if size == 0 || size > MAX_FILE {
+        if size > MAX_FILE {
             return Err(Refusal::TooLarge);
         }
         let name = safe_name(proposed).ok_or(Refusal::Name)?;
         fs::create_dir_all(folder).map_err(|_| Refusal::Disk)?;
+        // Said before anything is sent, not after most of it has arrived.
+        if free_space(folder).is_some_and(|free| free < size) {
+            return Err(Refusal::Full);
+        }
         let target = unique_path(folder, &name);
         let part = target.with_file_name(format!(
             "{}.beaconpart",
@@ -513,7 +536,7 @@ impl Outgoing {
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_FILE {
+        if !metadata.is_file() || metadata.len() > MAX_FILE {
             return Err(io::Error::other("not a sendable file"));
         }
         let name = path
@@ -735,6 +758,31 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_file_arrives_and_can_be_sent() {
+        let folder = temp();
+        let nothing = hex(&Sha256::digest([]));
+        let incoming = Incoming::begin(&folder, "empty.txt", 0).unwrap();
+        assert_eq!(incoming.finish(&nothing).unwrap(), "empty.txt");
+        assert_eq!(fs::read(folder.join("empty.txt")).unwrap(), b"");
+        // A second one keeps the first.
+        let again = Incoming::begin(&folder, "empty.txt", 0).unwrap();
+        assert_eq!(again.finish(&nothing).unwrap(), "empty (1).txt");
+
+        let mut outgoing = Outgoing::open(&folder.join("empty.txt")).unwrap();
+        assert_eq!(outgoing.next_chunk().unwrap(), None);
+        assert_eq!(outgoing.digest().unwrap(), nothing);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_free_space_of_a_folder_is_known_and_a_missing_one_refuses_nothing() {
+        let folder = temp();
+        assert!(free_space(&folder).unwrap() > 0);
+        assert_eq!(free_space(&folder.join("missing")), None);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn short_long_corrupt_and_abandoned_files_leave_nothing_behind() {
         let folder = temp();
         let mut short = Incoming::begin(&folder, "s.bin", 10).unwrap();
@@ -760,10 +808,6 @@ mod tests {
     #[test]
     fn sizes_and_names_are_refused_up_front() {
         let folder = temp();
-        assert_eq!(
-            Incoming::begin(&folder, "a", 0).err(),
-            Some(Refusal::TooLarge)
-        );
         assert_eq!(
             Incoming::begin(&folder, "a", MAX_FILE + 1).err(),
             Some(Refusal::TooLarge)
@@ -792,9 +836,7 @@ mod tests {
         }
         assert_eq!(received, data);
         assert_eq!(outgoing.digest().unwrap(), hex(&Sha256::digest(&data)));
-        // Empty files and folders are refused.
-        fs::write(folder.join("empty"), b"").unwrap();
-        assert!(Outgoing::open(&folder.join("empty")).is_err());
+        // Folders are refused.
         assert!(Outgoing::open(&folder).is_err());
         let _ = fs::remove_dir_all(folder);
     }
