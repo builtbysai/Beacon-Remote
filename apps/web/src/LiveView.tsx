@@ -15,6 +15,7 @@ import {
 import { ViewerIcon } from "./viewer-icons";
 import { Character, toneFor } from "./Characters.js";
 import { classifyConnectionRoute, connectionAdvice } from "./connection-route";
+import { browserFamily, connectionReport } from "./connection-details.js";
 import {
   videoPerformance,
   type VideoCounters,
@@ -99,6 +100,9 @@ const CONTROLLING =
 const hasTouch =
   typeof matchMedia === "function" &&
   matchMedia("(any-pointer: coarse)").matches;
+
+/** The last time a rebuilt transport carried the picture again, and how many times it has in this session. */
+type Reconnected = { count: number; at: number };
 
 export type ViewGrant = {
   id: string;
@@ -538,6 +542,9 @@ export function LiveView({
   );
   const [lossPct, setLossPct] = useState<number | null>(null);
   const [transportAttempt, setTransportAttempt] = useState(0);
+  // When a rebuilt transport last carried the picture again, for the Connection panel.
+  const [reconnected, setReconnected] = useState<Reconnected | null>(null);
+  const [detailsCopied, setDetailsCopied] = useState("");
   // Relay credentials are short; each resume brings fresh ones for the next transport.
   const ice = useRef({ id: grant.id, servers: grant.iceServers });
   // A rebuilt transport inherits this: while the computer is away it sends no consent, and a viewer
@@ -1344,6 +1351,12 @@ export function LiveView({
         return;
       }
       peer.update(pc.connectionState);
+      if (pc.connectionState === "connected" && transportAttempt > 0)
+        setReconnected((last) =>
+          last?.count === transportAttempt
+            ? last
+            : { count: transportAttempt, at: Date.now() },
+        );
       if (pc.connectionState === "connected") {
         setStatus(
           grant.source === "desktop"
@@ -1668,14 +1681,14 @@ export function LiveView({
           stats.forEach((report) => {
             reports.set(report.id, report);
             if (report.type === "inbound-rtp" && report.kind === "video") {
-              setVideoStats(
-                videoPerformance(report as VideoCounters, previousVideo),
+              const sample = videoPerformance(
+                report as VideoCounters,
+                previousVideo,
               );
+              setVideoStats(sample);
               previousVideo = report as VideoCounters;
-              const lost = Number(report.packetsLost) || 0;
-              const received = Number(report.packetsReceived) || 0;
-              if (lost + received > 0)
-                setLossPct((lost / (lost + received)) * 100);
+              // The latest sample's loss, so the advice and the session history describe the network now.
+              setLossPct(sample.lossPct);
             }
             if (
               report.type === "transport" &&
@@ -2763,6 +2776,65 @@ export function LiveView({
                 Relay candidates: browser {localRelays}, device {remoteRelays}
               </p>
               {iceError !== null && <p>ICE server error code: {iceError}</p>}
+              <p>
+                Packet loss:{" "}
+                {lossPct === null ? "Not measured" : `${lossPct.toFixed(1)} %`}
+              </p>
+              <p>
+                Last reconnect:{" "}
+                {reconnected === null
+                  ? "Never"
+                  : `${new Date(reconnected.at).toLocaleTimeString()} (${reconnected.count} in this session)`}
+              </p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    const text = connectionReport(
+                      {
+                        advice: connectionAdvice(
+                          route,
+                          iceState,
+                          roundTripMillis,
+                          lossPct,
+                        ),
+                        route,
+                        candidateTypes,
+                        iceState,
+                        policy,
+                        roundTripMs: roundTripMillis,
+                        controlRoundTripMs: inputRoundTripMillis,
+                        lossPct,
+                        bitrateMbps: videoStats.bitrateMbps,
+                        presentedFps,
+                        decodedFrames: frames,
+                        droppedFrames: videoStats.droppedFrames,
+                        decodeMs: videoStats.decodeMs,
+                        jitterBufferMs: videoStats.jitterBufferMs,
+                        pictureHeight,
+                        firstFrameMs: timings.firstFrame ?? null,
+                        reconnects: reconnected?.count ?? 0,
+                        lastReconnectAt: reconnected?.at ?? null,
+                      },
+                      Date.now(),
+                      browserFamily(navigator.userAgent),
+                    );
+                    void navigator.clipboard
+                      ?.writeText(text)
+                      .then(() => setDetailsCopied("Copied"))
+                      .catch(() =>
+                        setDetailsCopied("This browser could not copy."),
+                      );
+                  }}
+                >
+                  Copy details
+                </button>
+                {detailsCopied && <span role="status">{detailsCopied}</span>}
+              </div>
+              <p className="field-help">
+                The copy has no addresses, names or ids.
+              </p>
             </div>
           </details>
         </div>
