@@ -18,13 +18,16 @@ let timer: number | undefined;
 const MOST_WAITING = 1000;
 /** The same thing again within this time only counts up, so moving the pointer is one line. */
 const SAME_WITHIN = 2000;
+/** Things that go on all the time (pictures, moves, signs of life) are one line each time the log is sent. */
+const CONSTANT = /( data$| move_| latency_p[io]ng$| keep_alive$| pong$)/;
 
 export function logEvent(name: string, detail = "") {
   const now = Date.now();
+  const within = CONSTANT.test(name) ? Infinity : SAME_WITHIN;
   for (let index = waiting.length - 1; index >= 0; index--) {
     const entry = waiting[index]!;
-    if (now - entry.last > SAME_WITHIN) break;
     if (entry.name === name && entry.detail === detail) {
+      if (now - entry.last > within) break;
       entry.times++;
       entry.last = now;
       return;
@@ -45,7 +48,6 @@ const TELLING = new Set([
   "accepted",
   "allowed",
   "attempt",
-  "code",
   "count",
   "enabled",
   "error",
@@ -72,9 +74,12 @@ export function describeMessage(data: unknown): {
   // Long ones carry content (a picture on the clipboard, for example): not worth reading twice.
   if (data.length > 4000) return { type: "long text", detail: "" };
   try {
-    const message = JSON.parse(data) as Record<string, unknown>;
+    let message = JSON.parse(data) as Record<string, unknown>;
     if (!message || typeof message !== "object")
       return { type: "text", detail: "" };
+    // Mouse, keys and commands to the computer travel in an envelope.
+    if (message.input && typeof message.input === "object")
+      message = message.input as Record<string, unknown>;
     const type = message.type ?? message.t;
     const detail = Object.entries(message)
       .filter(
@@ -89,7 +94,7 @@ export function describeMessage(data: unknown): {
       .join(" ");
     return {
       type:
-        typeof type === "string" && /^[a-z][a-z0-9-]{0,40}$/.test(type)
+        typeof type === "string" && /^[a-z][a-z0-9_-]{0,40}$/.test(type)
           ? type
           : "text",
       detail,

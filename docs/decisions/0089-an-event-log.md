@@ -12,7 +12,7 @@ happens so that we can test everything". The error log (0085) says what failed; 
   `reason`), and text only when it is one word of the protocol. Keys, pointer moves and data are only counted. A button
   leaves its label, except inside `data-private` (files, the list of windows), where only the place is kept. The server
   takes out email addresses, ids and long values once more.
-- **Repeats within two seconds are one row with a count,** so moving the pointer is one line.
+- **Repeats within two seconds are one row with a count,** and pointer moves and pictures one row each time it is sent.
 - **Only signed-in browsers can write,** at most 20,000 rows a day per account. Steps from before signing in are sent
   after it.
 - **Kept 14 days,** deleted with the account, described in the privacy notice. Only the operator reads it, with
