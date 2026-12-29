@@ -51,12 +51,14 @@
   --accent: #2d6cf6;
   --accent-text: #1a4fc4;
   --accent-wash: #e3ecff;
-  --green: #11803f;
+  --green: #0f7539;
   --red: #cf2f25;
+  /* Behind white words. */
+  --red-fill: #cf2f25;
   --red-wash: #fde8e5;
   /* Red words on the red wash, and the edge of a field: 4.5:1 and 3:1. */
   --red-text: #b3261e;
-  --field-edge: #8a877e;
+  --field-edge: #827f76;
   --tint-mint: #dff6ec;
   --tint-sun: #fff0c4;
   --tint-blue: #dde8ff;
@@ -87,6 +89,7 @@
   --accent-wash: #1d2a47;
   --green: #52d08f;
   --red: #ff7d72;
+  --red-fill: #d0392e;
   --red-wash: #3a1f1c;
   --red-text: #ff9a90;
   --field-edge: #7d7b75;
@@ -119,7 +122,8 @@ body {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -289,11 +293,11 @@ button.secondary:hover,
   background: #f0eee8;
 }
 button.danger {
-  background: var(--red);
+  background: var(--red-fill);
   color: #fff;
 }
 button.danger:hover {
-  background: var(--red);
+  background: var(--red-fill);
   filter: brightness(0.9);
 }
 
@@ -305,38 +309,46 @@ label {
   font-weight: 700;
   color: var(--text);
 }
+/* A field has an edge of its own: on a tile or in the dark window its colour alone cannot be told from what is around it. */
 input,
-select {
+select,
+textarea {
   width: 100%;
   min-width: 0;
   min-height: 48px;
   padding: 0 16px;
-  border: 0;
+  border: 1.5px solid var(--field-edge);
   border-radius: 16px;
-  background: var(--tile);
+  background-color: var(--surface);
   color: var(--text);
   transition:
     background-color 0.15s,
     box-shadow 0.15s;
 }
-input::placeholder {
+textarea {
+  display: block;
+  padding-block: 12px;
+  resize: vertical;
+}
+:is(input, textarea)::placeholder {
   color: var(--muted);
+  font-weight: 400;
   opacity: 1;
 }
-input:hover,
-select:hover {
-  background: var(--tile-hover);
+:is(input, select, textarea):hover {
+  background-color: var(--tile-hover);
 }
-input:focus,
-select:focus {
-  outline: none;
-  background: var(--surface);
+:is(input, select, textarea):focus {
+  border-color: var(--accent);
+  /* Shown only where Windows uses its own high-contrast colours, which drop the ring. */
+  outline: 2px solid transparent;
+  background-color: var(--surface);
   box-shadow: 0 0 0 2.5px var(--accent);
 }
 select {
   appearance: none;
   padding-right: 40px;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='7' fill='none' stroke='%2399968e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m1 1 5 5 5-5'/></svg>");
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='7' fill='none' stroke='%2385827a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m1 1 5 5 5-5'/></svg>");
   background-repeat: no-repeat;
   background-position: right 16px center;
 }
@@ -1499,9 +1511,6 @@ code.hash {
 .login label:first-child {
   margin-top: 16px;
 }
-.login input {
-  background: var(--surface);
-}
 .login form > button {
   width: 100%;
   min-height: 52px;
@@ -1653,7 +1662,7 @@ code.hash {
   flex: 1 1 100%;
   max-width: none;
   padding-left: 44px;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%2399968e' stroke-width='2' stroke-linecap='round'><circle cx='8' cy='8' r='5.5'/><path d='m12.5 12.5 4 4'/></svg>");
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%2385827a' stroke-width='2' stroke-linecap='round'><circle cx='8' cy='8' r='5.5'/><path d='m12.5 12.5 4 4'/></svg>");
   background-repeat: no-repeat;
   background-position: 16px center;
 }
@@ -2008,22 +2017,6 @@ code.hash {
 .inspector-rename label:first-child {
   margin-top: 0;
 }
-.contact-form textarea,
-.inspector-rename textarea {
-  width: 100%;
-  padding: 12px 16px;
-  border: 0;
-  border-radius: 16px;
-  color: inherit;
-  font: inherit;
-  resize: vertical;
-  background-color: var(--surface);
-}
-.contact-form textarea:focus,
-.inspector-rename textarea:focus {
-  outline: none;
-  box-shadow: 0 0 0 2.5px var(--accent);
-}
 .inspector-about {
   display: grid;
   gap: 10px;
@@ -2048,10 +2041,6 @@ code.hash {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.device-inspector input,
-.device-inspector select {
-  background-color: var(--surface);
 }
 .inspector-display {
   display: block;
@@ -2234,7 +2223,7 @@ code.hash {
 }
 .inspector-revoke button.quiet-danger {
   background: var(--red-wash);
-  color: var(--red);
+  color: var(--red-text);
 }
 .inspector-revoke button.quiet-danger:hover {
   background: var(--red-wash);
@@ -2488,7 +2477,6 @@ code.hash {
   width: auto;
   min-width: 164px;
   min-height: 42px;
-  background-color: var(--surface);
 }
 .activity-tools span {
   margin-left: auto;
@@ -2550,10 +2538,6 @@ code.hash {
   gap: 6px;
   max-width: 340px;
   margin: 0 0 12px;
-}
-.assist-code input,
-.support-form input {
-  background: var(--surface);
 }
 .assist-code input {
   min-height: 60px;
@@ -2626,9 +2610,6 @@ code.hash {
 }
 .settings-page .quiet-panel {
   margin: 0 0 16px;
-}
-.settings-page input {
-  background: var(--surface);
 }
 .settings-section-heading {
   display: flex;
@@ -3635,7 +3616,7 @@ label {
   gap: 8px;
   min-height: 72px;
   padding: 12px 8px;
-  border: 1.5px solid var(--line-strong);
+  border: 1.5px solid var(--field-edge);
   border-radius: 18px;
   background: var(--surface);
   color: var(--text);
@@ -4490,24 +4471,11 @@ button.dialog-close:hover {
   display: grid;
   gap: 14px;
 }
-/* The dark window has the colour of a field, so a field needs its own and an edge. */
 .contact-form :is(input:not([type="checkbox"]), textarea) {
-  border: 1.5px solid var(--field-edge);
-  background: var(--surface);
   font-weight: 400;
 }
-.contact-form :is(input, textarea):focus {
-  border-color: var(--accent);
-  /* Shown only where Windows uses its own high-contrast colours, which drop the ring. */
-  outline: 2px solid transparent;
-}
 .contact-form textarea {
-  display: block;
   min-height: 130px;
-}
-.contact-form textarea::placeholder {
-  color: var(--muted);
-  opacity: 1;
 }
 .contact-form .filter-chips {
   display: grid;
@@ -4959,10 +4927,6 @@ html:has(.live-view:not(.minimized)) {
 }
 .mfa-form .pairing-qr {
   justify-self: start;
-}
-.support-form select,
-.support-form-row select {
-  background-color: var(--surface);
 }
 .support-form .person-tools input[type="checkbox"] {
   width: 20px;
