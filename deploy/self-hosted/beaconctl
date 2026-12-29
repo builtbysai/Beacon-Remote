@@ -13,6 +13,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 compose() { docker compose "$@"; }
 need_env() { [ -f .env ] || { echo "No .env yet. Run: ./beaconctl setup <domain> <public-ip>" >&2; exit 1; }; }
+images="beacon-remote-selfhosted-backend beacon-remote-selfhosted-web"
+previous() {
+  for image in $images; do
+    docker image inspect "$image:previous" >/dev/null 2>&1 && docker tag "$image:previous" "$image"
+  done
+}
 secret() { openssl rand -hex 32; }
 # Servers set up before this key existed get one the first time any command runs (ADR 0081).
 if [ -f .env ] && ! grep -q '^REMOVAL_SIGNING_KEY=.' .env; then
@@ -112,12 +118,25 @@ EOF
     ;;
   update)
     need_env
-    "$0" backup
-    for image in beacon-remote-selfhosted-backend; do
-      docker image inspect "$image" >/dev/null 2>&1 && docker tag "$image" "$image:previous"
+    bash "$0" backup
+    git -C ../.. pull --ff-only || { echo "The new version could not be fetched. Nothing was changed." >&2; exit 1; }
+    # Built under the running version; only then is it replaced.
+    for image in $images; do
+      docker image inspect "$image" >/dev/null 2>&1 && docker tag "$image" "$image:candidate-before"
     done
-    git -C ../.. pull --ff-only
-    compose up -d --build
+    compose build || { echo "The new version could not be built. The old one keeps running." >&2; exit 1; }
+    for image in $images; do
+      docker image inspect "$image:candidate-before" >/dev/null 2>&1 || continue
+      docker tag "$image:candidate-before" "$image:previous"
+      docker rmi "$image:candidate-before" >/dev/null
+    done
+    # The database first, while the old version still runs: starting everything at once would already have stopped it.
+    if ! compose run --rm -T migrate; then
+      previous
+      echo "The database could not be updated. The old version keeps running; ./beaconctl logs shows it." >&2
+      exit 1
+    fi
+    compose up -d || true
     for _ in $(seq 1 30); do
       if compose exec -T backend node -e "fetch('http://127.0.0.1:3010/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then
         echo "Updated and healthy."; exit 0
@@ -130,9 +149,10 @@ EOF
   rollback)
     need_env
     docker image inspect beacon-remote-selfhosted-backend:previous >/dev/null 2>&1 || { echo "No previous build is kept yet." >&2; exit 1; }
-    docker tag beacon-remote-selfhosted-backend:previous beacon-remote-selfhosted-backend
-    compose up -d --no-build backend
-    echo "Backend rolled back. If the update changed the database, restore the backup it made first: ./beaconctl restore backups/<file>"
+    previous
+    # Without its schema step: the older version knows fewer changes than the database has.
+    compose up -d --no-build --no-deps backend web
+    echo "Rolled back to the previous version. If the update changed the database, restore the backup it made first: ./beaconctl restore backups/<file>"
     ;;
   logs)
     need_env
