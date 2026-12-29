@@ -97,7 +97,7 @@ export function AddDevice() {
             {linux && file && (
               <li>
                 <span>
-                  In the folder with the download, run{" "}
+                  In the folder with the download, run
                   <code>sudo apt install ./{file}</code>
                 </span>
               </li>

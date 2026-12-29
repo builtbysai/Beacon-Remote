@@ -242,9 +242,9 @@ export function DownloadsPage() {
             <>
               <Steps>
                 {[
-                  <>
+                  <span>
                     Install it: <code>sudo apt install ./{linux.file}</code>
-                  </>,
+                  </span>,
                   "Open Beacon Remote and add the computer.",
                   "At sign-in, choose an X11 or Xorg desktop. Wayland isn’t supported yet.",
                 ]}

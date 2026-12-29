@@ -39,7 +39,7 @@ Package: beacon-remote
 Version: 0.1.0+$built.$short
 Architecture: $architecture
 Maintainer: Beacon Remote <https://remote.builtbysai.com>
-Depends: $needs, systemd, xdg-utils
+Depends: $needs, desktop-file-utils, librsvg2-common, systemd, xdg-utils
 Section: net
 Priority: optional
 Homepage: https://remote.builtbysai.com
