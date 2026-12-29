@@ -75,12 +75,20 @@ export function signinDisableMessage(
 }
 // ADR 0078: the service says which browsers its computer lets in, and asks for approvals and removals.
 export const signinViewersProof = z
-  .object({ ...signed, approved: z.array(viewerKeyWire).max(32) })
+  .object({
+    ...signed,
+    approved: z.array(viewerKeyWire).max(32),
+    people: z.array(viewerKeyWire).max(32).optional(),
+  })
   .strict();
 export function signinViewersMessage(
   b: z.infer<typeof signinViewersProof>,
 ): string {
-  return `beacon-remote:signin-viewers:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${b.approved.join(",")}`;
+  // A computer from before ADR 0097 says nothing about people.
+  const body = `${b.machineId}\n${b.timestamp}\n${b.nonce}\n${b.approved.join(",")}`;
+  return b.people
+    ? `beacon-remote:signin-viewers:v2\n${body}\n${b.people.join(",")}`
+    : `beacon-remote:signin-viewers:v1\n${body}`;
 }
 // The signed-in host asks which browsers could be approved on the computer itself; signed with the machine key.
 export const hostViewersProof = z.object(signed).strict();

@@ -395,7 +395,15 @@ export async function createApp(
     sessionRequests.tellDriver,
     signRemoval,
   );
-  registerViewerBrowsers(app, pool, owner, sameOrigin, signin.stopLeases, tell);
+  registerViewerBrowsers(
+    app,
+    pool,
+    owner,
+    sameOrigin,
+    signin.stopLeases,
+    tell,
+    config.PERSON_ADMINISTRATOR_ENABLED === "true",
+  );
   registerPrompts(
     app,
     pool,

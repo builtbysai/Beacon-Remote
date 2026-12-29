@@ -9,6 +9,7 @@ try {
     boot_agents: ["machine_id", "public_key", "last_seen_at", "state"],
     signin_endpoints: [
       "approved_viewers",
+      "person_viewers",
       "machine_id",
       "public_key",
       "enabled",

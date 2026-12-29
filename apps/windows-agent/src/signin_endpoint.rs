@@ -839,6 +839,7 @@ fn elevate(
             | "unattended-install"
             | "unattended-repair"
             | "viewer-approve"
+            | "viewer-approve-person"
     ) {
         return Err("Unsupported sign-in setup action".into());
     }
@@ -891,7 +892,14 @@ struct AccountBrowser {
     /// What this computer last told the server; only decides what to ask about.
     approved: bool,
 }
-fn account_browsers(user: &crate::Identity) -> Result<Vec<AccountBrowser>, HostError> {
+/// The owner's browsers, and those of people the owner allows administrator prompts (ADR 0097).
+#[derive(Deserialize)]
+struct AccountBrowsers {
+    browsers: Vec<AccountBrowser>,
+    #[serde(default)]
+    people: Vec<AccountBrowser>,
+}
+fn account_browsers(user: &crate::Identity) -> Result<AccountBrowsers, HostError> {
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let nonce = uuid::Uuid::new_v4().to_string();
     let message = format!(
@@ -913,16 +921,12 @@ fn account_browsers(user: &crate::Identity) -> Result<Vec<AccountBrowser>, HostE
     if !response.status().is_success() {
         return Err("Your browsers could not be listed. Try again".into());
     }
-    #[derive(Deserialize)]
-    struct Reply {
-        browsers: Vec<AccountBrowser>,
-    }
     let mut body = Vec::new();
     response.take(32_769).read_to_end(&mut body)?;
     if body.len() > 32_768 {
         return Err("Your browsers could not be listed. Try again".into());
     }
-    Ok(serde_json::from_slice::<Reply>(&body)?.browsers)
+    Ok(serde_json::from_slice(&body)?)
 }
 /// Asks the person about each browser not approved here yet, newest first, until they pick one.
 fn choose_browser(browsers: &[AccountBrowser], ask: impl Fn(&str, &str) -> bool) -> Option<String> {
@@ -957,18 +961,38 @@ fn ask_about_browser(window: isize) -> impl Fn(&str, &str) -> bool {
         )
     }
 }
+fn ask_about_person(window: isize) -> impl Fn(&str, &str) -> bool {
+    move |label, code| {
+        crate::question::ask_from(
+            window,
+            "Let this person in as an administrator?",
+            &format!("{label}\n\n{code}\n\nApprove it only if they read you the same code. They can then do everything you can on this computer.\n\nWindows asks for administrator approval next."),
+            "Approve",
+            "Not this one",
+        )
+    }
+}
 /// Approves one more browser at this computer (ADR 0078). `window` is where the question appears.
 pub fn approve_browser(window: isize) -> Result<(), HostError> {
     let user = load_identity()?;
     let owner = availability::current_sid()?;
-    let browsers = account_browsers(&user)?;
-    if browsers.iter().all(|browser| browser.approved) {
+    let AccountBrowsers { browsers, people } = account_browsers(&user)?;
+    if browsers
+        .iter()
+        .chain(&people)
+        .all(|browser| browser.approved)
+    {
         return Err("No new browser is waiting. Sign in to Beacon Remote in the new browser and choose this computer first".into());
     }
-    let viewer =
-        choose_browser(&browsers, ask_about_browser(window)).ok_or("No browser was approved")?;
+    let (action, viewer) = choose_browser(&browsers, ask_about_browser(window))
+        .map(|viewer| ("viewer-approve", viewer))
+        .or_else(|| {
+            choose_browser(&people, ask_about_person(window))
+                .map(|viewer| ("viewer-approve-person", viewer))
+        })
+        .ok_or("No browser was approved")?;
     elevate(
-        "viewer-approve",
+        action,
         &user.machine_id,
         &user.server,
         &owner,
@@ -981,6 +1005,7 @@ fn approve_elevated(
     server: &str,
     owner: &str,
     viewer: &str,
+    person: bool,
 ) -> Result<(), HostError> {
     require_admin()?;
     valid_machine(machine)?;
@@ -993,13 +1018,17 @@ fn approve_elevated(
     let identity = private_identity(machine)?;
     let data = paths(machine)?.1;
     let _maintenance = signin_files::maintenance_lock(&data.join("maintenance.lock"))?;
-    crate::signin_viewers::Viewers::open(
+    let mut viewers = crate::signin_viewers::Viewers::open(
         &data,
         &beacon_remote_core::peer_identity::public_key_text(&SigningKey::from_bytes(
             &identity.secret,
         )),
-    )?
-    .add_local(viewer)
+    )?;
+    if person {
+        viewers.add_person(viewer)
+    } else {
+        viewers.add_local(viewer)
+    }
 }
 /// `window` is where the person is asked which browser to approve first; without one, none is.
 pub fn setup(window: Option<isize>) -> Result<(), HostError> {
@@ -1017,7 +1046,9 @@ pub fn setup(window: Option<isize>) -> Result<(), HostError> {
     // browser asks for its approval when it first connects.
     let viewer = window.and_then(|window| {
         choose_browser(
-            &account_browsers(&user).unwrap_or_default(),
+            &account_browsers(&user)
+                .map(|listed| listed.browsers)
+                .unwrap_or_default(),
             ask_about_browser(window),
         )
     });
@@ -2442,6 +2473,7 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
                 | "unattended-install"
                 | "unattended-repair"
                 | "viewer-approve"
+                | "viewer-approve-person"
                 | "cleanup-all"
         )
     ) {
@@ -2486,17 +2518,20 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
             install(&arguments[2], &arguments[3], &arguments[4], true)?;
             match arguments.get(5) {
                 Some(viewer) => {
-                    approve_elevated(&arguments[2], &arguments[3], &arguments[4], viewer)
+                    approve_elevated(&arguments[2], &arguments[3], &arguments[4], viewer, false)
                 }
                 None => Ok(()),
             }
         })()),
-        Some("viewer-approve") if arguments.len() == 6 => Some(approve_elevated(
-            &arguments[2],
-            &arguments[3],
-            &arguments[4],
-            &arguments[5],
-        )),
+        Some(action @ ("viewer-approve" | "viewer-approve-person")) if arguments.len() == 6 => {
+            Some(approve_elevated(
+                &arguments[2],
+                &arguments[3],
+                &arguments[4],
+                &arguments[5],
+                action == "viewer-approve-person",
+            ))
+        }
         Some("unattended-repair") if arguments.len() == 5 => Some((|| {
             trust_certificate();
             availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
