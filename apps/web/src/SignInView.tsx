@@ -33,12 +33,13 @@ import { driveCopy } from "./google-drive.js";
 import { DriveWaiting, useGoogleDrive } from "./GoogleDrive.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
-import { transferLine, type ViewGrant } from "./LiveView.js";
+import type { ViewGrant } from "./LiveView.js";
 import { SessionPeople } from "./SessionPeople.js";
 import {
   DownloadResume,
   FileSender,
   MAX_RECEIVE,
+  transferLine,
   type Offer,
   type Transfer,
 } from "./file-transfer.js";
@@ -1557,7 +1558,7 @@ export function SignInView({
         )}
         {transfer && (
           <p className="viewer-status" role="status">
-            {transferLine(transfer)}
+            {transferLine(transfer, jobs)}
           </p>
         )}
         {(clipStatus || permissionView.status) && (

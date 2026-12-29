@@ -265,15 +265,50 @@ async function openDiskSink(name: string): Promise<DiskSink | null> {
   }
 }
 
+/** What the viewer says about the file being copied. `jobs` tells a file that waits from one that failed. */
+export function transferLine(
+  transfer: Transfer,
+  jobs: readonly { name: string; status: string }[] = [],
+): string {
+  const percent = transfer.size
+    ? Math.floor((transfer.sent / transfer.size) * 100)
+    : 0;
+  if (transfer.incoming) {
+    if (transfer.status === "interrupted")
+      return `Download interrupted: ${transfer.name}. Reconnect to resume or discard the partial copy.`;
+    if (transfer.status === "receiving")
+      return `Receiving ${transfer.name} · ${percent}%`;
+    if (transfer.status === "done") return `Received ${transfer.name}`;
+    if (transfer.status === "cancelled")
+      return `Cancelled ${transfer.name}${transfer.note ? `. ${transfer.note}` : ""}`;
+    return `Could not receive ${transfer.name}. ${transfer.note ?? ""}`;
+  }
+  if (transfer.status === "sending" || transfer.status === "waiting")
+    return `Sending ${transfer.name} · ${percent}%`;
+  if (transfer.status === "done")
+    return `Sent ${transfer.name}${
+      transfer.note && transfer.note !== transfer.name
+        ? ` (saved as ${transfer.note})`
+        : ""
+    }`;
+  if (transfer.status === "cancelled") return `Cancelled ${transfer.name}`;
+  // The connection was lost under it: the list sends it again by itself.
+  if (
+    jobs.some((job) => job.status === "waiting" && job.name === transfer.name)
+  )
+    return `${transfer.name} waits for the connection`;
+  return `Could not send ${transfer.name}. ${transfer.note ?? ""}`;
+}
+
 const REASONS: Record<string, string> = {
   "too-large": "The file is too large.",
   "session-full": "This session has received as much as it can.",
-  busy: "The computer is still receiving another file.",
-  name: "The computer cannot use that file name.",
-  disk: "The computer could not save it.",
-  paused: "Sharing is paused on the computer.",
+  busy: "Another file is still arriving there.",
+  name: "That file name cannot be used there.",
+  disk: "It could not be saved there.",
+  paused: "Sharing is paused there.",
   incomplete: "It did not arrive intact and was discarded.",
-  write: "The computer could not save it.",
+  write: "It could not be saved there.",
   full: "There is not enough space left there.",
 };
 
@@ -366,7 +401,7 @@ export class FileSender {
         this.receiving &&
         message.id === this.receiving.offer.id
       ) {
-        this.stopReceive("cancelled", "The computer stopped sending it.");
+        this.stopReceive("cancelled", "It was stopped there.");
       } else if (message.t === "cancel" && !this.waiter) {
         this.offered(null);
       } else if (message.t === "paused") {
@@ -374,7 +409,7 @@ export class FileSender {
         this.uploading?.abort();
         this.extras.downloads?.clear();
         if (this.receiving)
-          this.stopReceive("cancelled", "Sharing is paused on the computer.");
+          this.stopReceive("cancelled", "Sharing is paused there.");
         this.waiter?.(message);
       } else if (
         message.t === "failed" &&
@@ -384,8 +419,8 @@ export class FileSender {
         this.stopReceive(
           "failed",
           message.reason === "resume"
-            ? "The source file or partial copy changed. Ask the computer to offer it again."
-            : "The computer could not send this file.",
+            ? "The file changed there. Ask for it to be sent again."
+            : "It could not be sent from there.",
         );
       } else this.waiter?.(message);
     };
@@ -789,9 +824,7 @@ export class FileSender {
         status: answer.t === "cancel" ? "cancelled" : "failed",
         note:
           REASONS[String(answer.reason ?? "")] ??
-          (answer.t === "cancel"
-            ? undefined
-            : "The computer did not accept it."),
+          (answer.t === "cancel" ? undefined : "It was not accepted there."),
       });
     let hash = new Sha256();
     let from = 0;

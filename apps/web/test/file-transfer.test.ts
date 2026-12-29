@@ -5,6 +5,7 @@ import {
   Sha256,
   FileSender,
   DownloadResume,
+  transferLine,
   type Transfer,
 } from "../src/file-transfer.js";
 
@@ -557,4 +558,22 @@ test("an empty file goes both ways, and a full disk is named before anything is 
   });
   assert.equal(offers.length, 1);
   assert.equal(offers[0]!.size, 0);
+});
+
+test("a file whose connection was lost is said to wait, not to have failed", () => {
+  const lost: Transfer = {
+    name: "film.mp4",
+    size: 100,
+    sent: 40,
+    status: "failed",
+    note: "The file connection closed.",
+  };
+  assert.equal(
+    transferLine(lost, [{ name: "film.mp4", status: "waiting" }]),
+    "film.mp4 waits for the connection",
+  );
+  assert.equal(
+    transferLine(lost, [{ name: "film.mp4", status: "failed" }]),
+    "Could not send film.mp4. The file connection closed.",
+  );
 });

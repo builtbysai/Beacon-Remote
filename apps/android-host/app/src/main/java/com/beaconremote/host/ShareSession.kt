@@ -71,6 +71,9 @@ class ShareSession(
     private var dataTransportAvailable = false
     @Volatile private var paused = false
 
+    // A started file outlives a lost connection, not the session.
+    private val keptFile = KeptPart<FileReceiver.Incoming> { it.delete(context) }
+
     // Lease bookkeeping, in SystemClock.elapsedRealtime milliseconds.
     private val started = SystemClock.elapsedRealtime()
     private var sequence = 0L
@@ -429,7 +432,10 @@ class ShareSession(
                 val entry = challenges.firstOrNull { it.first == nonce } ?: return
                 challenges.remove(entry)
                 if (SystemClock.elapsedRealtime() - entry.second < MAX_AGE) {
+                    val waited = !leased()
                     lastLease = maxOf(lastLease, entry.second)
+                    // The channel can open before this; files are taken only from here on.
+                    if (waited) files?.publishReady()
                     refreshVideo()
                     refreshPermissionOptions()
                 }
@@ -590,6 +596,7 @@ class ShareSession(
                             val connected = state == PeerConnection.PeerConnectionState.CONNECTED
                             if (!viewer.connectionChanged(thisGeneration, connected)) return@post
                             if (!connected) control?.release()
+                            if (connected) files?.publishReady()
                             refreshVideo()
                             refreshPermissionOptions()
                         }
@@ -637,7 +644,9 @@ class ShareSession(
                     val permitted = { filesAllowed || permissions.allowed(thisGeneration, LivePermission.FILES) }
                     files = FileReceiver(context, channel, permitted, {
                         permitted() && canShare(thisGeneration) && localActionsAllowed()
-                    }, { permissions.allowed(thisGeneration, LivePermission.RECORDING) && canShare(thisGeneration) }).also { it.start() }
+                    }, { permissions.allowed(thisGeneration, LivePermission.RECORDING) && canShare(thisGeneration) }, {
+                        viewer.connected(thisGeneration) && leased()
+                    }, keptFile).also { it.start() }
                 }
             }
         }
@@ -774,9 +783,9 @@ class ShareSession(
         }
     }
 
-    private fun canShare(generation: Long): Boolean =
-        !paused && !ended && viewer.connected(generation) &&
-            lastLease != 0L && SystemClock.elapsedRealtime() - lastLease < MAX_AGE
+    private fun leased(): Boolean = lastLease != 0L && SystemClock.elapsedRealtime() - lastLease < MAX_AGE
+
+    private fun canShare(generation: Long): Boolean = !paused && !ended && viewer.connected(generation) && leased()
 
     /**
      * A trusted viewer's voice on the phone's speaker (ADR 0058). It is only ever on while the owner's switch is on, the
@@ -843,6 +852,7 @@ class ShareSession(
         if (tell) runCatching { socket?.send(JSONObject().put("type", "stop").toString()) }
         runCatching { socket?.close(1000, null) }
         closePeer()
+        keptFile.end()
         runCatching { capturer?.stopCapture() }
         runCatching { capturer?.dispose() }
         runCatching { helper?.dispose() }

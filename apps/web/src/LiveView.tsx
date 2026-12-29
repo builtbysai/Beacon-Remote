@@ -25,6 +25,7 @@ import {
   FileSender,
   DownloadResume,
   MAX_RECEIVE,
+  transferLine,
   type Offer,
   type Transfer,
 } from "./file-transfer.js";
@@ -122,32 +123,6 @@ export type ViewGrant = {
   iceServers: RTCIceServer[];
   iceTransportPolicy: RTCIceTransportPolicy;
 };
-
-export function transferLine(transfer: Transfer): string {
-  const percent = transfer.size
-    ? Math.floor((transfer.sent / transfer.size) * 100)
-    : 0;
-  if (transfer.incoming) {
-    if (transfer.status === "interrupted")
-      return `Download interrupted: ${transfer.name}. Reconnect to resume or discard the partial copy.`;
-    if (transfer.status === "receiving")
-      return `Receiving ${transfer.name} · ${percent}%`;
-    if (transfer.status === "done") return `Received ${transfer.name}`;
-    if (transfer.status === "cancelled")
-      return `Cancelled ${transfer.name}${transfer.note ? `. ${transfer.note}` : ""}`;
-    return `Could not receive ${transfer.name}. ${transfer.note ?? ""}`;
-  }
-  if (transfer.status === "sending" || transfer.status === "waiting")
-    return `Sending ${transfer.name} · ${percent}%`;
-  if (transfer.status === "done")
-    return `Sent ${transfer.name}${
-      transfer.note && transfer.note !== transfer.name
-        ? ` (saved as ${transfer.note})`
-        : ""
-    }`;
-  if (transfer.status === "cancelled") return `Cancelled ${transfer.name}`;
-  return `Could not send ${transfer.name}. ${transfer.note ?? ""}`;
-}
 
 // A short name for a display the computer reported: "Display 2 · 2560×1440", with "main" for the primary one.
 /** What the display list calls one display, or all of them at once. */
@@ -545,6 +520,9 @@ export function LiveView({
   // The last text this viewer sent, so Automatic never sends the same thing twice.
   const lastClipSent = useRef("");
   const [transfer, setTransfer] = useState<Transfer | null>(null);
+  const othersWaiting = jobs.filter(
+    (job) => job.status === "waiting" && job.name !== transfer?.name,
+  ).length;
   // Said, then gone: the Files panel keeps the list.
   useEffect(() => {
     if (!transfer || !["done", "cancelled", "failed"].includes(transfer.status))
@@ -2009,9 +1987,8 @@ export function LiveView({
         )}
         {transfer && (
           <span role="status" className="viewer-transfer">
-            {transferLine(transfer)}
-            {jobs.some((job) => job.status === "waiting") &&
-              ` · ${jobs.filter((job) => job.status === "waiting").length} more waiting`}
+            {transferLine(transfer, jobs)}
+            {othersWaiting > 0 && ` · ${othersWaiting} more waiting`}
             {transfer.status === "interrupted" && (
               <button
                 className="viewer-control"

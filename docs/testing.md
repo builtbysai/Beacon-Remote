@@ -70,6 +70,11 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 28, baseline, virtual PC with a software encoder at 1080p, one viewer on the same PC, `220787d`:** Connect to picture
+  1.66 s median, 1.85 s p95 (13 of 13). Keystroke to picture 87 ms median, 98 ms p95 (60 of 60). One core busy: 27 % on a
+  still picture (70 % before this build), 8 % with only files, 3 % with nobody connected. Memory 157, 29 and 13 MB.
+- **December 28, test phone (emulator):** 60 MB sent to it, its network off for 5 s a third of the way: carried on from there by
+  itself, equal checksum. Moving from mobile to Wi-Fi in the middle: back after 3.7 s.
 - **December 28, virtual PC, `abef870`:** only the files: open 1.6 s after the click, no picture taken after 3 s, 60 MB sent in
   5.2 s with an equal checksum, Show desktop at once. Locked meanwhile: the lock screen came by itself, and the files again after
   signing in.
