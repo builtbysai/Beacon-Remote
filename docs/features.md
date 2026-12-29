@@ -97,7 +97,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 | Linux computers with X11, always asking (0115)             | Virtual   | `apps/linux-host`, `session/linux/`                                  | in each file, `linux` in CI        | A real Linux PC                                    |
 | Android crash reports, off until switched on               | Automated | `android/CrashReports.kt`                                            | `CrashReportsTest`                 | A real crash on a real phone                       |
 | Signed updates, install and removal (0028, 0074, 0081)     | Virtual   | `agent/update.rs`, `removal.rs`, `apps/windows-setup`                | in each file, `Test-Installer.ps1` | A real computer; self-signed certificate; rollback |
-| Your own server ([guide](self-hosting.md))                 | Automated | `deploy/self-hosted`                                                 |                                    | A run on a rented server                           |
+| Your own server ([guide](self-hosting.md))                 | Virtual   | `deploy/self-hosted`                                                 | `stun.test.ts`                     | A server on the internet with its own domain       |
 | View-only access for an AI tool (0046)                     | Automated | `tools/mcp`                                                          | `tools/mcp/test`                   |                                                    |
 
 ## Built, not live

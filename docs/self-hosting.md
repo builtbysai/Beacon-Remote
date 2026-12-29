@@ -45,8 +45,8 @@ The website you just set up is the one your computers pair with: in the Beacon R
 is; the apps accept no certificate of your own making. The temporary-support program and the installer
 carry a default server baked in at build time. To publish builds that default to yours, build with
 `BEACON_DEFAULT_SERVER=https://remote.example.com` set (see `docs/deployment.md`) and put the files in `deploy/self-hosted/downloads/`
-with the manifest that `scripts/publish-download.mjs` writes; the Downloads page serves them. The official builds default to
-the hosted service, so a self-hosted server needs its own build (`BEACON_DEFAULT_SERVER`).
+with the manifest that `scripts/publish-download.mjs` writes; the Downloads page serves them. The normal apps for
+Windows, Android and Linux need no build of your own: the address is entered when pairing.
 
 ## Email (optional)
 
