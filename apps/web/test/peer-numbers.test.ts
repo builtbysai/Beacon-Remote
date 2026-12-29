@@ -42,8 +42,7 @@ test("the pair in use gives the route and delay, two samples the bit rate, and n
   assert.equal(first.video.bitrateMbps, null);
   const second = peerNumbers(sample(2000, 135), "all", first.counters);
   assert.equal(second.video.bitrateMbps, 1);
-  const { counters: _, ...shown } = second;
-  assert.ok(!JSON.stringify(shown).includes("10."));
+  assert.ok(!JSON.stringify({ ...second, counters: null }).includes("10."));
   assert.equal(peerNumbers(sample(1, 1, "relay"), "all").route, "Relayed");
 });
 test("a connection without a chosen pair or a picture yet has no numbers", () => {
