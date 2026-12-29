@@ -144,6 +144,29 @@
 .live-view .ssh-form form button {
   min-height: 40px;
 }
+/* ADR 0114: another device's screen. */
+.vnc-screen {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ssh-form p {
+  margin: 0;
+  align-self: center;
+}
+/* Holds a phone's keyboard; what is typed goes to the other device. */
+.live-view .vnc-keys {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+}
 /* ADR 0082: the tunnels. */
 .live-view .viewer-panel:has(.tunnel-panel) {
   width: min(420px, 100%);

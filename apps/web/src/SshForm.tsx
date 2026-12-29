@@ -1,7 +1,5 @@
 import { useState } from "react";
 import {
-  forgetSsh,
-  rememberSsh,
   sshCommand,
   sshName,
   type SshTarget,
@@ -17,13 +15,13 @@ export function SshForm({
   machineId: string;
   onRun: (command: string) => void;
 }) {
-  const [known, setKnown] = useState(() => sshTargets(machineId));
+  const [known, setKnown] = useState(() => sshTargets.list(machineId));
   const [user, setUser] = useState("");
   const [host, setHost] = useState("");
   const [port, setPort] = useState("22");
   const typed = { user: user.trim(), host: host.trim(), port: Number(port) };
   const open = (target: SshTarget) => {
-    setKnown(rememberSsh(machineId, target));
+    setKnown(sshTargets.remember(machineId, target));
     onRun(sshCommand(target));
   };
   return (
@@ -38,7 +36,7 @@ export function SshForm({
               <button
                 type="button"
                 aria-label={`Forget ${sshName(target)}`}
-                onClick={() => setKnown(forgetSsh(machineId, target))}
+                onClick={() => setKnown(sshTargets.forget(machineId, target))}
               >
                 ×
               </button>

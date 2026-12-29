@@ -96,6 +96,7 @@ const loadTerminal = () => import("./TerminalPanel.js");
 const TerminalPanel = lazy(() =>
   loadTerminal().then((module) => ({ default: module.TerminalPanel })),
 );
+const VncPanel = lazy(() => import("./VncPanel.js"));
 
 export function SignInView({
   machineId,
@@ -588,7 +589,13 @@ export function SignInView({
   const [portsReady, setPortsReady] = useState(false);
   const [tunnels, setTunnels] = useState<Tunnel[]>([]);
   const [ports] = useState(() => new PortTunnels());
-  const tunnelsWanted = tunnels.some(({ state }) => state !== "ended");
+  // ADR 0114: the screen of another device there, in this page.
+  const [vncOpen, setVncOpen] = useState(false);
+  const [connectPort] = useState(
+    () => (host: string, port: number) => ports.page(host, port),
+  );
+  const tunnelsWanted =
+    vncOpen || tunnels.some(({ state }) => state !== "ended");
   useEffect(() => {
     ports.changed = setTunnels;
     const element = video.current;
@@ -628,7 +635,9 @@ export function SignInView({
   // At the lock and sign-in screens the picture shows, so that the person can sign in.
   const terminalInFront = terminalOpen && terminalShown && showingDesktop;
   const filesInFront = filesAlone && showingDesktop;
-  const pictureBehind = terminalInFront || filesInFront || minimized;
+  const vncInFront = vncOpen && showingDesktop;
+  const pictureBehind =
+    terminalInFront || filesInFront || vncInFront || minimized;
   useEffect(() => {
     // Said either way: the connection may have begun without the picture.
     if (terminalOffered)
@@ -1515,7 +1524,7 @@ export function SignInView({
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${terminalInFront && !ended ? " terminal-front" : ""}${filesInFront && !ended ? " files-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${(terminalInFront || vncInFront) && !ended ? " terminal-front" : ""}${filesInFront && !ended ? " files-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
       data-state={state}
       aria-hidden={minimized}
@@ -2049,6 +2058,18 @@ export function SignInView({
                 onClick={() => setPanel("tunnels")}
               />
             )}
+            {portsOffered && showingDesktop && (
+              <PanelTool
+                icon="display"
+                label="VNC"
+                note="Another device's screen in its network"
+                onClick={() => {
+                  closePanel();
+                  setTerminalShown(false);
+                  setVncOpen(true);
+                }}
+              />
+            )}
             <h3>This connection</h3>
             {lessDataOffered && (
               <PanelTool
@@ -2137,6 +2158,19 @@ export function SignInView({
             >
               Show screen
             </button>
+          )}
+          {vncInFront && !ended && (
+            <Suspense fallback={null}>
+              <VncPanel
+                machineId={machineId}
+                ready={portsReady}
+                connect={connectPort}
+                onClose={() => {
+                  setVncOpen(false);
+                  video.current?.focus({ preventScroll: true });
+                }}
+              />
+            </Suspense>
           )}
           {terminalOpen && !ended && (
             <Suspense fallback={null}>

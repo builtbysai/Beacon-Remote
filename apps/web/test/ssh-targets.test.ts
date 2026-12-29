@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import {
-  forgetSsh,
-  rememberSsh,
   sshCommand,
   sshName,
   sshTargets,
@@ -43,21 +41,22 @@ test("nothing but an address can reach the shell", () => {
 });
 
 test("the last devices are kept for each computer, and what is stored is not trusted", () => {
-  for (let n = 1; n <= 7; n++) rememberSsh("pc", { ...pi, host: `nas-${n}` });
-  rememberSsh("pc", { ...pi, host: "nas-6" });
+  for (let n = 1; n <= 7; n++)
+    sshTargets.remember("pc", { ...pi, host: `nas-${n}` });
+  sshTargets.remember("pc", { ...pi, host: "nas-6" });
   assert.deepEqual(
-    sshTargets("pc").map((target) => target.host),
+    sshTargets.list("pc").map((target) => target.host),
     ["nas-6", "nas-7", "nas-5", "nas-4", "nas-3"],
   );
-  forgetSsh("pc", { ...pi, host: "nas-7" });
-  assert.equal(sshTargets("pc").length, 4);
-  assert.deepEqual(sshTargets("other"), []);
+  sshTargets.forget("pc", { ...pi, host: "nas-7" });
+  assert.equal(sshTargets.list("pc").length, 4);
+  assert.deepEqual(sshTargets.list("other"), []);
   assert.equal(sshName({ ...pi, port: 2222 }), "pi@192.168.1.20:2222");
   store.set(
     "beacon-remote:ssh:pc",
     JSON.stringify([{ ...pi, host: "x;calc" }, null, 3, pi]),
   );
-  assert.deepEqual(sshTargets("pc"), [pi]);
+  assert.deepEqual(sshTargets.list("pc"), [pi]);
   store.set("beacon-remote:ssh:pc", "{");
-  assert.deepEqual(sshTargets("pc"), []);
+  assert.deepEqual(sshTargets.list("pc"), []);
 });
