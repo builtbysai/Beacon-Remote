@@ -123,21 +123,19 @@ const HOST_RECONNECT_MS = 120_000;
 const MAX_HAND_OVERS = 3;
 const HAND_OVER_SPAN_MS = 60_000;
 // True while a detached host is still inside its re-attach window.
-// A dead network sends no close. For a resumable, policy-approved (unattended) session, a host that has gone quiet
-// is treated as detached and given the re-attach window; any other session ends as before.
+// A dead network sends no close. A host that said it returns and has gone quiet is treated as detached and given the
+// re-attach window, also in a session a person allowed: that Allow lasts until the session ends. Any other session ends.
 export function silentHostShouldDetach(
   state: {
     machineDetachedUntil: number | undefined;
     machineRenewedAt: number | undefined;
     reattaches: boolean | undefined;
-    approval: string;
   },
   now: number,
 ) {
   return (
     state.machineDetachedUntil === undefined &&
     state.reattaches === true &&
-    state.approval === "policy" &&
     machineSilent(state.machineRenewedAt, now)
   );
 }
@@ -1320,7 +1318,7 @@ export async function registerSessions(
       if (
         !entry?.resumable ||
         entry.closed ||
-        // The viewer may come back while an unattended phone is still re-attaching.
+        // The viewer may come back while a phone is still re-attaching.
         (entry.machine?.readyState !== 1 &&
           !hostReconnectOpen(entry.machineDetachedUntil, performance.now())) ||
         entry.viewerTokenHash !== browserHash(request) ||
@@ -1452,7 +1450,7 @@ export async function registerSessions(
             : hostReconnectOpen(known.machineDetachedUntil, performance.now()));
         if (mayReattach) {
           const same = await pool.query(
-            "SELECT 1 FROM view_sessions WHERE id=$1 AND token_hash=$2 AND status='active' AND approval='policy'",
+            "SELECT 1 FROM view_sessions WHERE id=$1 AND token_hash=$2 AND status='active'",
             [session.id, digest(bearer)],
           );
           if (!same.rowCount)
@@ -1525,12 +1523,11 @@ export async function registerSessions(
                   machineDetachedUntil: live.machineDetachedUntil,
                   machineRenewedAt: live.machineRenewedAt,
                   reattaches: live.reattaches,
-                  approval: session.approval,
                 },
                 performance.now(),
               )
             ) {
-              // A dead network sends no close. Silence from an unattended host is a detach, not an end:
+              // A dead network sends no close. Silence from a host that returns is a detach, not an end:
               // the phone may re-attach within the host window; nothing is captured meanwhile.
               const silent = live.machine;
               detachHost(live);
@@ -1577,12 +1574,7 @@ export async function registerSessions(
         detachViewer(entry, stale);
         stale.terminate();
       }
-      if (
-        role === "machine" &&
-        entry.machine &&
-        entry.reattaches &&
-        session.approval === "policy"
-      ) {
+      if (role === "machine" && entry.machine && entry.reattaches) {
         // Re-attach while the old socket still looks open: drop it and treat it as a detach.
         const old = entry.machine;
         entry.machine = undefined;
@@ -1632,7 +1624,6 @@ export async function registerSessions(
       const live = entry;
       const hostMayReattach = (target: Entry, from: WebSocket) =>
         role === "machine" &&
-        session.approval === "policy" &&
         target.reattaches === true &&
         !target.closed &&
         target.machine === from &&

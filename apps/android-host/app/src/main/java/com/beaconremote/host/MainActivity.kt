@@ -579,7 +579,7 @@ class MainActivity : Activity() {
             textSize = 15f
             typeface = HostUi.bold(context)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setTextColor(color(if (HostState.status == "Available" || sharing) R.color.beacon_green else R.color.beacon_muted))
+            setTextColor(color(if (HostState.status == "Available" || HostState.watched) R.color.beacon_green else R.color.beacon_muted))
         })
         head.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(head)
@@ -636,13 +636,15 @@ class MainActivity : Activity() {
         val soft = if (onBlue) ink else color(R.color.beacon_muted)
         val title = when {
             paused -> "Sharing paused."
+            sharing && !HostState.watched -> "Waiting."
             sharing -> "Sharing your screen."
             offline -> "Offline."
             else -> "Not sharing."
         }
         val sub = when {
             paused -> "The viewer sees no updates."
-            sharing -> if (HostState.controlling) "The viewer can see your screen and touch and type." else "The viewer can see your screen."
+            sharing && !HostState.watched -> "Nobody sees your screen now."
+            sharing -> if (HostState.controlling) "The viewer can see, touch and type." else "The viewer can see your screen."
             offline -> "Not accepting connections."
             unattended -> "Your account connects without asking. Anyone else needs your approval."
             else -> "You approve each request here."
@@ -1216,7 +1218,7 @@ class MainActivity : Activity() {
 
     /** Everything on a paired screen that can change by itself. When it changes the screen is drawn again. */
     private fun currentSignature(): String = listOf(
-        identity.paired, page, HostState.status, HostState.sharing, HostState.paused, HostState.controlling, identity.wantsAvailable,
+        identity.paired, page, HostState.status, HostState.sharing, HostState.watched, HostState.paused, HostState.controlling, identity.wantsAvailable,
         identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, StandingScreen.active,
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         if (identity.paired) identity.name else "", notificationsReady(),

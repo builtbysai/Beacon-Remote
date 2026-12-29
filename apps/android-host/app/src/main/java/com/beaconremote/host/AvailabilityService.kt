@@ -23,6 +23,8 @@ object HostState {
     /** The session running now has its own capture, allowed for it by hand. Android ends that one when another starts. */
     @Volatile var ownCapture: Boolean = false
     @Volatile var paused: Boolean = false
+    /** The viewer is connected right now. A session goes on for a while without, and then nobody sees the screen. */
+    @Volatile var watched: Boolean = false
     @Volatile var controlling: Boolean = false
     /** A viewer is talking through the phone's speaker right now. */
     @Volatile var talking: Boolean = false

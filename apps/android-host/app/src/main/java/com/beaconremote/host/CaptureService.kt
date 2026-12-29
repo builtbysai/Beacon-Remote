@@ -115,6 +115,7 @@ class CaptureService : Service() {
                 HostState.talking = false
                 HostState.refreshNotification = null
                 HostState.sharing = false
+                HostState.watched = false
                 HostState.ownCapture = false
                 HostState.paused = false
                 HostState.controlling = false
@@ -212,6 +213,7 @@ class CaptureService : Service() {
             .setContentTitle(
                 when {
                     paused -> "Sharing is paused"
+                    session != null && !HostState.watched -> "Waiting for the viewer"
                     controlling -> "Sharing and being controlled"
                     else -> "Sharing your screen"
                 },

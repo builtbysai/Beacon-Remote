@@ -20,6 +20,9 @@ The same wait applied to Windows computers, whose app never returns to a session
 - Nothing else from the new run counts before it has accepted.
 - After three hand-overs within a minute the session ends: an app that keeps failing on it must not be fed forever.
 - A session a person allowed on the device is never handed over. That Allow ends with the run that asked for it.
+  Since December 29, 2026 the same run may return to it after a lost network, within the same two minutes and with the
+  same key: an Allow lasts until the session ends (the owner's decision). Nothing is captured or accepted meanwhile.
+- Stop pressed without a network ends the session on the phone at once. The phone tells the server when the network is back.
 - Just after starting, the app waits up to 100 seconds for Android to connect its control service instead of refusing.
 - An app says whether it returns to a lost session (`reattaches`). Only those are waited for. A Windows session whose
   app is gone ends at once, and the page opens a new one by itself where unattended access allows it.

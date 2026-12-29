@@ -21,20 +21,15 @@ test("a detached host may re-attach only inside its twenty second window", () =>
   assert.equal(hostReconnectOpen(25_000, 25_000), false);
 });
 
-test("a silent unattended host is held for re-attach; attended, non-returning or already-detached sessions are not", () => {
+test("a silent host that returns is held for re-attach; non-returning or already-detached sessions are not", () => {
   const quiet = 20_000; // longer than the silence limit
   const base = {
     machineDetachedUntil: undefined,
     machineRenewedAt: 1_000,
     reattaches: true,
-    approval: "policy",
   };
   assert.equal(silentHostShouldDetach(base, 1_000 + quiet), true);
   assert.equal(silentHostShouldDetach(base, 2_000), false);
-  assert.equal(
-    silentHostShouldDetach({ ...base, approval: "local" }, 1_000 + quiet),
-    false,
-  );
   assert.equal(
     silentHostShouldDetach({ ...base, reattaches: false }, 1_000 + quiet),
     false,
