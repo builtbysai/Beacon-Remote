@@ -226,9 +226,10 @@ class AvailabilityService : Service() {
                 if (pause > 0) Thread.sleep(pause)
             } catch (rejected: Api.Rejected) {
                 apply {
-                    HostState.status = "This phone was removed from your account"
+                    HostState.status = "Removed from your account"
                     StandingScreen.stop()
                     identity.wantsAvailable = false
+                    identity.removed = true
                     running = false
                     generation++
                     stopForeground(STOP_FOREGROUND_REMOVE)

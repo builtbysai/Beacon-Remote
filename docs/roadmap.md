@@ -218,8 +218,9 @@ Only when somebody really uses them.
 
 ## The next three pull requests
 
-1. **Recovery and files under stress (P0 2 and 3).** Cuts of 5, 30 and 90 s; 1 GB with a cut; conflict, full disk, empty file, Cancel; old access after a
-   removal. On the virtual PC and phone, with repairs and tests for what fails, and one short sheet for the same run on the owner's devices.
+1. **Recovery and files under stress (P0 2 and 3).** Done on the virtual Linux computer and phone (388 to 391): silent lines, the phone's own network, 1 GB with cuts,
+   conflict, full disk, empty file, Cancel, old access after a removal. Left: the same on the virtual PC, one short sheet for the owner's devices, and a
+   Windows or Linux computer whose _own_ line is gone for more than 3 s: it still ends a session somebody was let into by hand, while a phone returns.
 2. **Why is it gone, and what can I do (U1).** The five cases above, each made on purpose on the virtual PC. Waits for the owner's word.
 3. **Your own server, proven (G4).** Done in the lab: set up, account, computer, direct and relayed session, update, restore and three kinds of failed update.
 
