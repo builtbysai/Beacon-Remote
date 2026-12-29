@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                          | Version                                                                             | Since                        |
 | ----------------------------- | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server            | `6445b85e0b4f5c518811c94f8d642871641d63aa`                                          | December 29, 2026, 08:18 UTC |
-| Windows and Android downloads | `ddd0740f`                                                                          | The same                     |
+| Website and server            | `04aa751c8933579d43b347464e49bc9b9de0ed8e`                                          | December 29, 2026, 08:37 UTC |
+| Windows and Android downloads | `ddd0740f`                                                                          | December 29, 2026, 08:18 UTC |
 | Relay                         | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -39,6 +39,11 @@ old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the time
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 29, 08:37 UTC** (website only): `04aa751c8933579d43b347464e49bc9b9de0ed8e`: the owner's Pulse favicon
+([374](https://github.com/builtbysai/Beacon-Remote/pull/374)) and a darker End button ([380](https://github.com/builtbysai/Beacon-Remote/pull/380)). The apps' source is that of `ddd0740f`, so the downloads stay. On the
+owner's word. Four checks green. Backup at 08:36:08 UTC, rollback tags `rollback-6445b85e`, verify passed, about 28 seconds down,
+`/health` and `/ready` 200, no backend errors, ten health checks passed; the new favicon is served.
 
 **December 29, 08:18 UTC** (website, Windows and Android together): `6445b85e0b4f5c518811c94f8d642871641d63aa`: support by link and an
 installer that adds the computer ([373](https://github.com/builtbysai/Beacon-Remote/pull/373)), pointing and drawing ([376](https://github.com/builtbysai/Beacon-Remote/pull/376)), own network only and switching devices, and less data on

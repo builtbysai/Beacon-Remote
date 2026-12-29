@@ -14,7 +14,7 @@ Quality over feature count: finish and prove what exists before adding to it.
 
 ## Now: prove the release
 
-Everything merged up to 379 is live since December 29 ([deployment](deployment.md)). Saving to Google Drive (355) and administrator
+Everything merged up to 380 is live since December 29 ([deployment](deployment.md)). Saving to Google Drive (355) and administrator
 prompts for another person (0097) are switched off, and crash reports (354) are off until a person switches them on. Next is the owner's PC and phone on it.
 
 ## What the owner does
