@@ -21,8 +21,7 @@ virtual PC, the emulator or the virtual Linux desktop only. _Real_: proven on a 
 
 ## Now: prove the release
 
-Everything merged up to 380 is live since December 29 ([deployment](deployment.md)). Merged and waiting for the next release: self-hosting repaired
-(381), troubleshooting (382), SSH and VNC (383), and Linux computers (384). Off: saving to Google Drive (355) until one real save, administrator prompts for another
+Everything merged up to 386 is live since December 29 ([deployment](deployment.md)): own servers, troubleshooting, SSH and VNC, and Linux computers came last. Off: saving to Google Drive (355) until one real save, administrator prompts for another
 person (0097) and the separate network process (0069) until an independent security review. Crash reports (354) are off until a person switches them on.
 
 No release since December 1 has been proven on a real device. That is the largest gap, larger than any missing feature.
@@ -98,7 +97,7 @@ the P0 work that does need one runs whenever the owner has time.
 | G2  | **One capture for several viewers**                                                                                           | P0 7 and 8                                                               | Real numbers first; each viewer keeps its own permission, quality and end                                                                                                                                                         | Three viewers under 1.3 times one, still and moving                                                                                                                               | Windows                      | L      |
 | G3  | **Monitors in windows of their own**, mixed scales, plugging in and out                                                       | Planned, was P1 9                                                        | Free of drivers. A virtual display needs a signed driver: deferred unless a free, trusted one exists                                                                                                                              | Two monitors in two windows survive a reconnect with one driver; the pointer is right on mixed scales                                                                             | Browser, Windows             | M      |
 | G4  | **Your own server, proven**                                                                                                   | Virtual: a whole run in the lab ([result](testing.md#latest-results))    | A server on the internet with a real domain and certificate. A rented one costs money and waits                                                                                                                                   | Clean install, first account, a computer, a direct and a relayed session, backup, restore, a failed update that leaves the old one running. No default password, no open database | Server                       | M      |
-| G5  | **Linux, SSH and VNC on real targets**                                                                                        | Linux in 384; SSH and VNC merged; all virtual                            | An own Linux PC or Raspberry Pi. Wayland after X11                                                                                                                                                                                | A login by SSH with the server's key checked; a VNC server people really use; a Linux desktop somebody works on                                                                   | Linux                        | M      |
+| G5  | **Linux, SSH and VNC on real targets**                                                                                        | Live, all proven on virtual ones only                                    | An own Linux PC or Raspberry Pi. Wayland after X11                                                                                                                                                                                | A login by SSH with the server's key checked; a VNC server people really use; a Linux desktop somebody works on                                                                   | Linux                        | M      |
 | G6  | **RDP in the page**                                                                                                           | Planned, last                                                            | Its encryption would end on the computer, through a maintained free part. High risk                                                                                                                                               | Network Level Authentication, the server's identity checked, no saved password, no open port                                                                                      | Windows                      | L      |
 
 ## Then: useful without the desktop
@@ -113,6 +112,97 @@ The clearest difference to other products. They extend health, files, alerts and
 | U4  | **Go on where you were**, on another device                                                                                                               | Scale, touch and displays are kept per browser; switching devices (P1 6)                          | Kept on the server only as names of tools and displays: no clipboard, no file names, no access                   | Phone to PC opens the same tool and display; one driver; a removed browser gets nothing                                             | Browser                 | M      |
 | U5  | **Open a private page from the phone**, such as a router or a preview                                                                                     | Tunnels work from a Windows PC with the app; bookmarks exist for SSH and VNC, kept in the browser | On a phone the Android app has to open the port on the phone itself. Low risk: same rules as 0082                | An own test page opens on the phone, ends with the session, is in the log without its address                                       | Android, Windows        | M      |
 | U6  | **Repair without the desktop.** See what fills the disk or which service stopped, then one named fix                                                      | Health shows numbers (0102)                                                                       | First only reading. Each fix is a fixed, named action asked for on the spot; no scripts, no administrator rights | One real cause found and fixed from a phone, with the result written down                                                           | Windows                 | M      |
+
+## The five opportunities, in detail
+
+Asked for by the owner on December 29, checked against the code and the decisions that day. They are the rows G1, U1, U2, U4 and U6 above, not a second list. **All
+five are proposed. Nothing new of them is built, and each starts only when the owner says so**, after the release is proven, the Google Drive save, the P0 reliability
+work and the security review. All are free: no service, subscription or hardware to buy.
+
+**Order:** U1, U6 (reading only), then one design for G1 and U2 together, U2, U4, G1. The first two are small and use what is there. G1 and U2 need the same new
+part, a Beacon app that opens a connection itself; U4 gains most once transfers no longer depend on a page.
+
+### U1: Recovery when a device cannot be reached
+
+- **For whom:** the home PC does not answer from the hotel. Is it asleep, without power, or is only the app gone? Can anything be done from here?
+- **There today:** asleep and off as the computer's own last word ([0105](decisions/0105-asleep-off-or-lost.md)), the last seen time, advice by fixed rules (382), waking
+  through another own computer in the same network ([0042](decisions/0042-wake-on-lan.md)), every program coming back after a crash, health numbers
+  ([0101](decisions/0101-how-a-computer-is-doing.md)).
+- **Missing:** any history, because 0101 keeps the latest report only; telling a dead app from a dead computer; help from a neighbour beyond the wake packet.
+- **How:** a short timeline of changes (online, asleep, off, restarted, drive low), kept a few days on the server, seen by the owner only and deleted with the
+  computer; this amends 0101. A second step lets an own computer in the same network, allowed for this on the spot, answer one question: does that one
+  device answer in the network? No search for other devices, no address sent to the server, no command to the device.
+- **Risk:** low. A guess that reads like a fact would be the harm. What is not known is called unknown, and "recovered" appears only once the device itself has reported.
+- **Done when:** asleep, unplugged, app crashed, restarting and unknown each say the right thing; a wake says whether the device came. **Real devices:** a PC with Ethernet
+  and one with Wi-Fi, sleep and fast startup, a pulled plug, a router switched off, a second own computer at home.
+- **Effort** S for the timeline and the five cases, M with the neighbour. **Priority** first.
+
+### U6: Find and fix a fault without the desktop
+
+- **For whom:** "the PC is slow", "the printer is gone", "no internet in the study", answered from a phone in a minute.
+- **There today:** processor, memory, drives and graphics temperature (0101), files and a terminal without the picture
+  ([0104](decisions/0104-files-and-terminal-without-the-picture.md)), power, and advice about the connection itself (382). The owner can already do everything by
+  hand in the terminal ([0080](decisions/0080-a-terminal-on-the-owners-connection.md)).
+- **Missing:** services, recent crashes, the state of a drive, what fills it, network checks, and any fix with a button.
+- **How:** one "Check" beside Files and Terminal, over the connection that is already approved; the server gets none of it. The computer reads Windows' own
+  sources (service list, event log, drive state, address, name lookup, router) and sends findings, not logs: what is wrong, why it matters, what helps. Then a short
+  fixed list of actions, each asked for on the spot and written down. What needs an administrator, such as restarting a service, stays with Windows' own prompt
+  or waits for 0097 after its review.
+- **Risk:** medium. Event logs and folder names are private: only what a finding needs is sent, and nothing is kept. No scripts and no free commands.
+- **Done when:** a full drive, a stopped service, a program that keeps crashing and a wrong name server, each made on purpose, are found and explained, and nothing is
+  reported on a healthy computer; one of them is fixed from a phone with the result shown. **Real devices:** an old and a new PC, as drive state and crash records
+  differ; a virtual one has neither.
+- **Effort** M for reading, M for the actions. **Priority** second.
+
+### U2: Files straight from one computer to another
+
+- **For whom:** move the holiday pictures from the desktop to the laptop, started from the phone, which then goes back into the pocket.
+- **There today:** files between a computer and the page, both ways, that carry on after a cut and are checked by SHA-256. Between two computers they
+  pass through the browser, twice.
+- **Missing:** a computer can only be reached, never reach another. That is the new part.
+- **How:** the owner picks the file and the place in the existing file view. The server passes both computers one order for this one copy: which file, which
+  folder, until when. Each checks the other's key ([0061](decisions/0061-peer-authentication-above-signaling.md)), and both have to be allowed for it at the computer. The
+  bytes go directly; if there is no direct way, through the relay within its limits, and the page says so. Never stored on the server. The present way of cutting files
+  into parts and carrying on is used again.
+- **Risk:** medium. A new outgoing right on every computer: it holds for this copy only, runs out by itself, ends when a computer is removed and is off until allowed.
+- **Done when:** 1 GB arrives with an equal SHA-256 after a cut and after a restart of either side; full disk, same name and Cancel leave no rubbish; the phone may be
+  closed; a foreign computer or a changed order is refused. **Real devices:** two PCs at home, then in two networks with direct and relayed lines, and an Android phone
+  as one end.
+- **Effort** L. **Priority** third, after the design.
+
+### U4: Go on where you were, on another device
+
+- **For whom:** begin on the phone in the train and go on at the desk without looking for the window again.
+- **There today:** one driver at a time and the owner may take over ([0076](decisions/0076-several-people-on-one-computer.md)); the same browser comes back to its connection
+  after a cut; switching between computers in one step; scale, touch and displays remembered in each browser.
+- **Missing:** a second device does not know what the first one had open, and a transfer ends with its page.
+- **How:** "Go on here" on the other device, which must be signed in and approved for that computer itself ([0078](decisions/0078-approve-each-browser.md)). It makes a
+  connection of its own; nothing secret is passed on. Once its picture is there, control moves and the first one ends. Only the names of the open tool and display
+  are handed over. A terminal ends with its connection by decision (0080), so a new one opens unless that is changed. A file from the first device's own disk cannot go on without that device,
+  and the page says so; copies between computers (U2) go on by themselves.
+- **Risk:** low to medium. Never two drivers, no key left down, and an unapproved device gets the usual question instead of access.
+- **Done when:** phone to PC and back open the same tool and display; at no moment two drivers; the old device can do nothing more; a removed or unapproved browser
+  gets nothing. **Real devices:** a phone on mobile data and a PC browser, also with the phone locked halfway.
+- **Effort** M. **Priority** fourth.
+
+### G1: At home without the internet
+
+- **For whom:** the line is down, or Beacon's server is, and the PC upstairs is still ten metres away.
+- **There today:** connections that stay in the own network ([0109](decisions/0109-own-network-only.md)), device keys checked by both sides (0061, 0078). Sign-in and finding each other always need the server.
+- **Missing:** everything without the server: finding, permission, and an app to look with. A page from the internet is not allowed to open an unprotected connection to
+  a home address, so a browser alone cannot do it.
+- **How:** the Windows and Android apps get a viewer with the website's own pages inside. While online, two devices that already know each other receive a signed
+  permission with an end date. Offline they find each other by a call in the local network that names nobody, prove their keys and check that permission; then the same
+  encrypted connection and the same question at the computer as always. Off until switched on at the computer.
+- **Risk:** high. Without the server a removal cannot be heard. So the permission is short, the design states the longest time a removed device could still get in, and a
+  computer that heard of the removal refuses at once and may tell others. A stolen phone is the case to design for. The design goes to the security review before any code.
+- **Done when:** with the internet off a known phone opens the PC, controls it, sends a file and ends; an unknown, expired or removed one is refused; nothing is stored
+  or sent later without being shown. **Real devices:** a phone and a PC on a home router with its internet cable pulled, the same with a guest network, and a PC that was
+  off while the phone was removed.
+- **Effort** L. **Priority** last of the five; its design comes before U2.
+
+**Decisions to write or change when one starts:** 0101 (history), 0042 (a neighbour that looks), 0061 and 0078 (trust with an end date, and a computer that reaches another),
+0068 (who opens a connection), 0109 (offline). None of them forbids the plan, and no two of the five need the same new decision except G1 and U2.
 
 ## Later: support and a home lab
 
@@ -130,10 +220,10 @@ Only when somebody really uses them.
 
 1. **Recovery and files under stress (P0 2 and 3).** Cuts of 5, 30 and 90 s; 1 GB with a cut; conflict, full disk, empty file, Cancel; old access after a
    removal. On the virtual PC and phone, with repairs and tests for what fails, and one short sheet for the same run on the owner's devices.
-2. **Why is it gone, and what can I do (U1).** The five cases above, each made on purpose on the virtual PC.
+2. **Why is it gone, and what can I do (U1).** The five cases above, each made on purpose on the virtual PC. Waits for the owner's word.
 3. **Your own server, proven (G4).** Done in the lab: set up, account, computer, direct and relayed session, update, restore and three kinds of failed update.
 
-After them a design for G1, because U2 needs the same part. No paid or risky part in any of the three.
+After them a design for G1, because U2 needs the same part, also on the owner's word. No paid or risky part in any of the three.
 
 ## P2: the free items ordered on December 29
 

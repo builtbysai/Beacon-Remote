@@ -70,6 +70,9 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 29, signed `b1781249`, virtual PC and virtual Linux desktop, at a server without a relay:** installed over the last release, a new
+  browser approved, connected without asking, picture and controls there; Linux asked and connected. The website first refused a server that
+  names no relay at all; repaired in `34a8aaef`.
 - **December 29, an own server (Ubuntu 24.04 in WSL; a name of the lab only, so the certificate was Caddy's own, and the computer reached the
   server past it by a plain local entrance):** set up from a clone, first account by its link, a Linux computer added, a session with a direct line
   and one through the relay with nothing else allowed. Open to the outside: only the website and the relay. Update with a changed database; an
