@@ -722,7 +722,7 @@ function App() {
       .then(({ prompts }) => {
         const prompt = prompts.find((item) => item.id === asked);
         if (prompt) answerPrompt(prompt.machineId);
-        else setError("That prompt was answered or has closed.");
+        else setError("That question was answered or has closed.");
       })
       .catch(() => setError("Could not open that prompt. Please try again."));
   }, [ready, asked]);

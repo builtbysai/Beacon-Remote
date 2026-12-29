@@ -14,6 +14,7 @@ type Notification = {
 /** A Windows prompt that waits on a computer now (ADR 0103). */
 export type Prompt = {
   id: string;
+  kind: "windows" | "person";
   machineId: string;
   name: string;
   program: string;
@@ -134,7 +135,11 @@ export function Notifications({
                 onAnswer(prompt.machineId);
               }}
             >
-              <strong>Windows asks for permission</strong>
+              <strong>
+                {prompt.kind === "person"
+                  ? "Someone wants to connect"
+                  : "Windows asks for permission"}
+              </strong>
               <span>{promptText(prompt)}</span>
               <span className="prompt-open">Connect to answer</span>
             </button>

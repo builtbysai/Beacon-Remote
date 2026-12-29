@@ -218,6 +218,40 @@ test(
       assert.deepEqual(knocks, [false]);
       assert.deepEqual([await onPhone(), await bell()], [[], []]);
 
+      // Somebody else who asks to connect: after a moment, until it is answered. The owner's own request is not news.
+      const wants = async (who: string, age = "9 seconds") => {
+        const id = randomUUID();
+        await pool.query(
+          `INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,approval,created_at)
+           VALUES ($1,$2,$3,'desktop',$4,now()+interval '1 hour','requested','desktop:control','local',now()-$5::interval)`,
+          [id, who, computer, randomUUID(), age],
+        );
+        return id;
+      };
+      await wants(account);
+      await wants(other, "2 seconds");
+      await wants(other, "3 minutes");
+      assert.deepEqual([await onPhone(), await bell()], [[], []]);
+      const person = await wants(other);
+      knocks.length = 0;
+      await promptPhones(pool, push);
+      assert.deepEqual(knocks, [true]);
+      assert.deepEqual(
+        (await onPhone()).map(({ id, program }) => [id, program]),
+        [[person, `${other}@example.test`]],
+      );
+      assert.deepEqual(
+        (await bell()).map(({ id, publisher }) => [id, publisher]),
+        [[person, "See and control"]],
+      );
+      await pool.query("UPDATE view_sessions SET status='denied' WHERE id=$1", [
+        person,
+      ]);
+      await promptPhones(pool, push);
+      assert.deepEqual(knocks, [true, false]);
+      assert.deepEqual([await onPhone(), await bell()], [[], []]);
+      await pool.query("DELETE FROM view_sessions");
+
       // Without control from afar there is nothing to answer.
       await report(ask());
       await pool.query("UPDATE machine_access SET allow_control=false");

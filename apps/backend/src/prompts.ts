@@ -12,9 +12,18 @@ import {
   signinValidSignature as validSignature,
 } from "./signin-shared.js";
 
-/** Open prompts `q` on computers `c`. The computer repeats one every ten seconds; silence means it is gone. */
-export const openPrompts = `computer_prompts q JOIN machines c ON c.id=q.machine_id AND c.revoked_at IS NULL
-  AND c.support_link_id IS NULL AND q.closed_at IS NULL AND q.seen_at>now()-interval '30 seconds'
+/**
+ * Open prompts `q` on computers `c`. Windows' own: the computer repeats one every ten seconds; silence means it is gone.
+ * Beacon's own: somebody else asked to connect and waits for Allow, which has two minutes.
+ */
+export const openPrompts = `(SELECT id,machine_id,'windows' AS kind,program,publisher,opened_at FROM computer_prompts
+    WHERE closed_at IS NULL AND seen_at>now()-interval '30 seconds'
+  UNION ALL SELECT s.id,s.machine_id,'person',CASE WHEN h.guest_expires_at IS NOT NULL THEN 'Guest' ELSE h.email END,
+      CASE WHEN s.capability='desktop:control' THEN 'See and control' ELSE 'See the screen' END,s.created_at
+    FROM view_sessions s JOIN accounts h ON h.id=s.account_id
+    WHERE s.status='requested' AND s.approval<>'policy' AND s.account_id<>(SELECT account_id FROM machines WHERE id=s.machine_id)
+      AND s.created_at>now()-interval '119 seconds' AND s.created_at<now()-interval '8 seconds'
+  ) q JOIN machines c ON c.id=q.machine_id AND c.revoked_at IS NULL AND c.support_link_id IS NULL
   AND EXISTS (SELECT 1 FROM signin_endpoints s WHERE s.machine_id=c.id AND s.enabled)
   AND EXISTS (SELECT 1 FROM machine_access a WHERE a.machine_id=c.id AND a.mode='trusted' AND a.allow_control)`;
 
@@ -99,18 +108,22 @@ export function registerPrompts(
   });
 }
 
+export type OpenPrompt = {
+  id: string;
+  kind: "windows" | "person";
+  machineId: string;
+  name: string;
+  program: string;
+  publisher: string;
+  at: Date;
+};
+export const promptFields = `q.id,q.kind,c.id AS "machineId",c.name,q.program,q.publisher,q.opened_at AS "at"`;
+
 /** What the bell shows on top. */
 export const promptsOf = async (pool: Pool, account: string) =>
   (
-    await pool.query<{
-      id: string;
-      machineId: string;
-      name: string;
-      program: string;
-      publisher: string;
-      at: Date;
-    }>(
-      `SELECT q.id,c.id AS "machineId",c.name,q.program,q.publisher,q.opened_at AS "at" FROM ${openPrompts}
+    await pool.query<OpenPrompt>(
+      `SELECT ${promptFields} FROM ${openPrompts}
        WHERE c.account_id=$1 ORDER BY q.opened_at`,
       [account],
     )

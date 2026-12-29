@@ -46,12 +46,12 @@ object Alerts {
         val ids = open.map { it.id }.toSet()
         manager.activeNotifications.filter { it.id == PROMPT && it.tag !in ids }.forEach { manager.cancel(it.tag, PROMPT) }
         if (open.isEmpty()) return
-        manager.createNotificationChannel(NotificationChannel(PROMPTS, "Windows asks for permission", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(PROMPTS, "A computer asks for permission", NotificationManager.IMPORTANCE_HIGH))
         for (prompt in open) {
             // The website asks for a sign-in first, and connects only while the prompt is open. The answer is given there.
             val page = Intent(Intent.ACTION_VIEW, Uri.parse("${binding.server}/#answer=${prompt.id}"))
             val tap = PendingIntent.getActivity(context, prompt.id.hashCode(), page, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val title = "Windows asks for permission"
+            val title = if (prompt.person) "Someone wants to connect" else "Windows asks for permission"
             val locked = NotificationCompat.Builder(context, PROMPTS).setSmallIcon(R.drawable.ic_stat_beacon).setContentTitle("Beacon Remote").setContentText(title).build()
             manager.notify(
                 prompt.id,

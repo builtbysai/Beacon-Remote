@@ -199,8 +199,8 @@ object Api {
     /** Something the account's owner wants this phone to show (ADR 0094). */
     class Alert(val id: String, val category: String, val title: String, val text: String, val at: Long)
 
-    /** A Windows prompt that waits on one of the owner's computers now (ADR 0103). */
-    class Prompt(val id: String, val computer: String, val program: String, val publisher: String)
+    /** A question that waits on one of the owner's computers now (ADR 0103): Windows' own, or a person who wants to connect. */
+    class Prompt(val id: String, val person: Boolean, val computer: String, val program: String, val publisher: String)
 
     /** What this phone should show: new alerts, and every prompt that is open. */
     class Waiting(val alerts: List<Alert>, val prompts: List<Prompt>)
@@ -223,7 +223,7 @@ object Api {
             val open = answer.optJSONArray("prompts") ?: JSONArray()
             val prompts = (0 until minOf(open.length(), 10)).map { index ->
                 val one = open.getJSONObject(index)
-                Prompt(UUID.fromString(one.getString("id")).toString(), one.getString("name"), one.optString("program"), one.optString("publisher"))
+                Prompt(UUID.fromString(one.getString("id")).toString(), one.optString("kind") == "person", one.getString("name"), one.optString("program"), one.optString("publisher"))
             }
             val list = answer.optJSONArray("alerts") ?: JSONArray()
             val alerts = (0 until minOf(list.length(), 10)).map { index ->
