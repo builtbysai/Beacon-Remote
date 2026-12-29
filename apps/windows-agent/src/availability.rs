@@ -17,7 +17,8 @@ use std::{
 use windows_service::{
     define_windows_service,
     service::{
-        ServiceAccess, ServiceControl, ServiceControlAccept, ServiceErrorControl, ServiceExitCode,
+        ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
+        ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod,
         ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType,
     },
     service_control_handler::{self, ServiceControlHandlerResult},
@@ -530,6 +531,20 @@ pub(crate) fn install_elevated(machine: &str, server: &str, owner: &str) -> Resu
     install(machine, server, owner)
 }
 
+/// Windows starts the service again after a crash, the last wait over and over: without it a computer that nobody signed
+/// in to looks switched off until it restarts.
+fn recovery_policy() -> ServiceFailureActions {
+    let restart = |seconds| ServiceAction {
+        action_type: ServiceActionType::Restart,
+        delay: Duration::from_secs(seconds),
+    };
+    ServiceFailureActions {
+        reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86400)),
+        reboot_msg: None,
+        command: None,
+        actions: Some(vec![restart(5), restart(60), restart(300)]),
+    }
+}
 fn install(machine: &str, server: &str, owner: &str) -> Result<(), HostError> {
     valid_machine(machine)?;
     let server = validate_server(server)?.to_string();
@@ -627,19 +642,20 @@ fn install(machine: &str, server: &str, owner: &str) -> Result<(), HostError> {
         account_name: None,
         account_password: None,
     };
-    let service = match manager.open_service(
-        &service_name,
-        ServiceAccess::CHANGE_CONFIG | ServiceAccess::START,
-    ) {
+    let access = ServiceAccess::CHANGE_CONFIG | ServiceAccess::START;
+    let service = match manager.open_service(&service_name, access) {
         Ok(s) => {
             s.change_config(&info)?;
             s
         }
         Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(1060) => {
-            manager.create_service(&info, ServiceAccess::START)?
+            manager.create_service(&info, access)?
         }
         Err(e) => return Err(e.into()),
     };
+    service.update_failure_actions(recovery_policy())?;
+    // It ends with an error only when it could not read its own files; a stop or a removal ends without one.
+    service.set_failure_actions_on_non_crash_failures(true)?;
     service.start::<&str>(&[])?;
     Ok(())
 }

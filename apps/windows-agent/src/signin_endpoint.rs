@@ -1959,6 +1959,7 @@ fn run_service() -> Result<(), HostError> {
         let mut next_disable = Instant::now();
         // The console session the owner's desktop host was started for (or given up on), and attempts so far.
         let mut host_start: Option<(u32, u8, bool)> = None;
+        let mut host_watch = crate::host_start::Watch::default();
         // ADR 0068: the backend lets a worker follow its console onto the owner's desktop.
         let mut continuity = false;
         while !cancel.load(Ordering::Acquire) {
@@ -2022,9 +2023,13 @@ fn run_service() -> Result<(), HostError> {
                     Some(entry) if entry.0 == session => entry,
                     _ => (session, 0, false),
                 };
-                let (_, attempts, done) = entry;
+                let (_, mut attempts, mut done) = entry;
+                if host_watch.due(session, &identity.owner_sid) {
+                    diag(machine, "the desktop host crashed; starting it again");
+                    (attempts, done) = (0, false);
+                }
                 host_start = Some(if done || attempts >= 10 {
-                    entry
+                    (session, attempts, done)
                 } else {
                     match crate::host_start::start(session, &identity.owner_sid) {
                         Ok(true) => {

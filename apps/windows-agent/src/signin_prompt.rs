@@ -17,7 +17,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
-    Security::{IsWellKnownSid, WinLocalSystemSid},
+    Security::{IsWellKnownSid, WinLocalSystemSid, PSID},
     System::RemoteDesktop::{WTSEnumerateProcessesW, WTSFreeMemory, WTS_PROCESS_INFOW},
     UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
 };
@@ -38,23 +38,33 @@ struct Said {
 /// The process that shows Windows' prompt on this console: Windows' own, running as the system. A program of that name
 /// started by a person is not one.
 fn prompt_process(console: u32) -> Option<u32> {
+    // SAFETY: the list below hands over a valid account id.
+    processes(console, "consent.exe", |sid| unsafe {
+        IsWellKnownSid(sid, WinLocalSystemSid) != 0
+    })
+    .first()
+    .copied()
+}
+/// The programs called `name` in a Windows session, of an account that `accept` takes.
+pub(crate) fn processes(session: u32, name: &str, accept: impl Fn(PSID) -> bool) -> Vec<u32> {
     let mut list: *mut WTS_PROCESS_INFOW = std::ptr::null_mut();
     let mut count = 0;
     // SAFETY: Windows fills `list` with `count` entries, which are read before they are freed.
     unsafe {
         if WTSEnumerateProcessesW(std::ptr::null_mut(), 0, 1, &mut list, &mut count) == 0 {
-            return None;
+            return Vec::new();
         }
         let found = std::slice::from_raw_parts(list, count as usize)
             .iter()
-            .find(|process| {
-                process.SessionId == console
+            .filter(|process| {
+                process.SessionId == session
                     && !process.pUserSid.is_null()
-                    && IsWellKnownSid(process.pUserSid, WinLocalSystemSid) != 0
                     && !process.pProcessName.is_null()
-                    && name_is(process.pProcessName, "consent.exe")
+                    && name_is(process.pProcessName, name)
+                    && accept(process.pUserSid)
             })
-            .map(|process| process.ProcessId);
+            .map(|process| process.ProcessId)
+            .collect();
         WTSFreeMemory(list.cast());
         found
     }
