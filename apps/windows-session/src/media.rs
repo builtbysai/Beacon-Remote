@@ -1221,8 +1221,9 @@ impl Dial {
         let (socket, _) = connect_async_with_config(request, Some(limits), true).await?;
         Ok(socket)
     }
-    /// Looks for the line until it is there, refused for good, or out of time.
-    async fn find(&self, until: Instant) -> Option<RawSignalSocket> {
+    /// Looks for the line until it is there, refused for good, or out of time. `rest` comes first.
+    async fn find(&self, until: Instant, rest: Duration) -> Option<RawSignalSocket> {
+        tokio::time::sleep(rest).await;
         while Instant::now() < until {
             let left = until.saturating_duration_since(Instant::now());
             match timeout(left.min(Duration::from_secs(5)), self.open()).await {
@@ -1405,10 +1406,17 @@ impl SignalSocket {
                 let _ = incoming.try_send(Ok(Message::Text(
                     json!({"type":"viewer-detached"}).to_string().into(),
                 )));
-                until = Instant::now() + dial.window;
+                // A server that takes the line and drops it before a greeting has not taken the computer back: the time
+                // runs on, and it is not asked without a pause.
+                let mut rest = Duration::ZERO;
+                if greeting {
+                    rest = RETURN_RETRY;
+                } else {
+                    until = Instant::now() + dial.window;
+                }
                 let until = deadline.map_or(until, |end| end.min(until));
                 let found = {
-                    let mut search = std::pin::pin!(dial.find(until));
+                    let mut search = std::pin::pin!(dial.find(until, rest));
                     loop {
                         tokio::select! {
                             found = &mut search => break Some(found),
@@ -1445,7 +1453,7 @@ impl SignalSocket {
             // The server waits for a computer that returns, so it is told that this one will not.
             if let Some(dial) = dial.filter(|_| !server_knows) {
                 if line_away.load(Ordering::Acquire) {
-                    match dial.find(until).await {
+                    match dial.find(until, Duration::ZERO).await {
                         Some(found) => raw = found,
                         None => return,
                     }
@@ -3053,7 +3061,7 @@ a=fingerprint:sha-256 {}
     #[tokio::test]
     async fn a_computer_that_lost_its_line_returns_to_the_same_session() {
         // Real signaling sockets only: no consent dialog, capture or media.
-        for mode in ["returns", "refused", "stopped-while-away"] {
+        for mode in ["returns", "refused", "stopped-while-away", "dropped"] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let release = Arc::new(tokio::sync::Notify::new());
@@ -3071,6 +3079,17 @@ a=fingerprint:sha-256 {}
                     return vec![];
                 }
                 released.notified().await;
+                if mode == "dropped" {
+                    // Takes the line and hangs up, again and again.
+                    let mut taken = Vec::new();
+                    while let Ok(Ok((connection, _))) =
+                        timeout(Duration::from_secs(6), listener.accept()).await
+                    {
+                        drop(tokio_tungstenite::accept_async(connection).await);
+                        taken.push("taken".to_owned());
+                    }
+                    return taken;
+                }
                 serve(
                     &listener,
                     vec![
@@ -3085,7 +3104,7 @@ a=fingerprint:sha-256 {}
             let dial = Dial {
                 url: format!("ws://{address}"),
                 token: "a".repeat(43),
-                window: Duration::from_secs(10),
+                window: Duration::from_secs(if mode == "dropped" { 5 } else { 10 }),
             };
             let raw = dial.open().await.unwrap();
             let active = Arc::new(AtomicBool::new(true));
@@ -3152,6 +3171,11 @@ a=fingerprint:sha-256 {}
                 .await
                 .unwrap()
                 .unwrap();
+            if mode == "dropped" {
+                let taken = server.await.unwrap().len();
+                assert!((2..=4).contains(&taken), "asked {taken} times in 5 seconds");
+                continue;
+            }
             // However it ended here, a server that would wait is told.
             let said = timeout(Duration::from_secs(2), server)
                 .await
