@@ -15,7 +15,8 @@ const PATIENCE: Duration = Duration::from_secs(12);
 const GB: u64 = 1 << 30;
 
 type Found = Result<Vec<Value>, std::io::Error>;
-const AREAS: [(&str, fn() -> Found); 7] = [
+type Area = (&'static str, fn() -> Found);
+const AREAS: [Area; 7] = [
     ("drives", drives),
     ("services", services),
     ("crashes", crashes),
