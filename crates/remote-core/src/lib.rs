@@ -105,7 +105,7 @@ impl SessionCoordinator {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Display {
     pub id: String,
     pub width: u32,

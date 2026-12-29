@@ -43,6 +43,7 @@ import { inputLossRecovers } from "./input-loss.js";
 import { peerLifetime } from "./peer-lifetime.js";
 import { recoverTransport } from "./recover-transport.js";
 import { networkNudge, reconnectUntil } from "./reconnect.js";
+import { PointingClient, pointWith } from "./pointing.js";
 import { attachRemoteInput } from "./remote-input.js";
 import { nextDisplay } from "./monitor-choice.js";
 import { KeyRow } from "./KeyRow.js";
@@ -160,6 +161,7 @@ const shortLabels: Record<string, string> = {
   "Stop recording": "Stop",
   "Restart computer": "Restart",
   "Take control": "Control",
+  "Point and draw": "Point",
   "Zoom in": "Zoom",
   "All displays": "Displays",
   "One display": "Displays",
@@ -501,6 +503,10 @@ export function LiveView({
   const clipboardChannel = useRef<ClipboardClient | null>(null);
   // Semantic targets (ADR 0064): the channel that returns the shared window's interface tree to an approved assistant.
   const uiTreeChannel = useRef<UiTreeClient | null>(null);
+  // Pointing and drawing on the shared screen (ADR 0108). Set once the computer has said how large that is.
+  const pointingClient = useRef<PointingClient | null>(null);
+  const [canPoint, setCanPoint] = useState(false);
+  const [pointing, setPointing] = useState(false);
   const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
   const [clipStatus, setClipStatus] = useState("");
   // Whether the offer really came from the computer whose key this browser pinned (ADR 0061).
@@ -1208,6 +1214,29 @@ export function LiveView({
         return;
       }
       if (
+        event.channel.label === "beacon-pointer-v1" &&
+        grant.source === "desktop" &&
+        !pointingClient.current &&
+        event.channel.ordered
+      ) {
+        const channel = event.channel;
+        const client = new PointingClient({
+          get open() {
+            return channel.readyState === "open";
+          },
+          send: (text) => channel.send(text),
+        });
+        pointingClient.current = client;
+        channel.onmessage = (message) =>
+          setCanPoint(client.receive(String(message.data)));
+        channel.onclose = () => {
+          pointingClient.current = null;
+          setCanPoint(false);
+          setPointing(false);
+        };
+        return;
+      }
+      if (
         event.channel.label === "beacon-ui-tree-v1" &&
         grant.source === "desktop" &&
         !uiTreeChannel.current &&
@@ -1726,6 +1755,12 @@ export function LiveView({
     Boolean(restartError);
   const [again, setAgain] = useState(false);
   const zoom = usePictureZoom(stage, video);
+  useEffect(() => {
+    const client = pointingClient.current;
+    if (!pointing || peerPaused || !client || !stage.current || !video.current)
+      return;
+    return pointWith(client, stage.current, video.current);
+  }, [pointing, peerPaused]);
   const state = ended ? "ended" : frames > 0 ? "viewing" : "connecting";
   const tellState = useRef(onState);
   tellState.current = onState;
@@ -2138,6 +2173,15 @@ export function LiveView({
                   }
                 />
               )}
+            {canPoint && !ended && (
+              <RailButton
+                icon="point"
+                label="Point and draw"
+                pressed={pointing}
+                disabled={peerPaused}
+                onClick={() => setPointing((on) => !on)}
+              />
+            )}
             {bars.phone && zoom.canZoom && (
               <RailButton
                 icon="zoom"
