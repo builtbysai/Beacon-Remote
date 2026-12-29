@@ -1650,8 +1650,8 @@ export function LiveView({
               talkSender.current = talk?.sender ?? null;
               setTalkReady(Boolean(talk));
               const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
               // This browser's word for its answer: a computer that does not ask lets only a browser it knows in.
+              // Signed before the answer is set: from then on the network addresses go out, and they must not overtake it.
               const nonce = (message as { peer?: HostProof }).peer?.statement
                 .nonce;
               const peer =
@@ -1669,6 +1669,8 @@ export function LiveView({
                       )
                       .catch(() => undefined)
                   : undefined;
+              if (closed) return;
+              await pc.setLocalDescription(answer);
               if (closed) return;
               send({
                 type: "answer",
