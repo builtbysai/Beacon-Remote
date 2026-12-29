@@ -9,6 +9,7 @@ try {
     boot_agents: ["machine_id", "public_key", "last_seen_at", "state"],
     signin_endpoints: [
       "approved_viewers",
+      "person_viewers",
       "machine_id",
       "public_key",
       "enabled",
@@ -165,6 +166,7 @@ try {
       "revoked_at",
       "tools",
       "may_restart",
+      "may_admin",
     ],
     support_invitations: [
       "code_hash",

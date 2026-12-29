@@ -149,15 +149,16 @@ pub(crate) fn sync_viewers(
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let nonce = uuid::Uuid::new_v4().to_string();
     viewers.reload()?;
-    let approved = viewers.approved();
+    let (approved, people) = (viewers.approved(), viewers.people());
     let message = format!(
-        "beacon-remote:signin-viewers:v1\n{machine}\n{timestamp}\n{nonce}\n{}",
-        approved.join(",")
+        "beacon-remote:signin-viewers:v2\n{machine}\n{timestamp}\n{nonce}\n{}\n{}",
+        approved.join(","),
+        people.join(",")
     );
     let response = http
         .post(server.join("/api/signin/viewers")?)
         .json(&serde_json::json!({"version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,
-            "approved":approved,"signature":STANDARD.encode(key.sign(message.as_bytes()).to_bytes())}))
+            "approved":approved,"people":people,"signature":STANDARD.encode(key.sign(message.as_bytes()).to_bytes())}))
         .send()
         .map_err(|_| rejected())?;
     if !response.status().is_success() {
@@ -170,7 +171,11 @@ pub(crate) fn sync_viewers(
         .map_err(|_| rejected())?;
     apply_viewers(&body, viewers, timestamp)
 }
-fn apply_viewers(body: &[u8], viewers: &mut Viewers, now_ms: u64) -> Result<(), HostError> {
+pub(crate) fn apply_viewers(
+    body: &[u8],
+    viewers: &mut Viewers,
+    now_ms: u64,
+) -> Result<(), HostError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     struct Approval {
@@ -184,6 +189,8 @@ fn apply_viewers(body: &[u8], viewers: &mut Viewers, now_ms: u64) -> Result<(), 
     struct Reply {
         approvals: Vec<Approval>,
         removed: Vec<String>,
+        /// People's browsers the owner no longer allows (ADR 0097).
+        people_removed: Vec<String>,
     }
     if body.len() > MAX_VIEWERS_REPLY {
         return Err(rejected());
@@ -192,6 +199,9 @@ fn apply_viewers(body: &[u8], viewers: &mut Viewers, now_ms: u64) -> Result<(), 
     // Removals first, so nobody is added by a browser taken off in the same answer.
     for removed in &reply.removed {
         viewers.remove(signin_viewers::key(removed).ok_or_else(rejected)?)?;
+    }
+    for removed in &reply.people_removed {
+        viewers.drop_person(signin_viewers::key(removed).ok_or_else(rejected)?)?;
     }
     for approval in reply.approvals {
         let delivered = Delivered {

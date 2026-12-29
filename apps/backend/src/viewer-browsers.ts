@@ -31,6 +31,10 @@ const approvals = z.strictObject({
     .min(1)
     .max(64),
 });
+/** Browsers of people who may answer administrator prompts on machine $1 now (ADR 0097). */
+const peoplesBrowsers = `support_relationships r JOIN viewer_browsers v ON v.account_id=r.helper_account_id AND v.removed_at IS NULL
+  WHERE r.machine_id=$1 AND r.may_admin AND r.revoked_at IS NULL AND r.expires_at>now()
+    AND r.team_member_id IS NULL AND r.capability='desktop:control' AND r.tools IS NULL`;
 const limit = (max: number) => ({
   config: { rateLimit: { max, timeWindow: "1 minute" } },
 });
@@ -42,6 +46,7 @@ export function registerViewerBrowsers(
   sameOrigin: (request: FastifyRequest) => boolean,
   stopLeases: (ids: string[]) => Promise<void>,
   tell: Tell,
+  personAdministrator: boolean,
 ) {
   async function transaction<T>(work: (client: PoolClient) => Promise<T>) {
     const client = await pool.connect();
@@ -323,9 +328,18 @@ export function registerViewerBrowsers(
       if (!(await consumeSigninNonce(client, proof.machineId, proof.nonce)))
         return 409;
       await client.query(
-        "UPDATE signin_endpoints SET approved_viewers=$2 WHERE machine_id=$1",
-        [proof.machineId, proof.approved],
+        "UPDATE signin_endpoints SET approved_viewers=$2,person_viewers=$3 WHERE machine_id=$1",
+        [proof.machineId, proof.approved, proof.people ?? []],
       );
+      const allowed =
+        proof.people?.length && personAdministrator
+          ? (
+              await client.query<{ viewer_key: string }>(
+                `SELECT v.viewer_key FROM ${peoplesBrowsers} AND v.viewer_key=ANY($2::text[])`,
+                [proof.machineId, proof.people],
+              )
+            ).rows.map((row) => row.viewer_key)
+          : [];
       const waiting = await client.query(
         `SELECT a.viewer_key AS "viewerKey",a.approver_key AS "approverKey",a.issued_at_ms::float8 AS "issuedAtMs",a.signature
          FROM viewer_approvals a WHERE a.machine_id=$1 AND a.endpoint_key=$2 AND NOT (a.viewer_key=ANY($3::text[]))
@@ -344,6 +358,9 @@ export function registerViewerBrowsers(
       return {
         approvals: waiting.rows,
         removed: removed.rows.map((row) => row.viewer_key),
+        ...(proof.people && {
+          peopleRemoved: proof.people.filter((key) => !allowed.includes(key)),
+        }),
       };
     });
     if (typeof result === "number")
@@ -385,7 +402,15 @@ export function registerViewerBrowsers(
          WHERE account_id=$1 AND removed_at IS NULL ORDER BY last_used_at DESC LIMIT ${MAX_BROWSERS}`,
         [machine.account_id, proof.machineId],
       );
-      return { browsers: browsers.rows };
+      const people = personAdministrator
+        ? await client.query(
+            `SELECT v.viewer_key AS "viewerKey",(SELECT email FROM accounts WHERE id=r.helper_account_id)||' · '||v.label AS label,
+                    v.viewer_key=ANY(COALESCE((SELECT person_viewers FROM signin_endpoints WHERE machine_id=$1),'{}')) AS approved
+             FROM ${peoplesBrowsers} ORDER BY v.last_used_at DESC LIMIT ${MAX_BROWSERS}`,
+            [proof.machineId],
+          )
+        : { rows: [] };
+      return { browsers: browsers.rows, people: people.rows };
     });
     if (typeof result === "number")
       return reply.code(result).send({ error: "Proof rejected" });

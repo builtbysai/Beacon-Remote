@@ -1,7 +1,7 @@
 # 0097: Administrator prompts for a person you allow
 
-Status: accepted by the owner on December 28, 2026, with the limits below. Not built. It stays off until the security review of
-the sign-in worker.
+Status: accepted by the owner on December 28, 2026, with the limits below. In work and off
+(`PERSON_ADMINISTRATOR_ENABLED`). It stays off until the security review of the sign-in worker.
 
 ## Today
 
@@ -35,3 +35,16 @@ less than it is.
 ## Instead, for now
 
 The person at the computer answers the prompt. If nobody is there, the owner connects and answers it.
+
+## Built so far
+
+- The owner's choice for one person on one computer, after a sign-in within ten minutes. Not for a team, not for a person with
+  fewer tools, and gone when the access is shared again, runs out or is taken away.
+- The computer asks for that person's browser with its code and an administrator prompt, and marks it `.person`. Such a browser
+  approves nobody and never becomes one of the owner's.
+- The computer reports these browsers every ten seconds and drops those the owner no longer allows. Only an approval at the
+  computer brings one back; the browser's key itself is not blocked, because the person uses it for their own computers.
+
+**Nobody connects this way yet.** The sign-in worker is not told about these browsers, and the server makes no connection for
+them. Still to build: their connection, one at a time with the owner first, their address on the screen's notice, the activity
+and the alert.

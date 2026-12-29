@@ -13,6 +13,7 @@ type Relationship = {
   // Null means no limit.
   tools?: PersonTool[] | null;
   mayRestart?: boolean;
+  mayAdmin?: boolean;
 };
 
 const dayLabel = (millis: number) =>
@@ -40,6 +41,8 @@ export function SupportAccess({
   const [days, setDays] = useState(7);
   const [tools, setTools] = useState<readonly PersonTool[]>(allTools);
   const [mayRestart, setMayRestart] = useState(false);
+  // Whether this server offers administrator prompts for a person at all (ADR 0097).
+  const [administrator, setAdministrator] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // A failed load is not an empty list: who has access stays as last known (or unknown), with a way to retry.
@@ -47,10 +50,12 @@ export function SupportAccess({
 
   const load = useCallback(async () => {
     try {
-      const result = await api<{ relationships: Relationship[] }>(
-        `machines/${machineId}/relationships`,
-      );
+      const result = await api<{
+        relationships: Relationship[];
+        administrator?: boolean;
+      }>(`machines/${machineId}/relationships`);
       setList(result.relationships);
+      setAdministrator(result.administrator === true);
       setLoadFailed(false);
     } catch {
       setLoadFailed(true);
@@ -81,6 +86,22 @@ export function SupportAccess({
         caught instanceof ApiError && caught.status === 409
           ? "Too many helpers. Remove one first."
           : "Could not share with that account. Check the email address.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function allowAdministrator(id: string, allowed: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`relationships/${id}/administrator`, { allowed });
+      await load();
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError && caught.status === 403
+          ? "Sign out and in again first, so we know it is you."
+          : "Could not change that.",
       );
     } finally {
       setBusy(false);
@@ -123,8 +144,26 @@ export function SupportAccess({
                   {withheldText(entry.tools) &&
                     ` · ${withheldText(entry.tools)}`}
                   {entry.mayRestart && " · may restart"}
+                  {entry.mayAdmin && " · administrator prompts"}
                 </small>
               </span>
+              {!entry.team &&
+                (entry.mayAdmin ||
+                  (administrator &&
+                    entry.capability === "desktop:control" &&
+                    !entry.tools)) && (
+                  <button
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void allowAdministrator(entry.id, !entry.mayAdmin)
+                    }
+                  >
+                    {entry.mayAdmin
+                      ? "Stop administrator prompts"
+                      : "Allow administrator prompts"}
+                  </button>
+                )}
               {entry.team ? (
                 <small>Change in Settings, Team</small>
               ) : (
