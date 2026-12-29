@@ -95,10 +95,7 @@ export function ApproveComputer({
       {state === "added" ? (
         <div role="status" className="pairing-done">
           <Character tone="mint" mood="wow" className="pairing-done-char" />
-          <p>
-            Go back to the Beacon Remote window on {name} to choose whether you
-            can connect when nobody is there.
-          </p>
+          <p>The Beacon Remote window on {name} shows what to choose next.</p>
         </div>
       ) : state === "gone" ? (
         <p role="status">On the computer, select Continue in browser again.</p>

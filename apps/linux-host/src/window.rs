@@ -1,5 +1,7 @@
 use beacon_remote_agent::{
-    is_paired, open_in_browser, pair_in_browser, paired_server,
+    is_paired, newer_version_page, open_in_browser, pair, pair_in_browser,
+    pair_link::pairing_link,
+    paired_server,
     session_hub::{self, View},
     HostStatus,
 };
@@ -46,17 +48,36 @@ enum News {
     /// The code to compare, and the page that asks about it.
     Code(String, String),
     Paired(Result<(), String>),
+    /// Where the newer version is.
+    Newer(Option<String>),
 }
 
 /// What the window shows. It is built anew only when this changes, so a press never lands on something else.
 #[derive(Clone, PartialEq)]
 enum Page {
     Wayland,
-    Setup { problem: String },
-    Code { code: String, page: String },
-    Resting { line: String, problem: bool },
-    Question { prompt: Prompt },
-    Sharing { people: Vec<SessionState> },
+    Setup {
+        problem: String,
+    },
+    /// Opened from the site's link: the server and the code are given, and the person here decides.
+    Join {
+        server: String,
+        code: String,
+    },
+    Code {
+        code: String,
+        page: String,
+    },
+    Resting {
+        line: String,
+        problem: bool,
+    },
+    Question {
+        prompt: Prompt,
+    },
+    Sharing {
+        people: Vec<SessionState>,
+    },
 }
 
 struct App {
@@ -71,26 +92,36 @@ struct App {
     alive: Cell<Instant>,
     /// The person pressed Stop or closed the computer's line; the programs that share are ending.
     leaving: Cell<bool>,
+    newer: RefCell<Option<String>>,
 }
 
 pub fn run() -> glib::ExitCode {
-    let application = gtk::Application::builder().application_id(NAME).build();
+    let application = gtk::Application::builder()
+        .application_id(NAME)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
     let shown: Rc<RefCell<Option<Rc<App>>>> = Rc::default();
-    application.connect_activate(move |application| {
-        // Started a second time: the one that runs comes to the front.
-        if let Some(app) = shown.borrow().as_ref() {
-            app.window.present();
-            return;
+    // Started a second time, its words come here, to the one that runs.
+    application.connect_command_line(move |application, words| {
+        let words: Vec<String> = words
+            .arguments()
+            .iter()
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect();
+        let first = shown.borrow().is_none();
+        let app = shown
+            .borrow_mut()
+            .get_or_insert_with(|| App::new(application))
+            .clone();
+        if let Some(link) = words.iter().find_map(|word| pairing_link(word)) {
+            app.join(link);
         }
-        let quiet = std::env::args().any(|word| word == "--quiet");
-        let app = App::new(application);
-        *shown.borrow_mut() = Some(app.clone());
-        if !(quiet && is_paired()) {
+        if !(first && is_paired() && words.iter().any(|word| word == "--quiet")) {
             app.window.present();
         }
+        glib::ExitCode::SUCCESS
     });
-    // Its own words are read above.
-    application.run_with_args::<&str>(&[])
+    application.run()
 }
 
 /// Whether this desktop can be shared. Under Wayland a program may not see the screen by itself.
@@ -136,6 +167,7 @@ impl App {
             pairing: RefCell::default(),
             alive: Cell::new(Instant::now()),
             leaving: Cell::new(false),
+            newer: RefCell::default(),
         });
         // While the screen is shared, the window with Stop cannot be put away, only made small.
         // Otherwise it stays online without a window, and one that is offline ends.
@@ -145,9 +177,9 @@ impl App {
                 window.minimize();
                 return glib::Propagation::Stop;
             }
-            let online = closing
-                .upgrade()
-                .is_some_and(|app| app.running.borrow().is_some());
+            let online = closing.upgrade().is_some_and(|app| {
+                app.running.borrow().is_some() || app.pairing.borrow().is_some()
+            });
             if let (false, Some(application)) = (online, window.application()) {
                 application.quit();
             }
@@ -161,6 +193,7 @@ impl App {
         } else if is_paired() {
             app.go_online();
         }
+        app.look_for_newer();
         app.look();
         let again = Rc::downgrade(&app);
         glib::timeout_add_local(Duration::from_millis(200), move || {
@@ -180,6 +213,27 @@ impl App {
         self.rest(Page::Resting {
             line: line.into(),
             problem,
+        });
+    }
+
+    fn join(&self, (server, code): (Option<String>, String)) {
+        if on_x11() && !is_paired() && self.pairing.borrow().is_none() {
+            self.rest(Page::Join {
+                server: server.unwrap_or_else(|| SERVER.into()),
+                code,
+            });
+        }
+    }
+
+    /// Once a day, and soon after this computer has been added.
+    fn look_for_newer(&self) {
+        let news = self.news.0.clone();
+        std::thread::spawn(move || loop {
+            if news.send(News::Newer(newer_version_page())).is_err() {
+                return;
+            }
+            let minutes = if is_paired() { 24 * 60 } else { 1 };
+            std::thread::sleep(Duration::from_secs(minutes * 60));
         });
     }
 
@@ -208,16 +262,27 @@ impl App {
         }
     }
 
-    fn add(&self, server: String, name: String) {
+    /// With a code from the site it joins at once; without one the browser asks.
+    fn add(&self, server: String, name: String, code: Option<String>) {
         let cancel = Arc::new(AtomicBool::new(false));
         *self.pairing.borrow_mut() = Some(cancel.clone());
-        self.resting("Opening your browser…", false);
+        self.resting(
+            if code.is_some() {
+                "Adding this computer…"
+            } else {
+                "Opening your browser…"
+            },
+            false,
+        );
         let news = self.news.0.clone();
         std::thread::spawn(move || {
-            let code = news.clone();
-            let added = pair_in_browser(&server, &name, &cancel, move |shown, page| {
-                let _ = code.send(News::Code(shown, page));
-            });
+            let shown = news.clone();
+            let added = match code {
+                Some(code) => pair(&server, &name, code),
+                None => pair_in_browser(&server, &name, &cancel, move |code, page| {
+                    let _ = shown.send(News::Code(code, page));
+                }),
+            };
             let _ = news.send(News::Paired(added.map_err(|error| error.to_string())));
         });
     }
@@ -242,6 +307,13 @@ impl App {
                         ),
                         Some(problem) => self.resting(&problem, true),
                         None => self.resting("Offline", false),
+                    }
+                }
+                News::Newer(page) => {
+                    *self.newer.borrow_mut() = page;
+                    // Shown with the page it belongs to.
+                    if matches!(*self.page.borrow(), Some(Page::Resting { .. })) {
+                        *self.page.borrow_mut() = None;
                     }
                 }
                 News::Code(code, page) => self.rest(Page::Code { code, page }),
@@ -343,6 +415,7 @@ impl App {
                 ));
             }
             Page::Setup { problem } => self.setup(&content, problem),
+            Page::Join { server, code } => self.joining(&content, server, code),
             Page::Code { code, page } => {
                 content.append(&line("Approve it in your browser", "title"));
                 content.append(&line("The page shows this code:", "quiet"));
@@ -403,14 +476,32 @@ impl App {
         application.send_notification(Some("sharing"), &notice);
     }
 
+    fn joining(self: &Rc<Self>, content: &gtk::Box, server: &str, code: &str) {
+        content.append(&line("Add this computer?", "title"));
+        content.append(&line(
+            &format!("It joins the account on {server} that made the code {code}."),
+            "quiet",
+        ));
+        let name = name_box(content);
+        let (app, server, code) = (self.clone(), server.to_owned(), code.to_owned());
+        content.append(&button("Add this computer", "main", move || {
+            app.add(
+                server.clone(),
+                name.text().trim().into(),
+                Some(code.clone()),
+            );
+        }));
+        let app = self.clone();
+        content.append(&button("Not now", "link", move || {
+            app.rest(Page::Setup {
+                problem: String::new(),
+            })
+        }));
+    }
+
     fn setup(self: &Rc<Self>, content: &gtk::Box, problem: &str) {
         content.append(&line("Add this computer", "title"));
-        content.append(&line("Name", "quiet"));
-        let name = gtk::Entry::builder()
-            .text(rustix::system::uname().nodename().to_string_lossy())
-            .max_length(80)
-            .build();
-        content.append(&name);
+        let name = name_box(content);
         let server = gtk::Entry::builder().text(SERVER).build();
         let other = gtk::Expander::builder().label("Your own server").build();
         other.set_child(Some(&server));
@@ -420,7 +511,7 @@ impl App {
         }
         let app = self.clone();
         content.append(&button("Continue in browser", "main", move || {
-            app.add(server.text().trim().into(), name.text().trim().into());
+            app.add(server.text().trim().into(), name.text().trim().into(), None);
         }));
     }
 
@@ -431,6 +522,11 @@ impl App {
         }
         if let Some(server) = paired_server() {
             content.append(&line(&server, "quiet"));
+        }
+        if let Some(page) = self.newer.borrow().clone() {
+            content.append(&button("Get the new version", "main", move || {
+                open_in_browser(&page)
+            }));
         }
         let start = gtk::CheckButton::with_label("Open when I sign in");
         start.set_active(autostart().is_some_and(|file| file.exists()));
@@ -622,6 +718,16 @@ fn choose_file(window: &gtk::ApplicationWindow) {
         kept.take();
     });
     chooser.show();
+}
+
+fn name_box(content: &gtk::Box) -> gtk::Entry {
+    content.append(&line("Name", "quiet"));
+    let name = gtk::Entry::builder()
+        .text(rustix::system::uname().nodename().to_string_lossy())
+        .max_length(80)
+        .build();
+    content.append(&name);
+    name
 }
 
 fn line(text: &str, class: &str) -> gtk::Label {

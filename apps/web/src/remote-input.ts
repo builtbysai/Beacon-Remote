@@ -1084,7 +1084,7 @@ export function attachRemoteInput(
         onNotice(
           clipboardMode === "off"
             ? "Clipboard sharing is turned off on the device."
-            : "Nothing could be copied. A phone shares its clipboard only while it is unlocked with Beacon in front.",
+            : "Nothing to copy. A phone shares its clipboard only while Beacon is open on it.",
         );
       return;
     }

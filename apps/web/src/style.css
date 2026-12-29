@@ -1324,9 +1324,12 @@ input[type="radio"] {
 }
 .download-platforms {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start;
   gap: 16px;
+}
+.download-platform code {
+  overflow-wrap: anywhere;
 }
 .download-platform {
   min-width: 0;

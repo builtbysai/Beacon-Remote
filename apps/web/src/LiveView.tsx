@@ -66,7 +66,7 @@ import {
 import { logPeer, logSocket } from "./event-log.js";
 import { useCoversPage } from "./covers-page.js";
 import { api, ApiError } from "./api.js";
-import { FileManager, useFileQueue } from "./FileManager.js";
+import { FileManager, fileSize, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
 import { DriveClient } from "./drive-client.js";
 import { driveCopy } from "./google-drive.js";
@@ -2037,9 +2037,7 @@ export function LiveView({
         {offer && (
           <span role="status" className="viewer-transfer">
             {phoneHost ? "The phone" : "The computer"} wants to send{" "}
-            {offer.name} (
-            {(offer.size / 1_048_576).toFixed(offer.size < 10_485_760 ? 1 : 0)}{" "}
-            MB).{" "}
+            {offer.name} ({fileSize(offer.size)}).{" "}
             <button
               className="viewer-control"
               onClick={() => sender.current?.accept(offer)}

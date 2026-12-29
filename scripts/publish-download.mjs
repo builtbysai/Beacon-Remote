@@ -5,6 +5,7 @@
 // and Trust-BeaconRemote.ps1 are published beside the installer and described in the manifest.
 // The seventh argument is the signed Android host APK of the same commit (scripts/Beacon-Android.ps1 -Action Build) and the
 // eighth its signing certificate's SHA-256, published beside the Windows build and described in the manifest.
+// The ninth is the Linux package of the same commit (scripts/build-linux.sh).
 // Copy the zip (and the installer), then manifest.json and manifest.sig, to the server's /opt/beacon-remote/downloads
 // (manifest.json and manifest.sig last, in that order, so a signature never refers to a missing zip).
 import {
@@ -22,8 +23,16 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 
-const [zip, out, keyPath, installerPath, trustDir, androidApk, androidSigner] =
-  process.argv.slice(2);
+const [
+  zip,
+  out,
+  keyPath,
+  installerPath,
+  trustDir,
+  androidApk,
+  androidSigner,
+  linuxDeb,
+] = process.argv.slice(2);
 if (!zip || !out)
   throw new Error("usage: publish-download.mjs <zip> <out-dir>");
 // The sign-in build (`-signin-media`, ADR 0068's one connection) is published under the plain names that hosts' updater
@@ -83,9 +92,9 @@ if (trustDir) {
 let android;
 if (keyPath) {
   // Every release carries every app, all from one commit (owner, December 27, 2026).
-  if (!installer || !androidApk)
+  if (!installer || !androidApk || !linuxDeb)
     throw new Error(
-      "a release needs the Windows installer and the Android app",
+      "a release needs the Windows installer, the Android app and the Linux package",
     );
 }
 if (androidApk) {
@@ -103,6 +112,21 @@ if (androidApk) {
       : {}),
   };
 }
+let linux;
+if (linuxDeb) {
+  const name = basename(linuxDeb);
+  if (name !== `BeaconRemote-${match[1].slice(0, 8)}-amd64.deb`)
+    throw new Error(
+      "Linux package must be BeaconRemote-<same commit>-amd64.deb",
+    );
+  const deb = readFileSync(linuxDeb);
+  copyFileSync(linuxDeb, join(out, name));
+  linux = {
+    file: name,
+    bytes: deb.length,
+    sha256: createHash("sha256").update(deb).digest("hex"),
+  };
+}
 const manifest =
   JSON.stringify(
     {
@@ -114,6 +138,7 @@ const manifest =
       ...(installer ? { installer } : {}),
       ...(signing ? { signing } : {}),
       ...(android ? { android } : {}),
+      ...(linux ? { linux } : {}),
       // Hosts only accept a feed newer than the last one they installed, so an old signed manifest
       // cannot be replayed to roll them back.
       sequence: Math.floor(Date.now() / 1000),

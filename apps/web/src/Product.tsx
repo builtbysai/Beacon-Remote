@@ -120,7 +120,7 @@ export function ProductPage({
               </span>
             </h1>
             <p className="hero-lede">
-              Open your PC or Android phone from any browser.
+              Open your computer or Android phone from any browser.
             </p>
             <div className="actions">
               <a className="button" href={workspace}>

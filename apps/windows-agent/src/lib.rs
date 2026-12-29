@@ -35,6 +35,7 @@ mod known_browsers;
 #[cfg(windows)]
 pub mod native_ui;
 pub mod network;
+pub mod pair_link;
 mod power;
 #[cfg(windows)]
 pub mod question;
@@ -256,6 +257,14 @@ fn post_access(
 pub fn paired_server() -> Option<String> {
     let identity = load_identity().ok()?;
     server_label(&identity.server)
+}
+
+/// The page with a newer version, when the server has published one signed with Beacon's own key. Asked where the
+/// package manager and not this program replaces the files.
+pub fn newer_version_page() -> Option<String> {
+    let server = validate_server(&load_identity().ok()?.server).ok()?;
+    update::check(&client().ok()?, &server).ok()??;
+    Some(server.join("/#downloads").ok()?.into())
 }
 
 fn server_label(server: &str) -> Option<String> {

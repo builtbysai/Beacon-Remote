@@ -2,7 +2,8 @@
 Type=Application
 Name=Beacon Remote
 Comment=Let people you allow see and use this computer
-Exec=beacon-remote
+Exec=beacon-remote %u
+MimeType=x-scheme-handler/beaconremote;
 Icon=beacon-remote
 Categories=Network;RemoteAccess;
 StartupNotify=true
