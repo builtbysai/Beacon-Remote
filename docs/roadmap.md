@@ -21,7 +21,7 @@ virtual PC, the emulator or the virtual Linux desktop only. _Real_: proven on a 
 
 ## Now: prove the release
 
-Everything merged up to 393 is live since December 29 ([deployment](deployment.md)); sessions that survive a lost network on either side came last. Off: saving to Google Drive (355) until one real save, administrator prompts for another
+Everything merged up to 393 is live since December 29 ([deployment](deployment.md)); sessions that survive a lost network on either side came last. Saving to Google Drive is on since the owner's first real save that evening. Off: administrator prompts for another
 person (0097) and the separate network process (0069) until an independent security review. Crash reports (354) are off until a person switches them on.
 
 No release since December 1 has been proven on a real device. That is the largest gap, larger than any missing feature.
@@ -31,7 +31,6 @@ No release since December 1 has been proven on a real device. That is the larges
 | What                                                                                       | Why                                                        |
 | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
 | On the PC: Go online, let it uninstall, install the new release, approve it in the browser | It was removed from the account on December 28             |
-| Sign in to Google once and save one file                                                   | Then Drive can be switched on                              |
 | One session with a real phone: wake-up, Copy text, a crash report, losing Wi-Fi            | Accepts 354 and 359                                        |
 | One real session with monitors, camera, sound, touch and sleep                             | Nothing in the live release is proven on a physical device |
 | Look at the emails in Gmail and Outlook                                                    | Accepts the emails                                         |
@@ -71,7 +70,7 @@ and the website saying pending, done or unknown truthfully.
 | 9   | Virtual display; a window for each monitor (now G3) | Not started                                                                                                                                                 | Check drivers and signing first                                                    |
 | 10  | Game controllers, keyboard shortcuts                | Decided: shortcuts work in full screen; no controllers without a driver ([0111](decisions/0111-game-controllers.md))                                        | Together with 9                                                                    |
 | 11  | Crash reports from the phone                        | 354, live, off until switched on                                                                                                                            | A crash from a real phone, seen in the console                                     |
-| 12  | Save to Google Drive                                | 355, live, switched off                                                                                                                                     | One real save, then switch it on                                                   |
+| 12  | Save to Google Drive                                | 355, live and on since December 29, after a real save                                                                                                       | A real folder and a large file                                                     |
 | 13  | Administrator prompts for a person you allow        | Decided December 28: [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md) with its limits                                                 | Built and off. On only after the independent security review of the sign-in worker |
 
 ### Adding a computer and helping somebody
@@ -115,9 +114,8 @@ The clearest difference to other products. They extend health, files, alerts and
 
 ## The five opportunities, in detail
 
-Asked for by the owner on December 29, checked against the code and the decisions that day. They are the rows G1, U1, U2, U4 and U6 above, not a second list. **All
-five are proposed. Nothing new of them is built, and each starts only when the owner says so**, after the release is proven, the Google Drive save, the P0 reliability
-work and the security review. All are free: no service, subscription or hardware to buy.
+Asked for by the owner on December 29, checked against the code and the decisions that day. They are the rows G1, U1, U2, U4 and U6 above, not a second list. **The
+owner gave the go-ahead for all five on December 29, after the release.** Nothing new of them is built yet; G1's design still goes to the security review before any code. All are free: no service, subscription or hardware to buy.
 
 **Order:** U1, U6 (reading only), then one design for G1 and U2 together, U2, U4, G1. The first two are small and use what is there. G1 and U2 need the same new
 part, a Beacon app that opens a connection itself; U4 gains most once transfers no longer depend on a page.

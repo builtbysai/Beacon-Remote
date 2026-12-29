@@ -46,6 +46,7 @@ session ends, also when the viewer ([389](https://github.com/builtbysai/Beacon-R
 Windows sharing program when a connection came back, found while trying the first signed build and repaired before release ([393](https://github.com/builtbysai/Beacon-Remote/pull/393)). On the owner's word. Five checks
 green. With the signed files: the virtual PC updated by itself with its sign-in service, back after 40 s without network; Android updated over the last release and
 opened; the Linux package installed, connected and came back after 15 s. About 40 seconds down. Back: images `rollback-1f021f01`, manifest `manifest.json.b1781249`.
+At 22:56 UTC `GOOGLE_DRIVE_ENABLED=true` was added, after the owner saved a file to a real Drive from the test site; the settings before it are in `production-media.env.before-drive`.
 
 **December 29, 17:15 UTC** (website, Windows, Android and Linux together): `1f021f018473e97c3fe316ebd9474c5dd5f28099`: own servers repaired and run whole ([381](https://github.com/builtbysai/Beacon-Remote/pull/381), [386](https://github.com/builtbysai/Beacon-Remote/pull/386)), the
 troubleshooting helper ([382](https://github.com/builtbysai/Beacon-Remote/pull/382)), SSH and VNC from the page ([383](https://github.com/builtbysai/Beacon-Remote/pull/383)), Linux computers ([384](https://github.com/builtbysai/Beacon-Remote/pull/384)), and one roadmap ([385](https://github.com/builtbysai/Beacon-Remote/pull/385)). For
