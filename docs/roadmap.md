@@ -76,7 +76,9 @@ The owner's ideas of December 29.
 
 ## P2: research first, each with its own plan and cost
 
-- RDP, VNC or SSH through a gateway: the gateway would see the session, unlike a Beacon connection.
+Researched December 29: [what each takes and costs](research/p2-options.md). Nothing is ordered yet.
+
+- RDP, VNC or SSH through a gateway: not needed after all, the tunnel can carry them to the page.
 - Recovery below Windows: Intel AMT or the owner's own KVM.
 - Native viewers; macOS, Linux, iPhone and iPad.
 - A self-hosting kit; a relay near both ends or a second server costs money.
