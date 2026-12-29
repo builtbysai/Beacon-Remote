@@ -2141,6 +2141,7 @@ export function SignInView({
           {terminalOpen && !ended && (
             <Suspense fallback={null}>
               <TerminalPanel
+                machineId={machineId}
                 client={terminalClient}
                 hidden={!terminalInFront}
                 onShowDesktop={() => {

@@ -92,6 +92,58 @@
 .tunnel-panel button:hover {
   background: var(--v-hover);
 }
+/* ADR 0113: which device to open with SSH. */
+.ssh-form {
+  flex-basis: 100%;
+}
+.ssh-form form,
+.ssh-form ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ssh-form ul {
+  margin-bottom: 10px;
+}
+.ssh-form li {
+  display: flex;
+}
+.ssh-form li button:first-child {
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+}
+.ssh-form li button:last-child {
+  border-radius: 0 10px 10px 0;
+}
+.live-view .ssh-form label {
+  display: grid;
+  flex: 1 1 130px;
+  gap: 4px;
+  max-width: 260px;
+  margin: 0;
+  color: var(--v-muted);
+  font-size: 14px;
+}
+.live-view .ssh-form .ssh-port {
+  flex: 0 0 76px;
+}
+.live-view .ssh-form input {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1.5px solid var(--v-edge);
+  border-radius: 10px;
+  background: var(--v-raise);
+  color: var(--v-text);
+  font-size: 16px;
+}
+.live-view .ssh-form form button {
+  min-height: 40px;
+}
 /* ADR 0082: the tunnels. */
 .live-view .viewer-panel:has(.tunnel-panel) {
   width: min(420px, 100%);

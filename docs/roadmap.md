@@ -82,7 +82,7 @@ iPhone:
 | #   | Work                                | Status                                                                                                               | Next step                                            |
 | --- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | 1   | Troubleshooting helper, fixed rules | Built: one line that says what is wrong and what to do, for a device that is away, a weak line and a lost connection | Two real networks                                    |
-| 2   | SSH in the page, through the tunnel | Not started                                                                                                          | One device, with its own decision record             |
+| 2   | SSH in the page                     | Built with the computer's own client: [0113](decisions/0113-ssh-with-the-computers-own-client.md)                    | A real device with a login                           |
 | 3   | VNC, then RDP, the same way         | Not started                                                                                                          | After 2; RDP has to be tried without a gateway first |
 | 4   | Linux computers                     | Design only: [0066](decisions/0066-hosting-beyond-windows-and-android.md), [Linux](research/linux-host.md)           | Rust core on Linux, a screen that asks first         |
 | 5   | Self-hosting                        | Repaired                                                                                                             | One full run on a clean server                       |
