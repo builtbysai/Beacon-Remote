@@ -310,7 +310,12 @@ fn add(context: &Context) -> Result<(), Error> {
     if context.credentials.join(REMOVAL_ORDERED).exists() {
         delete_value(context.run_key(), REMOVAL_VALUE)?;
         was_enabled = true;
-        for name in ["identity.dpapi", "access.dpapi", REMOVAL_ORDERED] {
+        for name in [
+            "identity.dpapi",
+            "access.dpapi",
+            "browsers.dpapi",
+            REMOVAL_ORDERED,
+        ] {
             remove_file(&context.credentials.join(name))?;
         }
     }

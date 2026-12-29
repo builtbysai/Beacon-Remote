@@ -18,7 +18,7 @@ computer nobody sits at that is no help.
 - After somebody pressed Allow and the browser proved its key, the computer remembers it, if "without asking" is on for that kind of person.
   It remembers the owner's browsers apart from other people's, and viewing apart from control.
 - The list lies with the app's own secrets, for this Windows user only, and holds 32 browsers. The server never sees it and cannot add to it.
-  Turning "without asking" off empties it.
+  Turning "without asking" off empties it, and so do removing the computer and adding it anew.
 - A one-time support code is always asked about, as before.
 
 ## What it does not mean

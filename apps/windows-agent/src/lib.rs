@@ -828,6 +828,7 @@ fn store_identity(
     machine_id: String,
     key: &SigningKey,
 ) -> Result<(), HostError> {
+    known_browsers::forget_everyone()?;
     let path = state_path()?;
     let identity = Identity {
         machine_id,

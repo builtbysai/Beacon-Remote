@@ -95,6 +95,15 @@ pub(crate) fn forget(own: bool) -> io::Result<()> {
     save(&list)
 }
 
+/// A computer that is added anew, maybe to another account, starts with nobody known.
+pub(crate) fn forget_everyone() -> io::Result<()> {
+    let _alone = alone();
+    match fs::remove_file(path()?) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
