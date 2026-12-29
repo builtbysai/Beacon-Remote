@@ -688,6 +688,9 @@ fn open_encoder(size: (u32, u32), fps: u32, bitrate: u32) -> Result<Encoder, Hos
     }
     Encoder::on_request(size.0, size.1, fps, bitrate)
 }
+/// How often a picture that has not changed for `STILL_AFTER` is sent again.
+const STILL_INTERVAL: Duration = Duration::from_millis(200);
+const STILL_AFTER: Duration = Duration::from_secs(2);
 /// What the video loop does with this pass: encode, or wait for the next one.
 #[derive(Debug, PartialEq, Eq)]
 enum Pace {
@@ -696,9 +699,11 @@ enum Pace {
 }
 /// A still sign-in screen produces no new frames, but the viewer still needs a steady stream (and the encoder's
 /// periodic keyframes) to start and keep showing a picture. A new frame is always encoded; with none, the last image
-/// is sent again at the frame rate, but only once there is a last image.
-fn pace(new_frame: bool, encoded_before: bool, since_last: Duration) -> Pace {
-    if new_frame || (encoded_before && since_last >= INTERVAL) {
+/// is sent again, but only once there is a last image: at the frame rate while it still gets sharper and a lost packet
+/// is repaired, then at `STILL_INTERVAL`. Encoding a still Full HD picture 25 times a second took most of a core.
+fn pace(new_frame: bool, encoded_before: bool, since_last: Duration, settled: bool) -> Pace {
+    let again = if settled { STILL_INTERVAL } else { INTERVAL };
+    if new_frame || (encoded_before && since_last >= again) {
         Pace::Encode
     } else {
         Pace::Wait
@@ -835,6 +840,7 @@ fn frames(
     // Only once in a connection: a new encoder begins `index` again.
     let mut first = true;
     let mut last_encoded = Instant::now();
+    let mut last_changed = Instant::now();
     // Since when the network sender has had no room for another frame (None while it keeps up).
     let mut backed_up = None::<Instant>;
     // Already at the smooth tier if the encoder was opened for it (a graphics-card encoder on a continuing connection).
@@ -952,7 +958,19 @@ fn frames(
                 return Err(error);
             }
         };
-        if pace(captured.is_some(), index > 0, last_encoded.elapsed()) == Pace::Wait {
+        if captured.is_some() || index == 0 {
+            last_changed = Instant::now();
+        }
+        // A viewer that lost the picture does not wait for the next quiet one.
+        let settled =
+            last_changed.elapsed() >= STILL_AFTER && !KEYFRAME_WANTED.load(Ordering::Acquire);
+        if pace(
+            captured.is_some(),
+            index > 0,
+            last_encoded.elapsed(),
+            settled,
+        ) == Pace::Wait
+        {
             // One monitor's capture already waited for Windows' next frame; only polling needs a pause here.
             if !crate::signin_capture::waits_for_frames() {
                 thread::sleep(Duration::from_millis(5));
@@ -2164,13 +2182,16 @@ mod tests {
     fn a_still_screen_repeats_the_last_image_at_the_frame_rate_but_never_before_the_first() {
         let late = INTERVAL + Duration::from_millis(1);
         // A new frame is always encoded, first or not.
-        assert_eq!(pace(true, false, Duration::ZERO), Pace::Encode);
-        assert_eq!(pace(true, true, Duration::ZERO), Pace::Encode);
+        assert_eq!(pace(true, false, Duration::ZERO, false), Pace::Encode);
+        assert_eq!(pace(true, true, Duration::ZERO, true), Pace::Encode);
         // No new frame: nothing to repeat before the first one.
-        assert_eq!(pace(false, false, late), Pace::Wait);
+        assert_eq!(pace(false, false, late, false), Pace::Wait);
         // After the first, wait out the interval, then repeat.
-        assert_eq!(pace(false, true, Duration::ZERO), Pace::Wait);
-        assert_eq!(pace(false, true, late), Pace::Encode);
+        assert_eq!(pace(false, true, Duration::ZERO, false), Pace::Wait);
+        assert_eq!(pace(false, true, late, false), Pace::Encode);
+        // Unchanged for a while: seldom, but never not at all.
+        assert_eq!(pace(false, true, INTERVAL, true), Pace::Wait);
+        assert_eq!(pace(false, true, STILL_INTERVAL, true), Pace::Encode);
     }
     #[test]
     fn pending_media_cleanup_can_be_polled_without_blocking_or_reauthorizing() {
