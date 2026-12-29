@@ -83,6 +83,10 @@ pub enum ToHost {
         id: u32,
     },
     State(SessionState),
+    /// ADR 0112: the browser that was just allowed here proved its key.
+    Known {
+        control: bool,
+    },
     Ended,
 }
 
@@ -150,7 +154,7 @@ pub fn parse_to_host(line: &str) -> Result<ToHost, Refused> {
             state.session = clean(&state.session, 16);
             state.note = clean(&state.note, 160);
         }
-        ToHost::Withdraw { .. } | ToHost::Ended => {}
+        ToHost::Withdraw { .. } | ToHost::Known { .. } | ToHost::Ended => {}
     }
     Ok(message)
 }

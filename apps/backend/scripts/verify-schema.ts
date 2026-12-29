@@ -55,6 +55,7 @@ try {
       "handoff_browser_token_hash",
       "driving",
       "tools",
+      "viewer_key",
       "control_asked_at",
       "host_instance_id",
       "host_console_session_id",

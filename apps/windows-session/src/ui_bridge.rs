@@ -81,6 +81,8 @@ pub struct FirstRequest {
     pub display: String,
     /// Extras the owner does not let this person use; the window does not offer them.
     pub withheld: Vec<String>,
+    /// An Allow counts for this browser from then on (ADR 0112), and the card says so.
+    pub remember: bool,
 }
 
 struct Answer {
@@ -130,6 +132,13 @@ pub struct Link {
 }
 
 static LINK: OnceLock<Arc<Link>> = OnceLock::new();
+
+/// Tells the host that the browser which was just allowed proved its key (ADR 0112).
+pub fn report_known(control: bool) {
+    if let Some(link) = LINK.get() {
+        link.send(&ToHost::Known { control });
+    }
+}
 
 impl Link {
     fn new(
@@ -614,7 +623,11 @@ impl Asker {
             control: request.control,
             unlimited: request.unlimited,
             withheld: request.withheld.clone(),
-            detail: String::new(),
+            detail: if request.remember {
+                "After this, this browser connects without asking.".into()
+            } else {
+                String::new()
+            },
             deadline_ms: 0,
         };
         match self.link.ask(prompt, pending, deadline) {

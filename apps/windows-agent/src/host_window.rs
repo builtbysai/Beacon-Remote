@@ -93,7 +93,6 @@ const TRAY_QUIT: usize = 203;
 const TRAY_LOCK_ON_END: usize = 204;
 const TRAY_HOME_ONLY: usize = 205;
 const TRAY_MESSAGE: u32 = WM_APP + 1;
-use beacon_remote_agent::support::DEFAULT_SERVER;
 // Static text controls, identified so each can take its colour from the design.
 const H_HEADING: i32 = 301;
 const H_SECTION: i32 = 302;
@@ -2852,7 +2851,8 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 child("EDIT", text, 40, top + 30, 440, 22, style, id)
             };
             let name = labelled("Computer name", 100, &computer, field, NAME)?;
-            let server = labelled("Server", 168, DEFAULT_SERVER, field, SERVER)?;
+            let address = beacon_remote_agent::support::server();
+            let server = labelled("Server", 168, &address, field, SERVER)?;
             // Shown in plain, capital letters: it is short, works once and expires, and a hidden code hides typos.
             let code = labelled(
                 "Code, like AB3K-9PQ2",

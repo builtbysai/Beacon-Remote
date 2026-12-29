@@ -28,6 +28,7 @@ mod helper_lifetime;
 #[cfg(windows)]
 mod host_start;
 pub mod incoming;
+mod known_browsers;
 #[cfg(windows)]
 pub mod native_ui;
 pub mod network;
@@ -464,7 +465,13 @@ pub fn set_access(trusted: bool, allow_control: bool) -> Result<(), HostError> {
         } else {
             Ok(())
         };
+        let forgotten = if access.trusted {
+            Ok(())
+        } else {
+            known_browsers::forget(true)
+        };
         let _ = post_access(&client, &identity, access);
+        forgotten?;
         #[cfg(windows)]
         disabled?;
     }
@@ -519,7 +526,13 @@ pub fn set_helpers(level: u8) -> Result<(), HostError> {
         save_local_access(next)?;
     } else {
         save_local_access(next)?;
+        let forgotten = if level == 0 {
+            known_browsers::forget(false)
+        } else {
+            Ok(())
+        };
         let _ = post();
+        forgotten?;
     }
     Ok(())
 }
@@ -815,6 +828,7 @@ fn store_identity(
     machine_id: String,
     key: &SigningKey,
 ) -> Result<(), HostError> {
+    known_browsers::forget_everyone()?;
     let path = state_path()?;
     let identity = Identity {
         machine_id,

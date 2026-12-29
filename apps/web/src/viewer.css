@@ -562,7 +562,7 @@
   width: 100%;
   min-height: 48px;
   padding: 0 16px;
-  border: 1px solid var(--v-line);
+  border: 1.5px solid var(--v-edge);
   border-radius: 14px;
   background: var(--v-bg, #111);
   color: var(--v-text);
@@ -909,6 +909,8 @@
   --v-raise: #202024;
   --v-hover: #2b2b31;
   --v-line: #2b2b31;
+  /* The edge of a field. */
+  --v-edge: #7d7b75;
   --v-text: #f4f2ed;
   --v-muted: #a6a39b;
   --v-faint: #6f6d67;
@@ -1061,7 +1063,7 @@
 .live-view .viewer-actions input[type="text"],
 .live-view .viewer-actions .viewer-chat input {
   min-height: 46px;
-  border: 0;
+  border: 1.5px solid var(--v-edge);
   border-radius: 16px;
 }
 .live-view .viewer-diagnostics-panel {

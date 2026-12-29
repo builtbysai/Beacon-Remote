@@ -138,6 +138,9 @@ impl Context {
 }
 
 pub fn run() {
+    // Started from the program's own folder, this and every program it starts would hold that folder open, and removing
+    // Beacon Remote would leave it behind, empty.
+    let _ = env::set_current_dir(env::temp_dir());
     let arguments: Vec<String> = env::args().skip(1).collect();
     // Started from a technician's link (the file is named for it): temporary support, not an install.
     let support = arguments
@@ -245,11 +248,19 @@ fn code_from_name(path: &Path) -> Option<String> {
     .then(|| code.to_owned())
 }
 
+/// No folder, or an empty one: nothing is installed there.
+fn nothing_in(folder: &Path) -> bool {
+    fs::read_dir(folder).map_or_else(
+        |error| error.kind() == io::ErrorKind::NotFound,
+        |mut entries| entries.next().is_none(),
+    )
+}
+
 fn add(context: &Context) -> Result<(), Error> {
     if AGENT.is_empty() || HOST.is_empty() || SESSION.is_empty() {
         return Err("This is a development stub without the Beacon Remote programs inside.".into());
     }
-    let fresh = !context.install.exists();
+    let fresh = nothing_in(&context.install);
     let update = !fresh
         && context.credentials.join("identity.dpapi").exists()
         && !context.credentials.join(REMOVAL_ORDERED).exists();
@@ -310,7 +321,12 @@ fn add(context: &Context) -> Result<(), Error> {
     if context.credentials.join(REMOVAL_ORDERED).exists() {
         delete_value(context.run_key(), REMOVAL_VALUE)?;
         was_enabled = true;
-        for name in ["identity.dpapi", "access.dpapi", REMOVAL_ORDERED] {
+        for name in [
+            "identity.dpapi",
+            "access.dpapi",
+            "browsers.dpapi",
+            REMOVAL_ORDERED,
+        ] {
             remove_file(&context.credentials.join(name))?;
         }
     }
@@ -1082,6 +1098,18 @@ fn autostart_value(context: &Context) -> Option<()> {
 mod self_delete_tests {
     use super::self_delete_script;
     use std::path::Path;
+
+    #[test]
+    fn a_folder_left_over_empty_is_a_new_install() {
+        let folder =
+            std::env::temp_dir().join(format!("beacon-setup-empty-{}", std::process::id()));
+        assert!(super::nothing_in(&folder));
+        std::fs::create_dir(&folder).unwrap();
+        assert!(super::nothing_in(&folder));
+        std::fs::write(folder.join("beacon-remote-host.exe"), b"x").unwrap();
+        assert!(!super::nothing_in(&folder));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_code_comes_from_the_name_and_a_release_name_has_none() {

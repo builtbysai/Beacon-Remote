@@ -58,6 +58,8 @@ class ConsentActivity : Activity() {
         expiresAt = intent.getLongExtra("deadline", 0)
         if (SystemClock.elapsedRealtime() >= expiresAt) { decline(); return }
         AvailabilityService.answered(this, 2)
+        // Approved with control, the owner's browser is known from then on (ADR 0112): the screen says so.
+        val remembers = grant.own && grant.approval == "policy" && Identity(this).unattended && PeerProof.validKey(grant.viewerKey)
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
         val layout = HostUi.column(this)
@@ -135,7 +137,7 @@ class ConsentActivity : Activity() {
         layout.addView(
             TextView(this).apply {
                 text =
-                    "Android asks next. Pause and Stop stay visible."
+                    if (remembers) "After this, this browser connects without asking. Android asks next." else "Android asks next. Pause and Stop stay visible."
                 textSize = 14f
                 typeface = HostUi.font(this@ConsentActivity, 400)
                 setTextColor(getColor(R.color.beacon_muted))
@@ -161,7 +163,7 @@ class ConsentActivity : Activity() {
             },
             LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) },
         )
-        allowButton = HostUi.button(this, "Approve once", true).apply { tag = "consent-allow"; setOnClickListener { allow() } }
+        allowButton = HostUi.button(this, if (remembers) "Approve" else "Approve once", true).apply { tag = "consent-allow"; setOnClickListener { allow() } }
         buttons.addView(allowButton, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
         scopeSummary = HostUi.text(this, "View only", 14f, true).apply {
             gravity = Gravity.CENTER

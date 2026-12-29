@@ -74,7 +74,8 @@ class CaptureService : Service() {
         val grant = Grant.from(rawGrant)
         if (!identity.wantsAvailable || !SharingNotifications.ready(this) || (!unattended && data == null) ||
             (unattended && !UnattendedAccess.accepts(identity.unattended,
-                rawGrant.optString("approval") == "policy", rawGrant.optBoolean("viaRelationship"), UnattendedAccess.ready(this)))) {
+                rawGrant.optString("approval") == "policy", rawGrant.optBoolean("viaRelationship"), UnattendedAccess.ready(this),
+                identity.knowsBrowser(rawGrant.optString("viewerKey"))))) {
             // Local settings can change after consent and before service startup.
             ShareSession(applicationContext, grant, identity.server, null) {}.decline()
             stopSelf()

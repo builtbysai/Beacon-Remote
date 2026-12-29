@@ -75,25 +75,26 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 ## Accounts, trust and alerts
 
-| Feature                                                    | State     | Code                                                     | Tests                              | Still open                                         |
-| ---------------------------------------------------------- | --------- | -------------------------------------------------------- | ---------------------------------- | -------------------------------------------------- |
-| Passkey, emailed link, password, two-step codes (0075)     | Virtual   | `backend/sign-in-methods.ts`, `mfa.ts`                   | `sign-in-methods`, `mfa`           |                                                    |
-| Google sign-in                                             | Automated | `backend/google.ts`                                      | `sign-in-methods`                  | One real sign-in                                   |
-| Add a device by one address or QR code (0088)              | Virtual   | `backend/device-pairing.ts`, `web/AddDevice.tsx`         | `device-pairing`, `pairing-link`   | A real new device                                  |
-| The computer proves itself to the browser (0061)           | Virtual   | `web/peer-trust.ts`, `android/PeerProof.kt`              | `peer-trust`, `PeerProofTest`      |                                                    |
-| The computer approves each browser (0078)                  | Virtual   | `backend/viewer-browsers.ts`, `agent/signin_viewers.rs`  | `viewer-browsers`, `viewer-key`    | People let in by hand are named by the server      |
-| Permissions per person and per tool (0077, 0083)           | Virtual   | `backend/session-permissions.ts`                         | `session-permissions`              |                                                    |
-| Teams (0037)                                               | Automated | `backend/team.ts`                                        | `team`                             |                                                    |
-| Notes, tags, favourites, groups                            | Virtual   | `web/address-book.ts`                                    | `address-book`, `machine-groups`   |                                                    |
-| End after idle time                                        | Virtual   | `backend/sessions.ts`                                    | `access-policy`                    |                                                    |
-| History, activity log and warnings (0089, 0093)            | Virtual   | `backend/event-log.ts`, `sign-in-warnings.ts`            | `event-log`, `history`             |                                                    |
-| Alerts on the website, by email and on phones (0090, 0094) | Virtual   | `backend/notifications.ts`, `phone-alerts.ts`            | `notifications`, `phone-alerts`    | Real Gmail and Outlook; a finished transfer        |
-| Questions on a computer told to the phone and bell (0103)  | Virtual   | `signin_prompt.rs`, `questions.rs`, `backend/prompts.ts` | `prompts`                          | A real phone                                       |
-| Health with an almost-full alert; lock, sleep and sign out | Virtual   | `agent/health.rs`, `backend/health.ts`                   | `health-and-power`                 | Sleep on a real computer                           |
-| Android crash reports, off until switched on               | Automated | `android/CrashReports.kt`                                | `CrashReportsTest`                 | A real crash on a real phone                       |
-| Signed updates, install and removal (0028, 0074, 0081)     | Virtual   | `agent/update.rs`, `removal.rs`, `apps/windows-setup`    | in each file, `Test-Installer.ps1` | A real computer; self-signed certificate; rollback |
-| Your own server ([guide](self-hosting.md))                 | Automated | `deploy/self-hosted`                                     |                                    | A run on a rented server                           |
-| View-only access for an AI tool (0046)                     | Automated | `tools/mcp`                                              | `tools/mcp/test`                   |                                                    |
+| Feature                                                    | State     | Code                                                                 | Tests                              | Still open                                         |
+| ---------------------------------------------------------- | --------- | -------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------- |
+| Passkey, emailed link, password, two-step codes (0075)     | Virtual   | `backend/sign-in-methods.ts`, `mfa.ts`                               | `sign-in-methods`, `mfa`           |                                                    |
+| Google sign-in                                             | Automated | `backend/google.ts`                                                  | `sign-in-methods`                  | One real sign-in                                   |
+| Add a device by one address or QR code (0088)              | Virtual   | `backend/device-pairing.ts`, `web/AddDevice.tsx`                     | `device-pairing`, `pairing-link`   | A real new device                                  |
+| The computer proves itself to the browser (0061)           | Virtual   | `web/peer-trust.ts`, `android/PeerProof.kt`                          | `peer-trust`, `PeerProofTest`      |                                                    |
+| The computer approves each browser (0078)                  | Virtual   | `backend/viewer-browsers.ts`, `agent/signin_viewers.rs`              | `viewer-browsers`, `viewer-key`    |                                                    |
+| "Without asking" only for a known browser (0112)           | Automated | `agent/known_browsers.rs`, `session/media.rs`, `UnattendedAccess.kt` | `known_browsers`, `relationships`  | A real PC and phone                                |
+| Permissions per person and per tool (0077, 0083)           | Virtual   | `backend/session-permissions.ts`                                     | `session-permissions`              |                                                    |
+| Teams (0037)                                               | Automated | `backend/team.ts`                                                    | `team`                             |                                                    |
+| Notes, tags, favourites, groups                            | Virtual   | `web/address-book.ts`                                                | `address-book`, `machine-groups`   |                                                    |
+| End after idle time                                        | Virtual   | `backend/sessions.ts`                                                | `access-policy`                    |                                                    |
+| History, activity log and warnings (0089, 0093)            | Virtual   | `backend/event-log.ts`, `sign-in-warnings.ts`                        | `event-log`, `history`             |                                                    |
+| Alerts on the website, by email and on phones (0090, 0094) | Virtual   | `backend/notifications.ts`, `phone-alerts.ts`                        | `notifications`, `phone-alerts`    | Real Gmail and Outlook; a finished transfer        |
+| Questions on a computer told to the phone and bell (0103)  | Virtual   | `signin_prompt.rs`, `questions.rs`, `backend/prompts.ts`             | `prompts`                          | A real phone                                       |
+| Health with an almost-full alert; lock, sleep and sign out | Virtual   | `agent/health.rs`, `backend/health.ts`                               | `health-and-power`                 | Sleep on a real computer                           |
+| Android crash reports, off until switched on               | Automated | `android/CrashReports.kt`                                            | `CrashReportsTest`                 | A real crash on a real phone                       |
+| Signed updates, install and removal (0028, 0074, 0081)     | Virtual   | `agent/update.rs`, `removal.rs`, `apps/windows-setup`                | in each file, `Test-Installer.ps1` | A real computer; self-signed certificate; rollback |
+| Your own server ([guide](self-hosting.md))                 | Automated | `deploy/self-hosted`                                                 |                                    | A run on a rented server                           |
+| View-only access for an AI tool (0046)                     | Automated | `tools/mcp`                                                          | `tools/mcp/test`                   |                                                    |
 
 ## Built, not live
 

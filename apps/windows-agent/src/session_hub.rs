@@ -110,7 +110,7 @@ pub fn attach_relay(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
                     }
                 }
                 // The relay reports no sharing state of its own.
-                ToHost::State(_) => {}
+                ToHost::State(_) | ToHost::Known { .. } => {}
                 ToHost::Ended => hub.relay_prompt = None,
             }
         }
@@ -122,8 +122,9 @@ pub fn attach_relay(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
     });
 }
 
-/// Starts reading a new helper's reports, beside those already running.
-pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
+/// Starts reading a new helper's reports, beside those already running. `browser` is the key this session was given
+/// for, and whether it is the owner's account.
+pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>, browser: Option<(String, bool)>) {
     let number = {
         let mut hub = hub();
         // Never zero: those numbers are the feature relay's.
@@ -171,6 +172,11 @@ pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
                     #[cfg(windows)]
                     crate::support_note::saw(&state);
                     helper.session = Some(state);
+                }
+                ToHost::Known { control } => {
+                    if let Some((key, own)) = &browser {
+                        crate::known_browsers::remember(key, *own, control);
+                    }
                 }
                 ToHost::Ended => {
                     helper.prompt = None;

@@ -8,6 +8,8 @@ pub(crate) const SAVED: &[&str] = &[
     "identity.tmp",
     "access.dpapi",
     "access.tmp",
+    "browsers.dpapi",
+    "browsers.tmp",
     "presence.lock",
     "removal.server",
     "clipboard-mode.txt",

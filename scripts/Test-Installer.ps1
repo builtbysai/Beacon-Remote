@@ -94,7 +94,7 @@ try {
     $saved = "$profileRoot\Local\BeaconRemote"
     Set-Content "$saved\keep.txt" 'not ours'
     New-Item -ItemType Directory -Force "$saved\updates\abcdef12" | Out-Null
-    foreach ($name in 'access.dpapi', 'presence.lock', 'removal.server', 'clipboard-mode.txt', 'clipboard-last-write.txt', 'tray-told.txt', 'drive-folder.txt', 'print-printers.txt', 'updates\abcdef12\package.zip') { Set-Content "$saved\$name" 'ours' }
+    foreach ($name in 'access.dpapi', 'browsers.dpapi', 'presence.lock', 'removal.server', 'clipboard-mode.txt', 'clipboard-last-write.txt', 'tray-told.txt', 'drive-folder.txt', 'print-printers.txt', 'updates\abcdef12\package.zip') { Set-Content "$saved\$name" 'ours' }
     $running = Start-StandIn
     Start-Process "$install\Uninstall Beacon Remote.exe" -ArgumentList '--uninstall', '--silent' -WindowStyle Hidden -Wait
     $running.Refresh()

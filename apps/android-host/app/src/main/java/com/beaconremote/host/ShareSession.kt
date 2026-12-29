@@ -442,6 +442,11 @@ class ShareSession(
             }
             "answer" -> {
                 if (!viewer.owns(message.optLong("generation", 0))) return
+                val proven = viewerProven(message)
+                if (unattended && !proven) return end("That browser is not one you allowed on this phone")
+                if (proven && !unattended && controlAllowed && grant.own && grant.approval == "policy") {
+                    Identity(context).let { if (it.unattended) it.rememberBrowser(grant.viewerKey) }
+                }
                 peer?.setRemoteDescription(
                     object : SimpleSdpObserver() {},
                     SessionDescription(SessionDescription.Type.ANSWER, message.getString("sdp")),
@@ -721,8 +726,21 @@ class ShareSession(
         }.getOrNull()
     }
 
+    // The nonce of the offer that is out: the browser's answer has to name it (ADR 0112).
+    private var offerNonce = ""
+
+    private fun viewerProven(message: JSONObject): Boolean {
+        val proof = message.optJSONObject("peer") ?: return false
+        if (proof.optString("key") != grant.viewerKey) return false
+        return PeerProof.viewerProven(
+            grant.viewerKey, grant.id, message.optLong("generation", 0), offerNonce, message.getString("sdp"),
+            proof.optLong("expiresAtMs"), proof.optString("signature"), System.currentTimeMillis(),
+        )
+    }
+
     private fun peerProof(sdp: String, generation: Long): JSONObject? {
         val proof = peerSession?.proof(generation, sdp, PeerProof.newNonce(), System.currentTimeMillis()) ?: return null
+        offerNonce = proof.nonce
         return JSONObject()
             .put(
                 "delegation",

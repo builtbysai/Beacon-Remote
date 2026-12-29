@@ -258,6 +258,15 @@ unsafe fn arrange(window: HWND, page: &mut Page) {
         44,
         first.is_some() || more.is_some(),
     );
+    set_label(
+        window,
+        ALLOW,
+        if first.is_some_and(|(p, _)| !p.detail.is_empty()) {
+            "Allow"
+        } else {
+            "Allow once"
+        },
+    );
     let sharing = first.is_none() && session.is_some();
     place(STOP, 28, 204, 464, 52, sharing);
     place(PAUSE, 28, 270, 226, 40, sharing);
@@ -446,10 +455,27 @@ unsafe fn paint(window: HWND, page: &Page) {
                 ui::Align::Left,
                 true,
             );
+            // An Allow that counts for later says so above the time left.
+            let lasting = !prompt.detail.is_empty();
+            if lasting {
+                canvas.text(
+                    &prompt.detail,
+                    (28.0, 348.0, 464.0, 20.0),
+                    12.5,
+                    600,
+                    p.strong,
+                    ui::Align::Left,
+                    true,
+                );
+            }
             let left = session_hub::time_left(first.unwrap());
             canvas.text(
                 &format!("Declines by itself in {}", clock(left.as_millis() as u64)),
-                (28.0, 352.0, 464.0, 38.0),
+                if lasting {
+                    (28.0, 368.0, 464.0, 22.0)
+                } else {
+                    (28.0, 352.0, 464.0, 38.0)
+                },
                 12.5,
                 400,
                 p.muted,

@@ -86,6 +86,17 @@ export async function viewerKey(): Promise<ViewerKey> {
     return describe(other);
   }
 }
+/**
+ * Names this browser in a request for a session (ADR 0112): a computer that lets people in without asking does so only
+ * for browsers it knows. A browser without such keys names nothing, and the person at the computer is asked.
+ */
+export async function namedBrowser(): Promise<{ viewerKey?: string }> {
+  try {
+    return { viewerKey: (await viewerKey()).key };
+  } catch {
+    return {};
+  }
+}
 /** After its key was removed, a browser needs a new one, and a new approval. */
 export async function forgetViewerKey(): Promise<void> {
   await stored("readwrite", (store) => store.delete(NAME));
@@ -98,6 +109,7 @@ export async function answerProof(
   offerNonce: string,
   sdp: string,
   now = Date.now(),
+  generation = 0,
 ): Promise<ViewerProofWire> {
   const fingerprint = sdpFingerprint(sdp);
   if (!fingerprint) throw new Error("The answer has no fingerprint");
@@ -107,7 +119,7 @@ export async function answerProof(
     expiresAtMs,
     signature: await signStatement(viewer.sign, {
       sessionId: leaseId,
-      generation: 0,
+      generation,
       role: "viewer",
       fingerprint,
       nonce: offerNonce,

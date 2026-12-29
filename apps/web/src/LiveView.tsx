@@ -1,3 +1,4 @@
+import { answerProof, viewerKey } from "./viewer-key.js";
 import { mayReadUnasked } from "./clipboard-formats.js";
 import { talkMids } from "./talk-line";
 import {
@@ -915,6 +916,14 @@ export function LiveView({
       () => performance.now(),
     );
     let approvedAt: number | undefined;
+    // Nobody is asked where this browser is known. The computer may not know it yet, and answers at once if it does.
+    const asksAfterAll =
+      grant.source === "desktop" && grant.approval === "policy"
+        ? setTimeout(() => {
+            if (!finished && approvedAt === undefined)
+              setStatus("Approve this request on the device…");
+          }, 4000)
+        : undefined;
     let firstFrameAt: number | undefined;
     setEnded(false);
     setFrames(0);
@@ -971,6 +980,7 @@ export function LiveView({
       if (closed) return;
       closed = true;
       clearTimeout(inputLoss);
+      clearTimeout(asksAfterAll);
       permissions.current = null;
       requestedPermissions.reset();
       upgradedInput.dispose();
@@ -1640,8 +1650,33 @@ export function LiveView({
               talkSender.current = talk?.sender ?? null;
               setTalkReady(Boolean(talk));
               const answer = await pc.createAnswer();
+              // This browser's word for its answer: a computer that does not ask lets only a browser it knows in.
+              // Signed before the answer is set: from then on the network addresses go out, and they must not overtake it.
+              const nonce = (message as { peer?: HostProof }).peer?.statement
+                .nonce;
+              const peer =
+                nonce && answer.sdp
+                  ? await viewerKey()
+                      .then((viewer) =>
+                        answerProof(
+                          viewer,
+                          grant.id,
+                          nonce,
+                          answer.sdp!,
+                          Date.now(),
+                          generation,
+                        ),
+                      )
+                      .catch(() => undefined)
+                  : undefined;
+              if (closed) return;
               await pc.setLocalDescription(answer);
-              send({ type: "answer", sdp: answer.sdp });
+              if (closed) return;
+              send({
+                type: "answer",
+                sdp: answer.sdp,
+                ...(peer ? { peer } : {}),
+              });
               break;
             }
             case "candidate": {
