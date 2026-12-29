@@ -167,7 +167,11 @@ pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
                         helper.prompt = None;
                     }
                 }
-                ToHost::State(state) => helper.session = Some(state),
+                ToHost::State(state) => {
+                    #[cfg(windows)]
+                    crate::support_note::saw(&state);
+                    helper.session = Some(state);
+                }
                 ToHost::Ended => {
                     helper.prompt = None;
                     helper.session = None;

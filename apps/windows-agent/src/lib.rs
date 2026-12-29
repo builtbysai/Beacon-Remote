@@ -93,6 +93,8 @@ mod signin_window;
 #[cfg(windows)]
 mod signin_worker;
 pub mod support;
+#[cfg(windows)]
+pub mod support_note;
 pub mod support_supervisor;
 #[cfg(windows)]
 pub mod tunnel_client;

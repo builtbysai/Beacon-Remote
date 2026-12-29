@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addAddress, addCode } from "../src/AddDevice.js";
+import { addAddress, addCode, setupName } from "../src/AddDevice.js";
 import { pairingLink } from "../src/PairComputer.js";
 
 test("the phone pairing link carries the code and workspace address, encoded", () => {
@@ -24,4 +24,12 @@ test("the address for a new device keeps its code in the fragment and reads it b
     ["/add", "#login=abcdefgh"],
   ] as const)
     assert.equal(addCode(path, hash), null);
+});
+
+test("the installer's name carries the code as the installer reads it", () => {
+  // install.rs, code_from_name: exactly this shape.
+  assert.match(
+    setupName(addCode("/add", "#ab3k9pq2")!),
+    /^BeaconRemoteSetup-[A-Z0-9]{4}-[A-Z0-9]{4}\.exe$/,
+  );
 });

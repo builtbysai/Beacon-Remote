@@ -2,7 +2,8 @@
 //! and the choice to remove Beacon Remote afterwards. Viewing and control are approved and stopped on the same page as
 //! every other session, inside this window (ADR 0059); the conversation stays below it while sharing.
 use beacon_remote_agent::{
-    native_ui as ui, question, session_hub, session_view, support, HostError, HostStatus,
+    native_ui as ui, question, session_hub, session_view, support, support_note, HostError,
+    HostStatus,
 };
 use std::{
     io,
@@ -13,7 +14,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -71,6 +72,8 @@ enum Showing {
 }
 /// How much of the sharing page is used above the conversation.
 const SHARING_HEIGHT: i32 = 372;
+/// How long the note at the end waits to be closed.
+const NOTE_TIME: Duration = Duration::from_secs(600);
 
 struct State {
     window: HWND,
@@ -97,7 +100,10 @@ struct State {
     updates: Receiver<HostStatus>,
     worker: Option<JoinHandle<Result<(), HostError>>>,
     ending: Option<JoinHandle<()>>,
+    ended_at: Option<Instant>,
     started: bool,
+    /// The code to read out is shown.
+    coded: bool,
     root: std::path::PathBuf,
     download: Option<std::path::PathBuf>,
 }
@@ -120,12 +126,31 @@ impl State {
         let worker = self.worker.take();
         let started = self.started;
         let (root, download) = (self.root.clone(), self.download.clone());
+        let (window, remove) = (self.window as isize, self.remove_on);
+        self.ended_at = Some(Instant::now());
         self.ending = Some(thread::spawn(move || {
             if started {
                 support::end();
             }
             if let Some(worker) = worker {
                 let _ = worker.join();
+            }
+            // The key and everything private go first; the note is only shown (ADR 0106).
+            let note = support_note::text();
+            support::forget(&root);
+            if let Some(note) = note {
+                let after = if remove {
+                    "\n\nBeacon Remote is removed when you close this."
+                } else {
+                    ""
+                };
+                question::ask_from(
+                    window,
+                    "Support has ended",
+                    &format!("{note}{after}"),
+                    "",
+                    "Close",
+                );
             }
             let _ = support::cleanup(&root, download.as_deref());
         }));
@@ -298,6 +323,19 @@ impl State {
                 continue;
             }
             self.started = true;
+            if status == HostStatus::Online {
+                if let Some(code) = support::code() {
+                    self.set_status(
+                        "Ready. You approve each connection.\nRead this code to the person helping you:",
+                    );
+                    // Large, in place of the line about removal, which the box below says too.
+                    let info = GetDlgItem(self.window, H_INFO);
+                    SendMessageW(info, WM_SETFONT, self.fonts[0] as usize, 1);
+                    self.coded = true;
+                    SetWindowTextW(info, wide(&code).as_ptr());
+                    continue;
+                }
+            }
             self.set_status(match status {
                 HostStatus::Connecting => "Connecting to your technician…",
                 HostStatus::Online => "Ready. You approve each connection.",
@@ -321,6 +359,11 @@ impl State {
                 // The technician ended support, the link ran out, or the computer could not connect.
                 self.finish("Support has ended. Removing Beacon Remote…");
             }
+        }
+        // Nobody is there to close the note: it does not keep Beacon Remote on the computer.
+        if self.ended_at.is_some_and(|at| at.elapsed() >= NOTE_TIME) {
+            self.ended_at = None;
+            question::cancel(self.window);
         }
         if self.ending.as_ref().is_some_and(|job| job.is_finished()) {
             DestroyWindow(self.window);
@@ -452,6 +495,7 @@ unsafe extern "system" fn procedure(
             let p = &(*state).palette;
             let color = match GetDlgCtrlID(lparam as HWND) {
                 H_HEADING => p.strong,
+                H_INFO if (*state).coded => p.strong,
                 H_STATUS | H_INFO => p.muted,
                 _ => p.text,
             };
@@ -494,6 +538,11 @@ unsafe extern "system" fn procedure(
             }
             return 0;
         }
+        question::ASK if !state.is_null() => {
+            // Support is over: the sharing page goes first, or it would be laid out again on top of the note.
+            (*state).follow_session();
+            return question::answer(window, (*state).scale);
+        }
         WM_TIMER if !state.is_null() => {
             (*state).poll();
             return 0;
@@ -515,6 +564,8 @@ unsafe extern "system" fn procedure(
             // Closing the window is ending support; it is never hidden away while it may still be sharing.
             if (*state).ending.is_none() {
                 (*state).finish("Ending support and removing Beacon Remote…");
+            } else {
+                question::cancel(window);
             }
             return 0;
         }
@@ -599,7 +650,9 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
             updates,
             worker: None,
             ending: None,
+            ended_at: None,
             started: false,
+            coded: false,
             root: root.clone(),
             download: download.clone(),
         };

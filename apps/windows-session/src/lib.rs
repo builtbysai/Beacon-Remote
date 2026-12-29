@@ -17,6 +17,8 @@ pub mod feedback;
 #[cfg(windows)]
 pub mod folder_wire;
 #[cfg(windows)]
+pub mod local_name;
+#[cfg(windows)]
 pub mod own_windows;
 pub mod peripheral_forward;
 pub mod peripheral_policy;

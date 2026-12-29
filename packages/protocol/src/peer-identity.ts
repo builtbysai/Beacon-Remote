@@ -184,6 +184,10 @@ export async function keyFingerprint(publicKey: Uint8Array): Promise<string> {
   return out.match(/.{4}/g)!.join("-");
 }
 
+/** The start of it, short enough to read over the phone: what a person tells their helper (ADR 0038). */
+export const supportKeyCode = async (publicKey: Uint8Array) =>
+  (await keyFingerprint(publicKey)).slice(0, 9);
+
 export type PinDecision =
   | { state: "first-use"; fingerprint: string }
   | { state: "match"; fingerprint: string }

@@ -226,6 +226,25 @@ fn fail(context: Option<&Context>, error: &Error) {
     std::process::exit(1);
 }
 
+/// The account's code in the program's file name, `BeaconRemoteSetup-AB3K-9PQ2.exe` (ADR 0107), tolerating the " (1)" a
+/// browser may add. A release's own name has no dash there.
+fn code_from_name(path: &Path) -> Option<String> {
+    let rest = path
+        .file_stem()?
+        .to_str()?
+        .strip_prefix("BeaconRemoteSetup-")?;
+    let code = rest.get(..9)?;
+    let after = &rest[9..];
+    (code.bytes().enumerate().all(|(at, byte)| {
+        if at == 4 {
+            byte == b'-'
+        } else {
+            byte.is_ascii_uppercase() || byte.is_ascii_digit()
+        }
+    }) && (after.is_empty() || after.starts_with(" (")))
+    .then(|| code.to_owned())
+}
+
 fn add(context: &Context) -> Result<(), Error> {
     if AGENT.is_empty() || HOST.is_empty() || SESSION.is_empty() {
         return Err("This is a development stub without the Beacon Remote programs inside.".into());
@@ -234,7 +253,24 @@ fn add(context: &Context) -> Result<(), Error> {
     let update = !fresh
         && context.credentials.join("identity.dpapi").exists()
         && !context.credentials.join(REMOVAL_ORDERED).exists();
-    let (title, body, accept, working) = if update {
+    let code = env::current_exe()
+        .ok()
+        .and_then(|exe| code_from_name(&exe))
+        .filter(|_| !update);
+    let joins = code.as_ref().map(|code| {
+        format!(
+            "This computer joins the account that made the code {code}. Not yours? Choose Cancel.\n\nIt is installed for \
+             this Windows account and starts when you sign in to Windows."
+        )
+    });
+    let (title, body, accept, working) = if let Some(joins) = &joins {
+        (
+            "Install and add this computer?",
+            joins.as_str(),
+            "Install and add",
+            "Installing Beacon Remote…",
+        )
+    } else if update {
         (
             "Update Beacon Remote?",
             "This computer stays in your account and keeps its settings.",
@@ -288,10 +324,13 @@ fn add(context: &Context) -> Result<(), Error> {
     }
     if !context.silent {
         // Straight on to adding this computer; an install that is already paired just opens its window.
-        let host = Command::new(context.install.join("beacon-remote-host.exe"))
-            .arg("--first-run")
-            .current_dir(&context.install)
-            .spawn()?;
+        let mut host = Command::new(context.install.join("beacon-remote-host.exe"));
+        host.arg("--first-run").current_dir(&context.install);
+        // Agreed to above. Not an argument: a `beaconremote:` link must never be able to say the same (ADR 0107).
+        if let Some(code) = &code {
+            host.env("BEACON_SETUP_CODE", code);
+        }
+        let host = host.spawn()?;
         // This window is in front now; the app's own takes its place instead of opening behind the others.
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(host.id());
@@ -1043,6 +1082,28 @@ fn autostart_value(context: &Context) -> Option<()> {
 mod self_delete_tests {
     use super::self_delete_script;
     use std::path::Path;
+
+    #[test]
+    fn a_code_comes_from_the_name_and_a_release_name_has_none() {
+        let code = |name: &str| super::code_from_name(Path::new(name));
+        for name in [
+            r"C:\Users\x\Downloads\BeaconRemoteSetup-AB3K-9PQ2.exe",
+            "BeaconRemoteSetup-AB3K-9PQ2 (1).exe",
+        ] {
+            assert_eq!(code(name).as_deref(), Some("AB3K-9PQ2"), "{name}");
+        }
+        for name in [
+            "BeaconRemoteSetup-33cd99ff-signin-media.exe",
+            "BeaconRemoteSetup-AB3K-9PQ2X.exe",
+            "BeaconRemoteSetup-ab3k-9pq2.exe",
+            "BeaconRemoteSetup-AB3K-.exe",
+            "BeaconRemoteSetup-éééé-9PQ2.exe",
+            "BeaconRemoteSetup.exe",
+            "AB3K-9PQ2.exe",
+        ] {
+            assert_eq!(code(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn the_leftover_uninstaller_is_deleted_only_after_it_exits_and_never_recursively() {

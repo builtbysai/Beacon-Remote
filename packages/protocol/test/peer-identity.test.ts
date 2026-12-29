@@ -6,6 +6,7 @@ import {
   confirmChange,
   fromBase64url,
   keyFingerprint,
+  supportKeyCode,
   signStatement,
   statementBytes,
   statementWellFormed,
@@ -67,6 +68,12 @@ test("the signed bytes and the signature match the shared vector the Rust side a
     { ok: true },
   );
   assert.equal(await keyFingerprint(publicKey), vector.keyFingerprint);
+  // What a person reads to their helper; the Windows app makes the same (support.rs).
+  assert.equal(
+    await supportKeyCode(publicKey),
+    vector.keyFingerprint.slice(0, 9),
+  );
+  assert.match(await supportKeyCode(publicKey), /^[A-Z2-7]{4}-[A-Z2-7]{4}$/);
 });
 
 test("any changed field, a swapped key or a damaged signature is refused", async () => {
