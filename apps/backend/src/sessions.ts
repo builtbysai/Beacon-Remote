@@ -20,7 +20,7 @@ import {
   personTool,
   personTools,
 } from "../../../packages/protocol/src/index.js";
-import { relayCredentials, relayExpiry } from "./relay.js";
+import { relayCredentials, relayExpiry, stunServers } from "./relay.js";
 import { interactiveReadySql } from "./machine-readiness.js";
 import { signinLeaseJoins, signinLiveHandoff } from "./signin-shared.js";
 import { SessionPermissionRequests } from "./session-permissions.js";
@@ -384,9 +384,7 @@ export async function registerSessions(
       return reply.code(inserted.rowCount ? 204 : 202).send();
     },
   );
-  const iceServers = [
-    { urls: [config.STUN_URL ?? "stun:129.213.128.206:3478"] },
-  ];
+  const iceServers = stunServers(config);
   const iceTransportPolicy = config.ICE_TRANSPORT_POLICY ?? "all";
   // `browser`: only replies that go to a browser viewer may carry the TCP/TLS relay list; computers get UDP only.
   function sessionIce(session: Session, variant?: string, browser = false) {
