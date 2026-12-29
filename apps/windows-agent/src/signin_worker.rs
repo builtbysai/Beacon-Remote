@@ -2790,8 +2790,9 @@ mod tests {
                 expected,
                 "retirement cannot be retried into success: {mode}"
             );
+            // Closing the job ends it, but Windows may take a moment on a busy computer.
             assert_eq!(
-                unsafe { WaitForSingleObject(worker.process.as_raw_handle(), 0) },
+                unsafe { WaitForSingleObject(worker.process.as_raw_handle(), 5000) },
                 WAIT_OBJECT_0,
                 "{mode}"
             );
