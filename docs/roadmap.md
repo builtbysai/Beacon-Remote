@@ -84,7 +84,7 @@ iPhone:
 | 1   | Troubleshooting helper, fixed rules | Built: one line that says what is wrong and what to do, for a device that is away, a weak line and a lost connection | Two real networks                                                                                                                               |
 | 2   | SSH in the page                     | Built with the computer's own client: [0113](decisions/0113-ssh-with-the-computers-own-client.md)                    | A real device with a login                                                                                                                      |
 | 3   | VNC, then RDP, in the page          | VNC built: [0114](decisions/0114-vnc-in-the-page.md)                                                                 | A real VNC device. RDP: its encryption would have to end on the computer; Remote Desktop runs there already, on its desktop or through a tunnel |
-| 4   | Linux computers                     | Design only: [0066](decisions/0066-hosting-beyond-windows-and-android.md), [Linux](research/linux-host.md)           | Rust core on Linux, a screen that asks first                                                                                                    |
+| 4   | Linux computers                     | Built for X11 desktops, always asking: [0115](decisions/0115-linux-computers.md)                                     | A real Linux PC with its own desktop; then Wayland                                                                                              |
 | 5   | Self-hosting                        | Repaired                                                                                                             | One full run on a clean server                                                                                                                  |
 
 Not ordered: macOS, iPhone and iPad; a KVM device or Intel AMT; USB, smart cards and serial ports, and a publicly trusted certificate, which cost
@@ -92,7 +92,7 @@ money; an AI on top of the troubleshooting rules; more for small teams; separate
 
 ## Decisions already made
 
-- Every release ships every app from one commit: website, Windows and Android. There are no users yet, so nothing is kept
+- Every release ships every app from one commit: website, Windows, Android and Linux. There are no users yet, so nothing is kept
   for older versions.
 - No unexpected costs: free push, opt-in crash reports and the standard tier of Google Drive only. No Analytics, no paid
   monitoring ([0100](decisions/0100-no-google-performance-monitoring.md)). No media is stored on the server.
@@ -104,7 +104,7 @@ money; an AI on top of the troubleshooting rules; more for small teams; separate
 
 ## For whoever continues
 
-- Work in a branch from `origin/main`; draft pull request; four checks (control-plane, native, android, security); merge.
+- Work in a branch from `origin/main`; draft pull request; five checks (control-plane, native, linux, android, security); merge.
 - Website and server first, then the installers and the Android app, the manifest last; then a dated record at the top of
   [deployment.md](deployment.md).
 - When a feature is proven or changes, change its row in [features.md](features.md). There is no second list.

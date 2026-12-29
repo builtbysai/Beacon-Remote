@@ -1907,7 +1907,7 @@ function App() {
                       className="empty-char"
                     />
                     <h2>No devices yet</h2>
-                    <p>Add a Windows PC or an Android phone.</p>
+                    <p>Add a Windows or Linux computer or an Android phone.</p>
                   </div>
                 )}
                 {machines.length > 0 && visibleMachines.length === 0 && (

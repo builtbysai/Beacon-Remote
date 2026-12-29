@@ -1,0 +1,16 @@
+[package]
+name = "beacon-remote-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "beacon-remote"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+beacon-remote-agent = { path = "../windows-agent" }
+beacon-remote-core = { path = "../../crates/remote-core" }
+beacon-remote-session = { path = "../windows-session" }
+gtk4 = { version = "0.11", features = ["v4_6"] }
+rustix = { version = "1.1", features = ["system"] }

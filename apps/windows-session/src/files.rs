@@ -148,7 +148,8 @@ fn when_free(limit: Duration, mut change: impl FnMut() -> io::Result<()>) -> io:
     }
 }
 
-/// What this user may still write in `folder`, or None if Windows does not say.
+/// What this user may still write in `folder`, or None if the system does not say.
+#[cfg(windows)]
 fn free_space(folder: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -165,7 +166,14 @@ fn free_space(folder: &Path) -> Option<u64> {
     Some(free)
 }
 
+#[cfg(not(windows))]
+fn free_space(folder: &Path) -> Option<u64> {
+    let disk = rustix::fs::statvfs(folder).ok()?;
+    disk.f_bavail.checked_mul(disk.f_frsize)
+}
+
 /// Renames without ever replacing a file that is already there (`fs::rename` would).
+#[cfg(windows)]
 fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let wide =
@@ -179,6 +187,19 @@ fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
         )
     }
     .map_err(|_| io::Error::last_os_error())
+}
+
+#[cfg(not(windows))]
+fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Some disks (FAT, network folders) cannot do it in one step; a second name for the file cannot replace one.
+        Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {
+            fs::hard_link(from, to)?;
+            fs::remove_file(from)
+        }
+        done => done.map_err(io::Error::from),
+    }
 }
 
 /// Deletes every interrupted file kept for resuming.
@@ -403,7 +424,7 @@ impl Incoming {
             // A file that took this name while ours was arriving stays; ours gets the next free one.
             for _ in 0..16 {
                 match move_to_new(&self.part, &self.target) {
-                    Err(error) if matches!(error.raw_os_error(), Some(80 | 183)) => {
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                         self.target = unique_path(&self.key.0, &self.key.1);
                     }
                     moved => return moved,
@@ -616,7 +637,7 @@ pub fn recording() -> bool {
 
 /// Where received files go: `Downloads\Beacon Remote` in the signed-in user's profile.
 pub fn received_folder() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(|profile| {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|profile| {
         PathBuf::from(profile)
             .join("Downloads")
             .join("Beacon Remote")
@@ -656,6 +677,7 @@ mod tests {
         folder
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_file_another_program_holds_for_a_moment_is_still_completed() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -743,8 +765,13 @@ mod tests {
         );
         assert_eq!(incoming.finish(&digest).unwrap(), "tool.exe");
         assert_eq!(fs::read(folder.join("tool.exe")).unwrap(), data);
-        let zone = fs::read_to_string(folder.join("tool.exe:Zone.Identifier")).unwrap();
-        assert!(zone.contains("ZoneId=3"));
+        #[cfg(windows)]
+        {
+            let zone = fs::read_to_string(folder.join("tool.exe:Zone.Identifier")).unwrap();
+            assert!(zone.contains("ZoneId=3"));
+        }
+        #[cfg(not(windows))]
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         assert!(fs::read_dir(&folder).unwrap().all(|e| !e
             .unwrap()
             .file_name()

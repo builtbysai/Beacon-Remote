@@ -70,6 +70,12 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 29, Linux, a virtual X11 desktop (Ubuntu 24.04 in WSL, Xvfb, openbox; not a real PC), package built on 22.04:** installed,
+  upgraded with the account kept, uninstalled. Added by browser and by link; asked with the window hidden, declined, timed out after two minutes,
+  allowed. Picture, mouse, right button, wheel, keyboard with characters beyond ASCII, Copy text, files both ways with equal checksums, one of two
+  monitors and both, Stop, Pause. Locking ended the session; the remote person could not press Beacon's own buttons; ending the window
+  program ended sharing. Removed from the website: key gone and confirmed. Not tried: a real desktop such as GNOME on Xorg, a real
+  graphics card, hours of use, sign-in autostart.
 - **December 29, virtual PC, signed `ddd0740f`:** removed from the site, the app was gone by the first look, known browsers
   included, and a file it does not own stayed. The installer with the account's code: one press, in the account within 2 s, starts with
   Windows. Before `ddd0740f` it did not after a removal, because an empty folder counted as an install.

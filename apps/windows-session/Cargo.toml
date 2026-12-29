@@ -6,9 +6,6 @@ license.workspace = true
 
 [dependencies]
 beacon-remote-core = { path = "../../crates/remote-core" }
-
-[target.'cfg(windows)'.dependencies]
-beacon-camera-source = { path = "../windows-camera" }
 webrtc = "=0.21.5"
 rtc = "=0.21.5"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net"] }
@@ -19,10 +16,13 @@ serde.workspace = true
 serde_json.workspace = true
 base64 = "0.23"
 bytes = "1"
-flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 sha2 = "0.11"
 uuid = { version = "1", features = ["v4"] }
 url = "2"
+
+[target.'cfg(windows)'.dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+beacon-camera-source = { path = "../windows-camera" }
 windows-capture = "=2.0.1"
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Storage_CloudFilters", "Win32_Storage_FileSystem", "Win32_System_CorrelationVector", "Win32_System_IO", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 ctrlc = "3.5"
@@ -30,8 +30,17 @@ opus = "0.4"
 wasapi = "0.27"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Graphics_Dwm", "Win32_Graphics_GdiPlus", "Win32_System_DataExchange", "Win32_System_Registry", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Printing", "Win32_System_RemoteDesktop"] }
 
+# The screen, the keys and the video of an X11 desktop (ADR 0115).
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.6", default-features = false }
+if-addrs = "0.14"
+memmap2 = "0.9"
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+rustix = { version = "1.1", features = ["fs", "process", "stdio"] }
+x11rb = { version = "0.14", features = ["damage", "randr", "shm", "xfixes", "xtest"] }
+
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
 
-[target.'cfg(windows)'.dev-dependencies]
+[dev-dependencies]
 ed25519-dalek = "3"

@@ -62,8 +62,12 @@ pub const MAX_TRANSFER: usize = 1024 * 1024;
 /// larger one cannot be sent and would end every tool on it. A viewer that asks for more gets this much and asks again.
 pub const MAX_ANSWER: usize = 45 * 1024;
 
-/// The Mark of the Web: Windows (SmartScreen, Office, the shell) treats the file as downloaded.
+/// The Mark of the Web: Windows (SmartScreen, Office, the shell) treats the file as downloaded. Elsewhere there is no such
+/// mark, and writing it would leave a second file; a received file is never made executable there.
 pub fn mark_from_internet(path: &Path) {
+    if !cfg!(windows) {
+        return;
+    }
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");

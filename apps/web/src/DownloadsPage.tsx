@@ -64,6 +64,7 @@ export function DownloadsPage() {
   const { release, failed, retry } = useReleaseStatus();
   const windows = release?.installer ?? release;
   const android = release?.android;
+  const linux = release?.linux;
   const pending = release === undefined;
   return (
     <section className="public-section downloads-page">
@@ -207,6 +208,51 @@ export function DownloadsPage() {
                   {android.signer && (
                     <Hash label="Signing key" value={android.signer} />
                   )}
+                </dl>
+              </details>
+            </>
+          )}
+        </article>
+        <article className="download-platform">
+          <svg
+            className="download-platform-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="m7 9 3 3-3 3m6 0h4" />
+          </svg>
+          <h2>Linux</h2>
+          <p className="download-platform-meta">
+            Ubuntu 22.04+, Debian 12+{linux && <> · {mb(linux.bytes)}</>}
+          </p>
+          {linux ? (
+            <a className="button" href={`/downloads/${linux.file}`} download>
+              Download for Linux
+            </a>
+          ) : (
+            <button disabled>
+              {pending ? "Checking…" : failed ? "Not loaded" : "Unavailable"}
+            </button>
+          )}
+          {linux && (
+            <>
+              <Steps>
+                {[
+                  <span>
+                    Install it: <code>sudo apt install ./{linux.file}</code>
+                  </span>,
+                  "Open Beacon Remote and add the computer.",
+                  "At sign-in, choose an X11 or Xorg desktop. Wayland isn’t supported yet.",
+                ]}
+              </Steps>
+              <details className="verify-details">
+                <summary className="verify-title">Verify this download</summary>
+                <dl className="verify">
+                  <Hash label="Package" value={linux.sha256} />
                 </dl>
               </details>
             </>

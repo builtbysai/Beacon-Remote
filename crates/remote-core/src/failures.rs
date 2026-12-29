@@ -32,7 +32,10 @@ static LAST: Mutex<String> = Mutex::new(String::new());
 
 /// The folder of the programs a person runs.
 pub fn user_folder() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|base| Path::new(&base).join("Beacon Remote"))
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA").map(|base| Path::new(&base).join("Beacon Remote"));
+    }
+    std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/state/beacon-remote"))
 }
 
 /// Starts writing down this program's crashes, in `folder`. `program` is one of the server's names for a source.

@@ -7,6 +7,7 @@ export type Release = Artifact & {
   publishedAt: string;
   installer?: Artifact;
   android?: Artifact & { signer?: string };
+  linux?: Artifact;
   signing?: {
     certificate: string;
     sha256: string;
@@ -57,6 +58,7 @@ export function parseRelease(value: unknown): Release | null {
     /^BeaconRemoteSetup-[a-f0-9]{8,40}\.exe$/,
   );
   const android = artifact(body.android, /^BeaconRemoteHost-[a-f0-9]{8}\.apk$/);
+  const linux = artifact(body.linux, /^BeaconRemote-[a-f0-9]{8}-amd64\.deb$/);
   const androidSigner = object(body.android)?.signer;
   const candidate = object(body.signing);
   const signing =
@@ -84,6 +86,7 @@ export function parseRelease(value: unknown): Release | null {
     android: android
       ? { ...android, signer: hash(androidSigner) ? androidSigner : undefined }
       : undefined,
+    linux,
     signing,
   };
 }

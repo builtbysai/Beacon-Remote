@@ -60,6 +60,6 @@ cargo test --workspace --locked
 ```
 
 Integration tests need `TEST_DATABASE_URL` pointing at a dedicated database whose name ends in `_test`; without it they
-are skipped. The Android app: `sh ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug` in `apps/android-host`. CI runs the control-plane, native, Android and security checks on every
+are skipped. The Android app: `sh ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug` in `apps/android-host`. CI runs the control-plane, native, Linux, Android and security checks on every
 pull request. A green build is not device, boot, privacy or network acceptance: those need a recorded lab or device
 run ([testing](docs/testing.md)).

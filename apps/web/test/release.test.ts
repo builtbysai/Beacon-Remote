@@ -32,6 +32,11 @@ test("malformed optional platforms and trust data cannot become actions or certi
     bytes: 12345,
     sha256: "b".repeat(64),
   };
+  const linux = {
+    file: "BeaconRemote-0123abcd-amd64.deb",
+    bytes: 9,
+    sha256: "d".repeat(64),
+  };
   const android = {
     file: "BeaconRemoteHost-abcdef12.apk",
     bytes: 67890,
@@ -46,8 +51,8 @@ test("malformed optional platforms and trust data cannot become actions or certi
     notAfter: "2027-11-11T00:00:00Z",
   };
   assert.deepEqual(
-    parseRelease({ ...published, installer, android, signing }),
-    { ...published, installer, android, signing },
+    parseRelease({ ...published, installer, android, linux, signing }),
+    { ...published, installer, android, linux, signing },
   );
   const malformed = parseRelease({
     ...published,

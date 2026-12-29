@@ -33,7 +33,9 @@ export function DeviceActions({
       <div className="inspector-revoke">
         <p className="note">
           {machine.removalStage === "verified"
-            ? "This device reported that Beacon Remote was removed."
+            ? machine.linux
+              ? "This computer confirmed that it left your account."
+              : "This device reported that Beacon Remote was removed."
             : machine.removalStage === "unknown"
               ? "Access ended. Final cleanup status is unknown."
               : machine.uninstalledAt
@@ -88,11 +90,18 @@ export function DeviceActions({
       text: "Remove it from your account? You must add it again to connect.",
       go: "Remove",
     },
-    uninstall: {
-      label: "Remove and uninstall…",
-      text: "Remove it and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
-      go: "Remove and uninstall",
-    },
+    // The app of a Linux computer belongs to its package system: it forgets the account and stays.
+    uninstall: machine.linux
+      ? {
+          label: "Remove…",
+          text: "Remove it from your account? You must add it again to connect.",
+          go: "Remove",
+        }
+      : {
+          label: "Remove and uninstall…",
+          text: "Remove it and uninstall Beacon Remote? If it’s offline, it uninstalls next time it’s online.",
+          go: "Remove and uninstall",
+        },
   };
   return (
     <div className="inspector-revoke">
@@ -122,10 +131,10 @@ export function DeviceActions({
         <div className="actions">
           {machine.revokedAt && clear}
           {(machine.revokedAt
-            ? (["uninstall"] as Action[])
+            ? ((machine.linux ? [] : ["uninstall"]) as Action[])
             : ([
                 ...(machine.online ? ["disconnect"] : []),
-                "revoke",
+                ...(machine.linux ? [] : ["revoke"]),
                 "uninstall",
               ] as Action[])
           ).map((action) => (

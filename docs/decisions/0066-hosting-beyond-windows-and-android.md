@@ -1,7 +1,7 @@
 # 0066: Hosting on Linux, Raspberry Pi and macOS
 
-Status: proposed November 27, 2026. Design only: nothing here is built and no claim is made about performance or
-behaviour on those systems. It covers the "Linux and Raspberry Pi hosting; macOS only with native permissions" part of
+Status: proposed November 27, 2026. The X11 part is built, without access when nobody is there: [0115](0115-linux-computers.md).
+The rest is design only and no claim is made about performance or behaviour on those systems. It covers the "Linux and Raspberry Pi hosting; macOS only with native permissions" part of
 roadmap M8. It builds on [0051](0051-independent-sessions-native-versus-gateway.md) (native first) and the identity rules of
 [0061](0061-peer-authentication-above-signaling.md) and [0062](0062-computer-key-change-and-recovery.md).
 

@@ -24,10 +24,13 @@ export function AddDevice() {
   const agent = navigator.userAgent;
   const android = /Android/.test(agent);
   const windows = /Windows/.test(agent);
+  const linux = !android && /Linux/.test(agent);
   const { release } = useReleaseStatus();
   const file = android
     ? release?.android?.file
-    : (release?.installer ?? release)?.file;
+    : linux
+      ? release?.linux?.file
+      : (release?.installer ?? release)?.file;
   return (
     <main className="add-device">
       <Character
@@ -42,7 +45,9 @@ export function AddDevice() {
             ? "Add this phone"
             : windows
               ? "Add this PC"
-              : "Open this on the device to add"}
+              : linux
+                ? "Add this computer"
+                : "Open this on the device to add"}
       </h1>
       {!code ? (
         <>
@@ -51,8 +56,8 @@ export function AddDevice() {
             Open Beacon Remote
           </a>
         </>
-      ) : !android && !windows ? (
-        <p>It works on Windows PCs and Android phones.</p>
+      ) : !android && !windows && !linux ? (
+        <p>It works on Windows and Linux computers and Android phones.</p>
       ) : windows ? (
         <>
           {file && (
@@ -78,7 +83,7 @@ export function AddDevice() {
         <>
           <ol>
             <li>
-              <span>Install the app</span>
+              <span>{linux ? "Get the app" : "Install the app"}</span>
               {file && (
                 <a
                   className="button secondary"
@@ -89,13 +94,21 @@ export function AddDevice() {
                 </a>
               )}
             </li>
+            {linux && file && (
+              <li>
+                <span>
+                  In the folder with the download, run
+                  <code>sudo apt install ./{file}</code>
+                </span>
+              </li>
+            )}
             <li>
               <span>Then add it</span>
               <a
                 className="button"
                 href={pairingLink(window.location.origin, code)}
               >
-                Add this phone
+                {linux ? "Add this computer" : "Add this phone"}
               </a>
             </li>
           </ol>

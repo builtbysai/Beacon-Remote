@@ -225,6 +225,7 @@ try {
       "home_only",
       "reported_offline",
       "phone",
+      "linux",
       "health",
       "low_drives",
     ],

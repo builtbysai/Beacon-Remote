@@ -13,10 +13,11 @@ What is live, how a release is made, and the rules for the server. Older records
 
 ## Making a release
 
-The owner decides when. Website, server, Windows and Android go out together. Stop at the first check that fails.
+The owner decides when. Website, server, Windows, Android and Linux go out together. Stop at the first check that fails.
 
-1. Merge with all four checks green. Build the signed apps from the merged content (`Beacon-Android.ps1 -Action Build`,
-   `Build-DevelopmentHost.ps1 -SignInMedia -RequireSigning`) and try them on the virtual PC and the emulator.
+1. Merge with all five checks green. Build the signed apps from the merged content (`Beacon-Android.ps1 -Action Build`,
+   `Build-DevelopmentHost.ps1 -SignInMedia -RequireSigning`) and the Linux package (`scripts/build-linux.sh`, in the image of
+   `scripts/linux-builder.Dockerfile`), and try them on the virtual PC, the emulator and a Linux desktop.
 2. Check that nobody is connected, no sign-in lease is open and no pairing code waits.
 3. Run `beacon-remote-backup.service`. Unpack the exact commit in `/opt/beacon-remote/releases/<sha>`, write
    `SOURCE_REVISION` and `compose.release-images.json`, and build the backend, web and backup images.

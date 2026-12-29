@@ -402,6 +402,7 @@ mod tests {
             vector["keyFingerprint"].as_str().unwrap()[..9]
         );
     }
+    #[cfg(windows)]
     #[test]
     fn only_our_own_folders_and_downloads_are_removable() {
         std::env::set_var("BEACON_REAL_LOCALAPPDATA", r"C:\Users\x\AppData\Local");
