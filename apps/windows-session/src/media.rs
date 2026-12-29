@@ -1,7 +1,7 @@
 //! Bounded view-only media; desktop requires local consent and visible Stop.
 use crate::encoder::Encoder;
 use crate::renewal::{remaining, Renewals, MAX_AGE_MS};
-use beacon_remote_session::keyframe_requests::{is_keyframe_request, KeyframeRequests};
+use beacon_remote_session::feedback::{is_keyframe_request, Feedback, Path as ViewerPath};
 use futures_util::{SinkExt, StreamExt};
 use rtc::{
     interceptor::Registry,
@@ -1365,9 +1365,10 @@ async fn media_cycle(
     if audio_allowed && desktop {
         engine.register_codec(audio_codec.clone(), RtpCodecKind::Audio)?;
     }
+    let path = ViewerPath::new(7_230_001);
     let registry = register_default_interceptors(Registry::new(), &mut engine)?.with(
         rtc::interceptor::Slot::from(14_000),
-        KeyframeRequests::default(),
+        Feedback::new(path.clone()),
     );
     let config = RTCConfigurationBuilder::new()
         .with_ice_transport_policy(if grant.ice_transport_policy == "relay" {
@@ -1648,6 +1649,7 @@ async fn media_cycle(
     // A viewer that lost the picture asks for a whole one; without that none is sent but the first.
     let keyframe_wanted = Arc::new(AtomicBool::new(false));
     let worker_keyframe = keyframe_wanted.clone();
+    let worker_path = path.clone();
     let requests = track.clone();
     // Ends with this connection.
     let mut keyframe_task = tokio::task::JoinSet::new();
@@ -1759,6 +1761,11 @@ async fn media_cycle(
                 continue;
             }
             backed_up = None;
+            // The line is full: what is on its way arrives sooner if nothing more follows.
+            if worker_path.is_behind(Instant::now()) {
+                std::thread::sleep(Duration::from_millis(8));
+                continue;
+            }
             if let Some(screens) = &capture {
                 let asked = worker_keyframe.load(Ordering::Acquire);
                 if !rest.send(screens.version(), asked, Instant::now()) {
@@ -1808,8 +1815,11 @@ async fn media_cycle(
                 && keyframe_sent.is_none_or(|at| at.elapsed() >= KEYFRAME_GAP)
             {
                 worker_keyframe.store(false, Ordering::Release);
-                keyframe_sent = Some(Instant::now());
-                encoder.force_keyframe();
+                // Asked while the last one is still on its way: the viewer asks again if that does not help.
+                if keyframe_sent.is_none_or(|at| worker_path.is_through(at, Instant::now())) {
+                    keyframe_sent = Some(Instant::now());
+                    encoder.force_keyframe();
+                }
             }
             let encode_started = Instant::now();
             let encoded = match encoder.encode(&nv12, index) {
@@ -1935,7 +1945,8 @@ async fn media_cycle(
     let mut layout_ticks: u32 = 0;
     let result:Result<(),Error> = async {
         let mut tick=tokio::time::interval(Duration::from_millis(100));
-        let mut quality_tick=tokio::time::interval(Duration::from_secs(2));
+        let mut quality_tick=tokio::time::interval(Duration::from_millis(500));
+        let mut quality_reports=0u32;
         let mut controller=crate::adapt::Controller::new(Instant::now());
         let mut answered=false;
         let mut reported_first_packet=false;
@@ -1966,8 +1977,10 @@ async fn media_cycle(
                     if !answered || !connected.load(Ordering::Acquire) {continue;}
                     let now=Instant::now();
                     let busy=f64::from(encode_cost.load(Ordering::Acquire))/1000.0;
-                    let mut next=controller.observe_cost(busy,now);
-                    if next.is_none() {
+                    let mut next=path.take_carried().and_then(|carried| controller.observe_full(carried,now)).or_else(||controller.observe_cost(busy,now));
+                    quality_reports+=1;
+                    // The library's own numbers change every few seconds only.
+                    if next.is_none() && quality_reports.is_multiple_of(4) {
                         if let Ok(Ok(report))=timeout(Duration::from_millis(500),sender.get_stats(now)).await {
                             let reported=report.iter().find_map(|entry| match entry {
                                 webrtc::peer_connection::RTCStatsReportEntry::RemoteInboundRtp(stats)=>Some(crate::adapt::Sample{loss:stats.fraction_lost,rtt:stats.round_trip_time}),

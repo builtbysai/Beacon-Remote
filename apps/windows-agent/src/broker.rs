@@ -13,7 +13,7 @@ use crate::{
     signin_signaling::{Binding, Candidate, Command, Credential, Event, Gate, SignInSignaling},
     HostError,
 };
-use beacon_remote_session::keyframe_requests::is_keyframe_request;
+use beacon_remote_session::feedback::is_keyframe_request;
 use bytes::BytesMut;
 use rtc::media::Sample;
 use std::{

@@ -12,7 +12,7 @@ use crate::{
 };
 use beacon_remote_session::{
     encoder::Encoder,
-    keyframe_requests::{is_keyframe_request, KeyframeRequests},
+    feedback::{is_keyframe_request, Feedback, Path as ViewerPath},
     pixels,
 };
 use rtc::{
@@ -37,7 +37,7 @@ use std::{
     os::windows::io::AsRawHandle,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -356,6 +356,18 @@ const SEND_BUFFER: usize = 1024 * 1024;
 pub(crate) const MAX_LOOKUPS: usize = 4;
 /// How long before an unused connection ends the viewer is asked whether someone is still there.
 const IDLE_WARNING: Duration = Duration::from_secs(60);
+/// The way to the viewer of the connection that is open. The video loop runs on a thread of its own.
+static PATH: Mutex<Option<Arc<ViewerPath>>> = Mutex::new(None);
+fn path() -> Option<Arc<ViewerPath>> {
+    PATH.lock().ok()?.clone()
+}
+fn follow_path() -> Arc<ViewerPath> {
+    let path = ViewerPath::new(SSRC);
+    if let Ok(mut open) = PATH.lock() {
+        *open = Some(path.clone());
+    }
+    path
+}
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// Ends a background task when the connection it serves ends.
 pub(crate) struct AbortOnDrop(pub(crate) tokio::task::JoinHandle<()>);
@@ -872,6 +884,11 @@ fn frames(
                 }
             }
         }
+        // The line is full: what is on its way arrives sooner if nothing more follows.
+        if path().is_some_and(|path| path.is_behind(Instant::now())) {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        }
         // Within a limit, a picture that weighed more than its time is paid for before the next one is taken.
         if rate_limit > 0 && budget.spent(Instant::now()) {
             thread::sleep(Duration::from_millis(5));
@@ -985,13 +1002,18 @@ fn frames(
             && keyframe_sent.is_none_or(|at: Instant| at.elapsed() >= KEYFRAME_GAP)
         {
             KEYFRAME_WANTED.store(false, Ordering::Release);
-            keyframe_sent = Some(Instant::now());
-            encoder.force_keyframe();
-            keyframes_asked += 1;
-            if keyframes_asked.is_power_of_two() {
-                crate::signin_worker::trace(&format!(
-                    "video: keyframe sent on the viewer's request ({keyframes_asked} so far)"
-                ));
+            // Asked while the last one is still on its way: the viewer asks again if that does not help.
+            if keyframe_sent
+                .is_none_or(|at| path().is_none_or(|path| path.is_through(at, Instant::now())))
+            {
+                keyframe_sent = Some(Instant::now());
+                encoder.force_keyframe();
+                keyframes_asked += 1;
+                if keyframes_asked.is_power_of_two() {
+                    crate::signin_worker::trace(&format!(
+                        "video: keyframe sent on the viewer's request ({keyframes_asked} so far)"
+                    ));
+                }
             }
         }
         let encoding = Instant::now();
@@ -1310,7 +1332,7 @@ pub(crate) fn configured_peer(
     engine.register_codec(codec.clone(), RtpCodecKind::Video)?;
     let registry = register_default_interceptors(Registry::new(), &mut engine)?.with(
         rtc::interceptor::Slot::from(14_000),
-        KeyframeRequests::default(),
+        Feedback::new(follow_path()),
     );
     let ice: Vec<_> = ready
         .ice_servers
@@ -1687,6 +1709,7 @@ async fn peer(
                                 signaling.send(Command::Route{relayed:through})?;
                             }
                             if let Some(rate)=relay_rate.as_mut() {
+                                if let Some(carried)=path().and_then(|path|path.take_carried()) {rate.full(carried,Instant::now());}
                                 if let Ok(Some((loss,trip)))=timeout(Duration::from_millis(100),report(&sender)).await {rate.observe(loss,trip,Instant::now());}
                                 let limit=rate.limit();
                                 if RELAY_RATE.swap(limit,Ordering::AcqRel)!=limit {

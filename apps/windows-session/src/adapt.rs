@@ -195,6 +195,18 @@ impl Controller {
         None
     }
 
+    /// The line was full and carried this much: straight to the best picture it can take, not one step at a time.
+    pub fn observe_full(&mut self, carried: u32, now: Instant) -> Option<Tier> {
+        let most = carried / 100 * 85;
+        let fits = TIERS
+            .iter()
+            .position(|tier| tier.bitrate <= most)
+            .unwrap_or(TIERS.len() - 1);
+        (fits > self.tier)
+            .then(|| self.move_to(fits, now))
+            .flatten()
+    }
+
     /// Encoding cost. `busy` is the average share of the frame interval spent converting and
     /// encoding. Above this the computer, not the network, is the limit, so quality steps down
     /// and the controller does not climb back into a tier it cannot sustain.
@@ -375,6 +387,15 @@ mod tests {
         assert!(controller.may_upgrade_for_cost(0.3));
     }
 
+    #[test]
+    fn a_full_line_goes_straight_to_what_it_carries() {
+        let now = Instant::now();
+        let mut control = Controller::new(now);
+        assert_eq!(control.observe_full(8_000_000, now), None, "never up");
+        assert_eq!(control.observe_full(1_000_000, now), Some(TIERS[3]));
+        assert_eq!(control.observe_full(1_000_000, now), None);
+        assert_eq!(control.observe_full(10_000, now), Some(TIERS[4]));
+    }
     #[test]
     fn a_still_screen_is_sent_seldom_and_a_change_at_once() {
         let start = Instant::now();

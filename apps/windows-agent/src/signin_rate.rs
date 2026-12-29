@@ -5,8 +5,10 @@
 //! connection): it gets the same rate, starting at the ceiling, and holds nothing back until trouble is seen.
 use std::time::{Duration, Instant};
 
-/// Below this the picture is not usable, so nothing pushes it lower.
+/// Lost or late packets push the picture no lower than this: some lines lose packets at any rate.
 pub(crate) const FLOOR: u32 = 1_000_000;
+/// A line that was measured to be full can carry less than that.
+const LEAST: u32 = 400_000;
 const CEILING: u32 = 16_000_000;
 /// After a change, the next reports still describe the old rate.
 const HOLD: Duration = Duration::from_secs(3);
@@ -69,6 +71,16 @@ impl RelayRate {
         };
         self.share = share;
     }
+    /// The line was full and carried this much. At most half is given up at once: a short stop on a good Wi-Fi looks the
+    /// same, and the pictures wait until the line is free either way.
+    pub(crate) fn full(&mut self, carried: u32, now: Instant) {
+        let next = (carried / 100 * 85)
+            .max(self.rate / 2)
+            .clamp(LEAST, self.rate.max(LEAST));
+        self.rate = next;
+        self.changed = now;
+        self.good_since = None;
+    }
     /// A report from the viewer: the part of the packets that got lost, and the round trip in seconds.
     pub(crate) fn observe(&mut self, loss: f64, trip: f64, now: Instant) {
         if trip > 0.0 {
@@ -84,7 +96,7 @@ impl RelayRate {
             return;
         }
         let next = if bad {
-            (self.rate / 10 * 7).max(FLOOR)
+            (self.rate / 10 * 7).max(FLOOR.min(self.rate))
         } else if self
             .good_since
             .is_some_and(|since| now.duration_since(since) >= GOOD)
@@ -195,6 +207,23 @@ mod tests {
         }
         assert_eq!(rate.rate(), CEILING);
         assert_eq!(rate.limit(), 0);
+    }
+    #[test]
+    fn a_full_line_halves_until_it_fits_and_loss_alone_goes_no_lower_than_before() {
+        let start = Instant::now();
+        let mut rate = RelayRate::direct(start);
+        for second in 1..=5 {
+            rate.full(700_000, after(start, second));
+        }
+        assert_eq!(rate.limit(), 595_000);
+        rate.full(10_000, after(start, 6));
+        assert_eq!(rate.limit(), LEAST);
+        rate.observe(0.05, 0.01, after(start, 10));
+        assert_eq!(rate.limit(), LEAST);
+        for second in 11..18 {
+            rate.observe(0.0, 0.01, after(start, second));
+        }
+        assert!(rate.limit() > LEAST, "it comes back");
     }
     #[test]
     fn a_direct_connection_that_turns_relayed_keeps_to_the_share() {
