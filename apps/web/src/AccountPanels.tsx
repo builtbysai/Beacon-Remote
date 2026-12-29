@@ -189,6 +189,10 @@ export function activityLabel(action: string) {
       return "Support access given (control)";
     case "support.relationship.revoked":
       return "Support access removed";
+    case "support.administrator.allowed":
+      return "Administrator prompts allowed for a person";
+    case "support.administrator.removed":
+      return "Administrator prompts no longer allowed for a person";
     case "team.member.added":
       return "Team member added";
     case "team.member.changed":

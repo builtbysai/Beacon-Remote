@@ -119,6 +119,11 @@ export const NOTICES = {
     note: "If you gave this access, there is nothing to do.",
     optional: true,
   },
+  "helper-administrator": {
+    title: "Someone can now answer administrator prompts.",
+    subject: "Someone was given administrator access to your device",
+    note: "If you gave this access, there is nothing to do. If not, remove it now.",
+  },
   "computer-added": {
     title: "A device was added.",
     subject: "A device was added to your account",

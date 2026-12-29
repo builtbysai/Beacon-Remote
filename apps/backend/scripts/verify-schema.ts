@@ -165,6 +165,7 @@ try {
       "revoked_at",
       "tools",
       "may_restart",
+      "may_admin",
     ],
     support_invitations: [
       "code_hash",

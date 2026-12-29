@@ -62,6 +62,7 @@ import {
   registerPhoneAlerts,
 } from "./phone-alerts.js";
 import { registerNotifications, reportAvailability } from "./notifications.js";
+import { registerPersonAdministrator } from "./person-administrator.js";
 import { registerPrompts } from "./prompts.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
@@ -370,6 +371,15 @@ export async function createApp(
     guests,
     tell,
     (machineId) => void push?.wake(machineId),
+  );
+  registerPersonAdministrator(
+    app,
+    pool,
+    config.PERSON_ADMINISTRATOR_ENABLED === "true",
+    owner,
+    sameOrigin,
+    fresh,
+    tell,
   );
   registerPush(app, pool, signedByMachine);
 
