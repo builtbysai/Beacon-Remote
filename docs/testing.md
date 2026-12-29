@@ -70,6 +70,14 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 28, virtual PC, `abef870`:** only the files: open 1.6 s after the click, no picture taken after 3 s, 60 MB sent in
+  5.2 s with an equal checksum, Show desktop at once. Locked meanwhile: the lock screen came by itself, and the files again after
+  signing in.
+- **December 28, virtual PC, `d41c17a4`:** crashes on purpose: session program back after 4 s, sign-in service 6 s, desktop
+  app 6 s, availability service 61 s (its second crash that day). Quit and Task Manager keep the app closed.
+- **December 28, virtual PC, `9847963e`:** three files, 240 MB, 12 s without a network in the middle: the list went on by itself,
+  equal checksums. Prompts on the phone: alert after 10 to 12 s, tap to picture 2.4 to 2.6 s, gone from the phone 1 s
+  after an answer at the computer.
 - **December 28, virtual PC, `bbc07a0e` ([PR 357](https://github.com/builtbysai/Beacon-Remote/pull/357), not live):** health, almost-full alert, lock, sign
   out, restart and reconnect passed. Terminal with 300 ms delay: opens in 19 to 35 s at 256 kbit/s, not at all at
   128 kbit/s with 2 % loss.

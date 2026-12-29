@@ -789,7 +789,13 @@ fn video(
                     scope.stop();
                     return Err(ended);
                 }
-                thread::sleep(Duration::from_millis(20));
+                // Each look at the session asks Windows several things: five a second, and a picture wanted again at once.
+                for _ in 0..10 {
+                    if !PICTURE_HIDDEN.load(Ordering::Acquire) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
             }
             continue;
         }
