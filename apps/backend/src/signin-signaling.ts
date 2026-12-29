@@ -265,6 +265,8 @@ export function registerSigninSignaling(
         config,
         context.id,
         context.relay_deadline,
+        // Its own relay user, so that the computer cannot take every place.
+        socket === entry.viewer ? "viewer" : undefined,
       );
       iceServers.push({
         urls: credentials.urls,

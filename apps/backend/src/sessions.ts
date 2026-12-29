@@ -386,6 +386,7 @@ export async function registerSessions(
   );
   const iceServers = stunServers(config);
   const iceTransportPolicy = config.ICE_TRANSPORT_POLICY ?? "all";
+  // The browser is its own relay user: a computer with many network adapters takes every place one user has.
   // `browser`: only replies that go to a browser viewer may carry the TCP/TLS relay list; computers get UDP only.
   function sessionIce(session: Session, variant?: string, browser = false) {
     if (!config.TURN_URLS || !config.TURN_SECRET) return iceServers;
@@ -393,7 +394,7 @@ export async function registerSessions(
       config,
       session.id,
       relayExpiry(session.expires_at ?? new Date(0)),
-      variant,
+      variant ?? (browser ? "viewer" : undefined),
     );
     const credentials = {
       username: relay.username,

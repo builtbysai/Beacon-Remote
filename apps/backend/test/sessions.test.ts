@@ -166,7 +166,12 @@ test(
         assert.deepEqual(relay.urls, [
           "turn:relay.example.test:3478?transport=udp",
         ]);
-        const [expiry, product, session] = relay.username.split(":");
+        const [expiry, product, session, side] = relay.username.split(":");
+        // The browser and the computer are two relay users, each with its own places.
+        assert.equal(
+          side,
+          servers === pending[0]!.iceServers ? undefined : "viewer",
+        );
         assert.equal(product, "beacon-remote");
         assert.equal(session, id);
         assert.ok(
