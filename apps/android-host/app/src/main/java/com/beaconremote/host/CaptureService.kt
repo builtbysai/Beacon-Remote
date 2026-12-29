@@ -89,6 +89,7 @@ class CaptureService : Service() {
             (if (unattended) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) or
                 (if (microphoneOn()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0),
         )
+        HostState.ownCapture = !unattended
         HostState.sharing = true
         HostState.status = "Sharing your screen"
         // Control happens only if the person chose it on the request screen and the accessibility service is on.
@@ -114,6 +115,7 @@ class CaptureService : Service() {
                 HostState.talking = false
                 HostState.refreshNotification = null
                 HostState.sharing = false
+                HostState.ownCapture = false
                 HostState.paused = false
                 HostState.controlling = false
                 HostState.status = "Available"

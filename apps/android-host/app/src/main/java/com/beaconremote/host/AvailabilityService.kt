@@ -20,6 +20,8 @@ import org.json.JSONObject
 object HostState {
     @Volatile var status: String = "Not available"
     @Volatile var sharing: Boolean = false
+    /** The session running now has its own capture, allowed for it by hand. Android ends that one when another starts. */
+    @Volatile var ownCapture: Boolean = false
     @Volatile var paused: Boolean = false
     @Volatile var controlling: Boolean = false
     /** A viewer is talking through the phone's speaker right now. */

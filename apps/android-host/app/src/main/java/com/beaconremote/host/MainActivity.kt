@@ -241,11 +241,14 @@ class MainActivity : Activity() {
     // the app or the phone, so it is offered here once per launch instead of being a setting to choose.
     private var fastAsked = false
     private var audioAsked = false
+    private val fastTask = Runnable { if (!isDestroyed && !isFinishing) resumeFastVideo() }
 
     private fun resumeFastVideo(tapped: Boolean = false) {
         if (tapped) { fastAsked = false; audioAsked = false }
         if (fastAsked || !identity.wantsAvailable || !identity.paired || !identity.unattended || StandingScreen.active) return
         if (Build.VERSION.SDK_INT < 30) return
+        // Not during a session allowed by hand: it would lose its picture. It is offered again afterwards.
+        if (HostState.ownCapture) return
         // Hearing the phone's sound needs Android's audio-capture permission; it is asked for first, then smooth video.
         if (!audioAsked && (tapped || !identity.soundAsked) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             audioAsked = true
@@ -270,7 +273,8 @@ class MainActivity : Activity() {
         setupWaits = false
         continueGuidedSetup()
         finishAccessIfWanted()
-        handler.postDelayed({ if (!isDestroyed && !isFinishing) resumeFastVideo() }, 1200)
+        handler.removeCallbacks(fastTask)
+        handler.postDelayed(fastTask, 1200)
     }
 
     /** A phone that was just paired is reachable at once, or as soon as setup has the notifications allowed. */
@@ -294,6 +298,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         handler.removeCallbacks(refreshTask)
+        // One question at a time: this one waits until the screen is in front again.
+        handler.removeCallbacks(fastTask)
         super.onPause()
     }
 
@@ -700,7 +706,7 @@ class MainActivity : Activity() {
      * once after every restart of the app or the phone. Until then this says so and offers the prompt (review R15).
      */
     private fun smoothVideoCard(): LinearLayout? {
-        if (!identity.wantsAvailable || !identity.unattended || StandingScreen.active || Build.VERSION.SDK_INT < 30 || setupSteps().any { !it.done }) return null
+        if (!identity.wantsAvailable || !identity.unattended || StandingScreen.active || HostState.ownCapture || Build.VERSION.SDK_INT < 30 || setupSteps().any { !it.done }) return null
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = "smooth-video-card"
@@ -1023,6 +1029,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_FAST && HostState.ownCapture) {
+            fastAsked = false
+            return
+        }
         if (requestCode == REQUEST_FAST && resultCode == RESULT_OK && data != null) {
             startForegroundService(
                 Intent(this, StandingCaptureService::class.java)

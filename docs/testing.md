@@ -74,6 +74,9 @@ Different setups: do not compare the numbers with each other.
   ended the session on the computer after 6 s (with control) and 15 s (watching), so the viewer found nothing on its return. Repaired, on the owner's
   word that an approval lasts until the session ends: after 12, 20 and 25 s picture and control were back about 2 s after the line, typing worked, also
   when only new connections got through (Wi-Fi to mobile data). Watching stays watching. Stop at the computer while the viewer is away ends it. Not run: Windows, a phone.
+- **December 29, the first session after setup, virtual phone (Android 16, test build):** the app asked for sound and for smooth video at once, and answering
+  both after somebody was let in ended that session: Android allows one capture at a time. Now one question follows the other, and neither starts
+  a capture while a session allowed by hand runs. Freshly paired and tried both ways: the session stays. The signed app of release `b1781249` updates over the one before and opens.
 - **December 29, files under stress, Linux `b1781249` (virtual), files allowed, no control:** 1 GB while the viewer had no line for 5, 30 and 90 s:
   the same file went on from 26 and 41 %, equal SHA-256. Found and repaired in the page: it stood still for over ten seconds after each return while it read
   everything again (now 3 s to go on, from 51 %), and for half a second at a time while sending (now about 20 ms, 7 % slower). The same name again
