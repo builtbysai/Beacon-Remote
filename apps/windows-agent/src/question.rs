@@ -53,7 +53,8 @@ struct Waiting {
 /// Kept here rather than in the message, so a message from anywhere else asks nothing and points at nothing.
 static WAITING: std::sync::Mutex<Option<Waiting>> = std::sync::Mutex::new(None);
 
-/// Asks inside `window` from another thread and waits for the answer. No when the window is gone.
+/// Asks inside `window` from another thread and waits for the answer. No when the window is gone. Without `accept` it
+/// only tells, and waits until it is closed.
 pub fn ask_from(window: isize, title: &str, body: &str, accept: &str, decline: &str) -> bool {
     *WAITING
         .lock()
@@ -78,7 +79,7 @@ pub unsafe fn answer(window: HWND, scale: f32) -> LRESULT {
         &Question {
             title: &waiting.title,
             body: &waiting.body,
-            accept: Some(&waiting.accept),
+            accept: Some(waiting.accept.as_str()).filter(|label| !label.is_empty()),
             decline: Some(&waiting.decline),
             caution: false,
         },

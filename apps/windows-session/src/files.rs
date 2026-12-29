@@ -438,7 +438,12 @@ static RECEIVED: std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>> =
 /// How long a received file may still be put on the clipboard.
 pub const PASTE_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Whole files this program took and gave: it serves one connection.
+pub static RECEIVED_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static SENT_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn note_received(path: &Path) {
+    RECEIVED_COUNT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     if let Ok(mut received) = RECEIVED.lock() {
         received.retain(|(_, at)| at.elapsed() < PASTE_WINDOW);
         received.push((path.to_path_buf(), std::time::Instant::now()));

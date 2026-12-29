@@ -335,6 +335,8 @@ impl Link {
             more: crate::files_transport::other_extras(shared.extras.load(Ordering::Acquire)),
             recording_active: crate::files::recording(),
             note: wire::clean(&crate::files::note(), 160),
+            received: crate::files::RECEIVED_COUNT.load(Ordering::Acquire),
+            sent: crate::files::SENT_COUNT.load(Ordering::Acquire),
             remaining_ms: shared
                 .deadline()
                 .map(|end| end.saturating_duration_since(Instant::now()).as_millis() as u64),

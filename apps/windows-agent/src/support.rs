@@ -336,6 +336,13 @@ fn forget_run_once() {
 #[cfg(not(windows))]
 fn forget_run_once() {}
 
+/// The identity and everything private to this session, whatever else is kept.
+pub fn forget(root: &Path) {
+    if is_support_root(root) {
+        let _ = fs::remove_dir_all(root.join("data"));
+    }
+}
+
 /// Removes what this temporary client created. The credentials always go; the programs and the downloaded file go
 /// too unless the person chose to keep them. Removal runs in a short detached command once this process exits.
 pub fn cleanup(root: &Path, download: Option<&Path>) -> Result<(), HostError> {
@@ -347,8 +354,7 @@ pub fn cleanup(root: &Path, download: Option<&Path>) -> Result<(), HostError> {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
         .is_none_or(|record| record.remove_programs);
-    // The identity and everything private to this session, whatever else is kept.
-    let _ = fs::remove_dir_all(root.join("data"));
+    forget(root);
     if !remove_programs {
         return Ok(());
     }
