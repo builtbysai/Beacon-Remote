@@ -28,6 +28,14 @@ setting kept on the server would go with a stolen account.
 - A browser hides its local address behind a random name, which Windows looks up on the network. A router that keeps devices apart
   ("guest network", "client isolation") prevents that, and then there is no connection.
 
+## Checked on the virtual PC, December 29, 2026
+
+- Set from the menu, Windows asked, the mark appeared and the site knew within a heartbeat.
+- With it, the owner's connection and one that asks first both came up from the same network; the computer offered its private address
+  and nothing else.
+- Told the viewer's address was one seen from outside, the computer sent it nothing. Without the setting it sent eight packets to the
+  same address, and with the setting it did so again once the address was given as a local one.
+
 ## Not done
 
 Phones as the computer being reached, naming particular networks, and telling people other than the owner about the setting.

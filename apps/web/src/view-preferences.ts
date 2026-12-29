@@ -11,6 +11,8 @@ export type ViewPreferences = {
   touch?: "trackpad" | "direct";
   /** With several displays: all of them in one picture, or one at a time. */
   displays?: "all" | "one";
+  /** Which one that was, on a computer whose displays are numbered. */
+  display?: number;
 };
 
 const key = (machineId: string) => `beacon-remote:view:${machineId}`;
@@ -32,6 +34,8 @@ export function readViewPreferences(
       choices.touch = value.touch;
     if (value.displays === "all" || value.displays === "one")
       choices.displays = value.displays;
+    if (Number.isInteger(value.display) && (value.display as number) >= 0)
+      choices.display = value.display as number;
     return choices;
   } catch {
     return {};
@@ -65,6 +69,21 @@ export function startsWithAllDisplays(machineId: string | undefined): boolean {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(min-width: 900px)").matches
   );
+}
+
+/** What to change the picture to once it is up, so it opens as it was left; null when it is right already. */
+export function openingDisplay(
+  machineId: string | undefined,
+  now: { count: number; index: number; all: boolean; canShowAll: boolean },
+): "all" | number | null {
+  if (now.count < 2) return null;
+  if (now.canShowAll && startsWithAllDisplays(machineId))
+    return now.all ? null : "all";
+  const { displays, display } = readViewPreferences(machineId);
+  // One that is no longer connected is not asked for.
+  if (displays !== "one" || display === undefined || display >= now.count)
+    return null;
+  return !now.all && now.index === display ? null : display;
 }
 
 /** Whether Connect shows all displays of this computer. One that asks each time does so only when that was chosen. */

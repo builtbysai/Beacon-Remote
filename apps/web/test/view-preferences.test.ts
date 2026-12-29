@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  openingDisplay,
   readViewPreferences,
   saveViewPreferences,
   startsWithAllDisplays,
@@ -62,6 +63,16 @@ test("all displays open at once on a wide screen until something else is chosen"
     wide = true;
     saveViewPreferences("d", { displays: "one" });
     assert.equal(startsWithAllDisplays("d"), false);
+
+    const three = { count: 3, index: 0, all: false, canShowAll: true };
+    assert.equal(openingDisplay("new", three), "all");
+    assert.equal(openingDisplay("d", three), null);
+    saveViewPreferences("d", { displays: "one", display: 2 });
+    assert.equal(openingDisplay("d", three), 2);
+    assert.equal(openingDisplay("d", { ...three, index: 2 }), null);
+    // That display was unplugged since.
+    assert.equal(openingDisplay("d", { ...three, count: 2 }), null);
+    assert.equal(openingDisplay("d", { ...three, count: 1 }), null);
   } finally {
     delete (globalThis as { window?: unknown }).window;
   }
