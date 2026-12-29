@@ -4,6 +4,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Mailer } from "./mail.js";
+import { supportRequestHtml } from "./support-request-mail.js";
 
 const MOST_PER_DAY = 100;
 const TOPICS = {
@@ -57,11 +58,18 @@ export function registerContact(
         return reply.code(503).send({ error: "Could not be sent" });
       sent++;
       const first = oneLine(parsed.data.message).slice(0, 60);
+      const subject = `${TOPICS[topic]}: ${first}`;
       try {
         await mailer.send({
           to,
           replyTo: email,
-          subject: `${TOPICS[topic]}: ${first}`,
+          subject,
+          html: supportRequestHtml({
+            subject,
+            message: parsed.data.message,
+            email,
+            details: details ? oneLine(details) : undefined,
+          }),
           text: [
             parsed.data.message,
             "",
