@@ -875,7 +875,6 @@ pub(crate) fn home_only_of(machine: &str) -> bool {
     })
 }
 /// The same for the running service's own computer: its program lies in `<machine>\<version>`.
-#[cfg(feature = "signin-media")]
 pub(crate) fn home_only() -> bool {
     std::env::current_exe()
         .ok()
