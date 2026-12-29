@@ -20,7 +20,9 @@ import {
   signinWakeProofMessage,
 } from "../../../packages/protocol/src/index.js";
 import type { Config } from "./config.js";
+import type { Tell } from "./account-notices.js";
 import {
+  personMayAdminister,
   signinLiveLease as liveLease,
   signinLeaseJoins as leaseJoins,
   signinValidSignature as validSignature,
@@ -41,6 +43,10 @@ const wakeableEndpoint = `(e.enabled AND e.state='unavailable' AND e.worker_read
 const attachableEndpoint = `(e.enabled AND e.state='signed-in' AND e.worker_ready=false
   AND e.console_session_id BETWEEN 1 AND 4294967294 AND e.last_seen_at>now()-interval '15 seconds'
   AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control))`;
+// The owner ($2), or a person they allowed (ADR 0097; $3: this server offers it, $4: the browser's session).
+const mayConnect = `(m.account_id=$2 OR ($3::boolean AND ${personMayAdminister("$2::uuid", "(SELECT viewer_key FROM browser_sessions WHERE token_hash=$4)")}))`;
+// The owner's Connect goes first: for this long after it ended a person's connection, that person cannot come back.
+const OWNER_FIRST_MS = 30_000;
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 async function endLeases(
@@ -90,6 +96,7 @@ export function registerSigninAuthority(
   // Tells an ordinary connection whether its input counts; false when the computer cannot be told.
   tellDriver: (id: string, driving: boolean) => boolean,
   signRemoval: SignRemoval,
+  tell: Tell,
 ) {
   const enabled =
     config.SIGNIN_AUTHORITY_ENABLED === "true" &&
@@ -120,6 +127,30 @@ export function registerSigninAuthority(
     mediaEnabled && !continuity,
     signaling.stopLease,
   );
+  // ADR 0097: whether people the owner allowed connect at all. Off, whatever was open before the restart ends.
+  const people = mediaEnabled && config.PERSON_ADMINISTRATOR_ENABLED === "true";
+  if (!people)
+    app.addHook("onReady", async () => {
+      await pool.query(
+        `UPDATE signin_leases s SET ended_at=now(),ended_reason='invalidated',handoff_expires_at=NULL FROM machines m
+         WHERE m.id=s.machine_id AND m.account_id<>s.account_id AND s.ended_at IS NULL`,
+      );
+    });
+  const browserOf = (request: FastifyRequest) =>
+    digest(request.cookies.remote_session ?? "");
+  const ownerComes = new Map<string, number>();
+  const ownerFirst = (machine: string) => {
+    const until = ownerComes.get(machine);
+    if (until !== undefined && until <= Date.now()) ownerComes.delete(machine);
+    return ownerComes.has(machine);
+  };
+  const endPersons = async (ids: string[]) => {
+    await pool.query(
+      "UPDATE signin_leases SET ended_at=now(),ended_reason='invalidated',handoff_expires_at=NULL WHERE id=ANY($1::uuid[]) AND ended_at IS NULL",
+      [ids],
+    );
+    await signaling.stopLeases(ids);
+  };
   // A viewer's request to raise the password prompt on a locked console. One
   // backend owns each database (deployment.md), so a short in-memory entry is
   // enough; it is a yes/no for the endpoint and never a lease or grant.
@@ -434,37 +465,48 @@ export function registerSigninAuthority(
     }
   });
 
-  app.get("/api/machines/:id/signin-authority", async (request, reply) => {
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    const parsed = pathSchema.safeParse(request.params);
-    if (!parsed.success)
-      return reply.code(400).send({ error: "Invalid computer" });
-    const result = await pool.query(
-      `SELECT e.enabled,e.state,
+  app.get(
+    "/api/machines/:id/signin-authority",
+    viewerPolling,
+    async (request, reply) => {
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const parsed = pathSchema.safeParse(request.params);
+      if (!parsed.success)
+        return reply.code(400).send({ error: "Invalid computer" });
+      const result = await pool.query(
+        `SELECT e.enabled,e.state,
       COALESCE(e.enabled AND e.worker_ready AND e.worker_public_key IS NOT NULL AND e.instance_id IS NOT NULL
         AND e.console_session_id BETWEEN 1 AND 4294967294 AND ${readyState} AND e.last_seen_at>now()-interval '15 seconds'
         AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control),false) AS "endpointReady",
-      COALESCE(${askable},false) AS wakeable
+      COALESCE(${askable},false) AS wakeable,m.account_id=$2 AS mine,
+      EXISTS (SELECT 1 FROM signin_leases l WHERE l.machine_id=m.id AND l.account_id=m.account_id AND l.ended_at IS NULL
+        AND l.expires_at>now()) AS "ownerConnected"
       FROM machines m LEFT JOIN signin_endpoints e ON e.machine_id=m.id
-      WHERE m.id=$1 AND m.account_id=$2 AND m.revoked_at IS NULL AND m.support_link_id IS NULL`,
-      [parsed.data.id, account],
-    );
-    if (!result.rowCount)
-      return reply.code(404).send({ error: "Computer unavailable" });
-    return {
-      enabled: Boolean(result.rows[0].enabled),
-      // A worker on the owner's desktop is, for the viewer, a signed-in computer.
-      state:
-        result.rows[0].state === "owner-desktop"
-          ? "signed-in"
-          : (result.rows[0].state ?? "unavailable"),
-      endpointReady: enabled && result.rows[0].endpointReady,
-      connectable: mediaEnabled && result.rows[0].endpointReady,
-      wakeable: mediaEnabled && Boolean(result.rows[0].wakeable),
-      ...(continuity ? { continuity: true } : {}),
-    };
-  });
+      WHERE m.id=$1 AND ${mayConnect} AND m.revoked_at IS NULL AND m.support_link_id IS NULL`,
+        [parsed.data.id, account, people, browserOf(request)],
+      );
+      if (!result.rowCount)
+        return reply.code(404).send({ error: "Computer unavailable" });
+      // A person waits while the owner is connecting or connected.
+      const yields =
+        !result.rows[0].mine &&
+        (ownerFirst(parsed.data.id) || result.rows[0].ownerConnected);
+      return {
+        enabled: Boolean(result.rows[0].enabled),
+        // A worker on the owner's desktop is, for the viewer, a signed-in computer.
+        state:
+          result.rows[0].state === "owner-desktop"
+            ? "signed-in"
+            : (result.rows[0].state ?? "unavailable"),
+        endpointReady: enabled && !yields && result.rows[0].endpointReady,
+        connectable: mediaEnabled && !yields && result.rows[0].endpointReady,
+        wakeable: mediaEnabled && !yields && Boolean(result.rows[0].wakeable),
+        ...(continuity ? { continuity: true } : {}),
+        ...(yields ? { ownerFirst: true } : {}),
+      };
+    },
+  );
 
   app.post("/api/machines/:id/signin-wake", async (request, reply) => {
     if (request.headers.origin !== config.WEB_ORIGIN)
@@ -485,8 +527,8 @@ export function registerSigninAuthority(
     const endpoint = (
       await pool.query<{ console_session_id: string }>(
         `SELECT e.console_session_id FROM machines m JOIN signin_endpoints e ON e.machine_id=m.id
-         WHERE m.id=$1 AND m.account_id=$2 AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND ${askable}`,
-        [parsed.data.id, account],
+         WHERE m.id=$1 AND ${mayConnect} AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND ${askable}`,
+        [parsed.data.id, account, people, browserOf(request)],
       )
     ).rows[0];
     if (!endpoint) return reply.code(404).send({ error: "Nothing to wake" });
@@ -651,18 +693,28 @@ export function registerSigninAuthority(
           policy_version: number;
           instance_id: string;
           console_session_id: string;
+          owner: string;
+          name: string;
         }>(
-          `SELECT e.version,e.instance_id,e.console_session_id,(SELECT version FROM machine_access WHERE machine_id=m.id) AS policy_version FROM machines m JOIN signin_endpoints e ON e.machine_id=m.id
-         WHERE m.id=$1 AND m.account_id=$2 AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND e.enabled AND e.worker_ready
+          `SELECT e.version,e.instance_id,e.console_session_id,(SELECT version FROM machine_access WHERE machine_id=m.id) AS policy_version,m.account_id AS owner,m.name
+         FROM machines m JOIN signin_endpoints e ON e.machine_id=m.id
+         WHERE m.id=$1 AND ${mayConnect} AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND e.enabled AND e.worker_ready
            AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control)
            AND e.worker_public_key IS NOT NULL
            AND ${readyState} AND e.last_seen_at>now()-interval '15 seconds' FOR UPDATE OF m,e`,
-          [parsed.data.id, account],
+          [parsed.data.id, account, people, browserOf(request)],
         )
       ).rows[0];
       if (!endpoint) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Sign-in endpoint unavailable" });
+      }
+      const person = endpoint.owner !== account;
+      if (person && ownerFirst(parsed.data.id)) {
+        await client.query("ROLLBACK");
+        return reply
+          .code(409)
+          .send({ error: "A controller is already active" });
       }
       await client.query(
         "UPDATE signin_leases SET ended_at=now(),ended_reason='expired' WHERE machine_id=$1 AND ended_at IS NULL AND expires_at<=now()",
@@ -675,6 +727,22 @@ export function registerSigninAuthority(
              >= CASE WHEN viewer_limit>1 THEN viewer_limit ELSE 1 END AS full FROM machines WHERE id=$1`,
         [parsed.data.id],
       );
+      if (busy.rows[0]!.full && !person) {
+        // One at a time, the owner first (ADR 0097): the person's connection ends, and the owner's page, which tries again
+        // by itself, gets the next one.
+        const others = await client.query<{ id: string }>(
+          "SELECT id FROM signin_leases WHERE machine_id=$1 AND ended_at IS NULL AND account_id<>$2",
+          [parsed.data.id, account],
+        );
+        if (others.rowCount) {
+          await client.query("COMMIT");
+          ownerComes.set(parsed.data.id, Date.now() + OWNER_FIRST_MS);
+          await endPersons(others.rows.map((row) => row.id));
+          return reply
+            .code(409)
+            .send({ error: "A controller is already active" });
+        }
+      }
       if (busy.rows[0]!.full) {
         await client.query("ROLLBACK");
         return reply
@@ -709,10 +777,34 @@ export function registerSigninAuthority(
         return reply.code(401).send({ error: "Sign in required" });
       }
       await client.query(
-        "INSERT INTO audit_events(account_id,machine_id,action) VALUES ($1,$2,'signin.lease.requested')",
-        [account, parsed.data.id],
+        "INSERT INTO audit_events(account_id,machine_id,action,actor_account_id) VALUES ($1,$2,'signin.lease.requested',$3)",
+        [endpoint.owner, parsed.data.id, person ? account : null],
       );
+      // A reconnection within half a minute continues the same line of the history (047) and is not told again.
+      const fresh =
+        person &&
+        Boolean(
+          (
+            await client.query(
+              `WITH started AS (SELECT 1 FROM connections WHERE id=$1 AND lease_id=$1)
+               INSERT INTO audit_events(account_id,machine_id,action,actor_account_id)
+               SELECT $2,$3,'support.administrator.connected',$4 FROM started RETURNING id`,
+              [created.rows[0].id, endpoint.owner, parsed.data.id, account],
+            )
+          ).rowCount,
+        );
+      if (!person) ownerComes.delete(parsed.data.id);
       await client.query("COMMIT");
+      if (fresh) {
+        const who = await pool.query<{ email: string }>(
+          "SELECT email FROM accounts WHERE id=$1",
+          [account],
+        );
+        void tell(endpoint.owner, "helper-connected", [
+          who.rows[0]?.email ?? "",
+          endpoint.name,
+        ]);
+      }
       for (const row of untold) await stopDesktop(row.id);
       return {
         id: created.rows[0].id,
@@ -954,12 +1046,14 @@ export function registerSigninAuthority(
         await client.query<{
           remaining: number;
           controller: string;
+          person_key: string | null;
           idle_end: boolean;
           idle_minutes: number | null;
         }>(
           `SELECT
         GREATEST(0,FLOOR(EXTRACT(epoch FROM (LEAST(s.expires_at,s.deadline,b.expires_at,e.last_seen_at+interval '15 seconds')-now()))*1000))::int AS remaining,
         (SELECT email FROM accounts WHERE id=s.account_id) AS controller,
+        CASE WHEN m.account_id<>s.account_id THEN b.viewer_key END AS person_key,
         m.idle_end,m.idle_minutes
         ${leaseJoins} WHERE s.id=$1 AND s.machine_id=$2 AND s.instance_id=$3 AND s.console_session_id=$4 AND ${liveLease}`,
           [
@@ -981,6 +1075,8 @@ export function registerSigninAuthority(
         consoleSessionId: proof.consoleSessionId,
         remainingMillis: lease.remaining,
         controller: lease.controller,
+        // Not the owner: the computer accepts this one browser and only if it approved it for a person (ADR 0097).
+        ...(lease.person_key !== null ? { personKey: lease.person_key } : {}),
         // Only for a computer that knows the field: an older one refuses a reply with anything new in it.
         ...(lease.idle_end ? { idleMinutes: lease.idle_minutes } : {}),
         files: false,

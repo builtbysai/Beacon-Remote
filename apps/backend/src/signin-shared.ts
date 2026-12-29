@@ -1,10 +1,22 @@
 import { createPublicKey, verify } from "node:crypto";
 import type { PoolClient } from "pg";
 
+/**
+ * ADR 0097: whether `account`, in the browser with `key`, may use the owner's kind of connection on computer `m` with
+ * endpoint `e`: the owner allows it now, and the computer itself has approved that browser. Taking either away makes this
+ * false at once.
+ */
+export const personMayAdminister = (account: string, key: string) =>
+  `(m.account_id<>${account} AND EXISTS (SELECT 1 FROM support_relationships r
+    JOIN viewer_browsers v ON v.account_id=r.helper_account_id AND v.viewer_key=${key} AND v.removed_at IS NULL
+    WHERE r.machine_id=m.id AND r.helper_account_id=${account} AND r.may_admin AND r.revoked_at IS NULL AND r.expires_at>now()
+      AND r.team_member_id IS NULL AND r.capability='desktop:control' AND r.tools IS NULL
+      AND v.viewer_key=ANY(COALESCE(e.person_viewers,'{}'))))`;
 // All sign-in entry points re-evaluate the same owner/browser/policy/process
 // boundary. Stored reservations alone never confer permission to connect.
 export const signinLiveLease = `s.ended_at IS NULL AND s.expires_at>now() AND s.deadline>now()
-  AND m.revoked_at IS NULL AND m.account_id=s.account_id AND m.support_link_id IS NULL
+  AND m.revoked_at IS NULL AND (m.account_id=s.account_id OR ${personMayAdminister("s.account_id", "b.viewer_key")})
+  AND m.support_link_id IS NULL
   AND b.account_id=s.account_id AND b.expires_at>now()
   AND p.mode='trusted' AND p.allow_control AND p.version=s.policy_version
   AND e.enabled AND e.worker_ready AND e.worker_public_key IS NOT NULL AND e.last_seen_at>now()-interval '15 seconds'

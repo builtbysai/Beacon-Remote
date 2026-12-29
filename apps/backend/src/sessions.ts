@@ -324,10 +324,11 @@ export async function registerSessions(
     const connections = await pool.query(
       `SELECT c.id, m.name AS "machineName", c.machine_id AS "machineId", m.phone, 'desktop' AS source, 'desktop:control' AS capability,
        CASE WHEN l.id IS NULL THEN 'ended' ELSE 'active' END AS status,
-       c.created_at AS "createdAt", NULL AS "expiresAt", c.ended_at AS "endedAt", true AS direct
+       c.created_at AS "createdAt", NULL AS "expiresAt", c.ended_at AS "endedAt", true AS direct,
+       CASE WHEN c.account_id<>$1 THEN (SELECT email FROM accounts WHERE id=c.account_id) END AS "controller"
        FROM connections c JOIN machines m ON m.id=c.machine_id
        LEFT JOIN signin_leases l ON l.id=c.lease_id AND l.ended_at IS NULL AND l.expires_at>now()
-       WHERE c.account_id=$1 AND ($2::uuid IS NULL OR c.machine_id=$2)
+       WHERE (c.account_id=$1 OR m.account_id=$1) AND ($2::uuid IS NULL OR c.machine_id=$2)
        ORDER BY c.created_at DESC,c.id LIMIT 100`,
       [account, query.data.machineId ?? null],
     );
@@ -1131,11 +1132,16 @@ export async function registerSessions(
     const result = await pool.query(
       `SELECT r.id,m.name AS "machineName",r.capability,oa.email AS "ownerEmail",(r.team_member_id IS NOT NULL) AS team,
               CASE WHEN r.team_member_id IS NULL THEN (extract(epoch FROM r.expires_at)*1000)::bigint END AS "expiresAtMillis",
-              ${interactiveReadySql} AS online
+              ${interactiveReadySql} AS online,
+              CASE WHEN $2::boolean AND r.may_admin AND r.team_member_id IS NULL AND r.capability='desktop:control' AND r.tools IS NULL
+                AND EXISTS (SELECT 1 FROM signin_endpoints e JOIN machine_access p ON p.machine_id=e.machine_id
+                  WHERE e.machine_id=m.id AND e.enabled AND p.mode='trusted' AND p.allow_control)
+                THEN jsonb_build_object('machineId',m.id,'identityKey',rtrim(translate(encode(m.public_key,'base64'),'+/','-_'),'='))
+              END AS administrator
        FROM support_relationships r JOIN machines m ON m.id=r.machine_id JOIN accounts oa ON oa.id=m.account_id
        WHERE r.helper_account_id=$1 AND r.revoked_at IS NULL AND r.expires_at>now() AND m.revoked_at IS NULL
        ORDER BY r.created_at`,
-      [account],
+      [account, config.PERSON_ADMINISTRATOR_ENABLED === "true"],
     );
     return {
       shared: result.rows.map((row) => ({

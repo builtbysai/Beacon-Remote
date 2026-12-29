@@ -188,6 +188,18 @@ impl Viewers {
             .collect()
     }
 
+    /// Whom a connection may be made with. The server says whether it is the owner's (`None`) or a person's, with that
+    /// person's browser; this list decides. The two never mix, so a wrong word from the server lets in nobody new.
+    pub(crate) fn for_connection(&self, person: Option<&str>) -> Result<Vec<String>, HostError> {
+        let Some(person) = person else {
+            return Ok(self.approved());
+        };
+        if !self.people().iter().any(|key| key == person) {
+            return Err("This person's browser is not approved on this computer".into());
+        }
+        Ok(vec![person.to_owned()])
+    }
+
     /// Adds a person's browser on this computer's own authority. One of the owner's stays the owner's.
     pub(crate) fn add_person(&mut self, key: Key) -> Result<(), HostError> {
         if self.removed.contains(&key) || self.approved.contains(&key) {
@@ -260,7 +272,7 @@ impl Viewers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
@@ -286,15 +298,15 @@ mod tests {
             approval,
         }
     }
-    struct Folder(PathBuf);
+    pub(crate) struct Folder(PathBuf);
     impl Folder {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let path =
                 std::env::temp_dir().join(format!("beacon-viewers-{}", uuid::Uuid::new_v4()));
             fs::create_dir(&path).unwrap();
             Self(path)
         }
-        fn open(&self) -> Viewers {
+        pub(crate) fn open(&self) -> Viewers {
             let sid = crate::availability::current_sid().unwrap();
             let acl = format!("O:{sid}G:{sid}D:P(A;;FA;;;{sid})");
             Viewers::open_with_acl(&self.0, COMPUTER, &acl).unwrap()
@@ -402,6 +414,26 @@ mod tests {
         folder.open().add_person(raw(&person)).unwrap();
         assert!(folder.open().add_person(raw(&friend)).is_err());
         assert!(is_state_name(&file_name(&raw(&person), Mark::Person)));
+    }
+
+    #[test]
+    fn a_connection_is_the_owners_or_one_persons_and_never_both() {
+        let folder = Folder::new();
+        let [owner, person, other] = [1, 2, 3].map(|seed| SigningKey::from_bytes(&[seed; 32]));
+        let mut viewers = folder.open();
+        viewers.add_local(raw(&owner)).unwrap();
+        viewers.add_person(raw(&person)).unwrap();
+        assert_eq!(viewers.for_connection(None).unwrap(), [text(&owner)]);
+        assert_eq!(
+            viewers.for_connection(Some(&text(&person))).unwrap(),
+            [text(&person)]
+        );
+        // The server cannot pass the owner's browser, one nobody approved here, or nonsense off as a person's.
+        for wrong in [text(&owner), text(&other), String::new(), "*".into()] {
+            assert!(viewers.for_connection(Some(&wrong)).is_err());
+        }
+        viewers.drop_person(raw(&person)).unwrap();
+        assert!(viewers.for_connection(Some(&text(&person))).is_err());
     }
 
     #[test]

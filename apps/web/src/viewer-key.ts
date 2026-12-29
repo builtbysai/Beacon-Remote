@@ -134,6 +134,8 @@ export type Browsers = {
     lastUsedAt: string;
   }[];
   machines: BrowserMachine[];
+  /** Somebody else's computers this person may administer, with which of their browsers it approved (ADR 0097). */
+  shared: { id: string; approved: string[] }[];
 };
 
 /**

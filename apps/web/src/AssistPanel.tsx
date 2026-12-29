@@ -4,8 +4,12 @@ import type { ViewGrant } from "./LiveView.js";
 import { SupportSessions } from "./SupportSessions.js";
 import { useSessionRequest, type SharedAccess } from "./useSessionRequest.js";
 
+/** A computer of somebody else that this person may use the owner's way (ADR 0097). */
+export type Administered = { id: string; name: string; identityKey: string };
+
 export function AssistPanel({
   onClaimed,
+  onAdminister,
   sessionActive = false,
 }: {
   onClaimed: (
@@ -13,6 +17,8 @@ export function AssistPanel({
     name: string,
     shared?: SharedAccess,
   ) => boolean | void;
+  /** Opens the connection; a text says why it cannot now. */
+  onAdminister: (machine: Administered) => Promise<string | null>;
   sessionActive?: boolean;
 }) {
   const [code, setCode] = useState("");
@@ -28,6 +34,7 @@ export function AssistPanel({
         ownerEmail: string;
         team: boolean;
         online: boolean;
+        administrator: { machineId: string; identityKey: string } | null;
       }[]
     | null
   >(null);
@@ -75,6 +82,17 @@ export function AssistPanel({
             ? "That device needs to update Beacon Remote first."
             : "Could not connect. It may be offline.",
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function administer(machine: Administered) {
+    if (busy || sessionActive) return;
+    setBusy(true);
+    setError("");
+    try {
+      setError((await onAdminister(machine)) ?? "");
     } finally {
       setBusy(false);
     }
@@ -220,6 +238,27 @@ export function AssistPanel({
                           }
                         >
                           Control
+                        </button>
+                      )}
+                      {entry.administrator && (
+                        <button
+                          className="secondary"
+                          title="Also shows administrator prompts and the lock screen. The owner is told."
+                          disabled={
+                            busy ||
+                            connection.pending ||
+                            sessionActive ||
+                            sharedError
+                          }
+                          onClick={() =>
+                            void administer({
+                              id: entry.administrator!.machineId,
+                              identityKey: entry.administrator!.identityKey,
+                              name: entry.machineName,
+                            })
+                          }
+                        >
+                          Administrator
                         </button>
                       )}
                     </span>
