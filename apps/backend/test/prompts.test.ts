@@ -233,6 +233,11 @@ test(
       await wants(other, "3 minutes");
       assert.deepEqual([await onPhone(), await bell()], [[], []]);
       const person = await wants(other);
+      // The computer has it on its screen from here on.
+      await pool.query(
+        "UPDATE view_sessions SET status='connecting' WHERE id=$1",
+        [person],
+      );
       knocks.length = 0;
       await promptPhones(pool, push);
       assert.deepEqual(knocks, [true]);
@@ -244,7 +249,7 @@ test(
         (await bell()).map(({ id, publisher }) => [id, publisher]),
         [[person, "See and control"]],
       );
-      await pool.query("UPDATE view_sessions SET status='denied' WHERE id=$1", [
+      await pool.query("UPDATE view_sessions SET status='active' WHERE id=$1", [
         person,
       ]);
       await promptPhones(pool, push);

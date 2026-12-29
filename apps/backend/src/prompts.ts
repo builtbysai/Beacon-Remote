@@ -21,7 +21,7 @@ export const openPrompts = `(SELECT id,machine_id,'windows' AS kind,program,publ
   UNION ALL SELECT s.id,s.machine_id,'person',CASE WHEN h.guest_expires_at IS NOT NULL THEN 'Guest' ELSE h.email END,
       CASE WHEN s.capability='desktop:control' THEN 'See and control' ELSE 'See the screen' END,s.created_at
     FROM view_sessions s JOIN accounts h ON h.id=s.account_id
-    WHERE s.status='requested' AND s.approval<>'policy' AND s.account_id<>(SELECT account_id FROM machines WHERE id=s.machine_id)
+    WHERE s.status IN ('requested','connecting') AND s.approval<>'policy' AND s.account_id<>(SELECT account_id FROM machines WHERE id=s.machine_id)
       AND s.created_at>now()-interval '119 seconds' AND s.created_at<now()-interval '8 seconds'
   ) q JOIN machines c ON c.id=q.machine_id AND c.revoked_at IS NULL AND c.support_link_id IS NULL
   AND EXISTS (SELECT 1 FROM signin_endpoints s WHERE s.machine_id=c.id AND s.enabled)
