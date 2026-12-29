@@ -2,6 +2,9 @@
 //! `viewer-<key>.approved`, and `viewer-<key>.removed` once it was taken off. A removal is never undone by an approval, so
 //! an old signed approval cannot bring a browser back. The server can deliver approvals and removals; only a browser
 //! already on this list can sign an approval.
+//!
+//! `viewer-<key>.person` is the browser of somebody the owner allows (ADR 0097). It can approve nobody and no approval
+//! turns it into one of the owner's. Nothing lets it in yet: that waits for the security review.
 use crate::{signin_files, HostError};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use beacon_remote_core::peer_identity::{self, ViewerApproval};
@@ -20,6 +23,7 @@ type Key = [u8; 32];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mark {
     Approved,
+    Person,
     Removed,
 }
 
@@ -37,6 +41,7 @@ fn file_name(key: &Key, mark: Mark) -> String {
     }
     name.push_str(match mark {
         Mark::Approved => ".approved",
+        Mark::Person => ".person",
         Mark::Removed => ".removed",
     });
     name
@@ -46,6 +51,8 @@ fn parse_name(name: &str) -> Option<(Key, Mark)> {
     let rest = name.strip_prefix("viewer-")?;
     let (hex, mark) = if let Some(hex) = rest.strip_suffix(".approved") {
         (hex, Mark::Approved)
+    } else if let Some(hex) = rest.strip_suffix(".person") {
+        (hex, Mark::Person)
     } else {
         (rest.strip_suffix(".removed")?, Mark::Removed)
     };
@@ -81,6 +88,7 @@ pub(crate) struct Viewers {
     acl: String,
     endpoint: String,
     approved: BTreeSet<Key>,
+    people: BTreeSet<Key>,
     removed: BTreeSet<Key>,
 }
 
@@ -95,6 +103,7 @@ impl Viewers {
             acl: acl.to_owned(),
             endpoint: endpoint.to_owned(),
             approved: BTreeSet::new(),
+            people: BTreeSet::new(),
             removed: BTreeSet::new(),
         };
         for entry in fs::read_dir(folder)? {
@@ -111,6 +120,10 @@ impl Viewers {
                 Mark::Approved => {
                     signin_files::read(&entry.path(), acl, 0)?;
                     viewers.approved.insert(key);
+                }
+                // Only ever lowers what a key may do, so it counts whoever wrote it.
+                Mark::Person => {
+                    viewers.people.insert(key);
                 }
             }
         }
@@ -129,10 +142,15 @@ impl Viewers {
         &self.endpoint
     }
 
-    /// The keys the worker may accept, URL-safe base64.
+    fn is_owners(&self, key: &Key) -> bool {
+        self.approved.contains(key) && !self.people.contains(key) && !self.removed.contains(key)
+    }
+
+    /// The keys the worker may accept, URL-safe base64. A person's is not among them (ADR 0097).
     pub(crate) fn approved(&self) -> Vec<String> {
         self.approved
-            .difference(&self.removed)
+            .iter()
+            .filter(|key| self.is_owners(key))
             .map(|key| URL_SAFE_NO_PAD.encode(key))
             .collect()
     }
@@ -141,6 +159,11 @@ impl Viewers {
     pub(crate) fn add_local(&mut self, key: Key) -> Result<(), HostError> {
         if self.removed.contains(&key) {
             return Err("This browser was removed here; it needs a new key to be approved".into());
+        }
+        if self.people.contains(&key) {
+            return Err(
+                "This browser belongs to somebody else you allowed; remove it first".into(),
+            );
         }
         if self.approved.contains(&key) {
             return Ok(());
@@ -162,10 +185,7 @@ impl Viewers {
         let refused = || HostError::from("Browser approval refused");
         let approver = key(&delivered.approver).ok_or_else(refused)?;
         let viewer = key(&delivered.approval.viewer_key).ok_or_else(refused)?;
-        if delivered.approval.endpoint_key != self.endpoint
-            || !self.approved.contains(&approver)
-            || self.removed.contains(&approver)
-        {
+        if delivered.approval.endpoint_key != self.endpoint || !self.is_owners(&approver) {
             return Err(refused());
         }
         peer_identity::verify_approval(
@@ -294,6 +314,42 @@ mod tests {
                 .accept(&approve(&second, &third, COMPUTER), NOW)
                 .is_err());
         }
+    }
+
+    #[test]
+    fn a_persons_browser_adds_nobody_and_never_becomes_the_owners() {
+        let folder = Folder::new();
+        let [owner, person, friend] = [1, 2, 3].map(|seed| SigningKey::from_bytes(&[seed; 32]));
+        let mark = |key: &SigningKey| folder.0.join(file_name(&raw(key), Mark::Person));
+        folder.open().add_local(raw(&owner)).unwrap();
+        fs::write(mark(&person), b"").unwrap();
+        for _ in 0..2 {
+            let mut viewers = folder.open();
+            assert_eq!(viewers.approved(), [text(&owner)], "not let in yet");
+            assert!(viewers
+                .accept(&approve(&person, &friend, COMPUTER), NOW)
+                .is_err());
+            // Neither the person themself, nor the owner's browser, nor this computer lifts the mark.
+            assert!(viewers
+                .accept(&approve(&person, &person, COMPUTER), NOW)
+                .is_err());
+            assert!(viewers
+                .accept(&approve(&owner, &person, COMPUTER), NOW)
+                .is_err());
+            assert!(viewers.add_local(raw(&person)).is_err());
+        }
+        // A key with both marks counts as the person's.
+        folder.open().add_local(raw(&friend)).unwrap();
+        fs::write(mark(&friend), b"").unwrap();
+        let mut viewers = folder.open();
+        assert_eq!(viewers.approved(), [text(&owner)]);
+        let other = SigningKey::from_bytes(&[4; 32]);
+        assert!(viewers
+            .accept(&approve(&friend, &other, COMPUTER), NOW)
+            .is_err());
+        viewers.remove(raw(&person)).unwrap();
+        assert!(folder.open().add_local(raw(&person)).is_err());
+        assert!(is_state_name(&file_name(&raw(&person), Mark::Person)));
     }
 
     #[test]
