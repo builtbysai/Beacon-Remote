@@ -66,9 +66,8 @@ Next step: go through the site once on a real iPhone or iPad.
 
 Exists on paper: [self-hosting](../self-hosting.md) with set-up, first account, backup, restore, update and way back. Trying it
 showed that it had fallen behind: the website's image could not be built, and its rules blocked the tunnel, recordings, camera
-and microphone. Both are fixed, and a test keeps them equal to the live site. The set-up command and the Compose file check out. Missing:
+and microphone. The unattended connection could not be switched on. All of this is fixed, and a test keeps the site equal to the live one. The set-up command and the Compose file check out. Missing:
 
-- the unattended connection: its two switches (`SIGNIN_AUTHORITY_ENABLED`, `SIGNIN_MEDIA_ENABLED`) are not in the self-hosted settings;
 - a full run on a clean server, start to finish, recorded;
 - an installer and a support program that take the server's address without a build of their own. The installer from the account
   ([0107](../decisions/0107-an-installer-that-adds-the-computer.md)) could carry it;

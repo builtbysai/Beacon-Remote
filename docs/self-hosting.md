@@ -52,6 +52,20 @@ Without email, accounts are invitation-only and password recovery is by an opera
 email recovery, set `RESEND_API_KEY`, `MAIL_FROM` and `PUBLIC_SIGNUP=true` in `.env`, then `./beaconctl up` again. Any other
 mail provider needs a code change; none is built in.
 
+## Connecting when nobody is there (optional)
+
+Off at first: somebody at the computer allows each connection. To let your own computers answer unattended, also locked or
+signed out, add these to `.env` and run `./beaconctl up` again. Each computer still has to be set up for it on the spot
+([unattended access](unattended-access.md)).
+
+```
+SIGNIN_AUTHORITY_ENABLED=true
+SIGNIN_MEDIA_ENABLED=true
+```
+
+`CONTACT_TO` is the address the contact form writes to; it needs email. `PUSH_KEY` wakes phones; it needs a Firebase project and an
+Android app of your own.
+
 ## Backups, restore, updates
 
 ```bash
