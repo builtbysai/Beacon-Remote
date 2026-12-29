@@ -19,6 +19,7 @@ object Alerts {
     private const val DEVICES = "alert-devices"
     private const val PEOPLE = "alert-people"
     private const val FILES = "files"
+    private const val PROMPTS = "windows-prompts"
 
     /** Shows everything that waits. Off the main thread; a failure leaves it waiting on the server. */
     @Synchronized
@@ -26,11 +27,48 @@ object Alerts {
         var shown = emptyList<String>()
         // Asking again confirms the ones just shown. A few rounds are plenty; more comes with the next presence.
         repeat(4) {
-            val waiting = Api.alerts(identity, shown, binding)
+            val found = Api.alerts(identity, shown, binding)
+            prompts(context, binding, found.prompts)
+            val waiting = found.alerts
             if (waiting.isEmpty()) return
             channels(context)
             waiting.forEach { notify(context, binding, it) }
             shown = waiting.map { it.id }
+        }
+    }
+
+    /**
+     * Shows exactly the prompts that are open (ADR 0103): one that was answered at the computer, or closed, goes. Without
+     * a word from the server each goes by itself, a little after Windows gives up on it.
+     */
+    private fun prompts(context: Context, binding: AccessBinding, open: List<Api.Prompt>) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val ids = open.map { it.id }.toSet()
+        manager.activeNotifications.filter { it.id == PROMPT && it.tag !in ids }.forEach { manager.cancel(it.tag, PROMPT) }
+        if (open.isEmpty()) return
+        manager.createNotificationChannel(NotificationChannel(PROMPTS, "Windows asks for permission", NotificationManager.IMPORTANCE_HIGH))
+        for (prompt in open) {
+            // The website asks for a sign-in first, and connects only while the prompt is open. The answer is given there.
+            val page = Intent(Intent.ACTION_VIEW, Uri.parse("${binding.server}/#answer=${prompt.id}"))
+            val tap = PendingIntent.getActivity(context, prompt.id.hashCode(), page, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val title = "Windows asks for permission"
+            val locked = NotificationCompat.Builder(context, PROMPTS).setSmallIcon(R.drawable.ic_stat_beacon).setContentTitle("Beacon Remote").setContentText(title).build()
+            manager.notify(
+                prompt.id,
+                PROMPT,
+                NotificationCompat.Builder(context, PROMPTS)
+                    .setSmallIcon(R.drawable.ic_stat_beacon)
+                    .setContentTitle(title)
+                    .setContentText(listOf(prompt.computer, prompt.program, prompt.publisher).filter { it.isNotEmpty() }.joinToString(" · "))
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(locked)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setOnlyAlertOnce(true)
+                    .setTimeoutAfter(125_000)
+                    .setContentIntent(tap)
+                    .setAutoCancel(true)
+                    .build(),
+            )
         }
     }
 
@@ -102,4 +140,5 @@ object Alerts {
 
     private const val ALERT = 4
     private const val FILE = 5
+    private const val PROMPT = 6
 }

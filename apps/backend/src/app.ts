@@ -58,9 +58,11 @@ import { createPush, readPushKey, registerPush, type Push } from "./push.js";
 import {
   alertPhones,
   alertsWait,
+  promptPhones,
   registerPhoneAlerts,
 } from "./phone-alerts.js";
 import { registerNotifications, reportAvailability } from "./notifications.js";
+import { registerPrompts } from "./prompts.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
 import { createGoogle, type Google } from "./google.js";
@@ -294,7 +296,15 @@ export async function createApp(
     if (push) void alertPhones(pool, push).catch(() => undefined);
   }, 60 * 1000);
   availabilityTimer.unref();
-  app.addHook("onClose", async () => clearInterval(availabilityTimer));
+  // A computer that fell silent, or its owner connecting, says nothing by itself.
+  const promptTimer = setInterval(() => {
+    if (push) void promptPhones(pool, push).catch(() => undefined);
+  }, 15 * 1000);
+  promptTimer.unref();
+  app.addHook("onClose", async () => {
+    clearInterval(availabilityTimer);
+    clearInterval(promptTimer);
+  });
   registerEventLog(app, pool, owner, sameOrigin);
   registerContact(app, mailer, config.CONTACT_TO, sameOrigin);
   const signup = registerSignup(
@@ -376,6 +386,12 @@ export async function createApp(
     signRemoval,
   );
   registerViewerBrowsers(app, pool, owner, sameOrigin, signin.stopLeases, tell);
+  registerPrompts(
+    app,
+    pool,
+    signin.mediaEnabled,
+    async (account) => push && promptPhones(pool, push, account),
+  );
   registerSessionPeople(app, pool, accountOrGuest, sameOrigin, {
     controlEnabled: sessionRequests.controlEnabled,
     tellDriver: (person, driving) =>

@@ -3978,6 +3978,28 @@ label {
 .notifications-list {
   width: min(360px, calc(100vw - 24px));
 }
+.account-popover .prompt-waiting {
+  display: grid;
+  gap: 2px;
+  width: calc(100% - 24px);
+  margin: 4px 12px 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-wash);
+  font-size: 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.prompt-waiting span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.prompt-waiting .prompt-open {
+  margin-top: 4px;
+  color: var(--accent-text);
+  font-weight: 600;
+}
 .notifications-list h2,
 .notifications-list > p {
   margin: 0;

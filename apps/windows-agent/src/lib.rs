@@ -72,6 +72,8 @@ mod signin_media;
 mod signin_pixels;
 mod signin_privacy;
 #[cfg(windows)]
+mod signin_prompt;
+#[cfg(windows)]
 mod signin_rate;
 mod signin_relay;
 #[cfg(windows)]

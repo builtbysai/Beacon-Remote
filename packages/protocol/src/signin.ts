@@ -183,6 +183,34 @@ export function signinWakeProofMessage(
 ): string {
   return `beacon-remote:signin-wake:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${b.consoleSessionId}`;
 }
+/** One line, so that it cannot stand for the next one in what is signed. */
+const line = z
+  .string()
+  .max(120)
+  .regex(/^[^\r\n]*$/);
+// The sign-in service says that a Windows prompt waits on the owner's desktop, or that none does (ADR 0103). What
+// Windows says about the program goes along; no picture, no path and no answer.
+export const signinPromptProof = z
+  .object({
+    ...signed,
+    prompt: z
+      .strictObject({
+        id: z.uuid(),
+        program: line,
+        publisher: line,
+      })
+      .nullable(),
+  })
+  .strict();
+export function signinPromptMessage(
+  b: z.infer<typeof signinPromptProof>,
+): string {
+  return `beacon-remote:signin-prompt:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${
+    b.prompt
+      ? `${b.prompt.id}\n${b.prompt.program}\n${b.prompt.publisher}`
+      : "none"
+  }`;
+}
 export function signinLeaseProofMessage(
   b: z.infer<typeof signinLeaseProof>,
 ): string {
