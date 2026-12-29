@@ -28,6 +28,7 @@ import { PowerActions } from "./PowerActions.js";
 import { SignInAccess } from "./SignInAccess.js";
 import { Character, toneFor } from "./Characters.js";
 import { hostReturning } from "./computer-status.js";
+import { changeLabel, type Timeline, whyGone } from "./timeline.js";
 import { whyAway } from "./trouble.js";
 import { useSheet, useSlidingPill, useSmoothHeight } from "./motion.js";
 
@@ -185,6 +186,32 @@ export function ComputerInspector({
   } | null>(null);
   const [historyError, setHistoryError] = useState("");
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [timeline, setTimeline] = useState<Timeline | null>(null);
+  // Again whenever its state changes, and when the history is opened or refreshed.
+  useEffect(() => {
+    if (machine.phone || machine.revokedAt) return;
+    let disposed = false;
+    api<Timeline>(`machines/${machine.id}/timeline`)
+      .then((found) => {
+        if (!disposed) setTimeline(found);
+      })
+      .catch(() => {
+        // The plain advice stays.
+        if (!disposed) setTimeline(null);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [
+    machine.id,
+    machine.phone,
+    machine.revokedAt,
+    machine.online,
+    machine.bootState,
+    historyOpen,
+    historyRefresh,
+  ]);
+  const gone = stale ? "" : whyGone(machine, timeline);
   const unavailable =
     stale && !machine.revokedAt
       ? "Status unavailable. Refresh before connecting."
@@ -586,8 +613,11 @@ export function ComputerInspector({
         </div>
         {unavailable && (
           <p className="inspector-availability" role="status">
-            {unavailable}
+            {machine.bootState || !gone ? unavailable : gone}
           </p>
+        )}
+        {machine.bootState && gone && (
+          <p className="inspector-availability">{gone}</p>
         )}
         {onRequestSignIn && !machine.revokedAt && (
           <SignInAccess
@@ -833,6 +863,21 @@ export function ComputerInspector({
                       </ul>
                     ) : (
                       <p className="note">No activity yet.</p>
+                    )}
+                    {Boolean(timeline?.changes.length) && (
+                      <>
+                        <h3>Last seven days</h3>
+                        <ul className="timeline">
+                          {timeline!.changes.slice(0, 10).map((change) => (
+                            <li key={change.at + change.state}>
+                              <strong>{changeLabel(change.state)}</strong>
+                              <time dateTime={change.at}>
+                                {when(change.at)}
+                              </time>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
                     )}
                     <h3>Recent sessions</h3>
                     {!history.sessionsAvailable ? (

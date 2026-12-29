@@ -4,6 +4,7 @@ import { createPublicKey, verify } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { machinePolling } from "./machine-polling.js";
+import { noteChanges } from "./timeline.js";
 import {
   bootBinding,
   bootBindingMessage,
@@ -109,10 +110,12 @@ export function registerBootAvailability(
         public_key: Buffer;
         revoked_at: Date | null;
         uninstall_requested_at: Date | null;
+        changed: boolean;
       }>(
-        `SELECT a.public_key,m.revoked_at,m.uninstall_requested_at FROM machines m JOIN boot_agents a ON a.machine_id=m.id
+        `SELECT a.state<>$2 OR a.state_since IS NULL OR COALESCE(a.last_seen_at<now()-interval '45 seconds',true) AS changed,
+          a.public_key,m.revoked_at,m.uninstall_requested_at FROM machines m JOIN boot_agents a ON a.machine_id=m.id
         WHERE m.id=$1 AND m.support_link_id IS NULL FOR UPDATE OF m`,
-        [b.machineId],
+        [b.machineId, b.state],
       );
       const raw = result.rows[0]?.public_key;
       const key =
@@ -166,14 +169,16 @@ export function registerBootAvailability(
         return reply.code(409).send({ error: "Presence rejected" });
       }
       await client.query(
-        "UPDATE boot_agents SET last_seen_at=now(),state=$2 WHERE machine_id=$1",
-        [b.machineId, b.state],
+        "UPDATE boot_agents SET last_seen_at=now(),state=$2,state_since=CASE WHEN $3 THEN now() ELSE state_since END WHERE machine_id=$1",
+        [b.machineId, b.state, result.rows[0]!.changed],
       );
       await client.query(
         "DELETE FROM heartbeat_nonces WHERE machine_id=$1 AND received_at<now()-interval '2 minutes'",
         [b.machineId],
       );
       await client.query("COMMIT");
+      if (result.rows[0]!.changed)
+        void noteChanges(pool, b.machineId).catch(() => undefined);
       return { ok: true }; // No access policy, commands, credentials, or session tokens.
     } catch (error) {
       await client.query("ROLLBACK");
