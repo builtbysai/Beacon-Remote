@@ -2065,7 +2065,8 @@ export function LiveView({
         )}
         {transfer && (
           <span role="status" className="viewer-transfer">
-            {transferLine(transfer, jobs)}
+            {/* An ended session does not come back, and its list neither. */}
+            {transferLine(transfer, ended ? [] : jobs)}
             {othersWaiting > 0 && ` · ${othersWaiting} more waiting`}
             {transfer.status === "interrupted" && (
               <button
