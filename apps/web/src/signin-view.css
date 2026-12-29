@@ -190,6 +190,9 @@
   stroke-linecap: round;
 }
 /* On a phone the bars lie over the picture, and would lie over the terminal's own buttons and keys. */
+.live-view.phone.files-front .viewer-toolbar,
+.live-view.phone.files-front .viewer-rail,
+.live-view.phone.files-front .viewer-handle,
 .live-view.phone.terminal-front .viewer-toolbar,
 .live-view.phone.terminal-front .viewer-rail,
 .live-view.phone.terminal-front .viewer-handle {

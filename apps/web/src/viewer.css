@@ -1534,6 +1534,22 @@
   height: 4px;
   accent-color: var(--v-accent);
 }
+/* Only the files, no desktop (ADR 0104). */
+.live-view.files-front .files-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  width: auto;
+  border: 0;
+}
+.live-view.files-front .files-panel > * {
+  width: min(720px, 100%);
+  margin-inline: auto;
+}
+.live-view .files-alone {
+  display: flex;
+  gap: 8px;
+}
 @media (max-width: 800px) {
   .live-view .files-panel {
     position: absolute;

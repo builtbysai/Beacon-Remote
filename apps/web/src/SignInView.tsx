@@ -99,7 +99,7 @@ export function SignInView({
   onClose,
   onDesktop,
   onSignedIn,
-  startWithTerminal = false,
+  startWith,
   minimized = false,
   onMinimize,
   onState,
@@ -114,8 +114,8 @@ export function SignInView({
   // Windows signed in but the sign-in service could not hand its connection over: open the desktop the ordinary
   // way (this view stays on screen with its last picture until the desktop shows).
   onSignedIn?: () => void;
-  /** Open a terminal instead of the picture once Windows is signed in (ADR 0080). */
-  startWithTerminal?: boolean;
+  /** Open a terminal (ADR 0080) or the files (ADR 0104) instead of the picture once Windows is signed in. */
+  startWith?: "terminal" | "files";
   /** Out of sight while the person does something else; the connection goes on. */
   minimized?: boolean;
   onMinimize?: () => void;
@@ -320,7 +320,9 @@ export function SignInView({
   const [driveReady, setDriveReady] = useState(false);
   // Everything copied, both ways, one file at a time. It waits while the connection is away and then carries on.
   const { queue, jobs } = useFileQueue();
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(startWith === "files");
+  // ADR 0104: only the files, and no picture until the person asks for the desktop.
+  const [filesAlone, setFilesAlone] = useState(startWith === "files");
   const sendDropped = (data: DataTransfer) => {
     droppedFiles(data)
       .then((list) => queue.current?.add(sendCopies(list, () => files.current)))
@@ -516,11 +518,11 @@ export function SignInView({
   // ADR 0080: a terminal over the picture. It stays open while the picture is shown, and is asked for again on a new
   // connection.
   const [terminalOffered, setTerminalOffered] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(startWithTerminal);
+  const [terminalOpen, setTerminalOpen] = useState(startWith === "terminal");
   // While it connects, so that a slow connection does not wait for one after the other.
   useEffect(() => {
-    if (startWithTerminal) void loadTerminal().catch(() => undefined);
-  }, [startWithTerminal]);
+    if (startWith === "terminal") void loadTerminal().catch(() => undefined);
+  }, [startWith]);
   const [terminalShown, setTerminalShown] = useState(true);
   const [terminalClient, setTerminalClient] = useState<TerminalClient | null>(
     null,
@@ -611,7 +613,8 @@ export function SignInView({
   }, [portsOffered, tunnelsWanted, ports]);
   // At the lock and sign-in screens the picture shows, so that the person can sign in.
   const terminalInFront = terminalOpen && terminalShown && showingDesktop;
-  const pictureBehind = terminalInFront || minimized;
+  const filesInFront = filesAlone && showingDesktop;
+  const pictureBehind = terminalInFront || filesInFront || minimized;
   useEffect(() => {
     // Said either way: the connection may have begun without the picture.
     if (terminalOffered)
@@ -620,7 +623,8 @@ export function SignInView({
       );
   }, [terminalOffered, pictureBehind]);
   const beginsBehind = useRef(false);
-  beginsBehind.current = (terminalOpen && terminalShown) || minimized;
+  beginsBehind.current =
+    (terminalOpen && terminalShown) || filesAlone || minimized;
   // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
   const [cameraOffered, setCameraOffered] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -1437,7 +1441,7 @@ export function SignInView({
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${terminalInFront && !ended ? " terminal-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${terminalInFront && !ended ? " terminal-front" : ""}${filesInFront && !ended ? " files-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
       data-state={state}
       aria-hidden={minimized}
@@ -2025,8 +2029,20 @@ export function SignInView({
             </Suspense>
           )}
         </div>
-        {filesOpen && !ended && (
+        {filesOpen && !ended && (!filesAlone || filesInFront) && (
           <FileManager
+            alone={
+              filesAlone
+                ? {
+                    onShowDesktop: () => {
+                      setFilesAlone(false);
+                      setFilesOpen(false);
+                      video.current?.focus({ preventScroll: true });
+                    },
+                    onEnd: close,
+                  }
+                : undefined
+            }
             sender={() => files.current}
             canSend={fileReady}
             onAskToSend={
