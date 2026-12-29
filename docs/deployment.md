@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                                 | Version                                                                             | Since                        |
 | ------------------------------------ | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server                   | `1f021f018473e97c3fe316ebd9474c5dd5f28099`                                          | December 29, 2026, 17:15 UTC |
-| Windows, Android and Linux downloads | `b1781249`                                                                          | December 29, 2026, 17:21 UTC |
+| Website and server                   | `b155db4378b3f59ae930d8b2f8e2ce14d0e04ff4`                                          | December 29, 2026, 22:14 UTC |
+| Windows, Android and Linux downloads | `b155db43`                                                                          | December 29, 2026, 22:17 UTC |
 | Relay                                | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -40,6 +40,12 @@ old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the time
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 29, 22:14 UTC** (website, Windows, Android and Linux together, one commit): `b155db4378b3f59ae930d8b2f8e2ce14d0e04ff4`: an approval lasts until the
+session ends, also when the viewer ([389](https://github.com/builtbysai/Beacon-Remote/pull/389)), the phone ([390](https://github.com/builtbysai/Beacon-Remote/pull/390)) or the computer ([392](https://github.com/builtbysai/Beacon-Remote/pull/392)) loses its network; a removed phone pairs again ([391](https://github.com/builtbysai/Beacon-Remote/pull/391)); a crash of the
+Windows sharing program when a connection came back, found while trying the first signed build and repaired before release ([393](https://github.com/builtbysai/Beacon-Remote/pull/393)). On the owner's word. Five checks
+green. With the signed files: the virtual PC updated by itself with its sign-in service, back after 40 s without network; Android updated over the last release and
+opened; the Linux package installed, connected and came back after 15 s. About 40 seconds down. Back: images `rollback-1f021f01`, manifest `manifest.json.b1781249`.
 
 **December 29, 17:15 UTC** (website, Windows, Android and Linux together): `1f021f018473e97c3fe316ebd9474c5dd5f28099`: own servers repaired and run whole ([381](https://github.com/builtbysai/Beacon-Remote/pull/381), [386](https://github.com/builtbysai/Beacon-Remote/pull/386)), the
 troubleshooting helper ([382](https://github.com/builtbysai/Beacon-Remote/pull/382)), SSH and VNC from the page ([383](https://github.com/builtbysai/Beacon-Remote/pull/383)), Linux computers ([384](https://github.com/builtbysai/Beacon-Remote/pull/384)), and one roadmap ([385](https://github.com/builtbysai/Beacon-Remote/pull/385)). For

@@ -21,7 +21,7 @@ virtual PC, the emulator or the virtual Linux desktop only. _Real_: proven on a 
 
 ## Now: prove the release
 
-Everything merged up to 386 is live since December 29 ([deployment](deployment.md)): own servers, troubleshooting, SSH and VNC, and Linux computers came last. Off: saving to Google Drive (355) until one real save, administrator prompts for another
+Everything merged up to 393 is live since December 29 ([deployment](deployment.md)); sessions that survive a lost network on either side came last. Off: saving to Google Drive (355) until one real save, administrator prompts for another
 person (0097) and the separate network process (0069) until an independent security review. Crash reports (354) are off until a person switches them on.
 
 No release since December 1 has been proven on a real device. That is the largest gap, larger than any missing feature.
