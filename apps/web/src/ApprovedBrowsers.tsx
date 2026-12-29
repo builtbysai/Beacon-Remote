@@ -95,11 +95,13 @@ export function ApprovedBrowser({
         const all = await api<Browsers>("browsers");
         if (done) return;
         setCode(viewer.code);
-        const machine = all.machines.find((item) => item.id === machineId);
+        const own = all.machines.find((item) => item.id === machineId);
+        const machine = own ?? all.shared.find((item) => item.id === machineId);
         // Without a sign-in service there is no list to be on; the connection says what is missing itself.
         const approved = !machine || machine.approved.includes(viewer.key);
         remember(machineId, approved && machine !== undefined);
-        setOthers((machine?.approved.length ?? 0) > 0);
+        // On somebody else's computer no browser can approve another.
+        setOthers((own?.approved.length ?? 0) > 0);
         if (approved && waited) {
           // The computer got ready when Connect was pressed and stopped waiting after a minute: ask it again.
           setState("approved");

@@ -86,17 +86,19 @@ the code in Rust, and in each app's `test` folder otherwise.
 | History, activity log and warnings (0089, 0093)            | Virtual   | `backend/event-log.ts`, `sign-in-warnings.ts`            | `event-log`, `history`             |                                                    |
 | Alerts on the website, by email and on phones (0090, 0094) | Virtual   | `backend/notifications.ts`, `phone-alerts.ts`            | `notifications`, `phone-alerts`    | Real Gmail and Outlook; a finished transfer        |
 | Questions on a computer told to the phone and bell (0103)  | Virtual   | `signin_prompt.rs`, `questions.rs`, `backend/prompts.ts` | `prompts`                          | A real phone                                       |
+| Health with an almost-full alert; lock, sleep and sign out | Virtual   | `agent/health.rs`, `backend/health.ts`                   | `health-and-power`                 | Sleep on a real computer                           |
+| Android crash reports, off until switched on               | Automated | `android/CrashReports.kt`                                | `CrashReportsTest`                 | A real crash on a real phone                       |
 | Signed updates, install and removal (0028, 0074, 0081)     | Virtual   | `agent/update.rs`, `removal.rs`, `apps/windows-setup`    | in each file, `Test-Installer.ps1` | A real computer; self-signed certificate; rollback |
 | Your own server ([guide](self-hosting.md))                 | Automated | `deploy/self-hosted`                                     |                                    | A run on a rented server                           |
 | View-only access for an AI tool (0046)                     | Automated | `tools/mcp`                                              | `tools/mcp/test`                   |                                                    |
 
 ## Built, not live
 
-| Feature                                             | Where                                                         | Before it goes live                           |
-| --------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------- |
-| Save files to the person's own Google Drive         | Live since December 28, switched off                          | One real save with the owner's Google account |
-| Sandboxed network process (0069)                    | `agent/broker*.rs`, switched off                              | A security review                             |
-| Administrator prompts for a person you allow (0097) | Choice and approval built, `PERSON_ADMINISTRATOR_ENABLED` off | The connection, then a security review        |
+| Feature                                             | Where                                     | Before it goes live                           |
+| --------------------------------------------------- | ----------------------------------------- | --------------------------------------------- |
+| Save files to the person's own Google Drive         | Live since December 28, switched off      | One real save with the owner's Google account |
+| Sandboxed network process (0069)                    | `agent/broker*.rs`, switched off          | A security review                             |
+| Administrator prompts for a person you allow (0097) | Built, `PERSON_ADMINISTRATOR_ENABLED` off | An independent security review                |
 
 ## Missing
 

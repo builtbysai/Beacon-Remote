@@ -1054,6 +1054,11 @@ export function SignInView({
           setStatus("Access to this computer was removed.");
           return;
         }
+        if (now?.success && now.data.ownerFirst) {
+          setEnded(true);
+          setStatus("The owner connected.");
+          return;
+        }
         if (now?.success && now.data.state === "other-user") {
           endedReason.current = "another-user";
           setEnded(true);

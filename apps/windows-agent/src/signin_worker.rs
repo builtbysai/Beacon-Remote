@@ -1450,7 +1450,7 @@ impl Worker {
             console: self.console,
             worker_key: &self.public_key,
         }
-        .authorize(&lease, viewers.approved())?;
+        .authorize(&lease, viewers)?;
         if !allowed() || !self.console_ok() {
             return Err("Sign-in authority ended".into());
         }

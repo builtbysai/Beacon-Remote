@@ -45,6 +45,13 @@ The person at the computer answers the prompt. If nobody is there, the owner con
 - The computer reports these browsers every ten seconds and drops those the owner no longer allows. Only an approval at the
   computer brings one back; the browser's key itself is not blocked, because the person uses it for their own computers.
 
-**Nobody connects this way yet.** The sign-in worker is not told about these browsers, and the server makes no connection for
-them. Still to build: their connection, one at a time with the owner first, their address on the screen's notice, the activity
-and the alert.
+- **Their connection.** The server makes one only while the owner allows it and the computer lists that person's browser, and
+  checks both again four times a second. It tells the computer which browser it is for, and the computer looks in its own list:
+  for a person only that one browser, for the owner only the owner's. A server that says something else lets in nobody new.
+- One at a time. The owner's Connect ends the person's connection, and the person cannot come back for 30 seconds or while the
+  owner is connected.
+- Their address is on the notice on the screen. The owner gets an alert, a line in the activity with who it was, and the
+  connection in the list of sessions. A reconnection within half a minute is not told again.
+- "Administrator" beside the computer under Assist, for the person. Switching the server's flag off ends what is open.
+
+**Still to do:** the independent security review. Until then the flag stays off.
