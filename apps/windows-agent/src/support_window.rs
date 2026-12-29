@@ -298,6 +298,14 @@ impl State {
                 continue;
             }
             self.started = true;
+            if status == HostStatus::Online {
+                if let Some(code) = support::code() {
+                    self.set_status(&format!(
+                        "Ready. You approve each connection.\nYour code: {code}. Read it to the person helping you."
+                    ));
+                    continue;
+                }
+            }
             self.set_status(match status {
                 HostStatus::Connecting => "Connecting to your technician…",
                 HostStatus::Online => "Ready. You approve each connection.",

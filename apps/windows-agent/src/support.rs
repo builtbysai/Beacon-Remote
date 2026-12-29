@@ -141,6 +141,17 @@ pub fn claim(token: &str, name: &str) -> Result<(), HostError> {
     })
 }
 
+/// What the person reads to their helper, who sees the same on their list: the start of this computer's key code. Somebody
+/// else who opened the link has another key. Its key is made when the link is used, so nobody can prepare one that fits.
+pub fn code() -> Option<String> {
+    let identity = load_identity().ok()?;
+    let key = SigningKey::from_bytes(&identity.secret_key).verifying_key();
+    Some(short_code(key.as_bytes()))
+}
+fn short_code(key: &[u8; 32]) -> String {
+    beacon_remote_core::peer_identity::key_fingerprint(key)[..9].to_owned()
+}
+
 pub fn technician() -> String {
     read_record().map(|r| r.technician).unwrap_or_default()
 }
@@ -371,6 +382,20 @@ pub fn cleanup(root: &Path, download: Option<&Path>) -> Result<(), HostError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_code_to_read_out_is_the_one_the_helper_sees() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../packages/protocol/test-vectors/peer-statement-v1.json"
+        ))
+        .unwrap();
+        let hex = vector["publicKeyHex"].as_str().unwrap();
+        let key: [u8; 32] =
+            std::array::from_fn(|at| u8::from_str_radix(&hex[at * 2..at * 2 + 2], 16).unwrap());
+        assert_eq!(
+            short_code(&key),
+            vector["keyFingerprint"].as_str().unwrap()[..9]
+        );
+    }
     #[test]
     fn only_our_own_folders_and_downloads_are_removable() {
         std::env::set_var("BEACON_REAL_LOCALAPPDATA", r"C:\Users\x\AppData\Local");

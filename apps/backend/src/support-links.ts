@@ -162,7 +162,7 @@ export function registerSupportLinks(
                    WHEN m.last_seen_at>now()-interval '45 seconds' THEN 'connected'
                    ELSE 'offline' END AS state,
               l.ended_by AS "endedBy",
-              m.id AS "machineId",m.name,
+              m.id AS "machineId",m.name,m.public_key AS identity,
               (extract(epoch FROM m.temporary_until)*1000)::bigint AS "untilMillis"
        FROM support_links l LEFT JOIN machines m ON m.support_link_id=l.id
        WHERE l.account_id=$1 AND (l.ended_at IS NULL OR l.ended_at>now()-interval '2 days')
@@ -170,8 +170,10 @@ export function registerSupportLinks(
       [account],
     );
     return {
-      links: result.rows.map((row) => ({
+      links: result.rows.map(({ identity, ...row }) => ({
         ...row,
+        // The code the person reads out is made from it.
+        identityKey: (identity as Buffer | null)?.toString("base64url") ?? null,
         createdAtMillis: Number(row.createdAtMillis),
         expiresAtMillis: Number(row.expiresAtMillis),
         untilMillis: row.untilMillis === null ? null : Number(row.untilMillis),

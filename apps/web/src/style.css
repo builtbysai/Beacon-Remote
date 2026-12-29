@@ -320,7 +320,8 @@ select {
     box-shadow 0.15s;
 }
 input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
+  opacity: 1;
 }
 input:hover,
 select:hover {
@@ -2711,8 +2712,20 @@ code.hash {
   border-radius: 20px;
   background: var(--surface);
 }
-.support-list li:has(.support-panel) {
+.support-list li:has(.support-panel, .support-code) {
   flex-wrap: wrap;
+}
+.support-code {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.support-code p {
+  margin: 0;
+}
+.support-code strong {
+  font-family: var(--font-mono);
+  white-space: nowrap;
 }
 .support-list small {
   display: block;
@@ -2771,6 +2784,7 @@ code.hash {
 }
 .support-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .support-who {
