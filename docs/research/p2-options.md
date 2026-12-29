@@ -11,7 +11,7 @@ Effort as in the [roadmap](../roadmap.md): S up to a day, M a few days, L more. 
 | Recovery below Windows             | A KVM device by its own page through the tunnel. AMT as a test | S; L       | $40 to $385 for a device, once; AMT none        |
 | Mac and Linux computers            | Linux first. Mac only if a Mac is there to test with           | L each     | Linux none; Mac $99 a year to give it to others |
 | iPhone and iPad                    | Keep the website. No app                                       | S to check | None; an app is $99 a year                      |
-| Self-hosting                       | It exists. Prove it once on a clean server                     | S          | None on own hardware                            |
+| Self-hosting                       | Broken until today, repaired. Prove it once on a clean server  | M          | None on own hardware                            |
 | Troubleshooting helper             | Yes, fixed rules, no AI                                        | M          | None                                            |
 | USB, smart cards                   | No. Files, printing, camera and clipboard cover most of it     | L          | A certificate, near $1,000 a year               |
 | Virtual display (P1 9)             | Try the existing signed driver on the virtual PC               | M to try   | None to try                                     |
@@ -64,8 +64,11 @@ Next step: go through the site once on a real iPhone or iPad.
 
 ## Self-hosting
 
-Exists: [self-hosting](../self-hosting.md) with set-up, first account, backup, restore, update and way back. Missing:
+Exists on paper: [self-hosting](../self-hosting.md) with set-up, first account, backup, restore, update and way back. Trying it
+showed that it had fallen behind: the website's image could not be built, and its rules blocked the tunnel, recordings, camera
+and microphone. Both are fixed, and a test keeps them equal to the live site. The set-up command and the Compose file check out. Missing:
 
+- the unattended connection: its two switches (`SIGNIN_AUTHORITY_ENABLED`, `SIGNIN_MEDIA_ENABLED`) are not in the self-hosted settings;
 - a full run on a clean server, start to finish, recorded;
 - an installer and a support program that take the server's address without a build of their own. The installer from the account
   ([0107](../decisions/0107-an-installer-that-adds-the-computer.md)) could carry it;
