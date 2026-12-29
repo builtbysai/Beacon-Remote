@@ -262,6 +262,7 @@ class ShareSession(
                             ticker = worker.scheduleAtFixedRate({ tick() }, 0, 1000, TimeUnit.MILLISECONDS)
                             runCatching { beginMedia() }.onFailure {
                                 Log.w(TAG, "Screen capture could not start", it)
+                                CrashReports.note(context, it)
                                 end("Could not start screen capture")
                             }
                             // Starting the capture can take seconds on a busy phone, and no lease could be asked for meanwhile.
@@ -271,7 +272,7 @@ class ShareSession(
                     }
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
-                        post { runCatching { handle(JSONObject(text)) }.onFailure { Log.w(TAG, "Bad signaling message", it) } }
+                        post { runCatching { handle(JSONObject(text)) }.onFailure { Log.w(TAG, "Bad signaling message", it); CrashReports.note(context, it) } }
                     }
 
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {

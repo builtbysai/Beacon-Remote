@@ -8,8 +8,6 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.google.android.gms.tasks.Tasks
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -23,17 +21,7 @@ import java.util.concurrent.TimeUnit
 object Push {
     /** Google learns this phone's address only here: once it is paired and its person made it available. */
     private fun messaging(context: Context): FirebaseMessaging? {
-        if (BuildConfig.FIREBASE_APP_ID.isEmpty()) return null
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            val options =
-                FirebaseOptions.Builder()
-                    .setApplicationId(BuildConfig.FIREBASE_APP_ID)
-                    .setApiKey(BuildConfig.FIREBASE_API_KEY)
-                    .setProjectId(BuildConfig.FIREBASE_PROJECT)
-                    .setGcmSenderId(BuildConfig.FIREBASE_SENDER)
-                    .build()
-            FirebaseApp.initializeApp(context.applicationContext, options)
-        }
+        if (!Google.ready(context)) return null
         return FirebaseMessaging.getInstance()
     }
 

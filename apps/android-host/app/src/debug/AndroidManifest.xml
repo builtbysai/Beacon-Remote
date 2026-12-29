@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: `adb shell am broadcast -n <app>/com.beaconremote.host.CrashTest` makes the app crash, and with
+     the boolean extra `survive` note an error it survived; the boolean extra `reports` is the switch. Only adb may send it (ADR 0098). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="com.beaconremote.host.CrashTest"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

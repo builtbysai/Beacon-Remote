@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <!-- Crashlytics refuses to start without its build plugin unless told that no renamed code needs one (ADR 0098). -->
+    <bool name="com.crashlytics.RequireBuildId">false</bool>
+</resources>
