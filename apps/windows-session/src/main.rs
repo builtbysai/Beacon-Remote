@@ -17,6 +17,8 @@ mod clipboard_transport;
 #[cfg(windows)]
 mod cloud_folder;
 #[cfg(windows)]
+mod components;
+#[cfg(windows)]
 mod folder_sync;
 #[cfg(windows)]
 mod folder_transport;
@@ -81,6 +83,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if let Some(folder) = beacon_remote_core::failures::user_folder() {
         beacon_remote_core::failures::watch("sharing", folder);
     }
+    #[cfg(windows)]
+    components::hold()?;
     // The owner's one-time folder choice for drive mapping runs on its own and exits.
     #[cfg(windows)]
     if std::env::args().any(|arg| arg == "--choose-printers") {

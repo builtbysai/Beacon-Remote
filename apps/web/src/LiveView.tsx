@@ -1113,6 +1113,7 @@ export function LiveView({
       (id) => requestedPermissions.hasPendingControl(id),
       (channel, geometry) => attachInput(channel, true, geometry),
     );
+    let inputSince: number | undefined;
     function attachInput(
       channel: RTCDataChannel,
       upgraded = false,
@@ -1128,6 +1129,7 @@ export function LiveView({
         grant.id,
         element,
         (ready) => {
+          if (ready) inputSince ??= performance.now();
           setControlReady(ready);
           if (!ready) setInputRoundTripMillis(null);
           if (upgraded && ready) setStatus(CONTROLLING);
@@ -1141,6 +1143,7 @@ export function LiveView({
                 resumable,
                 inputLosses.current,
                 performance.now(),
+                inputSince === undefined ? 0 : performance.now() - inputSince,
               )
             ) {
               finish("The connection ended.");

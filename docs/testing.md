@@ -86,6 +86,14 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 29, virtual PC, `8a1a3420`:** let in by hand, the computer's own network silent for 15 s: back in two seconds, no second
+  Allow. Silent for 40 s: **the sharing program crashed when the line came back** and the session ended. Cause: Windows unloads screen
+  capture when the last capture ends, and the program kept its address. Older builds crashed the same way seven times on this virtual
+  PC since December 26. Reproduced in a test and repaired: the program now holds Windows' components as long as it runs.
+  With the repair (`66e1c918`): 40, 25, 40 and 60 s on one Allow, picture and control back within about two seconds each time.
+- **December 29, virtual PC, `66e1c918`, a 1 GB file while the computer's own network fell silent for 5, 30 and 90 s:** first run failed, because the
+  page ended the session at the fourth lost input line within a minute. Now only a line that breaks again right after opening counts.
+  Second run on one Allow: carried on by itself each time, equal SHA-256.
 - **December 29, the viewer's line silent, virtual Linux computer:** nothing closes, no byte passes, as when a phone leaves the Wi-Fi. Release `b1781249`
   ended the session on the computer after 6 s (with control) and 15 s (watching), so the viewer found nothing on its return. Repaired, on the owner's
   word that an approval lasts until the session ends: after 12, 20 and 25 s picture and control were back about 2 s after the line, typing worked, also
