@@ -336,7 +336,7 @@ export const signinSignalReady = z
           })
           .strict(),
       )
-      .min(1)
+      // A server without a relay names none.
       .max(2),
     iceTransportPolicy: z.enum(["all", "relay"]),
     files: z.literal(false),
