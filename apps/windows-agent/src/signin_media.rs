@@ -778,7 +778,7 @@ fn video(
         if result.is_ok() {
             // Nobody looks at the picture: nothing of the screen is captured or encoded until somebody does, or until the
             // sign-in screen is up, which is always shown.
-            drop(capture);
+            capture.rest();
             completion.video.store(true, Ordering::Release);
             drop(encoder);
             drop(retired_encoder);
