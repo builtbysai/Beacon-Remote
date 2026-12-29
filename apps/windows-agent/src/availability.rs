@@ -859,7 +859,7 @@ fn run_service() -> Result<(), HostError> {
             stopping.store(true, Ordering::Release);
             ServiceControlHandlerResult::NoError
         }
-        ServiceControl::Shutdown => {
+        ServiceControl::Preshutdown => {
             // Said first: the process ends once the service has stopped.
             leave("off");
             stopping.store(true, Ordering::Release);
@@ -886,7 +886,8 @@ fn run_service() -> Result<(), HostError> {
         current_state: state,
         controls_accepted: if state == ServiceState::Running {
             ServiceControlAccept::STOP
-                | ServiceControlAccept::SHUTDOWN
+                // Before the other services stop, so there is still a network.
+                | ServiceControlAccept::PRESHUTDOWN
                 | ServiceControlAccept::POWER_EVENT
         } else {
             ServiceControlAccept::empty()
