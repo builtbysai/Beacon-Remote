@@ -15,6 +15,8 @@ import {
   rememberFrame,
 } from "./last-frame.js";
 import { LiveConnectionNumbers } from "./ConnectionNumbers.js";
+import { whyLost } from "./trouble.js";
+import { useLineTrouble } from "./useLineTrouble.js";
 import { SignInConnection } from "./signin-connection.js";
 import {
   browserPinStore,
@@ -24,7 +26,7 @@ import {
 } from "./peer-trust.js";
 import { useCoversPage } from "./covers-page.js";
 import { api, ApiError } from "./api.js";
-import { signinAuthorityState } from "@beacon-remote/protocol";
+import { type Machine, signinAuthorityState } from "@beacon-remote/protocol";
 import {
   handoffDesktop,
   cancelSignInHandoff,
@@ -100,6 +102,7 @@ export function SignInView({
   name,
   identityKey,
   homeOnly,
+  machine,
   signal,
   onClose,
   onDesktop,
@@ -115,6 +118,8 @@ export function SignInView({
   identityKey: string | undefined;
   /** The computer takes connections from its own network only. */
   homeOnly?: boolean | undefined;
+  /** As the list last showed it, to explain a connection that failed. */
+  machine?: Machine | undefined;
   signal: AbortSignal;
   onClose: () => void;
   onDesktop: (grant: ViewGrant, transfer: () => void) => boolean;
@@ -145,6 +150,8 @@ export function SignInView({
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
   const [removed, setRemoved] = useState(false);
+  // It ended because nothing got through, not because somebody ended it.
+  const [unreached, setUnreached] = useState(false);
   /** Whether this page ever had a picture: an end before that is a failed start, not a loss. */
   const everShown = useRef(false);
   // One connection throughout (ADR 0068): no handoff to a second connection; a drop reconnects the same way.
@@ -1002,6 +1009,7 @@ export function SignInView({
     };
     const endForGood = () => {
       setEnded(true);
+      setUnreached(everShown.current || !taken);
       setStatus(
         everShown.current
           ? "Connection lost."
@@ -1455,6 +1463,7 @@ export function SignInView({
     endedReason.current = null;
     reconnects.current = 0;
     setEnded(false);
+    setUnreached(false);
     setStatus("Connecting…");
     // The computer lets go of a connection that ended: get it ready first, as the first Connect does.
     void wakeSignIn(machineId, signal, 25_000, 8000).then((ready) => {
@@ -1464,10 +1473,28 @@ export function SignInView({
         return;
       }
       setEnded(true);
+      setUnreached(true);
       setStatus("The computer did not answer. Try again in a moment.");
     });
   };
   const said = useBrief(status, shown);
+  // What is wrong with the line, looked at all along; said once for each trouble, and kept under Details.
+  const lessDataFix = lessDataOffered && !lessData;
+  const trouble = useLineTrouble(
+    () => connection.current?.measured() ?? null,
+    came,
+    picture && !ended && !minimized,
+  );
+  const toldTrouble = useRef(new Set<string>());
+  useEffect(() => {
+    if (!trouble || toldTrouble.current.has(trouble.kind)) return;
+    toldTrouble.current.add(trouble.kind);
+    setStatus(trouble.text);
+  }, [trouble]);
+  const reason =
+    ended && unreached
+      ? whyLost(machine, navigator.onLine, everShown.current)
+      : "";
   const stage = useRef<HTMLDivElement>(null);
   const zoom = usePictureZoom(stage, video);
   const bars = useViewerBars(
@@ -1859,10 +1886,23 @@ export function SignInView({
             <LiveConnectionNumbers
               peer={() => connection.current?.measured() ?? null}
               video={() => video.current}
+              trouble={trouble}
               firstFrameMs={came.current.first}
               reconnects={came.current.again}
               lastReconnectAt={came.current.at}
-            />
+            >
+              {trouble?.lessDataHelps && lessDataFix && (
+                <PanelTool
+                  icon="lessData"
+                  label="Use less data"
+                  on={false}
+                  onClick={() => {
+                    chooseLessData(true);
+                    setLessData(true);
+                  }}
+                />
+              )}
+            </LiveConnectionNumbers>
           </ViewerPanel>
         )}
         {panel === "more" && !ended && input && picture && (
@@ -2025,7 +2065,7 @@ export function SignInView({
             <PanelTool
               icon="more"
               label="Details"
-              note="Route, delay and quality"
+              note={trouble?.text ?? "Route, delay and quality"}
               onClick={() => setPanel("connection")}
             />
           </ViewerPanel>
@@ -2073,6 +2113,7 @@ export function SignInView({
               role="status"
             >
               <span>{status}</span>
+              {reason && <span className="viewer-reason">{reason}</span>}
               {homeOnly && !ended && <OwnNetworkNote />}
               {ended &&
                 !removed &&

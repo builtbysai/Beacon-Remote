@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   browserFamily,
   type ConnectionDetails,
@@ -7,6 +7,7 @@ import {
 } from "./connection-details.js";
 import { connectionAdvice } from "./connection-route.js";
 import { type PeerNumbers, peerNumbers } from "./peer-numbers.js";
+import type { LineTrouble } from "./trouble.js";
 import type { VideoCounters } from "./video-performance.js";
 
 /** The connection's numbers, and a copy of them that has no address, name or id in it. */
@@ -52,15 +53,20 @@ export function ConnectionNumbers({ details }: { details: ConnectionDetails }) {
 export function LiveConnectionNumbers({
   peer,
   video,
+  trouble,
   firstFrameMs,
   reconnects,
   lastReconnectAt,
+  children,
 }: {
   peer: () => RTCPeerConnection | null;
   video: () => HTMLVideoElement | null;
+  trouble: LineTrouble | null;
   firstFrameMs: number | null;
   reconnects: number;
   lastReconnectAt: number | null;
+  /** What to do about it, right under what is said. */
+  children?: ReactNode;
 }) {
   const [now, setNow] = useState<
     (PeerNumbers & { fps: number | null; height: number | null }) | null
@@ -102,15 +108,13 @@ export function LiveConnectionNumbers({
   }, [from]);
   if (!now) return <p className="connection-advice">Measuring…</p>;
   const ice = from.current.peer()?.iceConnectionState ?? "disconnected";
-  const advice = connectionAdvice(
-    now.route,
-    ice,
-    now.roundTripMs,
-    now.video.lossPct,
-  );
+  const advice =
+    (ice === "connected" || ice === "completed" ? trouble?.text : undefined) ??
+    connectionAdvice(now.route, ice, now.roundTripMs, now.video.lossPct);
   return (
     <>
       <p className="connection-advice">{advice}</p>
+      {children}
       <ConnectionNumbers
         details={{
           advice,

@@ -1650,6 +1650,10 @@
   width: auto;
   background: var(--v-hover);
 }
+.live-view .viewer-reason {
+  font-size: 15px;
+  font-weight: 500;
+}
 .live-view .viewer-placeholder small {
   color: var(--v-red);
   font-size: 14px;

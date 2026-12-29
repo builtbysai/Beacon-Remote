@@ -48,6 +48,7 @@ import { clearPairRequest, takePairRequest } from "./pair-request.js";
 import { SessionHistory } from "./SessionHistory.js";
 import { namedBrowser } from "./viewer-key.js";
 import { Dialog } from "./Dialog.js";
+import { whyAway } from "./trouble.js";
 import { ComputerInspector } from "./ComputerInspector.js";
 import { replacesRemoved } from "./computer-replacement.js";
 import { AssistPanel, type Administered } from "./AssistPanel.js";
@@ -2249,6 +2250,7 @@ function App() {
           onFirstFrame={desktopShown}
           identityKey={viewHost?.identityKey}
           homeOnly={viewHost?.homeOnly}
+          away={viewHost ? whyAway(viewHost) : ""}
           minimized={minimized}
           onState={setViewerState}
           onMinimize={() => {
@@ -2301,6 +2303,7 @@ function App() {
               machines?.find((item) => item.id === signInView.machineId)
                 ?.homeOnly
             }
+            machine={machines?.find((item) => item.id === signInView.machineId)}
             signal={signInView.abort.signal}
             startWith={signInView.startWith}
             minimized={minimized}

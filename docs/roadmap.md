@@ -76,16 +76,19 @@ The owner's ideas of December 29.
 
 ## P2: research first, each with its own plan and cost
 
-Researched December 29: [what each takes and costs](research/p2-options.md). Nothing is ordered yet.
+Researched December 29: [what each takes and costs](research/p2-options.md). The owner then ordered what is free, without Mac and
+iPhone:
 
-- RDP, VNC or SSH through a gateway: not needed after all, the tunnel can carry them to the page.
-- Recovery below Windows: Intel AMT or the owner's own KVM.
-- Native viewers; macOS, Linux, iPhone and iPad.
-- A self-hosting kit; a relay near both ends or a second server costs money.
-- A troubleshooting assistant, starting with fixed rules.
-- More for small teams.
-- Microphone, USB, smart cards and serial ports, and a publicly trusted certificate: signing costs money.
-- Separate desktops for several people, only where Windows licensing allows it.
+| #   | Work                                | Status                                                                                                               | Next step                                            |
+| --- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| 1   | Troubleshooting helper, fixed rules | Built: one line that says what is wrong and what to do, for a device that is away, a weak line and a lost connection | Two real networks                                    |
+| 2   | SSH in the page, through the tunnel | Not started                                                                                                          | One device, with its own decision record             |
+| 3   | VNC, then RDP, the same way         | Not started                                                                                                          | After 2; RDP has to be tried without a gateway first |
+| 4   | Linux computers                     | Design only: [0066](decisions/0066-hosting-beyond-windows-and-android.md), [Linux](research/linux-host.md)           | Rust core on Linux, a screen that asks first         |
+| 5   | Self-hosting                        | Repaired                                                                                                             | One full run on a clean server                       |
+
+Not ordered: macOS, iPhone and iPad; a KVM device or Intel AMT; USB, smart cards and serial ports, and a publicly trusted certificate, which cost
+money; an AI on top of the troubleshooting rules; more for small teams; separate desktops for several people.
 
 ## Decisions already made
 

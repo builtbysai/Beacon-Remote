@@ -28,6 +28,7 @@ import { PowerActions } from "./PowerActions.js";
 import { SignInAccess } from "./SignInAccess.js";
 import { Character, toneFor } from "./Characters.js";
 import { hostReturning } from "./computer-status.js";
+import { whyAway } from "./trouble.js";
 import { useSheet, useSlidingPill, useSmoothHeight } from "./motion.js";
 
 const TABS = [
@@ -184,26 +185,11 @@ export function ComputerInspector({
   } | null>(null);
   const [historyError, setHistoryError] = useState("");
   const [historyLoading, setHistoryLoading] = useState(false);
-  const unavailable = machine.revokedAt
-    ? "Removed. Add it again to connect."
-    : stale
+  const unavailable =
+    stale && !machine.revokedAt
       ? "Status unavailable. Refresh before connecting."
-      : !machine.online
-        ? machine.bootState === "signed-out"
-          ? "Sign in to Windows to use the desktop."
-          : machine.bootState === "locked"
-            ? "Locked. The desktop is available after unlock."
-            : machine.bootState === "starting"
-              ? hostReturning(machine.lastSeenAt)
-                ? "Reconnecting…"
-                : "Open Beacon Remote on it and choose Go online."
-              : machine.bootState === "asleep"
-                ? "Asleep. Wake it to connect."
-                : machine.bootState === "off"
-                  ? "Shut down. Turn it on to connect."
-                  : machine.phone
-                    ? "Offline. Open Beacon Remote on the phone."
-                    : "Offline. Check its power and network."
+      : !machine.online || machine.revokedAt
+        ? whyAway(machine)
         : sessionActive
           ? "End the current session first."
           : !viewEnabled
