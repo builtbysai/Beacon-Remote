@@ -6,7 +6,14 @@ try {
   const expected: Record<string, string[]> = {
     passkeys: ["id", "account_id", "public_key", "counter", "name"],
     signin_links: ["token_hash", "email", "expires_at"],
-    boot_agents: ["machine_id", "public_key", "last_seen_at", "state"],
+    boot_agents: [
+      "machine_id",
+      "public_key",
+      "last_seen_at",
+      "state",
+      "state_since",
+    ],
+    machine_timeline: ["id", "machine_id", "state", "at"],
     signin_endpoints: [
       "approved_viewers",
       "person_viewers",

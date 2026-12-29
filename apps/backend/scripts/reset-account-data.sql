@@ -18,7 +18,7 @@ DECLARE
     'signin_endpoints','signin_leases','passkeys','signin_links',
     'viewer_browsers','viewer_approvals','account_notices',
     'error_reports','event_log','push_registrations','phone_alerts','connections',
-    'drive_connections','computer_prompts'
+    'drive_connections','computer_prompts','machine_timeline'
   ];
   present text[];
   item text;

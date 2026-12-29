@@ -129,6 +129,10 @@ export function registerAccountData(
         `SELECT id,name,created_at AS "createdAt",last_seen_at AS "lastSeenAt",revoked_at AS "revokedAt",health
          FROM machines WHERE account_id=$1 ORDER BY created_at`,
       ),
+      computerChanges: await one(
+        `SELECT t.machine_id AS "machineId",t.state,t.at FROM machine_timeline t JOIN machines m ON m.id=t.machine_id
+         WHERE m.account_id=$1 ORDER BY t.id`,
+      ),
       sessions: await one(
         `SELECT id,machine_id AS "machineId",source,capability,status,created_at AS "createdAt"
          FROM view_sessions WHERE account_id=$1 ORDER BY created_at`,
