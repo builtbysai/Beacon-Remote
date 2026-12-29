@@ -72,6 +72,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 | Text chat                                                      | Automated                               | `android/Chat.kt`, `web/SupportSessionPanel.tsx`          | `support-workflow`                      |                                                             |
 | Copy text from a picture of the phone (0092)                   | Virtual                                 | `android/ReadTextActivity.kt`                             | `ReadTextTest`                          | A real phone                                                |
 | Connection figures: route, delay, frames, loss                 | Virtual                                 | `web/LiveView.tsx`, `web/video-performance.ts`            | `video-performance`, `session-quality`  | No single view with every figure or an export               |
+| Troubleshooting: what is wrong and what to do, by fixed rules  | Virtual                                 | `web/trouble.ts`, `web/useLineTrouble.ts`                 | `trouble`                               | A real weak line                                            |
 
 ## Accounts, trust and alerts
 

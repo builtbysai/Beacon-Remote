@@ -84,7 +84,9 @@ button: "The line loses 5 % of what is sent. Use less data." It costs nothing, s
 An AI on top is cheap (Claude Haiku 5.5: $0.10 per million tokens in, $0.50 out) but sends details of a computer to another company and
 is a paid service. Not recommended until the rules prove too few.
 
-Next step: ten rules from the faults seen so far, each with a test.
+Built December 29 in `apps/web/src/trouble.ts`: a device that is asleep, off, not connected or offline; no internet here; a way that is blocked,
+does not hold or is kept to its own network; lost packets, a long delay with and without the relay, a slow device in front of the person, and
+repeated drops. "Use less data" is offered only where the picture takes more than it would then. A line counts as bad only after 15 seconds.
 
 ## USB, smart cards and serial ports
 

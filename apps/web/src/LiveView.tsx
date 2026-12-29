@@ -18,6 +18,7 @@ import { ViewerIcon } from "./viewer-icons";
 import { Character, toneFor } from "./Characters.js";
 import { connectionAdvice } from "./connection-route";
 import { ConnectionNumbers } from "./ConnectionNumbers.js";
+import { LINE_SAMPLES, type LineSample, lineTrouble } from "./trouble.js";
 import { peerNumbers } from "./peer-numbers.js";
 import {
   browserFamily,
@@ -224,6 +225,7 @@ export function LiveView({
   locked = false,
   identityKey,
   homeOnly,
+  away = "",
   onFirstFrame,
   onOpenWindowsSignIn,
   onReconnect,
@@ -235,6 +237,8 @@ export function LiveView({
   identityKey?: string;
   /** The computer takes connections from its own network only. */
   homeOnly?: boolean | undefined;
+  /** Why the device cannot be reached now, if the list knows. */
+  away?: string;
   // Picks the computer's own colour so the viewer shows the same character as the list.
   machineId?: string;
   phone?: boolean;
@@ -480,6 +484,7 @@ export function LiveView({
   }
   const [route, setRoute] = useState("Not established");
   const [iceState, setIceState] = useState<RTCIceConnectionState>("new");
+  const [samples, setSamples] = useState<LineSample[]>([]);
   const [localRelays, setLocalRelays] = useState(0);
   const [remoteRelays, setRemoteRelays] = useState(0);
   const [iceError, setIceError] = useState<number | null>(null);
@@ -1746,6 +1751,9 @@ export function LiveView({
           setLossPct(found.video.lossPct);
           setRoundTripMillis(found.roundTripMs);
           setCandidateTypes(found.candidateTypes);
+          setSamples((before) =>
+            [...before, { ...found, ...found.video }].slice(-LINE_SAMPLES),
+          );
           setRoute(found.route);
         })
         .catch(() => {
@@ -1805,8 +1813,18 @@ export function LiveView({
   tellState.current = onState;
   useEffect(() => tellState.current?.(state), [state]);
   const upNext = displays.length > 1 ? nextDisplay(displays, displayId) : "";
+  const trouble =
+    iceState === "connected" || iceState === "completed"
+      ? lineTrouble(samples, {
+          count: reconnected?.count ?? 0,
+          lastAt: reconnected?.at ?? null,
+        })
+      : null;
+  const advice =
+    trouble?.text ??
+    connectionAdvice(route, iceState, roundTripMillis, lossPct);
   const numbers: ConnectionDetails = {
-    advice: connectionAdvice(route, iceState, roundTripMillis, lossPct),
+    advice,
     route,
     candidateTypes,
     iceState,
@@ -2414,7 +2432,9 @@ export function LiveView({
                     setAgain(true);
                     void onReconnect()
                       .catch(() =>
-                        setStatus("Could not connect. It may be offline."),
+                        setStatus(
+                          `Could not connect. ${away || "Try again in a moment."}`,
+                        ),
                       )
                       .finally(() => setAgain(false));
                   }}
@@ -2800,10 +2820,7 @@ export function LiveView({
             </button>
           )}
           <details className="viewer-diagnostics" data-g="session">
-            <summary>
-              Connection ·{" "}
-              {connectionAdvice(route, iceState, roundTripMillis, lossPct)}
-            </summary>
+            <summary>Connection · {advice}</summary>
             <div className="viewer-diagnostics-panel">
               <ConnectionNumbers details={numbers} />
               {google.available && (
