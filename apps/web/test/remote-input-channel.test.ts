@@ -801,6 +801,9 @@ test("a terminal asked for before the first picture is asked for once the pictur
     video.dispatchEvent(new CustomEvent("beacon-terminal", { detail: true }));
     video.dispatchEvent(new CustomEvent("beacon-picture", { detail: false }));
   });
+  video.addEventListener("beacon-less-data-offered", () =>
+    video.dispatchEvent(new CustomEvent("beacon-less-data", { detail: true })),
+  );
   message({
     type: "display",
     version: 1,
@@ -815,11 +818,14 @@ test("a terminal asked for before the first picture is asked for once the pictur
     encodedHeight: 1080,
     cursorComposited: true,
     terminal: true,
+    lessData: true,
   });
   const asked = () =>
     sent
       .map(({ input }) => input)
-      .filter(({ type }) => type === "terminal" || type === "picture");
+      .filter(({ type }) =>
+        ["terminal", "picture", "less_data"].includes(String(type)),
+      );
   t.mock.timers.tick(400);
   assert.deepEqual(asked(), []);
   Object.assign(video, { videoWidth: 1920, videoHeight: 1080 });
@@ -828,6 +834,7 @@ test("a terminal asked for before the first picture is asked for once the pictur
   assert.deepEqual(asked(), [
     { type: "terminal", on: true },
     { type: "picture", on: false },
+    { type: "less_data", on: true },
   ]);
   assert.equal(failures(), 0);
 });

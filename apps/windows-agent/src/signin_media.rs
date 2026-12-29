@@ -164,14 +164,41 @@ static RELAY_RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 static UNSEEN: AtomicBool = AtomicBool::new(false);
 /// What a picture nobody sees may use, so that a terminal works on a weak connection (ADR 0080).
 const UNSEEN_RATE: u32 = 100_000;
+/// ADR 0110: the viewer asked for less data, for a phone on a mobile plan.
+static LESS_DATA: AtomicBool = AtomicBool::new(false);
+/// 7.5 MB a minute at the most. A still screen needs next to nothing either way.
+const LESS_DATA_RATE: u32 = 1_000_000;
+pub(crate) fn want_less_data(on: bool) {
+    if LESS_DATA.swap(on, Ordering::AcqRel) != on {
+        crate::signin_worker::trace(if on {
+            "rate: the viewer asked for less data"
+        } else {
+            "rate: the viewer no longer asks for less data"
+        });
+    }
+}
+fn less_data() -> bool {
+    LESS_DATA.load(Ordering::Acquire)
+}
 /// The most the picture may use now, or 0 for no limit.
 fn picture_limit() -> u32 {
-    let relay = RELAY_RATE.load(Ordering::Acquire);
-    match (UNSEEN.load(Ordering::Acquire), relay) {
-        (true, 0) => UNSEEN_RATE,
-        (true, _) => UNSEEN_RATE.min(relay),
-        (false, _) => relay,
-    }
+    lowest([
+        RELAY_RATE.load(Ordering::Acquire),
+        if UNSEEN.load(Ordering::Acquire) {
+            UNSEEN_RATE
+        } else {
+            0
+        },
+        if less_data() { LESS_DATA_RATE } else { 0 },
+    ])
+}
+/// The lowest of several limits, where 0 is none.
+fn lowest(limits: [u32; 3]) -> u32 {
+    limits
+        .into_iter()
+        .filter(|limit| *limit > 0)
+        .min()
+        .unwrap_or(0)
 }
 /// The rate a picture is paid for at. A browser shows nothing before its second picture, and a terminal opens after that:
 /// the first unseen one, a whole detailed desktop, would hold the second back for half a minute at `UNSEEN_RATE`.
@@ -289,7 +316,7 @@ fn display_message(
         "encodedWidth": width, "encodedHeight": height,
         "cursorComposited": true, "localCursor": !(owner_desktop && all),
         "touch": true, "pen": true, "relativeMouse": true, "latencyPing": true, "fastFrames": true,
-        "sound": true, "terminal": true, "ports": true, "shareFolder": true, "shareFolderWrite": true,
+        "sound": true, "terminal": true, "ports": true, "lessData": true, "shareFolder": true, "shareFolderWrite": true,
         "appWindows": true, "appWindow": crate::signin_window::shown(),
     });
     if owner_desktop {
@@ -1648,6 +1675,8 @@ async fn peer(
             // The relay's share (ADR 0079): which way the connection goes, and how much the picture may use there. A direct
             // connection gets the same rate without a share, so a filling path lowers the picture instead of freezing it.
             RELAY_RATE.store(0,Ordering::Release);
+            // Every viewer says for itself whether it wants less.
+            want_less_data(false);
             let mut relays=Vec::<(String,u16)>::new();
             let mut route=None::<bool>;
             let mut relay_rate=None::<RelayRate>;
@@ -1670,7 +1699,7 @@ async fn peer(
                     let copy=(small && packet.desktop).then(||data.clone());
                     checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
                     trace.sent(pressed);
-                    if let (Some(fast),Some(copy))=(fast.as_mut(),copy) {fast.copy(copy);}
+                    if let (Some(fast),Some(copy))=(fast.as_mut(),copy.filter(|_|!less_data())) {fast.copy(copy);}
                 },
 
                 _=tick.tick()=>{
@@ -2089,6 +2118,17 @@ impl Drop for SignInMedia {
 mod tests {
     use super::*;
     use std::io;
+    #[test]
+    fn the_lowest_limit_counts_and_none_is_no_limit() {
+        assert_eq!(lowest([0, 0, 0]), 0);
+        assert_eq!(lowest([0, 0, LESS_DATA_RATE]), LESS_DATA_RATE);
+        // A relay that can carry less than that still decides, and so does a picture nobody sees.
+        assert_eq!(lowest([400_000, 0, LESS_DATA_RATE]), 400_000);
+        assert_eq!(
+            lowest([16_000_000, UNSEEN_RATE, LESS_DATA_RATE]),
+            UNSEEN_RATE
+        );
+    }
     #[test]
     fn nothing_is_captured_once_the_picture_has_been_hidden_for_a_while() {
         let long = Some(HIDDEN_FOR);

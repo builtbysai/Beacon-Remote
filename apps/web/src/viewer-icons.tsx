@@ -39,6 +39,8 @@ const paths: Record<string, string> = {
   // Two ends and the way between them.
   tunnel:
     "M4 8a4 4 0 0 1 0 8M20 8a4 4 0 0 0 0 8M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5",
+  // Little passes through.
+  lessData: "M4 5h16l-6.5 8v5.5l-3 1.5v-7z",
   mute: "M5 9.5h3L12 6v12l-4-3.5H5zM16 9.5l4 5M20 9.5l-4 5",
   file: "M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7zM14 3v4h4M12 17v-5M9.5 14.5L12 12l2.5 2.5",
   privacy:
