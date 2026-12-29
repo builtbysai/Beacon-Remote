@@ -67,6 +67,7 @@ fn wide(value: &str) -> Vec<u16> {
 
 struct Page {
     palette: ui::Palette,
+    clocks: [Option<String>; 2],
     scale: f32,
     view: View,
     // What the person has ticked on the first request.
@@ -120,6 +121,7 @@ pub unsafe fn embed(parent: HWND, client: RECT, scale: f32) -> Result<HWND, io::
     RegisterClassW(&description);
     let page = Box::into_raw(Box::new(Page {
         palette: ui::palette(),
+        clocks: Default::default(),
         scale,
         view: session_hub::view(),
         control: false,
@@ -342,9 +344,21 @@ fn clock(milliseconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// Whether something changed, and whether only the clock on the page did. Everybody who watches this screen pays for
-/// each redraw, so without a change there is none.
-fn changes(before: &View, now: &View) -> (bool, bool) {
+/// The times on the page, as shown now: until a request declines by itself, and what is left of the session.
+fn clocks(view: &View) -> [Option<String>; 2] {
+    [
+        view.prompt
+            .as_ref()
+            .map(|prompt| clock(session_hub::time_left(prompt).as_millis() as u64)),
+        view.session
+            .as_ref()
+            .and_then(|session| session.remaining_ms.map(clock)),
+    ]
+}
+
+/// Whether anything but the times changed. Everybody who watches this screen pays for each redraw, so without a change
+/// there is none.
+fn differs(before: &View, now: &View) -> bool {
     let timeless = |view: &View| {
         let mut view = view.clone();
         for state in view.session.iter_mut().chain(&mut view.people) {
@@ -352,8 +366,7 @@ fn changes(before: &View, now: &View) -> (bool, bool) {
         }
         view
     };
-    let time = |view: &View| view.session.as_ref()?.remaining_ms.map(clock);
-    (timeless(before) != timeless(now), time(before) != time(now))
+    timeless(before) != timeless(now)
 }
 
 unsafe fn paint(window: HWND, page: &Page) {
@@ -668,8 +681,11 @@ unsafe extern "system" fn procedure(
         }
         WM_TIMER => {
             let view = session_hub::view();
-            let (moved, ticked) = changes(&(*page).view, &view);
+            let moved = differs(&(*page).view, &view);
+            let clocks = clocks(&view);
+            let ticked = clocks != (*page).clocks;
             (*page).view = view;
+            (*page).clocks = clocks;
             if moved {
                 arrange(window, &mut *page);
             }
@@ -804,10 +820,20 @@ mod preview {
             }
         };
         let before = view(59_900, false);
-        assert_eq!(changes(&before, &view(59_400, false)), (false, false));
-        assert_eq!(changes(&before, &view(58_900, false)), (false, true));
-        assert!(changes(&before, &view(59_900, true)).0);
-        assert!(changes(&before, &View::default()).0);
+        assert!(!differs(&before, &view(58_900, false)));
+        assert_eq!(clocks(&before), clocks(&view(59_400, false)));
+        assert_ne!(clocks(&before), clocks(&view(58_900, false)));
+        assert!(differs(&before, &view(59_900, true)));
+        assert!(differs(&before, &View::default()));
+        // A request that waits counts down although nothing else about it changes.
+        let asked = |ago| View {
+            prompt: Some((
+                prompt(PromptKind::First),
+                Instant::now() - std::time::Duration::from_secs(ago),
+            )),
+            ..View::default()
+        };
+        assert_ne!(clocks(&asked(1)), clocks(&asked(3)));
     }
     #[test]
     fn everyone_connected_is_named_with_the_driver_first() {
