@@ -621,6 +621,7 @@ async fn stream(
                 .filter(|name| !tools.may(name))
                 .map(str::to_owned)
                 .collect(),
+            remember: grant.local_remember,
         };
         let window = crate::ui_bridge::Session::start_for_approval(
             active.clone(),

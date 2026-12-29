@@ -444,7 +444,7 @@ class ShareSession(
                 if (!viewer.owns(message.optLong("generation", 0))) return
                 val proven = viewerProven(message)
                 if (unattended && !proven) return end("That browser is not one you allowed on this phone")
-                if (proven && !unattended && controlAllowed && grant.own) {
+                if (proven && !unattended && controlAllowed && grant.own && grant.approval == "policy") {
                     Identity(context).let { if (it.unattended) it.rememberBrowser(grant.viewerKey) }
                 }
                 peer?.setRemoteDescription(

@@ -81,6 +81,8 @@ pub struct FirstRequest {
     pub display: String,
     /// Extras the owner does not let this person use; the window does not offer them.
     pub withheld: Vec<String>,
+    /// An Allow counts for this browser from then on (ADR 0112), and the card says so.
+    pub remember: bool,
 }
 
 struct Answer {
@@ -621,7 +623,11 @@ impl Asker {
             control: request.control,
             unlimited: request.unlimited,
             withheld: request.withheld.clone(),
-            detail: String::new(),
+            detail: if request.remember {
+                "After this, this browser connects without asking.".into()
+            } else {
+                String::new()
+            },
             deadline_ms: 0,
         };
         match self.link.ask(prompt, pending, deadline) {

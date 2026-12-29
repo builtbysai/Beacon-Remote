@@ -270,12 +270,9 @@ impl Helpers {
             object.insert(
                 "localRemember".into(),
                 Value::Bool(
-                    browser.is_some()
-                        && if own {
-                            local.trusted
-                        } else {
-                            local.helpers > 0
-                        },
+                    allowed_here
+                        && browser.is_some()
+                        && grant["approval"].as_str() == Some("policy"),
                 ),
             );
             // File transfer without the consent window only for this account's own sessions.
