@@ -1688,6 +1688,7 @@ async fn media_cycle(
         let mut backed_up = None::<Instant>;
         // Where the host's share of the delay goes, summarised every 10 seconds (counts and milliseconds only).
         let mut timing = crate::adapt::FrameTiming::default();
+        let mut rest = crate::adapt::Rest::new(Instant::now());
         while worker_active.load(Ordering::Acquire)
             && worker_session_active.load(Ordering::Acquire)
             && deadline.is_none_or(|end| Instant::now() < end)
@@ -1732,6 +1733,16 @@ async fn media_cycle(
                 continue;
             }
             backed_up = None;
+            if let Some(screens) = &capture {
+                match rest.turn(screens.version(), Instant::now()) {
+                    crate::adapt::Turn::Wait => {
+                        std::thread::sleep(Duration::from_millis(8));
+                        continue;
+                    }
+                    crate::adapt::Turn::Send => {}
+                    crate::adapt::Turn::SendKeyframe => encoder.force_keyframe(),
+                }
+            }
             let started = Instant::now();
             if desktop {
                 let drawn = match capture.as_mut() {
@@ -1903,6 +1914,7 @@ async fn media_cycle(
         let mut upgraded_control = false;
 
         let mut disconnected_at=None::<Instant>;
+        let mut last_sample=None::<Instant>;
         loop {
             if grant.approval.as_deref()==Some("policy") && grant.local_trusted &&
                 epoch.elapsed().as_millis().saturating_sub(u128::from(authorization.last_activity.load(Ordering::Acquire))) >= 30*60*1000 {
@@ -2028,7 +2040,10 @@ async fn media_cycle(
                     if !connected.load(Ordering::Acquire) || viewer_generation.load(Ordering::Acquire) != generation {continue;}
                     let budget=lease_remaining.min(deadline.map_or(lease_remaining, |end| end.saturating_duration_since(Instant::now()))).min(Duration::from_millis(500));
                     if budget.is_zero() {break;}
-                    timeout(budget,track.sample_writer(7_230_001,payload).write_sample(&Sample{data:bytes::Bytes::from(packet.bytes),duration:Duration::from_micros(1_000_000/u64::from(video_fps.load(Ordering::Acquire).max(1))),..Sample::new(Instant::now())})).await??;
+                    // The real time since the last one, so the picture's clock keeps up with a screen that rests.
+                    let now=Instant::now();
+                    let duration=last_sample.replace(now).map_or_else(||Duration::from_micros(1_000_000/u64::from(video_fps.load(Ordering::Acquire).max(1))),|last|now.duration_since(last)).min(Duration::from_secs(1));
+                    timeout(budget,track.sample_writer(7_230_001,payload).write_sample(&Sample{data:bytes::Bytes::from(packet.bytes),duration,..Sample::new(Instant::now())})).await??;
                     if !reported_first_packet {println!("First video packet sent: generation {generation}, {} ms.",setup_started.elapsed().as_millis()); reported_first_packet=true;}
                 }
                 message=socket.next()=>{

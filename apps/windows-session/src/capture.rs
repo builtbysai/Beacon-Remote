@@ -430,6 +430,14 @@ impl Screens {
         Ok(Self { displays, desktop })
     }
 
+    /// Counts the pictures the displays have delivered. Windows delivers one only when something changed.
+    pub(crate) fn version(&self) -> u64 {
+        self.displays
+            .iter()
+            .filter_map(|(capture, _)| Some(capture.source.flags.state.lock().ok()?.frames))
+            .sum()
+    }
+
     /// Draws the newest picture into `nv12` of the given size. False while a display has not given its first one.
     pub(crate) fn draw(&mut self, nv12: &mut [u8], size: (u32, u32)) -> Result<bool, Error> {
         let mut frames = Vec::with_capacity(self.displays.len());

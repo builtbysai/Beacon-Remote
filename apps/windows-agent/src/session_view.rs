@@ -449,14 +449,16 @@ unsafe fn paint(window: HWND, page: &Page) {
                 ui::Align::Left,
                 true,
             );
+            // Two or three names need the room down to the card.
+            let several = view.people.len() > 1;
             canvas.text(
                 &who(&view.people, &session.controller),
-                (86.0, 42.0, 406.0, 22.0),
-                13.0,
+                (86.0, 42.0, 406.0, if several { 48.0 } else { 22.0 }),
+                if several { 12.0 } else { 13.0 },
                 400,
                 p.muted,
                 ui::Align::Left,
-                true,
+                !several,
             );
             canvas.fill(28.0, 92.0, 464.0, 96.0, 16.0, p.surface);
             canvas.stroke(28.0, 92.0, 464.0, 96.0, 16.0, p.line, 1.0);
@@ -891,6 +893,23 @@ mod preview {
                     prompt: None,
                     session: Some(state()),
                     people: Vec::new(),
+                },
+            );
+            let person = |name: &str, driving| SessionState {
+                controller: name.into(),
+                driving,
+                ..state()
+            };
+            shot(
+                &format!("{dir}/people.ppm"),
+                View {
+                    prompt: None,
+                    session: Some(state()),
+                    people: vec![
+                        person("somebody.with.a.long.name@example.test", true),
+                        person("another.person@example.test", false),
+                        person("third.person@example.test", false),
+                    ],
                 },
             );
             shot(

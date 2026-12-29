@@ -219,6 +219,54 @@ impl Controller {
     }
 }
 
+/// Spares a screen where nothing moves: a changed picture goes out at the frame rate, one that has not changed for two
+/// seconds five times a second. Until then it is repeated at the full rate, while it still gets sharper.
+pub struct Rest {
+    version: Option<u64>,
+    changed: Instant,
+    sent: Instant,
+    keyframe: Instant,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Turn {
+    Wait,
+    Send,
+    /// Few pictures also means few of the encoder's own keyframes, which it counts in pictures.
+    SendKeyframe,
+}
+impl Rest {
+    const AFTER: Duration = Duration::from_secs(2);
+    const INTERVAL: Duration = Duration::from_millis(200);
+    const KEYFRAME: Duration = Duration::from_secs(4);
+
+    pub fn new(now: Instant) -> Self {
+        Self {
+            version: None,
+            changed: now,
+            sent: now,
+            keyframe: now,
+        }
+    }
+    /// `version` counts what the capture has delivered.
+    pub fn turn(&mut self, version: u64, now: Instant) -> Turn {
+        if self.version.replace(version) != Some(version) {
+            self.changed = now;
+        }
+        let still = now.duration_since(self.changed) >= Self::AFTER;
+        if still && now.duration_since(self.sent) < Self::INTERVAL {
+            return Turn::Wait;
+        }
+        self.sent = now;
+        if !still {
+            self.keyframe = now;
+        } else if now.duration_since(self.keyframe) >= Self::KEYFRAME {
+            self.keyframe = now;
+            return Turn::SendKeyframe;
+        }
+        Turn::Send
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +388,29 @@ mod tests {
         // 1280x720@20 busy 0.6 would be 0.6 * 1.5 = 0.9 of a frame at 720p30.
         assert!(!controller.may_upgrade_for_cost(0.6));
         assert!(controller.may_upgrade_for_cost(0.3));
+    }
+
+    #[test]
+    fn a_still_screen_is_sent_seldom_and_a_change_at_once() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut rest = Rest::new(start);
+        for ms in (0..2000).step_by(33) {
+            assert_eq!(rest.turn(7, at(ms)), Turn::Send, "still getting sharper");
+        }
+        let turns: Vec<_> = (2000..8000)
+            .step_by(10)
+            .map(|ms| rest.turn(7, at(ms)))
+            .filter(|turn| *turn != Turn::Wait)
+            .collect();
+        assert!((28..=31).contains(&turns.len()), "{}", turns.len());
+        assert_eq!(
+            turns.iter().filter(|t| **t == Turn::SendKeyframe).count(),
+            1
+        );
+        // In the middle of a rest.
+        assert_eq!(rest.turn(7, at(8001)), Turn::Wait);
+        assert_eq!(rest.turn(8, at(8002)), Turn::Send);
+        assert_eq!(rest.turn(8, at(8035)), Turn::Send);
     }
 }
