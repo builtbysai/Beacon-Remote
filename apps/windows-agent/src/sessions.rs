@@ -264,6 +264,7 @@ impl Helpers {
                 grant["viaRelationship"].as_bool() != Some(true) && local.trusted && local.files;
             object.remove("viaRelationship");
             object.insert("localTrusted".into(), Value::Bool(trusted_here));
+            object.insert("localHomeOnly".into(), Value::Bool(crate::home_only()));
             object.insert("localFiles".into(), Value::Bool(trusted_here && files_here));
             // The account's own sessions may be recorded by its owner; helpers need the consent box.
             let own_session = grant["viaRelationship"].as_bool() != Some(true) && local.trusted;

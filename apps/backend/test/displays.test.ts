@@ -98,6 +98,17 @@ test(
       ).json().machines[0].displays;
       assert.deepEqual(listed, displays);
 
+      // The owner sees whether the computer keeps to its own network, for as long as it says so (ADR 0109).
+      const ownNetwork = async () =>
+        (
+          await app.inject({ method: "GET", url: "/api/machines", headers })
+        ).json().machines[0].homeOnly;
+      assert.equal(await ownNetwork(), false);
+      assert.equal((await beat({ homeOnly: true })).statusCode, 200);
+      assert.equal(await ownNetwork(), true);
+      assert.equal((await beat()).statusCode, 200);
+      assert.equal(await ownNetwork(), false);
+
       assert.equal((await create("\\\\.\\DISPLAY9")).statusCode, 400);
       // All displays at once only from a computer that says where each one is.
       assert.equal((await create("all")).statusCode, 400);

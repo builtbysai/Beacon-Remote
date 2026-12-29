@@ -74,6 +74,7 @@ import { DriveClient } from "./drive-client.js";
 import type { TerminalClient } from "./terminal-client.js";
 import { PortTunnels, type Tunnel } from "./port-tunnels.js";
 import { TunnelPanel } from "./TunnelPanel.js";
+import { OwnNetworkNote } from "./OwnNetworkNote.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import { monitorLabel, type MonitorState } from "./monitor-choice.js";
@@ -97,6 +98,7 @@ export function SignInView({
   machineId,
   name,
   identityKey,
+  homeOnly,
   signal,
   onClose,
   onDesktop,
@@ -110,6 +112,8 @@ export function SignInView({
   name: string;
   /** The key the server lists for this computer, checked against the one this browser remembers (ADR 0061). */
   identityKey: string | undefined;
+  /** The computer takes connections from its own network only. */
+  homeOnly?: boolean | undefined;
   signal: AbortSignal;
   onClose: () => void;
   onDesktop: (grant: ViewGrant, transfer: () => void) => boolean;
@@ -2034,6 +2038,7 @@ export function SignInView({
               role="status"
             >
               <span>{status}</span>
+              {homeOnly && !ended && <OwnNetworkNote />}
               {ended &&
                 !removed &&
                 identity?.state !== "changed" &&

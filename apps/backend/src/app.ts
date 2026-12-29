@@ -648,7 +648,7 @@ export async function createApp(
        m.host_console_session_id::double precision AS "hostConsoleSessionId",
        translate(encode(m.public_key,'base64'),'+/=','-_') AS "identityKey",
        ${interactiveReadySql} AS online,
-       COALESCE(a.mode,'attended') AS "accessMode",COALESCE(a.allow_control,false) AS "allowControl",COALESCE(a.helpers_unattended,'off') AS "helpersUnattended",m.displays,m.idle_minutes AS "idleMinutes",m.idle_end AS "canEndIdle",(m.support_link_id IS NOT NULL) AS temporary,
+       COALESCE(a.mode,'attended') AS "accessMode",COALESCE(a.allow_control,false) AS "allowControl",COALESCE(a.helpers_unattended,'off') AS "helpersUnattended",m.displays,m.idle_minutes AS "idleMinutes",m.idle_end AS "canEndIdle",m.home_only AS "homeOnly",(m.support_link_id IS NOT NULL) AS temporary,
        m.health,m.low_drives AS "lowDrives",(m.revoked_at IS NULL AND n.found) AS wakeable,
        (m.revoked_at IS NULL AND (${goneSql} OR NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)) AND n.found
          OR ($2 AND m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
@@ -1073,7 +1073,7 @@ export async function createApp(
       }
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
-           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11
+           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11,home_only=$12
          WHERE id=$1`,
         [
           body.machineId,
@@ -1087,6 +1087,7 @@ export async function createApp(
           body.personTools === true,
           body.idleEnd === true,
           body.phone === true,
+          body.homeOnly === true,
         ],
       );
       if (body.health)

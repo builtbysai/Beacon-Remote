@@ -2210,6 +2210,7 @@ function App() {
           locked={viewHost?.bootState === "locked"}
           onFirstFrame={desktopShown}
           identityKey={viewHost?.identityKey}
+          homeOnly={viewHost?.homeOnly}
           minimized={minimized}
           onState={setViewerState}
           onMinimize={() => {
@@ -2257,6 +2258,10 @@ function App() {
               signInView.identityKey ??
               machines?.find((item) => item.id === signInView.machineId)
                 ?.identityKey
+            }
+            homeOnly={
+              machines?.find((item) => item.id === signInView.machineId)
+                ?.homeOnly
             }
             signal={signInView.abort.signal}
             startWith={signInView.startWith}

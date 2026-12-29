@@ -352,6 +352,7 @@ const MAX_MESSAGE: u32 = 256 * 1024;
 const RECEIVE_BUFFER: u32 = 1024 * 1024;
 /// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
 const SEND_BUFFER: usize = 1024 * 1024;
+pub(crate) use beacon_remote_session::home;
 use beacon_remote_session::local_name::look_up;
 pub(crate) use beacon_remote_session::local_name::{hidden_name, MAX_LOOKUPS};
 /// How long before an unused connection ends the viewer is asked whether someone is still there.
@@ -1287,6 +1288,7 @@ async fn input(
 
 pub(crate) fn configured_peer(
     ready: &Ready,
+    home_only: bool,
     handler: Arc<dyn PeerConnectionEventHandler>,
 ) -> Result<(RTCRtpCodecParameters, PeerConnectionBuilder<String>), HostError> {
     let mut engine = MediaEngine::default();
@@ -1309,6 +1311,7 @@ pub(crate) fn configured_peer(
     let ice: Vec<_> = ready
         .ice_servers
         .iter()
+        .filter(|_| !home_only)
         .map(|server| RTCIceServer {
             urls: server.urls.clone(),
             username: server.username.clone().unwrap_or_default(),
@@ -1328,7 +1331,7 @@ pub(crate) fn configured_peer(
     }
     let config = RTCConfigurationBuilder::new()
         .with_ice_servers(ice)
-        .with_ice_transport_policy(if ready.ice_transport_policy == "relay" {
+        .with_ice_transport_policy(if ready.ice_transport_policy == "relay" && !home_only {
             RTCIceTransportPolicy::Relay
         } else {
             RTCIceTransportPolicy::All
@@ -1350,7 +1353,11 @@ pub(crate) fn configured_peer(
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(handler)
         // The WebRTC stack expands the wildcard into one socket per local interface, so each becomes a host candidate.
-        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()]);
+        .with_udp_addrs(if home_only {
+            home::sockets().ok_or_else(rejected)?
+        } else {
+            vec!["0.0.0.0:0".to_owned()]
+        });
     Ok((codec, builder))
 }
 pub(crate) fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostError> {
@@ -1588,8 +1595,11 @@ async fn peer(
 ) -> Result<(), HostError> {
     scope.authorize_signaling()?;
     let (candidates, mut candidate_receiver) = mpsc::channel(16);
+    // Read anew for each connection; an unreadable mark counts as set (ADR 0109).
+    let home_only = crate::signin_endpoint::home_only();
     let (codec, builder) = configured_peer(
         &ready,
+        home_only,
         Arc::new(Handler {
             changes: Arc::default(),
             scope: scope.clone(),
@@ -1699,6 +1709,7 @@ async fn peer(
                     for _ in 0..16 {let Some(event)=signaling.try_event()? else {break;};match event {
                         Event::Answer(sdp)=>{
                             if answered{return Err(rejected());}
+                            let sdp=if home_only {home::answer(&sdp)} else {sdp};
                             checked(&scope,false,pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await?;
                             answered=true;
                             for candidate in remote.drain(..){checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
@@ -1711,6 +1722,7 @@ async fn peer(
                                 lookups+=1;
                                 tokio::spawn(reveal(candidate.clone(),reveals.clone()));
                             }
+                            if home_only && !home::allows(&candidate.candidate) {continue;}
                             if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
                             else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                         },
@@ -1727,6 +1739,7 @@ async fn peer(
                     }}
                 },
                 Some(candidate)=revealed_candidates.recv()=>{
+                    if home_only && !home::allows(&candidate.candidate) {continue;}
                     if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
                     else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                 },
@@ -2204,7 +2217,7 @@ mod tests {
         // capture/input adapter, remote server, STUN or privileged identity.
         timeout(Duration::from_secs(5), async {
             let ready = ready_fixture();
-            let (codec, builder) = configured_peer(&ready, Arc::new(NoDesktop)).unwrap();
+            let (codec, builder) = configured_peer(&ready, false, Arc::new(NoDesktop)).unwrap();
             let pc = builder
                 .with_udp_addrs(vec!["127.0.0.1:0".to_owned()])
                 .build()
@@ -2301,8 +2314,8 @@ mod tests {
             let (viewer_candidates,mut from_viewer)=mpsc::channel(16);
             let (channels,mut opened)=mpsc::channel(2);
             let ready=ready_fixture();
-            let (codec,host)=configured_peer(&ready,Arc::new(Loopback{candidates:host_candidates,channels:channels.clone()})).unwrap();
-            let (_,viewer)=configured_peer(&ready,Arc::new(Loopback{candidates:viewer_candidates,channels})).unwrap();
+            let (codec,host)=configured_peer(&ready,false,Arc::new(Loopback{candidates:host_candidates,channels:channels.clone()})).unwrap();
+            let (_,viewer)=configured_peer(&ready,false,Arc::new(Loopback{candidates:viewer_candidates,channels})).unwrap();
             let host=Arc::new(host.with_udp_addrs(vec!["127.0.0.1:0".to_owned()]).build().await.unwrap());
             let viewer=Arc::new(viewer.with_udp_addrs(vec!["127.0.0.1:0".to_owned()]).build().await.unwrap());
             host.add_track(video_track(codec.rtp_codec).unwrap() as Arc<dyn TrackLocal>).await.unwrap();

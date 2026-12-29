@@ -91,6 +91,7 @@ const TRAY_STOP: usize = 202;
 const ONLINE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 const TRAY_QUIT: usize = 203;
 const TRAY_LOCK_ON_END: usize = 204;
+const TRAY_HOME_ONLY: usize = 205;
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 use beacon_remote_agent::support::DEFAULT_SERVER;
 // Static text controls, identified so each can take its colour from the design.
@@ -729,6 +730,7 @@ impl State {
             helpers: self.access.helpers,
             files: choice > 0 && self.access.files,
             lock_on_end: self.access.lock_on_end,
+            home_only: self.access.home_only,
         };
         text(self.status, "Updating trusted access…");
         let handle = thread::spawn(move || {
@@ -1576,7 +1578,7 @@ impl State {
                         if updated {
                             "Updated."
                         } else {
-                            "Unattended settings updated."
+                            "Settings updated."
                         },
                     );
                 }
@@ -2312,6 +2314,26 @@ unsafe extern "system" fn procedure(
                         (*state).access = beacon_remote_agent::local_access();
                     }
                 }
+                TRAY_HOME_ONLY
+                    if (*state).unattended_job.is_none()
+                        && (*state).access_job.is_none()
+                        && (*state).helpers_job.is_none()
+                        && !(*state).closing =>
+                {
+                    let on = !beacon_remote_agent::home_only();
+                    text(
+                        (*state).status,
+                        if on {
+                            "Limiting connections to this network…"
+                        } else {
+                            "Allowing connections from anywhere…"
+                        },
+                    );
+                    (*state).start_after_setup = None;
+                    (*state).unattended_job = Some(thread::spawn(move || {
+                        beacon_remote_agent::set_home_only(on)
+                    }));
+                }
                 TRAY_STOP => (*state).stop(),
                 TRAY_QUIT => {
                     SendMessageW(window, WM_CLOSE, 0, 0);
@@ -2365,6 +2387,17 @@ unsafe extern "system" fn procedure(
                                 },
                             TRAY_LOCK_ON_END,
                             wide("Lock this computer when a remote session ends").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING
+                                | if beacon_remote_agent::home_only() {
+                                    MF_CHECKED
+                                } else {
+                                    0
+                                },
+                            TRAY_HOME_ONLY,
+                            wide("Connections from this network only").as_ptr(),
                         );
                     }
                     if (*state).paired {

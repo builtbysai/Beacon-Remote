@@ -166,6 +166,8 @@ export const heartbeat = z
     phone: z.literal(true).optional(),
     // This computer can end the owner's connection when it is not used; left out means it cannot.
     idleEnd: z.boolean().optional(),
+    // It takes connections from its own network only (ADR 0109).
+    homeOnly: z.boolean().optional(),
     health: machineHealth.optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
     network: z
@@ -309,6 +311,8 @@ export interface Machine {
   idleMinutes?: IdleMinutes | null;
   /** Whether the computer can do that. */
   canEndIdle?: boolean;
+  /** It takes connections from its own network only; it can be changed only there (ADR 0109). */
+  homeOnly?: boolean;
   // A computer made by a one-use support link (ADR 0038); it lives in the support queue, not the everyday list.
   temporary?: boolean;
   // The owner asked to uninstall this computer (ADR 0039): pending until it confirms, then uninstalledAt is set.

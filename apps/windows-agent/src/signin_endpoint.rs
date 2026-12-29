@@ -685,7 +685,7 @@ fn remove_programs(programs: &Path, running: bool) -> Result<(), HostError> {
     }
     remove_versions(programs, current.parent().filter(|_| !running))?;
     if running {
-        for marker in ["enabled.marker", "disabled.latch"] {
+        for marker in ["enabled.marker", "disabled.latch", HOME_MARKER] {
             delete(&programs.join(marker))?;
         }
     }
@@ -837,9 +837,12 @@ fn elevate(
             | "signin-install-enable"
             | "signin-uninstall"
             | "unattended-install"
+            | "unattended-install-home"
             | "unattended-repair"
             | "viewer-approve"
             | "viewer-approve-person"
+            | "home-only-on"
+            | "home-only-off"
     ) {
         return Err("Unsupported sign-in setup action".into());
     }
@@ -860,6 +863,55 @@ fn elevate(
         None => Err("Windows administrator setup was cancelled or unavailable".into()),
     }
 }
+/// Beside the service's program: connections only from this computer's own network (ADR 0109). Everybody may read it, and
+/// only an administrator may set or clear it.
+const HOME_MARKER: &str = "home.marker";
+const HOME_ONLY: &[u8] = b"beacon-remote:own-network-only:v1\n";
+
+/// Whether the installed service keeps to its own network. Anything but a clear "no" is a yes.
+pub(crate) fn home_only_of(machine: &str) -> bool {
+    paths(machine).map_or(true, |(programs, _)| {
+        signin_revoke::present(&programs.join(HOME_MARKER)).unwrap_or(true)
+    })
+}
+/// The same for the running service's own computer: its program lies in `<machine>\<version>`.
+#[cfg(feature = "signin-media")]
+pub(crate) fn home_only() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|program| Some(program.parent()?.parent()?.join(HOME_MARKER)))
+        .is_none_or(|marker| signin_revoke::present(&marker).unwrap_or(true))
+}
+/// Elevated.
+fn write_home_only(machine: &str, owner: &str, on: bool) -> Result<(), HostError> {
+    require_admin()?;
+    valid_owner(owner)?;
+    if read_binding(machine)?.owner_sid != owner {
+        return Err("The sign-in service belongs to another Windows account".into());
+    }
+    let marker = paths(machine)?.0.join(HOME_MARKER);
+    match (on, signin_revoke::present(&marker)?) {
+        (true, false) => signin_files::create(&marker, HOME_ONLY, signin_files::PUBLIC_FILE),
+        (false, true) => Ok(fs::remove_file(&marker)?),
+        _ => Ok(()),
+    }
+}
+/// Asks for the one administrator approval where the service is installed. False: it is not, and nothing was asked.
+pub fn set_home_only(on: bool) -> Result<bool, HostError> {
+    let user = load_identity()?;
+    if !status()?.installed {
+        return Ok(false);
+    }
+    elevate(
+        if on { "home-only-on" } else { "home-only-off" },
+        &user.machine_id,
+        &user.server,
+        &availability::current_sid()?,
+        None,
+    )?;
+    Ok(true)
+}
+
 fn bind(public: Option<&str>) -> Result<(), HostError> {
     let user = load_identity()?;
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
@@ -1053,7 +1105,11 @@ pub fn setup(window: Option<isize>) -> Result<(), HostError> {
         )
     });
     elevate(
-        "unattended-install",
+        if policy.home_only {
+            "unattended-install-home"
+        } else {
+            "unattended-install"
+        },
         &user.machine_id,
         &user.server,
         &owner,
@@ -1073,6 +1129,12 @@ pub fn finish_unattended() -> Result<(), HostError> {
     let binding = read_binding(&user.machine_id)?;
     if binding.owner_sid != owner || binding.server != validate_server(&user.server)?.to_string() {
         return Err("The new sign-in binding does not match this pairing".into());
+    }
+    if crate::local_access().home_only && !home_only_of(&user.machine_id) {
+        return Err(
+            "This computer is set to its own network only. Set up sign-in access in Beacon Remote."
+                .into(),
+        );
     }
     bind(Some(&binding.public_key))?;
     availability::finish_setup()
@@ -2471,9 +2533,12 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
                 | "signin-install-enable"
                 | "signin-uninstall"
                 | "unattended-install"
+                | "unattended-install-home"
                 | "unattended-repair"
                 | "viewer-approve"
                 | "viewer-approve-person"
+                | "home-only-on"
+                | "home-only-off"
                 | "cleanup-all"
         )
     ) {
@@ -2512,17 +2577,25 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
         Some("signin-install-enable") if arguments.len() == 5 => {
             Some(install(&arguments[2], &arguments[3], &arguments[4], true))
         }
-        Some("unattended-install") if (5..=6).contains(&arguments.len()) => Some((|| {
-            trust_certificate();
-            availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
-            install(&arguments[2], &arguments[3], &arguments[4], true)?;
-            match arguments.get(5) {
-                Some(viewer) => {
-                    approve_elevated(&arguments[2], &arguments[3], &arguments[4], viewer, false)
+        Some(action @ ("unattended-install" | "unattended-install-home"))
+            if (5..=6).contains(&arguments.len()) =>
+        {
+            Some((|| {
+                trust_certificate();
+                availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
+                install(&arguments[2], &arguments[3], &arguments[4], true)?;
+                // The server does not know the new service yet, so nobody can connect before this.
+                if action == "unattended-install-home" {
+                    write_home_only(&arguments[2], &arguments[4], true)?;
                 }
-                None => Ok(()),
-            }
-        })()),
+                match arguments.get(5) {
+                    Some(viewer) => {
+                        approve_elevated(&arguments[2], &arguments[3], &arguments[4], viewer, false)
+                    }
+                    None => Ok(()),
+                }
+            })())
+        }
         Some(action @ ("viewer-approve" | "viewer-approve-person")) if arguments.len() == 6 => {
             Some(approve_elevated(
                 &arguments[2],
@@ -2537,6 +2610,9 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
             availability::install_elevated(&arguments[2], &arguments[3], &arguments[4])?;
             install(&arguments[2], &arguments[3], &arguments[4], false)
         })()),
+        Some(action @ ("home-only-on" | "home-only-off")) if arguments.len() == 5 => Some(
+            write_home_only(&arguments[2], &arguments[4], action == "home-only-on"),
+        ),
         Some("signin-uninstall") if arguments.len() == 5 => {
             Some(uninstall(&arguments[2], &arguments[4]))
         }

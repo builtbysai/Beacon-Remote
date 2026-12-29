@@ -744,6 +744,11 @@ export function ComputerInspector({
                     </div>
                   )}
                 </div>
+                {machine.homeOnly && !machine.revokedAt && (
+                  <p className="note">
+                    Only from its own network. Change it on the computer.
+                  </p>
+                )}
                 {trusted &&
                   machine.allowControl &&
                   !machine.revokedAt &&

@@ -154,6 +154,9 @@ pub struct LocalAccess {
     /// Lock Windows when a remote session ends, so unattended work never leaves the desktop open. Purely local.
     #[serde(default)]
     pub lock_on_end: bool,
+    /// Connections only from this computer's own network (ADR 0109). Purely local; see `home_only`.
+    #[serde(default)]
+    pub home_only: bool,
 }
 
 fn access_path() -> io::Result<PathBuf> {
@@ -173,6 +176,7 @@ pub fn local_access() -> LocalAccess {
             helpers: access.helpers.min(2),
             files: access.trusted && access.files,
             lock_on_end: access.lock_on_end,
+            home_only: access.home_only,
         })
     };
     read().unwrap_or_default()
@@ -394,6 +398,29 @@ pub fn set_lock_on_end(on: bool) -> Result<(), HostError> {
     })
 }
 
+/// Whether this computer takes connections from its own network only: said by either of its two settings, the user's
+/// or the one beside the sign-in service, so that a half-finished change is the strict one.
+pub fn home_only() -> bool {
+    if local_access().home_only {
+        return true;
+    }
+    #[cfg(windows)]
+    if let Ok(identity) = load_identity() {
+        return signin_endpoint::home_only_of(&identity.machine_id);
+    }
+    false
+}
+
+/// Turns that on or off. With the sign-in service installed, Windows asks for an administrator, both ways.
+pub fn set_home_only(on: bool) -> Result<(), HostError> {
+    #[cfg(windows)]
+    signin_endpoint::set_home_only(on)?;
+    save_local_access(LocalAccess {
+        home_only: on,
+        ..local_access()
+    })
+}
+
 /// Locks this Windows session now. Used when a remote session ends and the owner asked for it.
 #[cfg(windows)]
 pub fn lock_workstation() {
@@ -420,6 +447,7 @@ pub fn set_access(trusted: bool, allow_control: bool) -> Result<(), HostError> {
         helpers: current.helpers,
         files: tools_after(current, trusted, allow_control),
         lock_on_end: current.lock_on_end,
+        home_only: current.home_only,
     };
     let raising =
         (access.trusted && !current.trusted) || (access.allow_control && !current.allow_control);
@@ -510,6 +538,7 @@ fn reconcile_access(
         helpers: local.helpers,
         files: local.files && server_trusted,
         lock_on_end: local.lock_on_end,
+        home_only: local.home_only,
     };
     if target != local {
         let _ = save_local_access(target);
@@ -940,6 +969,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             "personTools": true,
             "idleEnd": cfg!(feature = "signin-media"),
             "network": network_report(),
+            "homeOnly": home_only(),
         });
         if let Some(health) = health.get() {
             report["health"] = serde_json::to_value(health)?;

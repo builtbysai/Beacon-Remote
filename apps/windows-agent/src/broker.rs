@@ -6,7 +6,7 @@ use crate::{
     broker_link::{cost, queue, read_frames, writer, Outgoing, Window},
     broker_wire::{Direction, Frame, Start, LANE_WINDOW, MAX_LANES, VIDEO_WINDOW},
     signin_media::{
-        configured_peer, hidden_name, local_candidate, reveal, video_track, AbortOnDrop,
+        configured_peer, hidden_name, home, local_candidate, reveal, video_track, AbortOnDrop,
         MAX_LOOKUPS, SSRC,
     },
     signin_relay::{lane_channel, own_channel, owner_permission},
@@ -295,6 +295,7 @@ async fn connection(
     out: &Outgoing,
     going: Arc<Going>,
 ) -> Result<(), HostError> {
+    let home_only = start.home_only;
     let signaling = SignInSignaling::start_inner(
         reqwest::Url::parse(&start.server).map_err(|_| rejected())?,
         Binding {
@@ -329,11 +330,14 @@ async fn connection(
     }
     let ready = ready.ok_or_else(rejected)?;
     let (notices, mut heard) = mpsc::channel(64);
-    let (codec, builder) = configured_peer(&ready, Arc::new(Handler(notices.clone())))?;
+    let (codec, builder) = configured_peer(&ready, home_only, Arc::new(Handler(notices.clone())))?;
     let pc: Arc<dyn PeerConnection> = Arc::new(step(builder.build()).await?);
     let result = connected(
-        pc.clone(),
-        codec.rtp_codec,
+        Peer {
+            pc: pc.clone(),
+            codec: codec.rtp_codec,
+            home_only,
+        },
         &signaling,
         from_worker,
         out,
@@ -345,9 +349,19 @@ async fn connection(
     result
 }
 
-async fn connected(
+/// The connection to the viewer, before it is up.
+struct Peer {
     pc: Arc<dyn PeerConnection>,
     codec: rtc::rtp_transceiver::rtp_sender::RTCRtpCodec,
+    home_only: bool,
+}
+
+async fn connected(
+    Peer {
+        pc,
+        codec,
+        home_only,
+    }: Peer,
     signaling: &SignInSignaling,
     from_worker: &mut mpsc::UnboundedReceiver<Frame>,
     out: &Outgoing,
@@ -444,7 +458,7 @@ async fn connected(
     })?;
     let mut answered = false;
     let mut early = Vec::<RTCIceCandidateInit>::new();
-    let (reveals, mut revealed) = mpsc::channel(MAX_LOOKUPS);
+    let (reveals, mut revealed) = mpsc::channel::<RTCIceCandidateInit>(MAX_LOOKUPS);
     let mut lookups = 0;
     let mut tick = tokio::time::interval(Duration::from_millis(10));
     loop {
@@ -503,6 +517,9 @@ async fn connected(
                 }))?,
             },
             Some(candidate) = revealed.recv() => {
+                if home_only && !home::allows(&candidate.candidate) {
+                    continue;
+                }
                 if answered {
                     step(pc.add_ice_candidate(candidate)).await?;
                 } else if early.len() < 16 {
@@ -525,6 +542,7 @@ async fn connected(
                     let Some(event) = signaling.try_event()? else { break };
                     match event {
                         Event::Answer(sdp) if !answered => {
+                            let sdp = if home_only { home::answer(&sdp) } else { sdp };
                             step(pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await?;
                             answered = true;
                             for candidate in early.drain(..) {
@@ -544,6 +562,9 @@ async fn connected(
                             if lookups < MAX_LOOKUPS && hidden_name(&candidate.candidate).is_some() {
                                 lookups += 1;
                                 tokio::spawn(reveal(candidate.clone(), reveals.clone()));
+                            }
+                            if home_only && !home::allows(&candidate.candidate) {
+                                continue;
                             }
                             if answered {
                                 step(pc.add_ice_candidate(candidate)).await?;
@@ -626,6 +647,7 @@ mod tests {
             server,
             worker_public_key: "fixture-key".into(),
             proof: PROOF.into(),
+            home_only: false,
         }
     }
     fn ready(start: &Start) -> serde_json::Value {
@@ -768,6 +790,7 @@ mod tests {
             config.as_object_mut().unwrap().remove("type");
             let (_, viewer) = configured_peer(
                 &serde_json::from_value(config).unwrap(),
+                false,
                 Arc::new(Viewer { candidates, channels, packets: packets.clone() }),
             )
             .unwrap();
