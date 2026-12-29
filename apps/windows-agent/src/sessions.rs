@@ -141,11 +141,9 @@ impl Helpers {
             let _ = child.wait();
             self.relay = None;
         }
-        if !wanted {
-            return;
-        }
+        // Only the sign-in service uses it, which is Windows' alone.
         #[cfg(windows)]
-        {
+        if wanted {
             if self.job.is_none() {
                 self.job = crate::helper_lifetime::Job::new().ok();
             }
@@ -326,7 +324,10 @@ impl Helpers {
             let helper = std::env::current_exe()?
                 .parent()
                 .ok_or("Agent directory missing")?
-                .join("beacon-remote-session.exe");
+                .join(format!(
+                    "beacon-remote-session{}",
+                    std::env::consts::EXE_SUFFIX
+                ));
             let mut child = match helper_command(helper)
                 .arg("media-host")
                 .stdin(Stdio::piped())
@@ -363,7 +364,6 @@ impl Helpers {
             }
             let pipe = Arc::new(Mutex::new(pipe));
             // The helper draws nothing: its reports come back here and the host window shows them.
-            #[cfg(windows)]
             if let Some(stdout) = child.stdout.take() {
                 crate::session_hub::attach(stdout, &pipe, browser.map(|key| (key.to_owned(), own)));
             }

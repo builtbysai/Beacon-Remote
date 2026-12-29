@@ -66,7 +66,14 @@ fn addresses() -> Vec<Ipv4Addr> {
 }
 #[cfg(not(windows))]
 fn addresses() -> Vec<Ipv4Addr> {
-    Vec::new()
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|network| match network.ip() {
+            IpAddr::V4(address) => Some(address),
+            IpAddr::V6(_) => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -122,7 +129,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn this_computer_listens_on_private_addresses_only() {
         assert!(addresses().contains(&Ipv4Addr::LOCALHOST));

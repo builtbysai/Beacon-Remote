@@ -13,6 +13,7 @@ network-broker = []
 
 [dependencies]
 beacon-remote-core = { path = "../../crates/remote-core" }
+beacon-remote-session = { path = "../windows-session" }
 serde.workspace = true
 serde_json.workspace = true
 base64 = "0.23"
@@ -26,8 +27,10 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Already in the tree through zip; used directly for the viewer's pointer image (a small PNG).
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1", features = ["fs", "process"] }
+
 [target.'cfg(windows)'.dependencies]
-beacon-remote-session = { path = "../windows-session" }
 beacon-camera-source = { path = "../windows-camera" }
 beacon-remote-trust = { path = "../../crates/windows-trust" }
 webrtc = "=0.21.5"

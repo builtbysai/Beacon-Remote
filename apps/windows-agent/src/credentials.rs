@@ -85,16 +85,31 @@ pub fn unprotect(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(result)
 }
 
+/// Linux has nothing that every desktop offers for this (ADR 0115): the files are readable by this user only, which
+/// `private_files` sees to, and unlike on Windows a copy of them works elsewhere.
 #[cfg(not(windows))]
-pub fn protect(_: &[u8]) -> std::io::Result<Vec<u8>> {
-    Err(std::io::Error::other(
-        "Windows DPAPI required; refusing plaintext credentials",
-    ))
+pub fn protect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    if !PRIVATE.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(std::io::Error::other(
+            "Refusing to write a key that others could read",
+        ));
+    }
+    Ok(plain.to_vec())
 }
 
 #[cfg(not(windows))]
-pub fn unprotect(_: &[u8]) -> std::io::Result<Vec<u8>> {
-    Err(std::io::Error::other("Windows DPAPI required"))
+pub fn unprotect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    Ok(plain.to_vec())
+}
+
+#[cfg(not(windows))]
+static PRIVATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Everything this program creates from now on belongs to this user alone. Before any other thread starts.
+#[cfg(not(windows))]
+pub fn private_files() {
+    rustix::process::umask(rustix::fs::Mode::RWXG | rustix::fs::Mode::RWXO);
+    PRIVATE.store(true, std::sync::atomic::Ordering::Release);
 }
 
 #[cfg(all(test, windows))]

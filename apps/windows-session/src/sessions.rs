@@ -9,6 +9,7 @@ pub struct Session {
     pub state: &'static str,
 }
 
+#[cfg(any(windows, test))]
 fn state_name(value: i32) -> &'static str {
     // WTS_CONNECTSTATE_CLASS values as documented by Windows.
     match value {

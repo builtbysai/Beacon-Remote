@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Beacon Remote
+Comment=Let people you allow see and use this computer
+Exec=beacon-remote
+Icon=beacon-remote
+Categories=Network;RemoteAccess;
+StartupNotify=true

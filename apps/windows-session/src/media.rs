@@ -109,6 +109,12 @@ pub struct Grant {
 /// What this person may use, whatever anyone answers later. A name this version does not know allows nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Tools(u8);
+/// What this kind of computer has at all.
+#[cfg(windows)]
+const SUPPORTED: Tools = Tools::ALL;
+/// Files, and the viewer recording what it sees (ADR 0115).
+#[cfg(not(windows))]
+const SUPPORTED: Tools = Tools(1 | 16);
 
 impl Tools {
     const ALL: Self = Self(u8::MAX);
@@ -135,7 +141,8 @@ impl Tools {
 
 impl Grant {
     fn tools(&self) -> Tools {
-        self.tools.as_deref().map_or(Tools::ALL, Tools::from_names)
+        let allowed = self.tools.as_deref().map_or(Tools::ALL, Tools::from_names);
+        Tools(allowed.0 & SUPPORTED.0)
     }
     /// Nobody here is asked: the server says "policy", and this computer's own setting and list of browsers agree.
     fn by_policy(&self) -> bool {
@@ -1051,8 +1058,11 @@ pub(crate) fn apply_approved(
                         let Some(flags) = connection.upgrade() else {
                             return;
                         };
+                        #[cfg(windows)]
                         let installed =
                             beacon_remote_session::printers::installed().unwrap_or_default();
+                        #[cfg(not(windows))]
+                        let installed: Vec<String> = Vec::new();
                         if installed.iter().any(|printer| printer == &name) {
                             if let Ok(mut slot) = slot.lock() {
                                 *slot = vec![name];
@@ -1667,6 +1677,7 @@ async fn media_cycle(
         None
     };
     // Pointing and drawing on the shared screen (ADR 0108). It ends with the connection.
+    #[cfg(windows)]
     if desktop {
         let channel = pc
             .create_data_channel(
@@ -2488,12 +2499,18 @@ a=fingerprint:sha-256 {}
         ];
         // No limit in the grant: whatever the person at the computer allows, as before.
         let none = grant_with(json!({})).tools();
-        assert!(everything.iter().all(|scope| none.may(scope.wire())));
-        assert!(none.may("audio"));
+        for name in everything.iter().map(|scope| scope.wire()).chain(["audio"]) {
+            // On Linux only what is built there, whoever asks.
+            let there = cfg!(windows) || ["files", "recording"].contains(&name);
+            assert_eq!(none.may(name), there, "{name}");
+        }
         // A limit keeps what it names. A name this version does not know allows nothing.
         let some = grant_with(json!({"tools": ["print", "something-new"]})).tools();
         for scope in everything {
-            assert_eq!(some.may(scope.wire()), scope == LiveScope::Print);
+            assert_eq!(
+                some.may(scope.wire()),
+                cfg!(windows) && scope == LiveScope::Print
+            );
         }
         assert!(!some.may("audio") && !some.may("something-new"));
         // Screen only: nothing at all, and control stays with the role.

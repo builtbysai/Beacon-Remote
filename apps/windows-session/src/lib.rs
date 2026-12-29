@@ -12,11 +12,14 @@ pub mod drive_map;
 pub mod drive_wire;
 #[cfg(windows)]
 pub mod encoder;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+#[path = "linux/encoder.rs"]
+pub mod encoder;
+#[cfg(any(windows, target_os = "linux"))]
 pub mod feedback;
 #[cfg(windows)]
 pub mod folder_wire;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod home;
 pub mod local_name;
 #[cfg(windows)]
@@ -32,7 +35,7 @@ pub mod print_session;
 pub mod print_submit;
 #[cfg(windows)]
 pub mod printers;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod relay_wire;
 pub mod sessions;
 pub mod text_keys;
@@ -40,4 +43,8 @@ pub mod ui_protocol;
 
 /// Names the host window to this program, so what Windows shows for it opens attached to that window.
 pub const OWNER_WINDOW: &str = "BEACON_OWNER_WINDOW";
+/// The displays of this session, for the program that reports them.
+#[cfg(target_os = "linux")]
+#[path = "linux/capture.rs"]
+pub mod capture;
 pub mod ui_tree;

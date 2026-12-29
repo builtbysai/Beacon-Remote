@@ -419,6 +419,14 @@ fn take_stdout() -> Result<std::fs::File, Error> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn take_stdout() -> Result<std::fs::File, Error> {
+    let own = rustix::io::fcntl_dupfd_cloexec(rustix::stdio::stdout(), 3)?;
+    // From here `println!` goes where stderr goes.
+    rustix::stdio::dup2_stdout(rustix::stdio::stderr())?;
+    Ok(own.into())
+}
+
 /// The local sharing state for the host window: updated twice a second, and the one place that ends a session whose
 /// deadline passed or whose desktop is no longer the one receiving input.
 pub struct Session {

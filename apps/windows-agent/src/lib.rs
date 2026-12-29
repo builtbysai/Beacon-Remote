@@ -1,6 +1,8 @@
 // The owned subprocess fixtures use the GUI subsystem like the installed host.
 // Keep console-host initialization out of the restricted child-process path.
 #![cfg_attr(all(windows, test), windows_subsystem = "windows")]
+// Linux uses a part of this program (ADR 0115); what is dead there is found by the Windows build.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 #[cfg(windows)]
 pub mod availability;
@@ -18,9 +20,10 @@ pub mod broker_wire;
 #[cfg(windows)]
 mod camera_setup;
 mod credentials;
+#[cfg(not(windows))]
+pub use credentials::private_files;
 #[cfg(windows)]
 mod elevation;
-#[cfg(windows)]
 pub mod failures;
 mod health;
 #[cfg(windows)]
@@ -42,12 +45,13 @@ mod removal;
 mod sas_policy;
 #[cfg(windows)]
 mod self_removal;
-#[cfg(windows)]
 pub mod session_hub;
 #[cfg(windows)]
 pub mod session_view;
 mod sessions;
+#[cfg(windows)]
 mod signin_attention;
+#[cfg(windows)]
 mod signin_banner;
 #[cfg(windows)]
 pub mod signin_capture;
@@ -73,11 +77,13 @@ mod signin_lease;
 mod signin_media;
 #[cfg(windows)]
 mod signin_pixels;
+#[cfg(windows)]
 mod signin_privacy;
 #[cfg(windows)]
 mod signin_prompt;
 #[cfg(windows)]
 mod signin_rate;
+#[cfg(windows)]
 mod signin_relay;
 #[cfg(windows)]
 mod signin_revoke;
@@ -130,6 +136,18 @@ impl Drop for Identity {
     }
 }
 
+/// `~/.local/share/beacon-remote`, or where the person keeps such files instead.
+#[cfg(not(windows))]
+fn state_path() -> io::Result<PathBuf> {
+    let folder = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .ok_or_else(|| io::Error::other("HOME required"))?;
+    Ok(folder.join("beacon-remote").join("identity.key"))
+}
+
+#[cfg(windows)]
 fn state_path() -> io::Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")
         .ok_or_else(|| io::Error::other("LOCALAPPDATA required"))?;
@@ -402,14 +420,13 @@ pub fn set_lock_on_end(on: bool) -> Result<(), HostError> {
 /// Whether this computer takes connections from its own network only: said by either of its two settings, the user's
 /// or the one beside the sign-in service, so that a half-finished change is the strict one.
 pub fn home_only() -> bool {
-    if local_access().home_only {
-        return true;
-    }
     #[cfg(windows)]
-    if let Ok(identity) = load_identity() {
-        return signin_endpoint::home_only_of(&identity.machine_id);
-    }
-    false
+    let beside = || {
+        load_identity().is_ok_and(|identity| signin_endpoint::home_only_of(&identity.machine_id))
+    };
+    #[cfg(not(windows))]
+    let beside = || false;
+    local_access().home_only || beside()
 }
 
 /// Turns that on or off. With the sign-in service installed, Windows asks for an administrator, both ways.
@@ -659,7 +676,7 @@ fn local_displays() -> Vec<serde_json::Value> {
 }
 #[cfg(not(windows))]
 fn local_displays() -> Vec<serde_json::Value> {
-    Vec::new()
+    beacon_remote_session::capture::reported()
 }
 
 pub fn is_paired() -> bool {
@@ -819,7 +836,7 @@ pub fn open_in_browser(page: &str) {
         }
     }
     #[cfg(not(windows))]
-    let _ = page;
+    let _ = std::process::Command::new("xdg-open").arg(page).spawn();
 }
 
 /// Saves this computer's identity, readable only by this Windows account. It never replaces an existing one.
@@ -943,6 +960,13 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             .share_mode(0)
             .open(path.with_file_name("presence.lock"))
             .map_err(|_| "This host is already running, or its state directory is unavailable")?
+    };
+    #[cfg(not(windows))]
+    let _presence_lock = {
+        let file = fs::File::create(path.with_file_name("presence.lock"))?;
+        file.try_lock()
+            .map_err(|_| "Beacon Remote is already running")?;
+        file
     };
     let identity = load_identity()?;
     let server = validate_server(&identity.server)?;
@@ -1264,8 +1288,59 @@ fn supports_receipts() -> bool {
     status == 0 && value[..2] == [u16::from(b'2'), 0]
 }
 
+/// Here the package manager owns the program, so a removal by the owner takes what makes this computer theirs: its key
+/// and its settings. The same three receipts as on Windows, and the last one leaves after the files have gone.
+#[cfg(not(windows))]
 fn remove_this_computer(machine: &str) {
-    #[cfg(windows)]
+    if let Err(error) = forget_this_computer(machine) {
+        println!("Removal could not be finished and is tried again: {error}");
+    }
+}
+
+#[cfg(not(windows))]
+fn forget_this_computer(machine: &str) -> Result<(), HostError> {
+    let identity = load_identity()?;
+    if identity.machine_id != machine {
+        return Err("Pairing changed".into());
+    }
+    let requested = ask_for_removal(&identity)?;
+    let endpoint = validate_server(&identity.server)?.join("/api/agent/removal-receipt")?;
+    let client = client()?;
+    let tell = |stage: &str, nonce: uuid::Uuid| -> Result<serde_json::Value, HostError> {
+        let response = client
+            .post(endpoint.clone())
+            .json(&removal_receipt(&identity, requested, stage, nonce)?)
+            .send()?;
+        if !response.status().is_success() {
+            return Err("Server did not accept removal progress".into());
+        }
+        Ok(response.json()?)
+    };
+    tell("incomplete", uuid::Uuid::new_v4())?;
+    let reply = tell("finalizing", uuid::Uuid::new_v4())?;
+    let challenge = uuid::Uuid::parse_str(
+        reply["challenge"]
+            .as_str()
+            .ok_or("Missing completion challenge")?,
+    )?;
+    let path = state_path()?;
+    // The key last: whatever stops this before then can be tried again.
+    for file in [
+        "access.dpapi",
+        "browsers.dpapi",
+        removal::SERVER_KEY,
+        "identity.key",
+    ] {
+        match fs::remove_file(path.with_file_name(file)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    tell("verified", challenge).map(|_| ())
+}
+
+#[cfg(windows)]
+fn remove_this_computer(machine: &str) {
     if !supports_receipts() {
         return;
     }
@@ -1405,6 +1480,8 @@ fn removal_step(finalizing: bool) -> Result<(), HostError> {
 
 /// Restarts Windows after 30 seconds. Windows shows the countdown, and `shutdown /a` cancels it.
 fn restart_this_computer(by_helper: bool) {
+    #[cfg(not(windows))]
+    let _ = by_helper;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
