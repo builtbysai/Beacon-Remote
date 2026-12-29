@@ -20,6 +20,7 @@ import { logEvent, logPeer, logSocket } from "./event-log.js";
 import { SoundPlayer } from "./sound-player.js";
 import { FolderShare, type FolderStatus } from "./folder-share.js";
 import { CameraSender } from "./camera-sender.js";
+import { CheckClient } from "./check-client.js";
 import { TerminalClient } from "./terminal-client.js";
 import {
   DirectVideo,
@@ -159,6 +160,8 @@ export class SignInConnection {
   private folder: FolderShare | null = null;
   /** ADR 0080: the page asked for a terminal and takes its channel, once. */
   private terminal: ((client: TerminalClient) => void) | null = null;
+  /** ADR 0118: the same for a check. */
+  private check: ((client: CheckClient) => void) | null = null;
   private tunnelLane: ((channel: RTCDataChannel) => void) | null = null;
   /** Roadmap M6: this device's camera, turned on by the person on a click, and what sends it once the lane opens. */
   private camera: {
@@ -508,6 +511,21 @@ export class SignInConnection {
           else channel.close();
           return;
         }
+        // ADR 0118: a check, in the same way.
+        if (
+          channel.label === "beacon-check-v1" &&
+          this.live() &&
+          channel.ordered &&
+          channel.maxPacketLifeTime === null &&
+          channel.maxRetransmits === null &&
+          channel.protocol === ""
+        ) {
+          const take = this.check;
+          this.check = null;
+          if (take) take(new CheckClient(channel));
+          else channel.close();
+          return;
+        }
         // ADR 0082: the tunnels to ports, in the same way.
         if (
           channel.label === "beacon-ports-v1" &&
@@ -722,6 +740,9 @@ export class SignInConnection {
     this.terminal = take;
   }
   /** The person opened a tunnel, or closed the last one (null). */
+  expectCheck(take: ((client: CheckClient) => void) | null) {
+    this.check = take;
+  }
   expectPorts(take: ((channel: RTCDataChannel) => void) | null) {
     this.tunnelLane = take;
   }

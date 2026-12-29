@@ -92,6 +92,37 @@
 .tunnel-panel button:hover {
   background: var(--v-hover);
 }
+/* ADR 0118: what is wrong with the computer. */
+.live-view .check-panel {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.check-findings {
+  overflow-y: auto;
+  padding: 16px;
+}
+.check-findings ul {
+  display: grid;
+  gap: 8px;
+  max-width: 720px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.check-findings li {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--v-raise);
+  overflow-wrap: anywhere;
+}
+.check-findings li > span,
+.check-findings p {
+  color: var(--v-muted);
+}
+.check-findings p {
+  margin: 16px 0 0;
+}
 /* ADR 0113: which device to open with SSH. */
 .ssh-form {
   flex-basis: 100%;

@@ -74,6 +74,8 @@ import {
 } from "./permission-requests.js";
 import { PrintClient, PrintRefused } from "./print-client.js";
 import { DriveClient } from "./drive-client.js";
+import type { CheckClient } from "./check-client.js";
+import { CheckPanel } from "./CheckPanel.js";
 import type { TerminalClient } from "./terminal-client.js";
 import { PortTunnels, type Tunnel } from "./port-tunnels.js";
 import { TunnelPanel } from "./TunnelPanel.js";
@@ -129,7 +131,7 @@ export function SignInView({
   // way (this view stays on screen with its last picture until the desktop shows).
   onSignedIn?: () => void;
   /** Open a terminal (ADR 0080) or the files (ADR 0104) instead of the picture once Windows is signed in. */
-  startWith?: "terminal" | "files";
+  startWith?: "terminal" | "files" | "check";
   /** Out of sight while the person does something else; the connection goes on. */
   minimized?: boolean;
   onMinimize?: () => void;
@@ -571,6 +573,35 @@ export function SignInView({
       setTerminalClient(null);
     };
   }, [terminalOffered, terminalOpen]);
+  // ADR 0118: a check for what is wrong, over the picture like the terminal.
+  const [checkOffered, setCheckOffered] = useState(false);
+  const [checkOpen, setCheckOpen] = useState(startWith === "check");
+  const [checkClient, setCheckClient] = useState<CheckClient | null>(null);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const offered = (event: Event) =>
+      setCheckOffered((event as CustomEvent).detail === true);
+    element.addEventListener("beacon-check-offered", offered);
+    return () => element.removeEventListener("beacon-check-offered", offered);
+  }, []);
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !checkOffered || !checkOpen) return;
+    const active = connection.current;
+    let opened: CheckClient | null = null;
+    active?.expectCheck((client) => {
+      opened = client;
+      setCheckClient(client);
+    });
+    element.dispatchEvent(new CustomEvent("beacon-check", { detail: true }));
+    return () => {
+      active?.expectCheck(null);
+      element.dispatchEvent(new CustomEvent("beacon-check", { detail: false }));
+      opened?.close();
+      setCheckClient(null);
+    };
+  }, [checkOffered, checkOpen]);
   // ADR 0082: tunnels to ports. They outlive a dropped connection: the next one is asked for the channel again.
   useEffect(() => {
     if (!input || !showingDesktop || !has("(pointer: coarse)")) return;
@@ -634,11 +665,13 @@ export function SignInView({
     };
   }, [portsOffered, tunnelsWanted, ports]);
   // At the lock and sign-in screens the picture shows, so that the person can sign in.
-  const terminalInFront = terminalOpen && terminalShown && showingDesktop;
+  const checkInFront = checkOpen && showingDesktop;
+  const terminalInFront =
+    terminalOpen && terminalShown && showingDesktop && !checkInFront;
   const filesInFront = filesAlone && showingDesktop;
   const vncInFront = vncOpen && showingDesktop;
   const pictureBehind =
-    terminalInFront || filesInFront || vncInFront || minimized;
+    checkInFront || terminalInFront || filesInFront || vncInFront || minimized;
   useEffect(() => {
     // Said either way: the connection may have begun without the picture.
     if (terminalOffered)
@@ -668,7 +701,7 @@ export function SignInView({
   }, [lessDataOffered, lessData]);
   const beginsBehind = useRef(false);
   beginsBehind.current =
-    (terminalOpen && terminalShown) || filesAlone || minimized;
+    checkOpen || (terminalOpen && terminalShown) || filesAlone || minimized;
   // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
   const [cameraOffered, setCameraOffered] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -1512,6 +1545,7 @@ export function SignInView({
     ended ||
       idleWarning ||
       filesOpen ||
+      checkInFront ||
       terminalInFront ||
       panel === "tunnels" ||
       panel === "connection" ||
@@ -1525,7 +1559,7 @@ export function SignInView({
   return (
     <section
       ref={shell}
-      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${(terminalInFront || vncInFront) && !ended ? " terminal-front" : ""}${filesInFront && !ended ? " files-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
+      className={`live-view signin-view${input && picture ? " is-controlling" : ""}${bars.phone ? " phone" : ""}${(checkInFront || terminalInFront || vncInFront) && !ended ? " terminal-front" : ""}${filesInFront && !ended ? " files-front" : ""}${minimized ? " minimized" : ""}${keysOpen ? " keys-open" : ""}`}
       data-bars={bars.away ? "away" : "shown"}
       data-state={state}
       aria-hidden={minimized}
@@ -1810,6 +1844,7 @@ export function SignInView({
                 title="PowerShell on this computer"
                 onClick={() => {
                   setPanel(null);
+                  setCheckOpen(false);
                   setTerminalShown(!terminalInFront);
                   setTerminalOpen(true);
                 }}
@@ -2051,6 +2086,17 @@ export function SignInView({
                 }}
               />
             )}
+            {checkOffered && showingDesktop && (
+              <PanelTool
+                icon="check"
+                label="Check"
+                note="Finds what is wrong with it"
+                onClick={() => {
+                  closePanel();
+                  setCheckOpen(true);
+                }}
+              />
+            )}
             {portsOffered && showingDesktop && onWindows && (
               <PanelTool
                 icon="tunnel"
@@ -2175,6 +2221,15 @@ export function SignInView({
                 }}
               />
             </Suspense>
+          )}
+          {checkInFront && !ended && (
+            <CheckPanel
+              client={checkClient}
+              onClose={() => {
+                setCheckOpen(false);
+                video.current?.focus({ preventScroll: true });
+              }}
+            />
           )}
           {terminalOpen && !ended && (
             <Suspense fallback={null}>

@@ -117,7 +117,7 @@ export function ComputerInspector({
   onRequestView?: (displayId?: string) => void;
   onRequestControl?: (displayId?: string) => void;
   /** Connects with only a terminal or only the files, without the picture. */
-  onRequestOnly?: (what: "terminal" | "files") => void;
+  onRequestOnly?: (what: "terminal" | "files" | "check") => void;
   /** Wakes it and then connects; given only when something can wake it. */
   onWake?: () => void;
   waking?: boolean;
@@ -607,6 +607,14 @@ export function ComputerInspector({
                   title="Open PowerShell there without its desktop"
                 >
                   Terminal
+                </button>
+                <button
+                  className="secondary"
+                  disabled={cannotConnect || !onRequestOnly}
+                  onClick={() => connecting(() => onRequestOnly?.("check"))}
+                  title="Find what is wrong with it, without its desktop"
+                >
+                  Check
                 </button>
               </>
             )}
