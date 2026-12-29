@@ -25,9 +25,9 @@ Approved connections are checked the same way, and refused without a proof only
 once a proof was seen before or the strict setting is on. On an unattended
 connection the computer also checks the browser: only a browser on the
 computer's own list gets in, and the server cannot add one
-([ADR 0078](decisions/0078-approve-each-browser.md)). In the app itself, connecting
+([ADR 0078](decisions/0078-approve-each-browser.md)). In the Windows and Android apps, connecting
 without a question works only for a browser that somebody at the computer allowed
-before ([ADR 0112](decisions/0112-without-asking-only-for-a-known-browser.md)). A phone that is reached without a question still takes the server's word.
+before ([ADR 0112](decisions/0112-without-asking-only-for-a-known-browser.md)).
 
 Browser session tokens are random, stored hashed, eight-hour, HTTP-only,
 SameSite=Strict, Secure in production. Login and enrollment are rate-limited;

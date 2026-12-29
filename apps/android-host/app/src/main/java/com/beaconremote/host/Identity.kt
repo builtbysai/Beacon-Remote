@@ -84,12 +84,26 @@ class Identity(private val context: Context) {
     /** Raised only by the local setup screen. Server policy alone cannot enable capture. */
     var unattended: Boolean
         get() = prefs.getBoolean("unattended", false)
-        set(value) { AccessIntents.fence.invalidate { check(prefs.edit().putBoolean("unattended", value).commit()) } }
+        set(value) {
+            AccessIntents.fence.invalidate { check(prefs.edit().putBoolean("unattended", value).commit()) }
+            if (!value) prefs.edit().remove("browsers").apply()
+        }
+
+    /** The owner's browsers that somebody allowed on this phone (ADR 0112). Only these connect without asking. */
+    private val browsers: List<String>
+        get() = (prefs.getString("browsers", "") ?: "").split(',').filter(PeerProof::validKey)
+    fun knowsBrowser(key: String): Boolean = PeerProof.validKey(key) && key in browsers
+    fun rememberBrowser(key: String) {
+        if (PeerProof.validKey(key)) {
+            prefs.edit().putString("browsers", (browsers - key + key).takeLast(MOST_BROWSERS).joinToString(",")).apply()
+        }
+    }
 
     fun accessBinding() = AccessBinding(server, machineId)
     fun applyAccessIntent(ticket: AccessIntentFence.Ticket, enabled: Boolean): Boolean =
         AccessIntents.fence.apply(ticket, accessBinding()) {
             check(paired)
+            if (!enabled) prefs.edit().remove("browsers").apply()
             if (!prefs.edit().putBoolean("unattended", enabled).commit()) {
                 prefs.edit().putBoolean("unattended", false).commit()
                 error("Could not save the local access setting")
@@ -103,7 +117,7 @@ class Identity(private val context: Context) {
     }
 
     fun savePairing(server: String, machineId: String, name: String, seed: ByteArray) {
-        prefs.edit().putString("seed", seal(seed)).apply()
+        prefs.edit().putString("seed", seal(seed)).remove("browsers").apply()
         this.server = server
         this.machineId = machineId
         this.name = name
@@ -156,6 +170,7 @@ class Identity(private val context: Context) {
 
     companion object {
         private const val ALIAS = "beacon-remote-host-identity"
+        private const val MOST_BROWSERS = 32
         val CLIPBOARD_MODES = listOf("off", "button", "auto")
     }
 }

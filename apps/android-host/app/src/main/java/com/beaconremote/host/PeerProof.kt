@@ -1,6 +1,7 @@
 package com.beaconremote.host
 
 import com.google.crypto.tink.subtle.Ed25519Sign
+import com.google.crypto.tink.subtle.Ed25519Verify
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -39,8 +40,9 @@ object PeerProof {
         fingerprint: String,
         nonce: String,
         expiresAtMs: Long,
+        role: String = "host",
     ): String =
-        "beacon-peer-v1\nsession:$sessionId\ngeneration:$generation\nrole:host\nfingerprint:$fingerprint\nnonce:$nonce\nexpires:$expiresAtMs"
+        "beacon-peer-v1\nsession:$sessionId\ngeneration:$generation\nrole:$role\nfingerprint:$fingerprint\nnonce:$nonce\nexpires:$expiresAtMs"
 
     data class Proof(
         val sessionId: String,
@@ -93,6 +95,39 @@ object PeerProof {
             )
         }
     }
+
+    /** A browser's public key as the website writes it, and nothing else. */
+    fun validKey(key: String): Boolean =
+        key.length == 43 && runCatching { Base64.getUrlDecoder().decode(key).size == 32 }.getOrDefault(false)
+
+    /**
+     * Whether the browser with this key made exactly this answer to exactly this offer (ADR 0112). The server passes the
+     * answer on and could replace it, so nothing else it says about the viewer counts.
+     */
+    fun viewerProven(
+        key: String,
+        sessionId: String,
+        generation: Long,
+        offerNonce: String,
+        sdp: String,
+        expiresAtMs: Long,
+        signature: String,
+        nowMs: Long,
+    ): Boolean {
+        if (!validKey(key) || offerNonce.isEmpty()) return false
+        val fingerprint = sdpFingerprint(sdp) ?: return false
+        if (expiresAtMs + CLOCK_SKEW_MS <= nowMs || expiresAtMs - nowMs > MAX_STATEMENT_MS + CLOCK_SKEW_MS) return false
+        return runCatching {
+            Ed25519Verify(Base64.getUrlDecoder().decode(key)).verify(
+                Base64.getUrlDecoder().decode(signature),
+                statementText(sessionId, generation, fingerprint, offerNonce, expiresAtMs, "viewer")
+                    .toByteArray(Charsets.UTF_8),
+            )
+        }.isSuccess
+    }
+
+    private const val MAX_STATEMENT_MS = 60_000L
+    private const val CLOCK_SKEW_MS = 120_000L
 
     fun newNonce(): ByteArray = ByteArray(16).also { SecureRandom().nextBytes(it) }
 }

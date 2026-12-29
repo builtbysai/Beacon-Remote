@@ -7,11 +7,19 @@ import org.junit.Test
 
 class UnattendedAccessTest {
     @Test fun standingPermissionNeverExtendsToSupportOrMissingLocalPermission() {
-        assertTrue(UnattendedAccess.accepts(local = true, policy = true, helper = false, ready = true))
-        assertFalse(UnattendedAccess.accepts(local = false, policy = true, helper = false, ready = true))
-        assertFalse(UnattendedAccess.accepts(local = true, policy = false, helper = false, ready = true))
-        assertFalse(UnattendedAccess.accepts(local = true, policy = true, helper = true, ready = true))
-        assertFalse(UnattendedAccess.accepts(local = true, policy = true, helper = false, ready = false))
+        assertTrue(UnattendedAccess.accepts(local = true, policy = true, helper = false, ready = true, known = true))
+        assertFalse(UnattendedAccess.accepts(local = false, policy = true, helper = false, ready = true, known = true))
+        assertFalse(UnattendedAccess.accepts(local = true, policy = false, helper = false, ready = true, known = true))
+        assertFalse(UnattendedAccess.accepts(local = true, policy = true, helper = true, ready = true, known = true))
+        assertFalse(UnattendedAccess.accepts(local = true, policy = true, helper = false, ready = false, known = true))
+    }
+
+    @Test fun aBrowserThisPhoneDoesNotKnowIsAskedAboutOnce() {
+        assertFalse(UnattendedAccess.accepts(local = true, policy = true, helper = false, ready = true, known = false))
+        assertTrue(UnattendedAccess.asksOnce(local = true, policy = true, helper = false, known = false))
+        assertFalse(UnattendedAccess.asksOnce(local = true, policy = true, helper = false, known = true))
+        assertFalse(UnattendedAccess.asksOnce(local = false, policy = true, helper = false, known = false))
+        assertFalse(UnattendedAccess.asksOnce(local = true, policy = true, helper = true, known = false))
     }
 
     @Test fun aRequestWaitsForTheControlServiceOnlyWhileTheAppIsStarting() {

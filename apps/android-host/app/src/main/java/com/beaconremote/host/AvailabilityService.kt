@@ -192,11 +192,14 @@ class AvailabilityService : Service() {
                         startService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
                     }
                     if (grant != null && delivery.claim(grant.getString("id"), HostState.sharing)) {
-                        if (UnattendedAccess.accepts(identity.unattended, grant.optString("approval") == "policy", grant.optBoolean("viaRelationship"), UnattendedAccess.ready(this))) {
+                        val policy = grant.optString("approval") == "policy"
+                        val helper = grant.optBoolean("viaRelationship")
+                        val known = identity.knowsBrowser(grant.optString("viewerKey"))
+                        if (UnattendedAccess.accepts(identity.unattended, policy, helper, UnattendedAccess.ready(this), known)) {
                             startForegroundService(Intent(this, CaptureService::class.java)
                                 .withAccessBinding(binding)
                                 .putExtra("grant", grant.toString()).putExtra("unattended", true))
-                        } else if (grant.optString("approval") == "policy") {
+                        } else if (policy && !UnattendedAccess.asksOnce(identity.unattended, policy, helper, known)) {
                             ShareSession(applicationContext, Grant.from(grant), binding.server, null) {}.decline()
                         } else {
                             askForConsent(grant, binding)

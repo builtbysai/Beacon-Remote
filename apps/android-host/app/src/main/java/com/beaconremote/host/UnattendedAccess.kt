@@ -26,5 +26,11 @@ object UnattendedAccess {
     private const val CONTROL_START_MILLIS = 100_000L
 
     // Policy approval of remembered helpers must never inherit the owner's unattended opt-in.
-    fun accepts(local: Boolean, policy: Boolean, helper: Boolean, ready: Boolean): Boolean = local && policy && !helper && ready
+    // And the browser has to be one that was allowed on this phone before (ADR 0112).
+    fun accepts(local: Boolean, policy: Boolean, helper: Boolean, ready: Boolean, known: Boolean): Boolean =
+        local && policy && !helper && ready && known
+
+    /** The owner's own request that would need no question if this phone knew the browser: ask, once. */
+    fun asksOnce(local: Boolean, policy: Boolean, helper: Boolean, known: Boolean): Boolean =
+        local && policy && !helper && !known
 }

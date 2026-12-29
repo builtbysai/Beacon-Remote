@@ -96,4 +96,29 @@ class PeerProofTest {
         assertNull(session.proof(1, "v=0\r\n", PeerProof.newNonce(), 1L))
         assertNotNull(session.proof(1, "a=fingerprint:sha-256 AA:BB\r\n", PeerProof.newNonce(), 1L))
     }
+
+    @Test
+    fun onlyTheNamedBrowsersOwnAnswerCounts() {
+        val browser = Ed25519Sign.KeyPair.newKeyPair()
+        val key = PeerProof.url(browser.publicKey)
+        val answer = { byte: String -> "v=0\r\na=fingerprint:sha-256 ${List(32) { byte }.joinToString(":")}\r\n" }
+        val now = 2_000_000_000_000L
+        val end = now + 30_000
+        val nonce = PeerProof.url(PeerProof.newNonce())
+        val text = PeerProof.statementText("s", 2, PeerProof.sdpFingerprint(answer("AB"))!!, nonce, end, "viewer")
+        val signature = PeerProof.url(Ed25519Sign(browser.privateKey).sign(text.toByteArray()))
+        fun proven(
+            by: String = key, session: String = "s", round: Long = 2, to: String = nonce, sdp: String = answer("AB"), at: Long = now,
+        ) = PeerProof.viewerProven(by, session, round, to, sdp, end, signature, at)
+        assertEquals(true, proven())
+        assertEquals(false, proven(by = PeerProof.url(Ed25519Sign.KeyPair.newKeyPair().publicKey)))
+        assertEquals(false, proven(by = ""))
+        assertEquals(false, proven(session = "other"))
+        assertEquals(false, proven(round = 3))
+        assertEquals(false, proven(to = PeerProof.url(PeerProof.newNonce())))
+        assertEquals(false, proven(to = ""))
+        assertEquals(false, proven(sdp = answer("CD")))
+        assertEquals(false, proven(at = now + 600_000))
+        assertEquals(false, proven(at = now - 600_000))
+    }
 }

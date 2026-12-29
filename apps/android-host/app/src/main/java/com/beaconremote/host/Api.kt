@@ -20,6 +20,10 @@ data class Grant(
     val iceServers: JSONArray,
     val relayOnly: Boolean,
     val reconnectSeconds: Int,
+    /** The browser's own public key (ADR 0112), or empty. */
+    val viewerKey: String,
+    /** Asked for by the account this phone belongs to, not by a person it is shared with. */
+    val own: Boolean,
 ) {
     companion object {
         fun from(json: JSONObject) =
@@ -32,6 +36,8 @@ data class Grant(
                 iceServers = json.optJSONArray("iceServers") ?: JSONArray(),
                 relayOnly = json.optString("iceTransportPolicy") == "relay",
                 reconnectSeconds = json.optInt("reconnectSeconds", 120),
+                viewerKey = json.optString("viewerKey"),
+                own = !json.optBoolean("viaRelationship"),
             )
     }
 }

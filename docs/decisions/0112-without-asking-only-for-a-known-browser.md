@@ -1,6 +1,6 @@
 # 0112: "Without asking" only for a browser that was allowed here
 
-Status: accepted December 29, 2026. Extends [0078](0078-approve-each-browser.md) to sessions of the user's own app on Windows.
+Status: accepted December 29, 2026. Extends [0078](0078-approve-each-browser.md) to sessions of the user's own app on Windows and of the Android app.
 
 ## Problem
 
@@ -27,7 +27,8 @@ computer nobody sits at that is no help.
 - The website's own code comes from the server too, as said in 0078.
 - A browser whose data was cleared is new again.
 
-## Not done
+## Phones
 
-Phones as the computer being reached: a phone with unattended access still takes the server's word for the owner. The administrator
-connection for a person ([0097](0097-administrator-prompts-for-a-person-you-allow.md)) has its own approval.
+The Android app follows the same rule. It lets only the owner in without asking, so it keeps only the owner's browsers, and only
+those that were allowed to control. The administrator connection for a person
+([0097](0097-administrator-prompts-for-a-person-you-allow.md)) has its own approval.
