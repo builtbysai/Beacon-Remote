@@ -25,6 +25,10 @@ const details: ConnectionDetails = {
   jitterBufferMs: 12.5,
   pictureHeight: 1080,
   firstFrameMs: 640,
+  receiveToDecodeMs: 5,
+  approvalMs: 300,
+  relays: [1, 1],
+  iceError: null,
   reconnects: 0,
   lastReconnectAt: null,
 };
@@ -34,9 +38,9 @@ test("every row the roadmap names is in the panel", () => {
   for (const needed of [
     "Route",
     "Round trip",
-    "Video bitrate",
+    "Bit rate",
     "Packet loss",
-    "Presented FPS",
+    "Frames per second",
     "Decode",
     "Last reconnect",
   ])
@@ -49,7 +53,7 @@ test("the copy is plain text with the advice first and rounded numbers", () => {
   assert.equal(lines[0], "Beacon Remote connection · Good · direct");
   assert.ok(lines.includes("Round trip: 14 ms"));
   assert.ok(lines.includes("Packet loss: 0.3 %"));
-  assert.ok(lines.includes("Video bitrate: 6.50 Mbps"));
+  assert.ok(lines.includes("Bit rate: 6.50 Mbps"));
   assert.ok(lines.includes("Last reconnect: Never"));
   assert.equal(lines.at(-1), "Browser: Chrome 131 on Windows");
 });
@@ -68,8 +72,8 @@ test("values not measured say so instead of showing zero", () => {
   );
   assert.ok(text.includes("Round trip: Not measured"));
   assert.ok(text.includes("Packet loss: Not measured"));
-  assert.ok(text.includes("Video bitrate: Not measured"));
-  assert.ok(text.includes("Dropped frames in sample: Not measured"));
+  assert.ok(text.includes("Bit rate: Not measured"));
+  assert.ok(text.includes("Frames dropped just now: Not measured"));
 });
 
 test("the last reconnect is relative and counted", () => {
@@ -77,10 +81,10 @@ test("the last reconnect is relative and counted", () => {
     { ...details, reconnects: 2, lastReconnectAt: 1_000 },
     1_000 + 95_000,
   );
-  assert.deepEqual(rows.at(-1), [
-    "Last reconnect",
-    "1 min ago (2 in this session)",
-  ]);
+  assert.deepEqual(
+    rows.find(([label]) => label === "Last reconnect"),
+    ["Last reconnect", "1 min ago (2 in this session)"],
+  );
   assert.equal(sinceReconnect(null, 0), "Never");
   assert.equal(sinceReconnect(1000, 2000), "Just now");
   assert.equal(sinceReconnect(0, 40_000), "40 s ago");

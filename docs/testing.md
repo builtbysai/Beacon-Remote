@@ -78,6 +78,8 @@ Different setups: do not compare the numbers with each other.
 - **December 28, virtual PC, `abef870`:** only the files: open 1.6 s after the click, no picture taken after 3 s, 60 MB sent in
   5.2 s with an equal checksum, Show desktop at once. Locked meanwhile: the lock screen came by itself, and the files again after
   signing in.
+- **December 28, virtual PC, `34415197`:** the word "off" left 14 ms after Windows announced a restart. Connection details in
+  the viewer for Windows computers, also after 15 s without a line: "Last reconnect: Just now (1 in this session)".
 - **December 28, virtual PC, `d41c17a4`:** crashes on purpose: session program back after 4 s, sign-in service 6 s, desktop
   app 6 s, availability service 61 s (its second crash that day). Quit and Task Manager keep the app closed.
 - **December 28, virtual PC, `9847963e`:** three files, 240 MB, 12 s without a network in the middle: the list went on by itself,

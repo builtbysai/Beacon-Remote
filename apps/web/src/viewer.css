@@ -755,11 +755,38 @@
   border-radius: 12px;
   background: var(--v-raise);
 }
-.live-view .viewer-diagnostics-panel p {
+.live-view .viewer-diagnostics-panel p,
+.live-view .connection-numbers p {
   margin: 0 0 8px;
   color: var(--v-muted);
   font-size: 12px;
   line-height: 1.5;
+}
+.live-view .viewer-panel .connection-advice {
+  margin: 0 0 8px 6px;
+  color: var(--v-text);
+}
+.live-view .viewer-panel .connection-numbers {
+  padding: 0 6px;
+}
+.live-view .connection-numbers dl {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.live-view .connection-numbers dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.live-view .connection-numbers dt {
+  color: var(--v-muted);
+}
+.live-view .connection-numbers dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 /* ---- Laptops: the side panel floats over the picture's edge instead of squeezing it --------------------------- */
 @media (max-width: 1100px) {

@@ -222,6 +222,10 @@ export class SignInConnection {
   private now() {
     return this.ports.now ? this.ports.now() : performance.now();
   }
+  /** For the connection's own numbers only. */
+  measured() {
+    return this.live() ? (this.peer ?? null) : null;
+  }
   canInput() {
     return (
       this.live() &&

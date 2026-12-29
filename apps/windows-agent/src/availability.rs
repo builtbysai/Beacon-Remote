@@ -10,16 +10,17 @@ use std::{
     ptr::null_mut,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_service::{
     define_windows_service,
     service::{
-        ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
-        ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod,
-        ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType,
+        PowerEventParam, ServiceAccess, ServiceAction, ServiceActionType, ServiceControl,
+        ServiceControlAccept, ServiceErrorControl, ServiceExitCode, ServiceFailureActions,
+        ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState, ServiceStatus,
+        ServiceType,
     },
     service_control_handler::{self, ServiceControlHandlerResult},
     service_dispatcher,
@@ -813,15 +814,70 @@ define_windows_service!(ffi_main, service_main);
 fn service_main(_: Vec<OsString>) {
     let _ = run_service();
 }
+/// Signs one report of this service.
+fn heartbeat(
+    machine: &str,
+    key: &SigningKey,
+    state: &str,
+) -> Result<(String, serde_json::Value), HostError> {
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let message =
+        format!("beacon-remote:boot-heartbeat:v1\n{machine}\n{timestamp}\n{nonce}\n{state}");
+    let signature = STANDARD.encode(key.sign(message.as_bytes()).to_bytes());
+    let body = serde_json::json!({"version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,"state":state,"signature":signature});
+    Ok((nonce, body))
+}
+/// What Windows allows a service before it sleeps is about two seconds; it waits for the handler that long.
+const LAST_WORD: Duration = Duration::from_millis(1500);
+/// After "asleep" the ordinary reports wait this long, or until Windows says that it is back.
+const LEAVING: Duration = Duration::from_secs(20);
+type LastWord = Box<dyn Fn(&str) + Send>;
+
 fn run_service() -> Result<(), HostError> {
     let machine = MACHINE.get().ok_or("Missing service identity")?;
     let cancel = Arc::new(AtomicBool::new(false));
     let stopping = cancel.clone();
+    // Set once the identity is known.
+    let last_word: Arc<Mutex<Option<LastWord>>> = Arc::default();
+    let leaving: Arc<Mutex<Option<Instant>>> = Arc::default();
+    let left = leaving.clone();
+    let say = last_word.clone();
+    let leave = move |state: &str| {
+        if let Ok(mut left) = left.lock() {
+            *left = Some(Instant::now());
+        }
+        if let Ok(say) = say.lock() {
+            if let Some(say) = say.as_ref() {
+                say(state);
+            }
+        }
+    };
+    let back = leaving.clone();
     let handle = service_control_handler::register(name(machine), move |event| match event {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
+        ServiceControl::Stop => {
             stopping.store(true, Ordering::Release);
             ServiceControlHandlerResult::NoError
         }
+        ServiceControl::Preshutdown => {
+            // Said first: the process ends once the service has stopped.
+            leave("off");
+            stopping.store(true, Ordering::Release);
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::PowerEvent(PowerEventParam::Suspend) => {
+            leave("asleep");
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::PowerEvent(
+            PowerEventParam::ResumeAutomatic | PowerEventParam::ResumeSuspend,
+        ) => {
+            if let Ok(mut left) = back.lock() {
+                *left = None;
+            }
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::PowerEvent(_) => ServiceControlHandlerResult::NoError,
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
     })?;
@@ -829,7 +885,10 @@ fn run_service() -> Result<(), HostError> {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
         controls_accepted: if state == ServiceState::Running {
-            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN
+            ServiceControlAccept::STOP
+                // Before the other services stop, so there is still a network.
+                | ServiceControlAccept::PRESHUTDOWN
+                | ServiceControlAccept::POWER_EVENT
         } else {
             ServiceControlAccept::empty()
         },
@@ -871,15 +930,34 @@ fn run_service() -> Result<(), HostError> {
         let mut server_key = crate::removal::ServerKey::kept(
             crate::signin_files::read(&server_key_file, crate::signin_files::PRIVATE_FILE, 32).ok(),
         );
+        let to = server.join("/api/boot/heartbeat")?;
+        if let Ok(mut say) = last_word.lock() {
+            let (http, key, to) = (http.clone(), key.clone(), to.clone());
+            let owner = identity.owner_sid.clone();
+            *say = Some(Box::new(move |state| {
+                // Windows' fast startup shuts down by signing everybody out and hibernating.
+                let state = if desktop_state(&owner) == "signed-out" {
+                    "off"
+                } else {
+                    state
+                };
+                if let Ok((_, body)) = heartbeat(machine, &key, state) {
+                    let _ = http.post(to.clone()).timeout(LAST_WORD).json(&body).send();
+                }
+            }));
+        }
         while !cancel.load(Ordering::Acquire) {
-            let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
-            let nonce = uuid::Uuid::new_v4().to_string();
-            let state = desktop_state(&identity.owner_sid);
-            let message = format!(
-                "beacon-remote:boot-heartbeat:v1\n{machine}\n{timestamp}\n{nonce}\n{state}"
-            );
+            // "Asleep" stays the last word until the computer has slept, or did not after all.
+            if leaving
+                .lock()
+                .is_ok_and(|at| at.is_some_and(|at| at.elapsed() < LEAVING))
+            {
+                crate::pause(&cancel, Duration::from_millis(500));
+                continue;
+            }
+            let (nonce, body) = heartbeat(machine, &key, desktop_state(&identity.owner_sid))?;
             // A rejected binding may be waiting for first setup to finish. No commands are processed.
-            let response=http.post(server.join("/api/boot/heartbeat")?).json(&serde_json::json!({"version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,"state":state,"signature":STANDARD.encode(key.sign(message.as_bytes()).to_bytes())})).send();
+            let response = http.post(to.clone()).json(&body).send();
             // Only the server's signed order removes this service, whatever the status says (ADR 0081).
             let asked = crate::removal::Asked {
                 server: &server,

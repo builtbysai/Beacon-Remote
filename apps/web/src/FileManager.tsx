@@ -15,6 +15,12 @@ import {
   sharedFilesIn,
   type SharedFile,
 } from "./file-copy.js";
+import {
+  askToTell,
+  canAskToTell,
+  copyDone,
+  tellCopyDone,
+} from "./copy-done.js";
 import { FileQueue, type Job, queueSummary } from "./file-queue.js";
 import type { FileSender } from "./file-transfer.js";
 import { googleDrive } from "./google-drive.js";
@@ -26,6 +32,12 @@ const ROWS = 200;
 /** The list of files being copied, for as long as this view is open. */
 export function useFileQueue() {
   const [jobs, setJobs] = useState<Job[]>([]);
+  const before = useRef<Job[]>([]);
+  useEffect(() => {
+    const said = copyDone(before.current, jobs);
+    before.current = jobs;
+    if (said) void tellCopyDone(said).catch(() => undefined);
+  }, [jobs]);
   const queue = useRef<FileQueue | null>(null);
   queue.current ??= new FileQueue(setJobs);
   useEffect(() => {
@@ -326,6 +338,7 @@ export function FileManager({
   const folderChosen = (rows ?? []).some(
     (row) => row.isDir && chosen.has(row.name),
   );
+  const [canTell, setCanTell] = useState(canAskToTell);
   const again = jobs.some((job) => job.status === "failed");
   const running = jobs.some(
     (job) => job.status === "waiting" || job.status === "active",
@@ -675,6 +688,17 @@ export function FileManager({
                 onClick={() => queue.current?.clearFinished()}
               >
                 Clear list
+              </button>
+            )}
+            {running && canTell && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() =>
+                  void askToTell().then(() => setCanTell(canAskToTell()))
+                }
+              >
+                Tell me when it is done
               </button>
             )}
           </div>

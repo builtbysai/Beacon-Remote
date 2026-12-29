@@ -14,6 +14,7 @@ import {
   NO_POSTER,
   rememberFrame,
 } from "./last-frame.js";
+import { LiveConnectionNumbers } from "./ConnectionNumbers.js";
 import { SignInConnection } from "./signin-connection.js";
 import {
   browserPinStore,
@@ -485,9 +486,9 @@ export function SignInView({
   const [windowList, setWindowList] = useState<
     { id: number; title: string }[] | null
   >(null);
-  const [panel, setPanel] = useState<"display" | "more" | "tunnels" | null>(
-    null,
-  );
+  const [panel, setPanel] = useState<
+    "display" | "more" | "tunnels" | "connection" | null
+  >(null);
   // Coming back from minimized starts at the picture, not at a menu left open.
   useEffect(() => {
     if (minimized) setPanel(null);
@@ -932,6 +933,13 @@ export function SignInView({
   const reconnects = useRef(0);
   /** When this connection's picture came, 0 before that. */
   const held = useRef(0);
+  /** For the connection's details: how long the first picture took, and how often it came back since. */
+  const came = useRef({
+    asked: performance.now(),
+    first: null as number | null,
+    again: 0,
+    at: null as number | null,
+  });
   const listedKey = useRef(identityKey);
   listedKey.current = identityKey;
   const identityVerdict = useRef<IdentityVerdict | null>(null);
@@ -1432,6 +1440,7 @@ export function SignInView({
       filesOpen ||
       terminalInFront ||
       panel === "tunnels" ||
+      panel === "connection" ||
       Boolean(offer) ||
       permissionView.canCancel,
   );
@@ -1807,6 +1816,17 @@ export function SignInView({
             }}
           />
         )}
+        {panel === "connection" && !ended && (
+          <ViewerPanel title="Connection" onClose={closePanel}>
+            <LiveConnectionNumbers
+              peer={() => connection.current?.measured() ?? null}
+              video={() => video.current}
+              firstFrameMs={came.current.first}
+              reconnects={came.current.again}
+              lastReconnectAt={came.current.at}
+            />
+          </ViewerPanel>
+        )}
         {panel === "more" && !ended && input && picture && (
           <ViewerPanel title="More" onClose={closePanel}>
             {(soundOffered ||
@@ -1951,6 +1971,13 @@ export function SignInView({
                 onClick={() => setPanel("tunnels")}
               />
             )}
+            <h3>This connection</h3>
+            <PanelTool
+              icon="more"
+              label="Details"
+              note="Route, delay and quality"
+              onClick={() => setPanel("connection")}
+            />
           </ViewerPanel>
         )}
         <div
@@ -1975,7 +2002,13 @@ export function SignInView({
             tabIndex={input && picture && !ended ? 0 : -1}
             aria-label={`${showingDesktop ? "Desktop" : "Windows sign-in screen"}. Shift+Escape stops control.`}
             onLoadedData={() => {
-              held.current ||= performance.now();
+              if (!held.current) {
+                held.current = performance.now();
+                if (everShown.current) {
+                  came.current.again += 1;
+                  came.current.at = Date.now();
+                } else came.current.first = held.current - came.current.asked;
+              }
               everShown.current = true;
               setShown(true);
               if (connection.current?.canInput()) setPicture(true);

@@ -9,7 +9,8 @@ export type ConnectionDetails = {
   iceState: string;
   policy: string;
   roundTripMs: number | null;
-  controlRoundTripMs: number | null;
+  /** Left out by a view that does not measure it, as the other optional ones. */
+  controlRoundTripMs?: number | null;
   lossPct: number | null;
   bitrateMbps: number | null;
   presentedFps: number | null;
@@ -18,7 +19,13 @@ export type ConnectionDetails = {
   decodeMs: number | null;
   jitterBufferMs: number | null;
   pictureHeight: number | null;
+  receiveToDecodeMs: number | null;
+  /** Until the computer answered; on one that asks first this includes the person's answer. */
+  approvalMs?: number | null;
   firstFrameMs: number | null;
+  /** Relay addresses found here and there. */
+  relays?: [here: number, there: number];
+  iceError?: number | null;
   reconnects: number;
   lastReconnectAt: number | null;
 };
@@ -41,39 +48,47 @@ export function sinceReconnect(at: number | null, now: number): string {
   return `${Math.floor(minutes / 60)} h ago`;
 }
 
+const optional = (ms: number | null | undefined) =>
+  ms === undefined ? undefined : round(ms, 0, " ms");
+
 /** The rows shown in the panel and copied, in one order. */
 export function connectionRows(
   details: ConnectionDetails,
   now: number,
 ): [label: string, value: string][] {
-  return [
+  const rows: [label: string, value: string | undefined][] = [
     ["Route", details.route],
-    ["Candidate types", details.candidateTypes],
-    ["ICE state", details.iceState],
-    ["Browser ICE policy", details.policy],
     ["Round trip", round(details.roundTripMs, 0, " ms")],
-    ["Control round trip", round(details.controlRoundTripMs, 0, " ms")],
     ["Packet loss", round(details.lossPct, 1, " %")],
-    ["Video bitrate", round(details.bitrateMbps, 2, " Mbps")],
-    ["Presented FPS", round(details.presentedFps, 1, "")],
-    ["Picture height", round(details.pictureHeight, 0, " px")],
-    ["Decoded frames", String(details.decodedFrames)],
-    [
-      "Dropped frames in sample",
-      details.droppedFrames === null
-        ? NOT_MEASURED
-        : String(details.droppedFrames),
-    ],
+    ["Bit rate", round(details.bitrateMbps, 2, " Mbps")],
+    ["Frames per second", round(details.presentedFps, 1, "")],
     ["Decode", round(details.decodeMs, 1, " ms")],
-    ["Video buffer", round(details.jitterBufferMs, 1, " ms")],
-    ["First picture", round(details.firstFrameMs, 0, " ms")],
     [
       "Last reconnect",
       details.reconnects === 0
         ? "Never"
         : `${sinceReconnect(details.lastReconnectAt, now)} (${details.reconnects} in this session)`,
     ],
+    ["Picture height", round(details.pictureHeight, 0, " px")],
+    ["Input round trip", optional(details.controlRoundTripMs)],
+    ["Buffer", round(details.jitterBufferMs, 1, " ms")],
+    ["Arrival to decoded", round(details.receiveToDecodeMs, 1, " ms")],
+    ["Frames decoded", String(details.decodedFrames)],
+    [
+      "Frames dropped just now",
+      details.droppedFrames === null
+        ? NOT_MEASURED
+        : String(details.droppedFrames),
+    ],
+    ["Answer", optional(details.approvalMs)],
+    ["First picture", round(details.firstFrameMs, 0, " ms")],
+    ["Candidate types", details.candidateTypes],
+    ["Relays, here and there", details.relays?.join(", ")],
+    ["ICE state", details.iceState],
+    ["ICE policy", details.policy],
+    ["ICE server error", details.iceError?.toString()],
   ];
+  return rows.filter((row): row is [string, string] => row[1] !== undefined);
 }
 
 export function connectionReport(

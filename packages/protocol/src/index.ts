@@ -28,7 +28,8 @@ export const bootHeartbeat = z
     machineId: z.uuid(),
     timestamp: z.number().int().positive(),
     nonce: z.uuid(),
-    state: z.enum(["signed-out", "locked", "starting"]),
+    // "asleep" and "off" are its last word before Windows goes.
+    state: z.enum(["signed-out", "locked", "starting", "asleep", "off"]),
     signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/),
   })
   .strict();
@@ -292,7 +293,7 @@ export interface Machine {
   // The owner's own label for organising many computers; null when unset.
   group: string | null;
   online: boolean;
-  bootState?: "signed-out" | "locked" | "starting" | null;
+  bootState?: "signed-out" | "locked" | "starting" | "asleep" | "off" | null;
   hostInstanceId?: string | null;
   hostConsoleSessionId?: number | null;
   // The computer's identity key (URL-safe base64 of its 32-byte Ed25519 public key), for pinning (ADR 0061).

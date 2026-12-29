@@ -14,8 +14,14 @@ import {
 } from "./view-preferences.js";
 import { ViewerIcon } from "./viewer-icons";
 import { Character, toneFor } from "./Characters.js";
-import { classifyConnectionRoute, connectionAdvice } from "./connection-route";
-import { browserFamily, connectionReport } from "./connection-details.js";
+import { connectionAdvice } from "./connection-route";
+import { ConnectionNumbers } from "./ConnectionNumbers.js";
+import { peerNumbers } from "./peer-numbers.js";
+import {
+  browserFamily,
+  type ConnectionDetails,
+  connectionReport,
+} from "./connection-details.js";
 import {
   videoPerformance,
   type VideoCounters,
@@ -445,21 +451,6 @@ export function LiveView({
     queue.current?.add([driveCopy(file, name)]);
     setFilesOpen(true);
   };
-  // The connection's numbers as they stand on the screen: no name, address, picture or id is among them.
-  const details = useRef<HTMLDivElement>(null);
-  const saveDetails = () => {
-    const now = new Date().toISOString().slice(0, 16);
-    const lines = Array.from(
-      details.current?.querySelectorAll("p") ?? [],
-      (line) => line.textContent,
-    );
-    toGoogle(
-      new Blob([
-        ["Beacon Remote connection", `${now}Z`, ...lines, ""].join("\n"),
-      ]),
-      `beacon-connection-${now.replace(/[:T]/g, "-")}.txt`,
-    );
-  };
   const withGoogle = (work: () => void) => {
     setFileError("");
     google.ready().then(work, (failure: Error) => {
@@ -552,7 +543,6 @@ export function LiveView({
   const [transportAttempt, setTransportAttempt] = useState(0);
   // When a rebuilt transport last carried the picture again, for the Connection panel.
   const [reconnected, setReconnected] = useState<Reconnected | null>(null);
-  const [detailsCopied, setDetailsCopied] = useState("");
   // Relay credentials are short; each resume brings fresh ones for the next transport.
   const ice = useRef({ id: grant.id, servers: grant.iceServers });
   // A rebuilt transport inherits this: while the computer is away it sends no consent, and a viewer
@@ -1677,54 +1667,18 @@ export function LiveView({
         .getStats()
         .then((stats) => {
           if (closed) return;
-          const reports = new Map<
-            string,
-            {
-              localCandidateId?: string;
-              remoteCandidateId?: string;
-              candidateType?: string;
-              currentRoundTripTime?: number;
-            }
-          >();
-          let selected: string | undefined;
-          stats.forEach((report) => {
-            reports.set(report.id, report);
-            if (report.type === "inbound-rtp" && report.kind === "video") {
-              const sample = videoPerformance(
-                report as VideoCounters,
-                previousVideo,
-              );
-              setVideoStats(sample);
-              previousVideo = report as VideoCounters;
-              // The latest sample's loss, so the advice and the session history describe the network now.
-              setLossPct(sample.lossPct);
-            }
-            if (
-              report.type === "transport" &&
-              typeof report.selectedCandidatePairId === "string"
-            )
-              selected = report.selectedCandidatePairId;
-          });
-          const pair = selected ? reports.get(selected) : undefined;
-          if (!pair) return;
-          const rtt = pair.currentRoundTripTime;
-          setRoundTripMillis(
-            typeof rtt === "number" && Number.isFinite(rtt) && rtt >= 0
-              ? rtt * 1000
-              : null,
+          const found = peerNumbers(
+            stats,
+            pc.getConfiguration().iceTransportPolicy,
+            previousVideo,
           );
-          const local =
-            reports.get(pair.localCandidateId ?? "")?.candidateType ?? "";
-          const remote =
-            reports.get(pair.remoteCandidateId ?? "")?.candidateType ?? "";
-          setCandidateTypes(`${local || "unknown"} / ${remote || "unknown"}`);
-          setRoute(
-            classifyConnectionRoute(
-              local,
-              remote,
-              pc.getConfiguration().iceTransportPolicy,
-            ),
-          );
+          previousVideo = found.counters;
+          setVideoStats(found.video);
+          // The latest sample's loss, so the advice and the session history describe the network now.
+          setLossPct(found.video.lossPct);
+          setRoundTripMillis(found.roundTripMs);
+          setCandidateTypes(found.candidateTypes);
+          setRoute(found.route);
         })
         .catch(() => {
           if (!closed) setRoute("Unavailable");
@@ -1777,6 +1731,40 @@ export function LiveView({
   tellState.current = onState;
   useEffect(() => tellState.current?.(state), [state]);
   const upNext = displays.length > 1 ? nextDisplay(displays, displayId) : "";
+  const numbers: ConnectionDetails = {
+    advice: connectionAdvice(route, iceState, roundTripMillis, lossPct),
+    route,
+    candidateTypes,
+    iceState,
+    policy,
+    roundTripMs: roundTripMillis,
+    controlRoundTripMs: inputRoundTripMillis,
+    lossPct,
+    bitrateMbps: videoStats.bitrateMbps,
+    presentedFps,
+    decodedFrames: frames,
+    droppedFrames: videoStats.droppedFrames,
+    decodeMs: videoStats.decodeMs,
+    receiveToDecodeMs: videoStats.receiveToDecodeMs,
+    jitterBufferMs: videoStats.jitterBufferMs,
+    pictureHeight,
+    approvalMs: timings.approval ?? null,
+    firstFrameMs: timings.firstFrame ?? null,
+    relays: [localRelays, remoteRelays],
+    iceError,
+    reconnects: reconnected?.count ?? 0,
+    lastReconnectAt: reconnected?.at ?? null,
+  };
+  // The numbers only: no name, address, picture or id is among them.
+  const report = () =>
+    connectionReport(numbers, Date.now(), browserFamily(navigator.userAgent));
+  const saveDetails = () => {
+    const now = new Date().toISOString().slice(0, 16);
+    toGoogle(
+      new Blob([`${report()}\nSaved: ${now}Z\n`]),
+      `beacon-connection-${now.replace(/[:T]/g, "-")}.txt`,
+    );
+  };
   const bars = useViewerBars(
     frames > 0,
     ended ||
@@ -2732,144 +2720,8 @@ export function LiveView({
               Connection ·{" "}
               {connectionAdvice(route, iceState, roundTripMillis, lossPct)}
             </summary>
-            <div className="viewer-diagnostics-panel" ref={details}>
-              <p>Decoded frames: {frames}</p>
-              <p>
-                Presented FPS:{" "}
-                {presentedFps === null
-                  ? "Not measured"
-                  : presentedFps.toFixed(1)}
-              </p>
-              <p>
-                Round trip:{" "}
-                {roundTripMillis === null
-                  ? "Not measured"
-                  : `${Math.round(roundTripMillis)} ms`}
-              </p>
-              <p>
-                Video buffer:{" "}
-                {videoStats.jitterBufferMs === null
-                  ? "Not measured"
-                  : `${videoStats.jitterBufferMs.toFixed(1)} ms`}
-              </p>
-              <p>
-                Control round trip:{" "}
-                {inputRoundTripMillis === null
-                  ? "Not measured"
-                  : `${Math.round(inputRoundTripMillis)} ms`}
-              </p>
-              <p>
-                Decode:{" "}
-                {videoStats.decodeMs === null
-                  ? "Not measured"
-                  : `${videoStats.decodeMs.toFixed(1)} ms`}
-              </p>
-              <p>
-                Receive to decode:{" "}
-                {videoStats.receiveToDecodeMs === null
-                  ? "Not measured"
-                  : `${videoStats.receiveToDecodeMs.toFixed(1)} ms`}
-              </p>
-              <p>
-                Video bitrate:{" "}
-                {videoStats.bitrateMbps === null
-                  ? "Not measured"
-                  : `${videoStats.bitrateMbps.toFixed(2)} Mbps`}
-              </p>
-              <p>
-                Dropped frames in sample:{" "}
-                {videoStats.droppedFrames ?? "Not measured"}
-              </p>
-              <p>Latest sample. These times overlap.</p>
-              <p>
-                {grant.source === "desktop"
-                  ? "Approval received"
-                  : "Host ready"}
-                :{" "}
-                {timings.approval === undefined
-                  ? "Pending"
-                  : `${Math.round(timings.approval)} ms`}
-              </p>
-              <p>
-                First presented frame:{" "}
-                {timings.firstFrame === undefined
-                  ? "Not received"
-                  : `${Math.round(timings.firstFrame)} ms`}
-              </p>
-              <p>
-                Approval to first frame:{" "}
-                {timings.afterApproval === undefined
-                  ? "Not measured"
-                  : `${Math.round(timings.afterApproval)} ms`}
-              </p>
-              <p>Approval time includes their answer.</p>
-              <p>Connection route: {route}</p>
-              <p>ICE state: {iceState}</p>
-              <p>Browser ICE policy: {policy}</p>
-              <p>Selected candidate types: {candidateTypes}</p>
-              <p>
-                Relay candidates: browser {localRelays}, device {remoteRelays}
-              </p>
-              {iceError !== null && <p>ICE server error code: {iceError}</p>}
-              <p>
-                Packet loss:{" "}
-                {lossPct === null ? "Not measured" : `${lossPct.toFixed(1)} %`}
-              </p>
-              <p>
-                Last reconnect:{" "}
-                {reconnected === null
-                  ? "Never"
-                  : `${new Date(reconnected.at).toLocaleTimeString()} (${reconnected.count} in this session)`}
-              </p>
-              <div className="actions">
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={() => {
-                    const text = connectionReport(
-                      {
-                        advice: connectionAdvice(
-                          route,
-                          iceState,
-                          roundTripMillis,
-                          lossPct,
-                        ),
-                        route,
-                        candidateTypes,
-                        iceState,
-                        policy,
-                        roundTripMs: roundTripMillis,
-                        controlRoundTripMs: inputRoundTripMillis,
-                        lossPct,
-                        bitrateMbps: videoStats.bitrateMbps,
-                        presentedFps,
-                        decodedFrames: frames,
-                        droppedFrames: videoStats.droppedFrames,
-                        decodeMs: videoStats.decodeMs,
-                        jitterBufferMs: videoStats.jitterBufferMs,
-                        pictureHeight,
-                        firstFrameMs: timings.firstFrame ?? null,
-                        reconnects: reconnected?.count ?? 0,
-                        lastReconnectAt: reconnected?.at ?? null,
-                      },
-                      Date.now(),
-                      browserFamily(navigator.userAgent),
-                    );
-                    void navigator.clipboard
-                      ?.writeText(text)
-                      .then(() => setDetailsCopied("Copied"))
-                      .catch(() =>
-                        setDetailsCopied("This browser could not copy."),
-                      );
-                  }}
-                >
-                  Copy details
-                </button>
-                {detailsCopied && <span role="status">{detailsCopied}</span>}
-              </div>
-              <p className="field-help">
-                The copy has no addresses, names or ids.
-              </p>
+            <div className="viewer-diagnostics-panel">
+              <ConnectionNumbers details={numbers} />
               {google.available && (
                 <button
                   className="viewer-control"

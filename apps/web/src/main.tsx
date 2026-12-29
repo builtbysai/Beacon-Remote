@@ -1943,11 +1943,15 @@ function App() {
                               ? "Locked"
                               : machine.bootState === "signed-out"
                                 ? "Sign-in needed"
-                                : machine.bootState === "starting"
-                                  ? startingLabel(machine.lastSeenAt)
-                                  : machine.lastSeenAt
-                                    ? lastSeen(machine.lastSeenAt)
-                                    : "Never"}
+                                : machine.bootState === "asleep"
+                                  ? "Asleep"
+                                  : machine.bootState === "off"
+                                    ? "Off"
+                                    : machine.bootState === "starting"
+                                      ? startingLabel(machine.lastSeenAt)
+                                      : machine.lastSeenAt
+                                        ? lastSeen(machine.lastSeenAt)
+                                        : "Never"}
                       </span>
                       {minimized &&
                       (view?.machineId === machine.id ||

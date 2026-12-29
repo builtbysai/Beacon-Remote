@@ -135,6 +135,42 @@ test(
       assert.equal(inventory.bootState, "signed-out");
       assert.equal(inventory.online, false);
       assert.equal(inventory.lastSeenAt, null);
+      const now = async () =>
+        (
+          await app.inject({ method: "GET", url: "/api/machines", headers })
+        ).json().machines[0];
+      for (const state of ["asleep", "off"]) {
+        // The app spoke a moment before Windows left.
+        await pool.query(
+          "UPDATE machines SET last_seen_at=now()-interval '2 seconds' WHERE id=$1",
+          [machine],
+        );
+        assert.equal(
+          (await post("/api/boot/heartbeat", beat(boot, state))).statusCode,
+          200,
+        );
+        const left = await now();
+        assert.equal(left.online, false, "at once, not after 45 seconds");
+        assert.equal(left.bootState, state);
+        await pool.query(
+          "UPDATE machines SET last_seen_at=last_seen_at-interval '3 days' WHERE id=$1",
+          [machine],
+        );
+        await pool.query(
+          "UPDATE boot_agents SET last_seen_at=last_seen_at-interval '3 days' WHERE machine_id=$1",
+          [machine],
+        );
+        assert.equal((await now()).bootState, state, "days later too");
+        await pool.query("UPDATE machines SET last_seen_at=now() WHERE id=$1", [
+          machine,
+        ]);
+        const back = await now();
+        assert.equal(back.online, true, "the app is back before the service");
+        assert.equal(back.bootState, null);
+      }
+      await pool.query("UPDATE machines SET last_seen_at=NULL WHERE id=$1", [
+        machine,
+      ]);
       const timestamp = Date.now(),
         nonce = randomUUID();
       assert.equal(
