@@ -179,7 +179,7 @@ part, a Beacon app that opens a connection itself; U4 gains most once transfers 
 - **Missing:** a second device does not know what the first one had open, and a transfer ends with its page.
 - **How:** "Go on here" on the other device, which must be signed in and approved for that computer itself ([0078](decisions/0078-approve-each-browser.md)). It makes a
   connection of its own; nothing secret is passed on. Once its picture is there, control moves and the first one ends. Only the names of the open tool and display
-  are handed over. A running terminal can move because it lives on the computer. A file from the first device's own disk cannot go on without that device,
+  are handed over. A terminal ends with its connection by decision (0080), so a new one opens unless that is changed. A file from the first device's own disk cannot go on without that device,
   and the page says so; copies between computers (U2) go on by themselves.
 - **Risk:** low to medium. Never two drivers, no key left down, and an unapproved device gets the usual question instead of access.
 - **Done when:** phone to PC and back open the same tool and display; at no moment two drivers; the old device can do nothing more; a removed or unapproved browser
