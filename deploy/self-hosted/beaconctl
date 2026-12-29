@@ -20,7 +20,7 @@ retag() {
     if docker image inspect "$image:$1" >/dev/null 2>&1; then docker tag "$image:$1" "$image:$2"; fi
   done
 }
-sql() { compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U remote_admin -d postgres "$@"; }
+sql() { compose exec -T postgres psql -q -c 'SET client_min_messages=warning' -v ON_ERROR_STOP=1 -U remote_admin -d postgres "$@"; }
 secret() { openssl rand -hex 32; }
 # Servers set up before this key existed get one the first time any command runs (ADR 0081).
 if [ -f .env ] && ! grep -q '^REMOVAL_SIGNING_KEY=.' .env; then
@@ -141,6 +141,7 @@ EOF
       echo "The database could not be updated, for the reason above. The old version keeps running." >&2; exit 1
     fi
     retag running previous
+    for image in $images; do docker rmi "$image:running" >/dev/null 2>&1 || true; done
     compose up -d || true
     for _ in $(seq 1 30); do
       if compose exec -T backend node -e "fetch('http://127.0.0.1:3010/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then
