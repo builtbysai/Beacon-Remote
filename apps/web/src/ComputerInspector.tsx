@@ -613,11 +613,8 @@ export function ComputerInspector({
         </div>
         {unavailable && (
           <p className="inspector-availability" role="status">
-            {machine.bootState || !gone ? unavailable : gone}
+            {gone || unavailable}
           </p>
-        )}
-        {machine.bootState && gone && (
-          <p className="inspector-availability">{gone}</p>
         )}
         {onRequestSignIn && !machine.revokedAt && (
           <SignInAccess

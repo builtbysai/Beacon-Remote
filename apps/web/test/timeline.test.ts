@@ -19,7 +19,10 @@ test("why a computer is gone says what is known and no more", () => {
   assert.match(whyGone(pc(), known()), /did not shut down normally/);
   assert.match(whyGone(pc(), known({ signsOff: false })), /not known/);
   assert.match(whyGone(pc({ bootState: "asleep" }), known()), /^Asleep since/);
-  assert.match(whyGone(pc({ bootState: "off" }), known()), /^Off since/);
+  const off = pc({ bootState: "off" });
+  const at = Date.parse(known().lastHeardAt!);
+  assert.match(whyGone(off, known(), at + 60_000), /After a restart/);
+  assert.match(whyGone(off, known(), at + 600_000), /Turn it on/);
 });
 
 test("nothing is added where there is nothing to say", () => {

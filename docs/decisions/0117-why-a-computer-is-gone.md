@@ -16,7 +16,14 @@ Status: accepted December 29, 2026. First step of U1 in the [roadmap](../roadmap
   called a crash.
 - Phones are left out: Android stops them all day, and that means nothing.
 
+## Tested
+
+Virtual PC, December 29: network lost without a word, app closed for five minutes, restart to the sign-in screen. Each was named rightly, with its time.
+Sleep, a pulled plug and two computers in one network need real devices.
+
 ## Not done
+
+- Windows does not say whether a shutdown is a restart, so the first three minutes mention both.
 
 - **Asking a neighbour to look.** An own computer in the same network could say whether that one device answers there. It needs a new permission at the
   computer and comes as the second step.

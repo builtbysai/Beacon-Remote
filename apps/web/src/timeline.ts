@@ -21,14 +21,25 @@ const LABELS: Record<string, string> = {
 };
 export const changeLabel = (state: string) => LABELS[state] ?? "Unknown";
 
-/** Why a computer that said nothing is gone, as far as it is known; "" when there is nothing to add. */
-export function whyGone(machine: Machine, timeline: Timeline | null): string {
+/** A restart is over by then. */
+const RESTART_MS = 3 * 60_000;
+
+/** Why a computer is gone, as far as it is known; "" when there is nothing to add. */
+export function whyGone(
+  machine: Machine,
+  timeline: Timeline | null,
+  now = Date.now(),
+): string {
   if (!timeline || machine.online || machine.revokedAt || machine.phone)
     return "";
   if (!timeline.lastHeardAt) return "";
   const since = `since ${when(timeline.lastHeardAt)}`;
-  if (machine.bootState === "asleep") return `Asleep ${since}.`;
-  if (machine.bootState === "off") return `Off ${since}.`;
+  if (machine.bootState === "asleep")
+    return `Asleep ${since}. ${machine.canWake ? "Wake it to connect." : "Press a key on it."}`;
+  if (machine.bootState === "off")
+    return now - Date.parse(timeline.lastHeardAt) < RESTART_MS
+      ? `Off ${since}. After a restart it comes back by itself.`
+      : `Off ${since}. Turn it on to connect.`;
   if (machine.bootState) return "";
   if (timeline.others === "there")
     return `Offline ${since}. Its network works, so check the computer itself.`;
