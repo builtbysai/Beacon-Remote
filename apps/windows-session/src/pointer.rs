@@ -178,6 +178,7 @@ mod overlay {
         },
     };
 
+    const CLASS: &str = "BeaconRemote.Pointer";
     /// Never drawn: Windows leaves these pixels out, so the screen under them shows.
     const NOTHING: u32 = 0x0003_0201;
     const CORAL: u32 = 0x004a_5aff;
@@ -190,9 +191,45 @@ mod overlay {
         size: (i32, i32),
         /// 1 for a display of 1080 lines.
         scale: f32,
+        /// Beacon's own windows, which stay clear: nobody may cover Stop or a question with a drawing.
+        clear: Vec<[i32; 4]>,
     }
     thread_local! {
         static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
+    }
+    /// What `window`'s class makes of it: one of Beacon's windows the marks must not cover.
+    unsafe fn ours(window: HWND) -> bool {
+        let mut name = [0u16; 64];
+        let length = GetClassNameW(window, name.as_mut_ptr(), name.len() as i32).max(0);
+        let name = String::from_utf16_lossy(&name[..length as usize]);
+        name.starts_with("BeaconRemote") && name != CLASS
+    }
+    unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> windows_sys::core::BOOL {
+        // A question of Windows' own belongs to the window that asks.
+        if IsWindowVisible(window) != 0 && (ours(window) || ours(GetWindow(window, GW_OWNER))) {
+            let mut area: RECT = std::mem::zeroed();
+            if GetWindowRect(window, &mut area) != 0 {
+                (*(list as *mut Vec<[i32; 4]>)).push([
+                    area.left,
+                    area.top,
+                    area.right,
+                    area.bottom,
+                ]);
+            }
+        }
+        1
+    }
+    /// Where Beacon's own windows are, counted from the shared display's corner.
+    unsafe fn our_windows(display: &Display) -> Vec<[i32; 4]> {
+        let mut list: Vec<[i32; 4]> = Vec::new();
+        EnumWindows(Some(collect), (&mut list as *mut Vec<[i32; 4]>) as LPARAM);
+        for [left, top, right, bottom] in &mut list {
+            *left -= display.origin_x;
+            *right -= display.origin_x;
+            *top -= display.origin_y;
+            *bottom -= display.origin_y;
+        }
+        list
     }
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(Some(0)).collect()
@@ -226,6 +263,9 @@ mod overlay {
             (value * self.scale).round().max(1.0) as i32
         }
         unsafe fn paint(&self, dc: HDC) {
+            for [left, top, right, bottom] in &self.clear {
+                ExcludeClipRect(dc, *left, *top, *right, *bottom);
+            }
             for (line, _) in &self.ink.lines {
                 let points: Vec<POINT> = line
                     .iter()
@@ -357,7 +397,7 @@ mod overlay {
     unsafe fn run(display: &Display, name: &str, marks: &mpsc::Receiver<Mark>) {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(std::ptr::null());
-        let class = wide("BeaconRemote.Pointer");
+        let class = wide(CLASS);
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(procedure),
             hInstance: instance,
@@ -389,6 +429,7 @@ mod overlay {
                 name: wide(name),
                 size,
                 scale: (size.1.min(size.0) as f32 / 1080.0).clamp(0.75, 3.0),
+                clear: Vec::new(),
             })
         });
         let mut visible = false;
@@ -422,6 +463,15 @@ mod overlay {
                     shown.ink.is_empty()
                 })
             });
+            if !empty {
+                let clear = our_windows(display);
+                SHOWN.with(|shown| {
+                    if let Some(shown) = shown.borrow_mut().as_mut() {
+                        changed |= shown.clear != clear;
+                        shown.clear = clear;
+                    }
+                });
+            }
             if changed {
                 InvalidateRect(window, std::ptr::null(), 0);
             }

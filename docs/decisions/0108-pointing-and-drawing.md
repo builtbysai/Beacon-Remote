@@ -14,6 +14,7 @@ control has to take the mouse away from the person they are teaching.
 - Marks fade by themselves: the dot after 2.5 seconds, a line after six. There is no clear button and nothing to clean up.
 - The marks lie in a window that takes no press and never gets the focus. While pointing, no mouse or touch reaches the computer from the
   viewer, so pointing never clicks. The keyboard is unchanged.
+- Marks never cover Beacon's own windows, so nobody can hide Stop or change what a question says by drawing on it.
 - It comes with seeing the screen and is no permission of its own: it reads nothing and changes nothing. Pausing takes the marks
   off at once, and they end with the connection, a lost line or Stop.
 - The marks are part of the shared picture, so every viewer sees them, and so does a recording.
