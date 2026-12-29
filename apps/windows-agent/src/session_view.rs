@@ -342,6 +342,20 @@ fn clock(milliseconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// Whether something changed, and whether only the clock on the page did. Everybody who watches this screen pays for
+/// each redraw, so without a change there is none.
+fn changes(before: &View, now: &View) -> (bool, bool) {
+    let timeless = |view: &View| {
+        let mut view = view.clone();
+        for state in view.session.iter_mut().chain(&mut view.people) {
+            state.remaining_ms = state.remaining_ms.map(|_| 0);
+        }
+        view
+    };
+    let time = |view: &View| view.session.as_ref()?.remaining_ms.map(clock);
+    (timeless(before) != timeless(now), time(before) != time(now))
+}
+
 unsafe fn paint(window: HWND, page: &Page) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let hdc = BeginPaint(window, &mut ps);
@@ -653,9 +667,15 @@ unsafe extern "system" fn procedure(
             return 1;
         }
         WM_TIMER => {
-            (*page).view = session_hub::view();
-            arrange(window, &mut *page);
-            InvalidateRect(window, null(), 0);
+            let view = session_hub::view();
+            let (moved, ticked) = changes(&(*page).view, &view);
+            (*page).view = view;
+            if moved {
+                arrange(window, &mut *page);
+            }
+            if moved || ticked {
+                InvalidateRect(window, null(), 0);
+            }
             return 0;
         }
         WM_COMMAND if (wparam >> 16) == BN_CLICKED as usize => {
@@ -768,6 +788,26 @@ mod preview {
             detail: "Allow mouse and keyboard for this connection".into(),
             deadline_ms: 120_000,
         }
+    }
+    #[test]
+    fn nothing_new_draws_nothing() {
+        let view = |ms, paused| {
+            let session = SessionState {
+                remaining_ms: Some(ms),
+                paused,
+                ..state()
+            };
+            View {
+                prompt: None,
+                people: vec![session.clone()],
+                session: Some(session),
+            }
+        };
+        let before = view(59_900, false);
+        assert_eq!(changes(&before, &view(59_400, false)), (false, false));
+        assert_eq!(changes(&before, &view(58_900, false)), (false, true));
+        assert!(changes(&before, &view(59_900, true)).0);
+        assert!(changes(&before, &View::default()).0);
     }
     #[test]
     fn everyone_connected_is_named_with_the_driver_first() {
