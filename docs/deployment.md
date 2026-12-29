@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                          | Version                                                                             | Since                        |
 | ----------------------------- | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server            | `b5cf3bfc668feec4b18a92ef96472076d1ad5b09`                                          | December 28, 2026, 18:40 UTC |
-| Windows and Android downloads | `a29207e0`                                                                          | The same                     |
+| Website and server            | `1ed6730d5c26755b30b4508c0771f16c953d95f4`                                          | December 29, 2026, 00:03 UTC |
+| Windows and Android downloads | `b64632f5`                                                                          | The same                     |
 | Relay                         | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -24,7 +24,7 @@ The owner decides when. Website, server, Windows and Android go out together. St
    About 22 seconds down. Two backends at once are not supported.
 5. `/ready` and `/health` answer 200, no errors in the backend's log, ten health checks pass. Then move the `current` link and
    write `DEPLOYED_RELEASE`.
-6. Publish the downloads last: files first, `manifest.json.sig`, then `manifest.json`. Keep the old manifest as
+6. Publish the downloads last: files first, `manifest.sig`, then `manifest.json`. Keep the old manifest as
    `manifest.json.<app>`. Compare every file as served with the built one.
 7. Add a record below and update **Live now**.
 
@@ -39,6 +39,17 @@ old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the time
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 29, 00:03 UTC** (website, Windows and Android together): `1ed6730d5c26755b30b4508c0771f16c953d95f4`: health and power ([357](https://github.com/builtbysai/Beacon-Remote/pull/357)), documents
+([358](https://github.com/builtbysai/Beacon-Remote/pull/358)), a vanished viewer ([359](https://github.com/builtbysai/Beacon-Remote/pull/359)), empty files and full disks ([360](https://github.com/builtbysai/Beacon-Remote/pull/360)), staying online ([361](https://github.com/builtbysai/Beacon-Remote/pull/361)), signed removal
+([362](https://github.com/builtbysai/Beacon-Remote/pull/362)), connection details ([363](https://github.com/builtbysai/Beacon-Remote/pull/363)), a picture that gives way ([364](https://github.com/builtbysai/Beacon-Remote/pull/364)) and Google Drive, switched off ([355](https://github.com/builtbysai/Beacon-Remote/pull/355)). On
+the owner's word. Tests: 98 server, 292 website, all Windows and Android. On the virtual PC with the signed build: update,
+approve a browser, sign in, files with equal checksums, lock and unlock, terminal, back after a cut of 90 seconds, removal
+that left nothing. It found that a terminal took 26 seconds to open; now 3. Known: one unlock within 15 seconds of a cut did
+not go through. Backup at 00:00:04 UTC, rollback tags `rollback-b5cf3bfc`, verify passed, about 22 seconds down, `/health` and
+`/ready` 200, no backend errors, ten health checks passed. Downloads last, from `b64632f5` (the app sources equal the
+release's), seven files byte-identical as served. Previous manifest `manifest.json.a29207e0`. Not run: any physical device,
+a real Google Drive.
 
 **December 28, fifth release** (website, Windows and Android together): `b5cf3bfc668feec4b18a92ef96472076d1ad5b09`, main after
 the detail pass ([351](https://github.com/builtbysai/Beacon-Remote/pull/351)), dependencies
