@@ -35,6 +35,7 @@ import {
 import { driveCopy } from "./google-drive.js";
 import { DriveWaiting, useGoogleDrive } from "./GoogleDrive.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
+import { filesWaiting } from "./file-queue.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
 import type { ViewGrant } from "./LiveView.js";
 import { SessionPeople } from "./SessionPeople.js";
@@ -2136,6 +2137,9 @@ export function SignInView({
               <span>{status}</span>
               {reason && <span className="viewer-reason">{reason}</span>}
               {homeOnly && !ended && <OwnNetworkNote />}
+              {ended && !removed && !signal.aborted && filesWaiting(jobs) && (
+                <span className="viewer-reason">{filesWaiting(jobs)}</span>
+              )}
               {ended &&
                 !removed &&
                 identity?.state !== "changed" &&

@@ -161,6 +161,15 @@ export class FileQueue {
   }
 }
 
+/** While nothing is connected the list is out of sight; this says that it is kept. */
+export function filesWaiting(jobs: readonly Job[]): string {
+  const left = jobs.filter(
+    (job) => job.status === "waiting" || job.status === "active",
+  ).length;
+  if (!left) return "";
+  return left === 1 ? "1 file waits for you." : `${left} files wait for you.`;
+}
+
 /** One line for the whole list, or nothing when it is empty. */
 export function queueSummary(jobs: readonly Job[]): string {
   if (!jobs.length) return "";

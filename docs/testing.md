@@ -70,6 +70,13 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 29, files under stress, Linux `b1781249` (virtual), files allowed, no control:** 1 GB while the viewer had no line for 5, 30 and 90 s:
+  the same file went on from 26 and 41 %, equal SHA-256. Found and repaired in the page: it stood still for over ten seconds after each return while it read
+  everything again (now 3 s to go on, from 51 %), and for half a second at a time while sending (now about 20 ms, 7 % slower). The same name again
+  is kept beside the first. A full disk is named before anything is sent, an empty file arrives, Cancel and Stop there leave no partial file.
+  - By design, not repaired: a session allowed by hand ends when the _computer_ is without the server for 3 s, and one with control ends when
+    the _viewer's_ line is lost, though [0021](decisions/0021-access-policy-and-session-lifecycle.md) gives control the same two minutes. The owner decides.
+  - Not run: the same on the virtual Windows PC (its network card stayed off after a 5 s cut made by the test) and on phones.
 - **December 29, signed `b1781249`, virtual PC and virtual Linux desktop, at a server without a relay:** installed over the last release, a new
   browser approved, connected without asking, picture and controls there; Linux asked and connected. The website first refused a server that
   names no relay at all; repaired in `34a8aaef`.

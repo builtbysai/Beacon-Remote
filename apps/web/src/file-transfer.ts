@@ -63,16 +63,19 @@ export class Sha256 {
     const view = new DataView(pad.buffer);
     view.setUint32(pad.length - 8, Math.floor(bits / 0x100000000));
     view.setUint32(pad.length - 4, bits >>> 0);
+    const copy = this.copy().update(pad);
+    return Array.from(copy.h, (word) =>
+      word.toString(16).padStart(8, "0"),
+    ).join("");
+  }
+
+  copy(): Sha256 {
     const copy = Object.create(Sha256.prototype) as Sha256;
-    Object.assign(copy, this, {
+    return Object.assign(copy, this, {
       h: new Uint32Array(this.h),
       block: new Uint8Array(this.block),
       w: new Uint32Array(64),
     });
-    copy.update(pad);
-    return Array.from(copy.h, (word) =>
-      word.toString(16).padStart(8, "0"),
-    ).join("");
   }
 
   private compress(chunk: Uint8Array) {
@@ -127,6 +130,50 @@ export class Sha256 {
     const next = [a, b, c, d, e, f, g, h];
     for (let i = 0; i < 8; i += 1) this.h[i] = (this.h[i]! + next[i]!) | 0;
   }
+}
+
+/** Lets the page do what waits for it. A timer would add at least 4 ms each time, a third of the speed. */
+function breath(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(0);
+  });
+}
+
+// The checksum at points along a file being sent. After a lost connection only the bytes since the last point are read
+// again, instead of everything that arrived: a gigabyte took ten seconds, with the page standing still.
+export const POINT_EVERY = 8 * 1024 * 1024;
+const points = new WeakMap<File, { at: number; hash: Sha256 }[]>();
+function notePoint(file: File, at: number, hash: Sha256): void {
+  let list = points.get(file);
+  if (!list) points.set(file, (list = []));
+  if (at >= (list.at(-1)?.at ?? 0) + POINT_EVERY)
+    list.push({ at, hash: hash.copy() });
+}
+/** The checksum of the file's first bytes, without holding up the page. */
+async function hashOfStart(
+  file: File,
+  end: number,
+  signal: AbortSignal,
+): Promise<Sha256> {
+  const near = points
+    .get(file)
+    ?.filter((point) => point.at <= end)
+    .at(-1);
+  const hash = near?.hash.copy() ?? new Sha256();
+  let at = near?.at ?? 0;
+  while (at < end && !signal.aborted) {
+    const next = Math.min(end, at + 1024 * 1024);
+    hash.update(new Uint8Array(await file.slice(at, next).arrayBuffer()));
+    at = next;
+    notePoint(file, at, hash);
+    await breath();
+  }
+  return hash;
 }
 
 export type Transfer = {
@@ -835,17 +882,7 @@ export class FileSender {
       if (Number.isInteger(offset) && offset > 0 && offset < file.size) {
         // The computer kept the start of this file. Carry on from there only if its copy is exactly this
         // file's first bytes; otherwise ask it to throw the part away and begin again.
-        const check = new Sha256();
-        const head = file.slice(0, offset).stream().getReader();
-        try {
-          while (!signal.aborted) {
-            const { value, done } = await head.read();
-            if (done) break;
-            check.update(value);
-          }
-        } finally {
-          head.releaseLock();
-        }
+        const check = await hashOfStart(file, offset, signal);
         if (signal.aborted) return stopped();
         if (check.hex() === String(kept.sha256 ?? "").toLowerCase()) {
           hash = check;
@@ -865,6 +902,8 @@ export class FileSender {
     const reader = file.slice(from).stream().getReader();
     let pending = new Uint8Array(0);
     let stalled = false;
+    let rested = performance.now();
+    let shown = 0;
     const flush = async (bytes: Uint8Array) => {
       const frame = new Uint8Array(4 + bytes.length);
       new DataView(frame.buffer).setUint32(0, id);
@@ -881,7 +920,17 @@ export class FileSender {
       this.channel.send(frame);
       hash.update(bytes);
       state.sent += bytes.length;
-      show({});
+      notePoint(file, state.sent, hash);
+      // Ten times a second is enough to see it move; each time redraws the page.
+      if (performance.now() - shown >= 100) {
+        shown = performance.now();
+        show({});
+      }
+      // The picture, mouse and keyboard get their turn between pieces.
+      if (performance.now() - rested >= 12) {
+        await breath();
+        rested = performance.now();
+      }
     };
     try {
       while (
@@ -919,6 +968,7 @@ export class FileSender {
         note: "The connection stopped sending file data. Try again.",
       });
     }
+    show({});
     const finished = this.reply();
     this.channel.send(JSON.stringify({ t: "end", id, sha256: hash.hex() }));
     const result = await finished;

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { filesWaiting } from "../src/file-queue.js";
 import {
   Sha256,
   FileSender,
+  POINT_EVERY,
   DownloadResume,
   transferLine,
   type Transfer,
@@ -306,7 +308,8 @@ test("an upload carries on from the part the computer kept only if that part is 
       },
     }),
   });
-  await settle();
+  for (let i = 0; i < 200 && !String(good.sent.at(-1)).includes('"end"'); i++)
+    await settle();
   const payload = Buffer.concat(frames(good.sent).map((f) => f.subarray(4)));
   assert.deepEqual(payload, bytes.subarray(20_000));
   const end = JSON.parse(good.sent.at(-1) as string);
@@ -328,13 +331,15 @@ test("an upload carries on from the part the computer kept only if that part is 
       resume: { offset: 20_000, sha256: "0".repeat(64) },
     }),
   });
-  await settle();
+  for (let i = 0; i < 200 && bad.sent.length < 3; i++) await settle();
   const messages = bad.sent
     .filter((item) => typeof item === "string")
     .map((item) => JSON.parse(item as string));
   assert.equal(messages[1].t, "cancel");
   assert.equal(messages[2].t, "offer");
   assert.equal(messages[2].fresh, true);
+  bad.raw.readyState = "closed";
+  bad.raw.onclose!();
 });
 
 test("download resume survives a channel replacement only within its viewer grant", async () => {
@@ -575,5 +580,87 @@ test("a file whose connection was lost is said to wait, not to have failed", () 
   assert.equal(
     transferLine(lost, [{ name: "film.mp4", status: "failed" }]),
     "Could not send film.mp4. The file connection closed.",
+  );
+});
+
+test("after a lost connection only the bytes since the last checksum point are read again", async () => {
+  const bytes = Buffer.alloc(2 * POINT_EVERY + 300_000, 7);
+  bytes.writeUInt32BE(0xbeac0, POINT_EVERY);
+  const file = new File([bytes], "big.bin");
+  const answer = (raw: ReturnType<typeof fakeChannel>["raw"], data: object) =>
+    raw.onmessage!({ data: JSON.stringify(data) });
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 4000 && !done(); i++)
+      await new Promise<void>((resolve) => setTimeout(resolve));
+    assert.ok(done());
+  };
+  const start = () => {
+    const made = fakeChannel();
+    const sender = new FileSender(
+      made.channel,
+      () => {},
+      () => {},
+    );
+    sender.ready = true;
+    return { ...made, sender, result: sender.send(file) };
+  };
+  const first = start();
+  await until(() => first.sent.length > 0);
+  answer(first.raw, { t: "accept", id: 1 });
+  await until(
+    () => String(first.sent.at(-1)).startsWith("{") && first.sent.length > 2,
+  );
+  first.raw.readyState = "closed";
+  first.raw.onclose!();
+  assert.notEqual(await first.result, "done");
+
+  const reads: [number, number][] = [];
+  const slice = file.slice.bind(file);
+  file.slice = (from = 0, to = file.size) => {
+    reads.push([from, to]);
+    return slice(from, to);
+  };
+  const offset = POINT_EVERY + 100_000;
+  const again = start();
+  await until(() => again.sent.length > 0);
+  answer(again.raw, {
+    t: "accept",
+    id: 1,
+    resume: {
+      offset,
+      sha256: createHash("sha256")
+        .update(bytes.subarray(0, offset))
+        .digest("hex"),
+    },
+  });
+  await until(() => String(again.sent.at(-1)).includes('"end"'));
+  assert.deepEqual(reads, [
+    [POINT_EVERY, offset],
+    [offset, file.size],
+  ]);
+  assert.equal(
+    JSON.parse(again.sent.at(-1) as string).sha256,
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+  again.raw.readyState = "closed";
+  again.raw.onclose!();
+});
+
+test("a list out of sight says how many files it keeps", () => {
+  const job = (status: "waiting" | "active" | "done" | "failed") => ({
+    id: 1,
+    direction: "up" as const,
+    name: "a",
+    folder: [],
+    size: 1,
+    done: 0,
+    status,
+  });
+  assert.equal(filesWaiting([]), "");
+  assert.equal(filesWaiting([job("done"), job("failed")]), "");
+  assert.equal(filesWaiting([job("waiting")]), "1 file waits for you.");
+  assert.equal(
+    filesWaiting([job("active"), job("waiting"), job("done")]),
+    "2 files wait for you.",
   );
 });
