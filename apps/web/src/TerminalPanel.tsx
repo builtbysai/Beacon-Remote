@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { SshForm } from "./SshForm.js";
 import type { TerminalClient, TerminalState } from "./terminal-client.js";
 
 /**
@@ -56,11 +57,13 @@ const KEYS: [string, string, string][] = [
 ];
 
 export function TerminalPanel({
+  machineId,
   client,
   hidden,
   onShowDesktop,
   onClose,
 }: {
+  machineId: string;
   /** The open channel, or null while it is on its way (also after a reconnection). */
   client: TerminalClient | null;
   hidden: boolean;
@@ -72,6 +75,7 @@ export function TerminalPanel({
   const current = useRef(client);
   current.current = client;
   const [state, setState] = useState<TerminalState | "opening">("opening");
+  const [ssh, setSsh] = useState(false);
   const panel = useRef<HTMLElement>(null);
   // A phone's keyboard lies over the page: the terminal ends where it begins, so the last line and the keys stay in view.
   useEffect(() => {
@@ -198,6 +202,16 @@ export function TerminalPanel({
         <button
           type="button"
           className="secondary"
+          title="Open another device in its network"
+          aria-expanded={ssh}
+          disabled={state !== "started"}
+          onClick={() => setSsh(!ssh)}
+        >
+          SSH
+        </button>
+        <button
+          type="button"
+          className="secondary"
           title="Back to the desktop. The terminal keeps running."
           onClick={onShowDesktop}
         >
@@ -211,6 +225,17 @@ export function TerminalPanel({
         >
           Close
         </button>
+        {ssh && state === "started" && (
+          <SshForm
+            machineId={machineId}
+            onRun={(command) => {
+              setSsh(false);
+              // Escape empties a line somebody began to type.
+              client?.type(`\x1b${command}\r`);
+              terminal.current?.focus();
+            }}
+          />
+        )}
       </header>
       <div className="terminal-screen" ref={host} />
       <div className="terminal-keys" role="toolbar" aria-label="Terminal keys">

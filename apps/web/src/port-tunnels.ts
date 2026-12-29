@@ -1,6 +1,8 @@
 // Tunnels to ports (ADR 0082). The installed app on this PC opens the port and talks to this page over a WebSocket on
 // 127.0.0.1; this page passes its messages to the computer's channel and back. A message is a connection's number (u32,
 // big endian), a kind and what belongs to it. The number's highest byte tells this page's tunnels apart.
+import { PagePort } from "./page-port.js";
+
 const OPEN = 1;
 const CLOSE = 5;
 const REFUSED = 1;
@@ -9,6 +11,8 @@ const TOO_MANY = 3;
 /** The app waits this long for the page, and the browser may ask the person first. */
 const APP_WAIT = 120_000;
 const SLOW = 12_000;
+/** The connections that end in this page itself have the last of the 256 numbers. */
+const PAGE = 255;
 
 export type Tunnel = {
   slot: number;
@@ -51,6 +55,8 @@ export class PortTunnels {
   changed: (tunnels: Tunnel[]) => void = () => {};
   private tunnels = new Map<number, Running>();
   private channel: RTCDataChannel | null = null;
+  private pages = new Map<number, PagePort>();
+  private lastPage = 0;
 
   constructor(
     private readonly openLink: (link: string) => void = (link) =>
@@ -66,6 +72,7 @@ export class PortTunnels {
       for (const id of tunnel.connections) this.refuse(tunnel, id, 0);
       tunnel.connections.clear();
     }
+    for (const page of [...this.pages.values()]) page.lose();
     if (!channel) return;
     channel.binaryType = "arraybuffer";
     channel.onmessage = ({ data }) => {
@@ -74,12 +81,27 @@ export class PortTunnels {
     channel.onclose = () => this.attach(null);
   }
 
+  /** A connection that ends in this page. It ends with the lane, too. */
+  page(host: string, port: number): PagePort {
+    if (!validTarget(host, port)) throw new Error("Not a device and port");
+    const id = (this.lastPage = (this.lastPage % 0xffffff) + 1);
+    const outer = ((PAGE << 24) | id) >>> 0;
+    const page = new PagePort(
+      host,
+      port,
+      (kind, payload) => this.toComputer(message(outer, kind, payload)),
+      () => this.pages.delete(id),
+    );
+    this.pages.set(id, page);
+    return page;
+  }
+
   /** Must be called from a click: it opens the installed app. */
   open(host: string, port: number) {
     if (!validTarget(host, port)) return;
     let slot = 0;
     while (this.tunnels.has(slot)) slot++;
-    if (slot > 255) return;
+    if (slot >= PAGE) return;
     const tunnel: Running = {
       slot,
       host,
@@ -235,6 +257,12 @@ export class PortTunnels {
     if (data.byteLength < 5) return;
     const view = new DataView(data);
     const number = view.getUint32(0);
+    if (number >>> 24 === PAGE) {
+      this.pages
+        .get(number & 0xffffff)
+        ?.take(view.getUint8(4), new Uint8Array(data, 5));
+      return;
+    }
     const tunnel = this.tunnels.get(number >>> 24);
     const id = number & 0xffffff;
     if (!tunnel?.connections.has(id)) return;

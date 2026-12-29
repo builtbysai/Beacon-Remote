@@ -73,6 +73,9 @@ Different setups: do not compare the numbers with each other.
 - **December 29, virtual PC, signed `ddd0740f`:** removed from the site, the app was gone by the first look, known browsers
   included, and a file it does not own stayed. The installer with the account's code: one press, in the account within 2 s, starts with
   Windows. Before `ddd0740f` it did not after a removal, because an empty folder counted as an install.
+- **December 29, SSH and VNC, virtual PC with the released app `ddd0740f`:** SSH reached a server, showed its key and remembered it; the login itself was
+  not tried. VNC to a small test server: wrong password refused, right one accepted, picture in colour, a click at the right place, typing from a
+  phone's keyboard including €, closed at both ends. Not yet a VNC server of a real product.
 - **December 29, troubleshooting, virtual PC with the released app `ddd0740f`:** its line held to 0.7 Mbit/s: "Slow line" after about ten seconds,
   the round trip was 0.8 to 0.9 s. Held to 0.04 Mbit/s: several tries, then "Connection lost. It is online, but the line to it does not hold."
   The line for lost packets was shown with made-up counters in the browser, not with real loss.

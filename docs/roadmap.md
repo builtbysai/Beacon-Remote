@@ -79,13 +79,13 @@ The owner's ideas of December 29.
 Researched December 29: [what each takes and costs](research/p2-options.md). The owner then ordered what is free, without Mac and
 iPhone:
 
-| #   | Work                                | Status                                                                                                               | Next step                                            |
-| --- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| 1   | Troubleshooting helper, fixed rules | Built: one line that says what is wrong and what to do, for a device that is away, a weak line and a lost connection | Two real networks                                    |
-| 2   | SSH in the page, through the tunnel | Not started                                                                                                          | One device, with its own decision record             |
-| 3   | VNC, then RDP, the same way         | Not started                                                                                                          | After 2; RDP has to be tried without a gateway first |
-| 4   | Linux computers                     | Design only: [0066](decisions/0066-hosting-beyond-windows-and-android.md), [Linux](research/linux-host.md)           | Rust core on Linux, a screen that asks first         |
-| 5   | Self-hosting                        | Repaired                                                                                                             | One full run on a clean server                       |
+| #   | Work                                | Status                                                                                                               | Next step                                                                                                                                       |
+| --- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Troubleshooting helper, fixed rules | Built: one line that says what is wrong and what to do, for a device that is away, a weak line and a lost connection | Two real networks                                                                                                                               |
+| 2   | SSH in the page                     | Built with the computer's own client: [0113](decisions/0113-ssh-with-the-computers-own-client.md)                    | A real device with a login                                                                                                                      |
+| 3   | VNC, then RDP, in the page          | VNC built: [0114](decisions/0114-vnc-in-the-page.md)                                                                 | A real VNC device. RDP: its encryption would have to end on the computer; Remote Desktop runs there already, on its desktop or through a tunnel |
+| 4   | Linux computers                     | Design only: [0066](decisions/0066-hosting-beyond-windows-and-android.md), [Linux](research/linux-host.md)           | Rust core on Linux, a screen that asks first                                                                                                    |
+| 5   | Self-hosting                        | Repaired                                                                                                             | One full run on a clean server                                                                                                                  |
 
 Not ordered: macOS, iPhone and iPad; a KVM device or Intel AMT; USB, smart cards and serial ports, and a publicly trusted certificate, which cost
 money; an AI on top of the troubleshooting rules; more for small teams; separate desktops for several people.

@@ -31,7 +31,7 @@ ended in the page instead, a client inside the page could use it, also on a phon
 - **Limit:** one Beacon computer in that network must be on, signed in and unlocked, as for the tunnel.
 - **Risk:** another password typed into our page. It must stay in the page's memory only.
 
-Next step: SSH in the page to one device, as a trial with its own decision record.
+SSH was built on December 29 with the computer's own client instead ([0113](../decisions/0113-ssh-with-the-computers-own-client.md)). Next: VNC, then a trial of RDP.
 
 ## Recovery below Windows
 
