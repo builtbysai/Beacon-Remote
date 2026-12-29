@@ -15,6 +15,7 @@ Status: accepted. The owner ordered it on December 29, 2026 (free items only). I
 - On Wayland the app says that it needs an X11 or Xorg desktop and does nothing else.
 - The picture is H.264 from OpenH264, compiled from its source. No hardware encoder yet.
 - Removing the computer on the website makes the app delete its key and confirm it. The program belongs to the package system and stays.
+- Uninstalling the package leaves the key in the person's home folder, as is usual on Linux; removing the computer on the website first deletes it.
 - An update is a new package. The app checks the signed release list once a day and offers the download page; it installs nothing.
 
 ## Limits

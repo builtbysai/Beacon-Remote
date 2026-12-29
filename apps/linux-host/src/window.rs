@@ -827,7 +827,7 @@ fn set_autostart(on: bool) {
     }
     let _ = std::fs::write(
         file,
-        "[Desktop Entry]\nType=Application\nName=Beacon Remote\nExec=beacon-remote --quiet\nIcon=beacon-remote\n",
+        "[Desktop Entry]\nType=Application\nName=Beacon Remote\nExec=beacon-remote --quiet\nTryExec=beacon-remote\nIcon=beacon-remote\n",
     );
 }
 
