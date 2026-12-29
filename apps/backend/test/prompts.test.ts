@@ -52,6 +52,14 @@ test(
       randomUUID(),
     ) as [string, string, string, string];
     const tokens = { [account]: "", [other]: "" };
+    // The phones are told after the computer has its answer, so a test waits for it.
+    const knocked = async (...expected: boolean[]) => {
+      for (let waited = 0; waited < 3000; waited += 20) {
+        if (knocks.length >= expected.length) break;
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      assert.deepEqual(knocks, expected);
+    };
     const settle = () => new Promise((done) => setTimeout(done, 100));
     const report = async (
       prompt: { id: string; program: string; publisher: string } | null,
@@ -184,7 +192,7 @@ test(
       assert.equal(await report({ ...ask(), program: "a\nb" }), 400);
       // Repeated while it is up: still one knock.
       assert.equal(await report(second), 200);
-      assert.deepEqual(knocks, [true]);
+      await knocked(true);
       assert.equal(await alertsWait(pool, handset), true);
       assert.deepEqual(
         (await onPhone()).map(({ id, program }) => [id, program]),
@@ -200,7 +208,7 @@ test(
 
       // Answered at the computer: gone everywhere, and it cannot come back.
       assert.equal(await report(null), 200);
-      assert.deepEqual(knocks, [true, false]);
+      await knocked(true, false);
       assert.deepEqual([await onPhone(), await bell()], [[], []]);
       assert.equal(await report(second), 200);
       assert.deepEqual([await onPhone(), await bell()], [[], []]);
@@ -299,7 +307,7 @@ test(
         person,
       ]);
       await promptPhones(pool, push);
-      assert.deepEqual(knocks, [true, false]);
+      await knocked(true, false);
       assert.deepEqual([await onPhone(), await bell()], [[], []]);
       await pool.query("DELETE FROM view_sessions");
 

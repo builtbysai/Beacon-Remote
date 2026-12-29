@@ -48,11 +48,16 @@ test(
       id: string,
       query: string,
       h: Record<string, string>,
+      heard: object[] = [],
     ) => {
       const socket = await app.injectWS(
         `/api/sessions/${id}/signal?role=${query}`,
         {
           headers: h,
+        },
+        {
+          onInit: (ws) =>
+            ws.on("message", (data) => heard.push(JSON.parse(String(data)))),
         },
       );
       sockets.push(socket);
@@ -118,7 +123,12 @@ test(
       });
       const consent = next(viewer);
       native.send(
-        JSON.stringify({ type: "consent", accepted: true, resumable: true }),
+        JSON.stringify({
+          type: "consent",
+          accepted: true,
+          resumable: true,
+          control: false,
+        }),
       );
       assert.equal((await consent).accepted, true);
 
@@ -132,7 +142,8 @@ test(
       });
       const told: { type: string; generation?: number }[] = [];
       native.on("message", (data) => told.push(JSON.parse(data.toString())));
-      const replacement = await connect(id, "viewer", headers);
+      const heard: { type?: string }[] = [];
+      const replacement = await connect(id, "viewer", headers, heard);
       for (let waited = 0; told.length < 2 && waited < 3000; waited += 20)
         await new Promise((resolve) => setTimeout(resolve, 20));
       assert.deepEqual(told, [
@@ -140,6 +151,11 @@ test(
         { type: "viewer-resumed", generation: 1 },
       ]);
       await oldClosed;
+      // Whoever was only allowed to watch is told so again.
+      assert.deepEqual(
+        heard.find((message) => message.type === "consent"),
+        { type: "consent", accepted: true, resumable: true, control: false },
+      );
       assert.equal(replacement.readyState, 1);
       assert.equal(
         (await pool.query("SELECT status FROM view_sessions WHERE id=$1", [id]))
