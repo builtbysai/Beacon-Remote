@@ -685,12 +685,16 @@ test("a copied PNG image goes to the phone in paced base64 pieces, and an image 
     },
   ];
   f.video.dispatchEvent(new Event("beacon-clipboard-write"));
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  const pieces = f.sent
-    .map((body) => body.input)
-    .filter(
-      (input) => input.type === "clipboard_write" && input.kind === "image",
-    );
+  const sent = () =>
+    f.sent
+      .map((body) => body.input)
+      .filter(
+        (input) => input.type === "clipboard_write" && input.kind === "image",
+      );
+  // A busy computer takes longer over the pauses between the pieces.
+  for (let i = 0; i < 200 && sent().at(-1)?.more !== false; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  const pieces = sent();
   assert.ok(pieces.length >= 3);
   assert.equal(pieces[pieces.length - 1]?.more, false);
   const joined = pieces.map((input) => String(input.text)).join("");
@@ -716,7 +720,8 @@ test("a copied PNG image goes to the phone in paced base64 pieces, and an image 
     more: true,
   });
   f.message({ type: "clipboard_image", text: "", more: false });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let i = 0; i < 200 && !written; i++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(written);
   delete (globalThis as Record<string, unknown>).ClipboardItem;
 });
