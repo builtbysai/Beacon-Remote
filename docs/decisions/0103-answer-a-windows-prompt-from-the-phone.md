@@ -48,8 +48,13 @@ has a purpose of its own.
 
 ## Not yet
 
-A small picture of the question in the alert. Boxes that a program draws itself instead of using a Windows dialog, such as
-Explorer's "Replace or skip". A computer without unattended control cannot be answered from afar.
+Boxes that a program draws itself instead of using a Windows dialog, such as Explorer's "Replace or skip". A computer without
+unattended control cannot be answered from afar.
+
+## No picture in the alert
+
+Decided December 29, 2026. Screen contents do not go into a push, and the server may not see them either. A tap shows the
+prompt itself, live and in full, before anything can be pressed; a small copy sent ahead would say less and be older.
 
 ## Going back
 

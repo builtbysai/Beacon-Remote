@@ -22,6 +22,15 @@ of somebody's plan.
 - Files, sound and a terminal are not limited. A person who sends a file on mobile data wants it sent.
 - Safari and Firefox do not say what kind of line it is. There it is off until switched on.
 
+## Measured on the virtual PC, December 29, 2026
+
+| On screen                        | Without          | With             | After switching it off |
+| -------------------------------- | ---------------- | ---------------- | ---------------------- |
+| Scrolling text                   | 3.2 Mbit/s, 23/s | 0.5 Mbit/s, 23/s | 1.0 Mbit/s, 22/s       |
+| Moving noise, the worst there is | 9.9 Mbit/s, 22/s | 1.0 Mbit/s, 1/s  | 11.2 Mbit/s, 23/s      |
+
+Text that scrolls gets blurred and is sharp again when it stops.
+
 ## Not done
 
 Phones as the computer being reached, and connections that ask first, which already start at a lower rate.
