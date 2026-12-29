@@ -25,6 +25,8 @@ safety and little else. The owner asked for alerts on their phone, with a choice
 - **A tap opens that notice on the website,** which asks for a sign-in first. The notice's id opens nothing by itself.
 - **Received files** are announced by the phone itself. Files go straight between the devices, and the server must not
   learn of them.
+- **A finished list of files** is said by the page that copied it, for the same reason: in the tab's title, and as a
+  notification if the person pressed "Tell me when it is done". Only when they are not looking, and never with a name.
 
 ## Measured
 

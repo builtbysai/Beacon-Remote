@@ -102,3 +102,17 @@ self.addEventListener("fetch", (event) => {
   else if (SHELL.includes(pathname) && pathname !== "/")
     event.respondWith(file(request, false));
 });
+
+// "Files copied": back to the page that said it.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const [open] = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      if (open) await open.focus();
+    })(),
+  );
+});
