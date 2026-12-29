@@ -1060,7 +1060,7 @@ export async function registerSessions(
     if (!path.success)
       return reply.code(400).send({ error: "Invalid computer" });
     const result = await pool.query(
-      `SELECT r.id,a.email AS "helperEmail",r.capability,r.tools,r.may_restart AS "mayRestart",(r.team_member_id IS NOT NULL) AS team,
+      `SELECT r.id,a.email AS "helperEmail",r.capability,r.tools,r.may_restart AS "mayRestart",r.may_admin AS "mayAdmin",(r.team_member_id IS NOT NULL) AS team,
               CASE WHEN r.team_member_id IS NULL THEN (extract(epoch FROM r.expires_at)*1000)::bigint END AS "expiresAtMillis"
        FROM support_relationships r JOIN accounts a ON a.id=r.helper_account_id
        JOIN machines m ON m.id=r.machine_id
@@ -1069,6 +1069,7 @@ export async function registerSessions(
       [path.data.id, account],
     );
     return {
+      administrator: config.PERSON_ADMINISTRATOR_ENABLED === "true",
       relationships: result.rows.map((row) => ({
         ...row,
         // Team shares have no expiry of their own.

@@ -89,8 +89,12 @@ test(
       nonce: randomUUID(),
       signature: "",
     });
-    const service = (approved: string[], signer = endpoint) => {
-      const body = { ...base(), approved };
+    const service = (
+      approved: string[],
+      signer = endpoint,
+      people?: string[],
+    ) => {
+      const body = { ...base(), approved, ...(people && { people }) };
       body.signature = sign(
         null,
         Buffer.from(signinViewersMessage(body)),
@@ -127,6 +131,10 @@ test(
         HOST: "127.0.0.1",
         PORT: 3010,
         SESSION_SECRET: randomBytes(32).toString("hex"),
+        CONTROL_ENABLED: "true",
+        SIGNIN_AUTHORITY_ENABLED: "true",
+        SIGNIN_MEDIA_ENABLED: "true",
+        PERSON_ADMINISTRATOR_ENABLED: "true",
       });
       const add = (at: number, key: KeyPair) =>
         call("PUT", "/api/browsers/this", as(at), {
@@ -204,6 +212,55 @@ test(
           .sort(),
         [`${text(first)} true`, `${text(second)} false`].sort(),
       );
+
+      // ADR 0097: somebody else's browser is offered to the computer only while the owner allows them there.
+      const offeredPeople = async () => {
+        const body = base();
+        body.signature = sign(
+          null,
+          Buffer.from(hostViewersMessage(body)),
+          machineKey.privateKey,
+        ).toString("base64");
+        return (await call("POST", "/api/agent/browsers", {}, body)).json()
+          .people as { viewerKey: string; label: string; approved: boolean }[];
+      };
+      const reported = async (people: string[]) =>
+        (await post(service([text(first)], endpoint, people))).json()
+          .peopleRemoved;
+      assert.deepEqual(await offeredPeople(), []);
+      assert.deepEqual(await reported([text(foreign)]), [text(foreign)]);
+      await pool.query(
+        `INSERT INTO support_relationships(id,machine_id,helper_account_id,capability,expires_at,may_admin)
+         VALUES ($1,$2,$3,'desktop:control',now()+interval '1 day',true)`,
+        [randomUUID(), machine, other],
+      );
+      assert.deepEqual(await reported([text(foreign), text(first)]), [
+        text(first),
+      ]);
+      assert.deepEqual(await offeredPeople(), [
+        {
+          viewerKey: text(foreign),
+          label: `${other}@example.test · Browser 2`,
+          approved: true,
+        },
+      ]);
+      // The list is part of what the computer signs.
+      const altered = service([text(first)], endpoint, []);
+      altered.people = [text(foreign)];
+      assert.equal((await post(altered)).statusCode, 401);
+      for (const end of [
+        "may_admin=false",
+        "may_admin=true,tools='{files}'",
+        "tools=NULL,expires_at=now()",
+        "expires_at=now()+interval '1 day',revoked_at=now()",
+      ]) {
+        await pool.query(
+          `UPDATE support_relationships SET ${end} WHERE machine_id=$1`,
+          [machine],
+        );
+        assert.deepEqual(await reported([text(foreign)]), [text(foreign)], end);
+        assert.deepEqual(await offeredPeople(), [], end);
+      }
 
       // Removed: signed out, listed for the computer to drop, its approvals gone, and its key never taken again.
       const id = listed.browsers.find(

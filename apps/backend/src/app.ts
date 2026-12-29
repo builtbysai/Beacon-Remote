@@ -62,6 +62,7 @@ import {
   registerPhoneAlerts,
 } from "./phone-alerts.js";
 import { registerNotifications, reportAvailability } from "./notifications.js";
+import { registerPersonAdministrator } from "./person-administrator.js";
 import { registerPrompts } from "./prompts.js";
 import { registerSignup } from "./signup.js";
 import { registerSignInMethods } from "./sign-in-methods.js";
@@ -371,6 +372,15 @@ export async function createApp(
     tell,
     (machineId) => void push?.wake(machineId),
   );
+  registerPersonAdministrator(
+    app,
+    pool,
+    config.PERSON_ADMINISTRATOR_ENABLED === "true",
+    owner,
+    sameOrigin,
+    fresh,
+    tell,
+  );
   registerPush(app, pool, signedByMachine);
 
   const signRemoval = createRemovalSigner(config);
@@ -385,7 +395,15 @@ export async function createApp(
     sessionRequests.tellDriver,
     signRemoval,
   );
-  registerViewerBrowsers(app, pool, owner, sameOrigin, signin.stopLeases, tell);
+  registerViewerBrowsers(
+    app,
+    pool,
+    owner,
+    sameOrigin,
+    signin.stopLeases,
+    tell,
+    config.PERSON_ADMINISTRATOR_ENABLED === "true",
+  );
   registerPrompts(
     app,
     pool,
