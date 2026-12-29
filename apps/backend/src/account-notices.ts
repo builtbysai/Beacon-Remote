@@ -13,6 +13,8 @@ export type Tell = (
   detail?: string[],
   /** The owner's browser. Left out when a computer asked. */
   request?: FastifyRequest,
+  /** Already committed atomically with the account change. */
+  existingNotice?: string,
 ) => Promise<void>;
 
 export function createTell(
@@ -24,7 +26,7 @@ export function createTell(
   listed: (account: string) => Promise<unknown> = async () => undefined,
 ): Tell {
   // The change itself has already happened: nothing here may undo it or turn its answer into an error.
-  return async (account, kind, detail = [], request) => {
+  return async (account, kind, detail = [], request, existingNotice) => {
     try {
       const from = request
         ? askedFrom(request)
@@ -32,7 +34,7 @@ export function createTell(
       const shown = detail.map((line) =>
         line.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 200),
       );
-      const id = randomUUID();
+      const id = existingNotice ?? randomUUID();
       const owner = (
         await pool.query<{
           email: string;
@@ -41,13 +43,13 @@ export function createTell(
           at: Date;
         }>(
           `WITH made AS (
-             INSERT INTO account_notices(id,account_id,kind,detail,browser) VALUES ($1,$2,$3,$4,$5)
-             RETURNING created_at)
+             INSERT INTO account_notices(id,account_id,kind,detail,browser) SELECT $1,$2,$3,$4,$5 WHERE NOT $6::boolean
+             RETURNING created_at), persisted AS (SELECT created_at FROM made UNION ALL SELECT created_at FROM account_notices WHERE $6 AND id=$1 AND account_id=$2 AND kind=$3)
            SELECT a.email,a.optional_mail,made.created_at AS at,
              (SELECT time_zone FROM browser_sessions WHERE account_id=a.id AND time_zone IS NOT NULL
               ORDER BY authenticated_at DESC LIMIT 1) AS time_zone
-           FROM accounts a,made WHERE a.id=$2 AND a.guest_expires_at IS NULL`,
-          [id, account, kind, shown, from.browser],
+           FROM accounts a,persisted made WHERE a.id=$2 AND a.guest_expires_at IS NULL`,
+          [id, account, kind, shown, from.browser, !!existingNotice],
         )
       ).rows[0];
       if (owner) void listed(account).catch(failed);

@@ -23,6 +23,8 @@ import { WorkspaceIcon } from "./WorkspaceIcon.js";
 import { PhoneAlerts } from "./PhoneAlerts.js";
 import { SupportAccess } from "./SupportAccess.js";
 import { DeviceActions } from "./DeviceActions.js";
+import { Health } from "./Health.js";
+import { PowerActions } from "./PowerActions.js";
 import { SignInAccess } from "./SignInAccess.js";
 import { Character, toneFor } from "./Characters.js";
 import { hostReturning } from "./computer-status.js";
@@ -193,7 +195,7 @@ export function ComputerInspector({
             : machine.bootState === "starting"
               ? hostReturning(machine.lastSeenAt)
                 ? "Reconnecting…"
-                : "Waiting for the desktop host to start."
+                : "Open Beacon Remote on it and choose Go online."
               : machine.phone
                 ? "Offline. Open Beacon Remote on the phone."
                 : "Offline. Check its power and network."
@@ -323,7 +325,7 @@ export function ComputerInspector({
             : machine.bootState === "starting"
               ? hostReturning(machine.lastSeenAt)
                 ? "Reconnecting…"
-                : "Starting desktop host"
+                : "App not connected"
               : "Offline";
   const panel = useRef<HTMLElement>(null);
   const sheet = useMediaQuery("(max-width: 1100px)");
@@ -655,6 +657,21 @@ export function ComputerInspector({
                 aria-labelledby="inspector-tab-overview"
                 className="inspector-panel"
               >
+                {!machine.revokedAt && (
+                  <Health machine={machine} live={online} />
+                )}
+                {!machine.revokedAt &&
+                  !machine.phone &&
+                  !machine.temporary &&
+                  trusted &&
+                  machine.allowControl &&
+                  (online || machine.bootState === "locked") && (
+                    <PowerActions
+                      machine={machine}
+                      disabled={stale || busy}
+                      onRestart={onRestart}
+                    />
+                  )}
                 <div className="access-rows">
                   {!machine.revokedAt && (
                     <AccessChoice
@@ -865,7 +882,6 @@ export function ComputerInspector({
                     machine={machine}
                     onRevoke={onRevoke}
                     onChanged={onUpdated}
-                    onRestart={onRestart}
                     onClear={onClear}
                   />
                 </div>

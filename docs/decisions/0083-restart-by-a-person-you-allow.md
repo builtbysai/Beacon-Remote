@@ -13,7 +13,7 @@ For a person who may control a computer, on the team or on one computer, the own
   watches, whose access ended, or whose connection belongs to an earlier share is refused.
 - **Everything 0043 asks for still holds.** The computer must trust its owner with control and checks that itself, so a
   computer that asks for each connection cannot be restarted from afar. Windows counts down 30 seconds, says that a
-  person the computer is shared with asked, and anyone there can cancel. Applications are not forced closed.
+  person the computer is shared with asked, and anyone there can cancel. At the end applications are closed, saved or not.
 - **Recorded** in the owner's activity with the person's name.
 - Changing it ends that person's open connections, as every change to their access does.
 

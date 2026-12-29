@@ -20,4 +20,4 @@ and limitations rather than test counts. Capabilities beyond viewing and control
 recording, sound, shared folders, printing, AI/MCP control, Windows sign-in access) each sit behind
 their own explicit, revocable permission; new ones (other operating systems, peripherals) follow
 docs/roadmap.md and are built only as their own authorized, consent-preserving feature.
-Start from docs/roadmap.md and the latest docs/handoff-*.md; docs/history holds dated evidence only.
+Start from docs/roadmap.md and docs/features.md. Change a feature's row there when it changes or is proven; there is no second list.

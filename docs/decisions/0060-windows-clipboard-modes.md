@@ -28,7 +28,7 @@ Android already has in [ADR 0053](0053-device-clipboard-sharing.md).
 4. **Automatic** moves copied text both ways without a press while a viewer is connected, and stops when the session
    ends. It is never the default and is never switched on remotely.
 5. **Writing needs a local approval.** The first write in a session is a session permission request, `clipboard`,
-   decided on the computer through the sharing card like files, drive and print ([P0-4](../rdp-vnc-parity-roadmap.md)).
+   decided on the computer through the sharing card like files, drive and print ([features](../features.md)).
    Approval lasts for that connection only. Choosing Automatic in the host window counts as that approval for the
    connection. Revoke, Stop, Pause and the end of the session clear it.
 6. **Reading** follows the mode and needs control, as today. It does not need a separate approval.

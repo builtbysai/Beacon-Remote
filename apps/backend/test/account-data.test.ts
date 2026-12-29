@@ -109,11 +109,38 @@ test(
         ).statusCode,
         401,
       );
-      const removed = await post(
+      // One of its connections ends at the same moment: that holds the session and then needs the account, while
+      // the deletion holds the account and needs the session.
+      const live = randomUUID();
+      await pool.query(
+        "INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status) SELECT $1,account_id,id,'synthetic','fixture',now()+interval '1 minute','active' FROM machines WHERE account_id=$2 LIMIT 1",
+        [live, id],
+      );
+      const ending = await pool.connect();
+      await ending.query("BEGIN");
+      await ending.query("SELECT 1 FROM view_sessions WHERE id=$1 FOR UPDATE", [
+        live,
+      ]);
+      const removing = post(
         "/api/account/delete",
         { password, confirm: "DELETE" },
         session,
       );
+      for (let tries = 0; tries < 200; tries++) {
+        const { rowCount } = await pool.query(
+          "SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'DELETE FROM accounts WHERE id%'",
+        );
+        if (rowCount) break;
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      await ending
+        .query(
+          "INSERT INTO audit_events(account_id,action) VALUES ($1,'desktop.left')",
+          [id],
+        )
+        .then(() => ending.query("COMMIT"));
+      ending.release();
+      const removed = await removing;
       assert.equal(removed.statusCode, 200);
       assert.equal(
         (

@@ -515,3 +515,46 @@ test("an upload reports how much has gone while it is sending", async () => {
   assert.ok(seen.some((bytes) => bytes > 0 && bytes < size));
   assert.equal(seen.at(-1), size);
 });
+
+test("an empty file goes both ways, and a full disk is named before anything is sent", async () => {
+  const nothing = createHash("sha256").digest("hex");
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const seen: (Transfer | null)[] = [];
+  const offers: { size: number }[] = [];
+  const { channel, raw, sent } = fakeChannel();
+  const sender = new FileSender(
+    channel,
+    (transfer) => void seen.push(transfer),
+    () => undefined,
+    (offer) => void (offer && offers.push(offer)),
+  );
+  sender.ready = true;
+  const texts = () =>
+    sent
+      .filter((item) => typeof item === "string")
+      .map((item) => JSON.parse(item as string));
+
+  const up = sender.send(new File([], "empty.txt"));
+  await settle();
+  assert.equal(texts()[0].size, 0);
+  raw.onmessage!({ data: JSON.stringify({ t: "accept", id: 1 }) });
+  await settle();
+  assert.deepEqual(texts()[1], { t: "end", id: 1, sha256: nothing });
+  assert.equal(sent.length, 2, "no data frame");
+  raw.onmessage!({ data: JSON.stringify({ t: "done", id: 1, name: "e" }) });
+  assert.equal(await up, "done");
+
+  const full = sender.send(new File(["x"], "big.bin"));
+  await settle();
+  raw.onmessage!({
+    data: JSON.stringify({ t: "reject", id: 3, reason: "full" }),
+  });
+  assert.equal(await full, "failed");
+  assert.equal(seen.at(-1)!.note, "There is not enough space left there.");
+
+  raw.onmessage!({
+    data: JSON.stringify({ t: "send", id: 2, name: "empty.txt", size: 0 }),
+  });
+  assert.equal(offers.length, 1);
+  assert.equal(offers[0]!.size, 0);
+});

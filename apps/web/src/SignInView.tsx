@@ -29,6 +29,8 @@ import {
   cancelSignInHandoff,
   signedIn,
 } from "./signin-handoff.js";
+import { driveCopy } from "./google-drive.js";
+import { DriveWaiting, useGoogleDrive } from "./GoogleDrive.js";
 import { FileManager, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
 import { transferLine, type ViewGrant } from "./LiveView.js";
@@ -36,6 +38,7 @@ import { SessionPeople } from "./SessionPeople.js";
 import {
   DownloadResume,
   FileSender,
+  MAX_RECEIVE,
   type Offer,
   type Transfer,
 } from "./file-transfer.js";
@@ -83,10 +86,9 @@ const hasMouse = has("(any-pointer: fine)");
 /** The program at this end of a tunnel is Beacon Remote for Windows. */
 const onWindows = /Windows/.test(navigator.userAgent);
 const TOUCH_HINT = "beacon-remote:touch-explained-2";
+const loadTerminal = () => import("./TerminalPanel.js");
 const TerminalPanel = lazy(() =>
-  import("./TerminalPanel.js").then((module) => ({
-    default: module.TerminalPanel,
-  })),
+  loadTerminal().then((module) => ({ default: module.TerminalPanel })),
 );
 
 export function SignInView({
@@ -190,6 +192,8 @@ export function SignInView({
   const [fileReady, setFileReady] = useState(false);
   const [transfer, setTransfer] = useState<Transfer | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
+  const google = useGoogleDrive();
+  const [googleError, setGoogleError] = useState("");
   // The clipboard over the same connection, with the live permission the computer asks its owner for.
   const clipboard = useRef<ClipboardClient | null>(null);
   const [clipMode, setClipMode] = useState<ClipboardMode | null>(null);
@@ -513,6 +517,10 @@ export function SignInView({
   // connection.
   const [terminalOffered, setTerminalOffered] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(startWithTerminal);
+  // While it connects, so that a slow connection does not wait for one after the other.
+  useEffect(() => {
+    if (startWithTerminal) void loadTerminal().catch(() => undefined);
+  }, [startWithTerminal]);
   const [terminalShown, setTerminalShown] = useState(true);
   const [terminalClient, setTerminalClient] = useState<TerminalClient | null>(
     null,
@@ -605,17 +613,14 @@ export function SignInView({
   const terminalInFront = terminalOpen && terminalShown && showingDesktop;
   const pictureBehind = terminalInFront || minimized;
   useEffect(() => {
-    if (!terminalOffered || !pictureBehind) return;
-    const element = video.current;
-    element?.dispatchEvent(
-      new CustomEvent("beacon-picture", { detail: false }),
-    );
-    return () => {
-      element?.dispatchEvent(
-        new CustomEvent("beacon-picture", { detail: true }),
+    // Said either way: the connection may have begun without the picture.
+    if (terminalOffered)
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-picture", { detail: !pictureBehind }),
       );
-    };
   }, [terminalOffered, pictureBehind]);
+  const beginsBehind = useRef(false);
+  beginsBehind.current = (terminalOpen && terminalShown) || minimized;
   // Roadmap M6: this device's camera as a camera on the computer. Off on every new connection.
   const [cameraOffered, setCameraOffered] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
@@ -1049,6 +1054,7 @@ export function SignInView({
       machineId,
       {
         identityKey: listedKey.current,
+        pictureBehind: () => beginsBehind.current,
         identity: (verdict) => {
           identityVerdict.current = verdict;
           if (disposed) return;
@@ -1573,6 +1579,29 @@ export function SignInView({
             <button type="button" onClick={() => files.current?.accept(offer)}>
               Save
             </button>{" "}
+            {google.available && offer.size <= MAX_RECEIVE && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={google.connecting}
+                onClick={() => {
+                  setGoogleError("");
+                  google.ready().then(
+                    () =>
+                      files.current?.accept(offer, (file, name) => {
+                        queue.current?.add([driveCopy(file, name)]);
+                        setFilesOpen(true);
+                      }),
+                    (failure: Error) => {
+                      if (failure.name !== "AbortError")
+                        setGoogleError(failure.message);
+                    },
+                  );
+                }}
+              >
+                Save to Google Drive
+              </button>
+            )}{" "}
             <button
               type="button"
               className="secondary"
@@ -1581,6 +1610,16 @@ export function SignInView({
               Decline
             </button>
           </p>
+        )}
+        {offer && googleError && (
+          <p className="viewer-status" role="alert">
+            {googleError}
+          </p>
+        )}
+        {google.connecting && !filesOpen && (
+          <div className="viewer-status">
+            <DriveWaiting drive={google} message />
+          </div>
         )}
       </div>
       {bars.phone && !ended && picture && (
@@ -1997,6 +2036,7 @@ export function SignInView({
             }
             drive={() => drive.current}
             hasDrive={driveReady}
+            google={google}
             onAskForFolder={
               permissionView.options.includes("drive")
                 ? () => permissions.current?.request("drive")

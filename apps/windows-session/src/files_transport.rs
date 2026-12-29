@@ -397,7 +397,7 @@ impl Outbound {
         };
         match outgoing.next_chunk() {
             Ok(Some(bytes)) => {
-                let percent = outgoing.sent() * 100 / outgoing.size;
+                let percent = outgoing.sent() * 100 / outgoing.size.max(1);
                 if percent != self.announced {
                     self.announced = percent;
                     files::set_status(&format!("Sending {} · {percent}%", outgoing.name));

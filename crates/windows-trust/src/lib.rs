@@ -203,6 +203,15 @@ impl Stores {
     }
 }
 
+/// Both stores must be clear, even when a previous withdrawal only partly succeeded.
+pub fn withdrawal_complete() -> Result<bool, Error> {
+    if !available() {
+        return Ok(true);
+    }
+    let stores = Stores::machine(false)?;
+    Ok(!stores.root.contains(CERTIFICATE) && !stores.publisher.contains(CERTIFICATE))
+}
+
 /// True when the certificate is trusted here.
 pub fn trusted() -> bool {
     available()

@@ -1,11 +1,7 @@
-﻿# Security boundaries
-
-See the [October 12 public-source security review](history/security-review-2026-10-12.md)
-for inspected history, CI hardening, publication settings and remaining gates.
-Public source visibility does not authorize a general-consumer or media release.
+# Security boundaries
 
 Machine private keys never leave the endpoint. User-scoped DPAPI protects the
-development agent's serialized identity at rest; this is not proof against a
+agent's serialized identity at rest; this is not proof against a
 compromised Windows user or administrator. The boot service uses a separate
 presence-only key, machine-scoped DPAPI and restricted filesystem ACLs, not
 shared plaintext files.
@@ -36,18 +32,16 @@ Browser session tokens are random, stored hashed, eight-hour, HTTP-only,
 SameSite=Strict, Secure in production. Login and enrollment are rate-limited;
 write routes require an exact Origin. Account IDs constrain every inventory and
 revoke query. Camera credentials and sessions grant no computer access. Public
-registration, verified email, recovery and two-step sign-in are implemented;
-federation is not. Operator-issued one-use account invitations also work; see
-[the invitation decision](decisions/0004-operator-account-invitations.md). Do not open this release
-for general consumer use until those account lifecycle controls are reviewed.
+registration, verified email, recovery, two-step sign-in, passkeys and Google
+sign-in are implemented ([0075](decisions/0075-ways-to-sign-in.md)). Operator-issued one-use account invitations also work; see
+[the invitation decision](decisions/0004-operator-account-invitations.md).
 
 The service issues leased `desktop:view` or `desktop:control` grants, requires
 local approval or a locally enabled standing owner/helper policy and a visible
 Stop sharing control, checks account/machine revocation,
 and enforces one live session plus monotonic renewal expiry. Capture starts only
 after peer connection and a live lease. Viewing grants confer no input access.
-`desktop:control` is a separate capability, enabled by an operator switch in the
-hosted alpha. Viewing alone grants no input authority. File reception and
+`desktop:control` is a separate capability. Viewing alone grants no input authority. File reception and
 recording have separate local permission; attended helpers cannot inherit an
 owner's unattended setting. A connected person's own presses are ignored by the
 windows that ask for or change permission
@@ -86,14 +80,8 @@ setting, an owner policy grant, enabled accessibility and notifications, and an
 unlocked screen. The screenshot API respects protected content. A missing
 permission or stale lease cannot be replaced by server approval alone.
 
-The October 30 scope adds Windows sign-in-screen control as a required future
-capability, not a permission granted to the current service. See
-[ADR 0048](decisions/0048-boot-login-and-restart.md): separate administrator-enabled
-machine authority, owner-only scoped leases and an interactive secure-desktop
-worker are required. The existing presence key retains no desktop authority.
-Restart recovery requests new authorization and rejects a grant whose policy
-no longer permits unattended access. Signed host process markers detect fast
-host restarts; they convey no additional permission.
+Control of the Windows lock screen has its own service, key and leases, and needs an administrator's approval. What keeps it
+safe is in [the sign-in service](signin-authority.md).
 
 ## Abuse protection review (November 27, 2026)
 

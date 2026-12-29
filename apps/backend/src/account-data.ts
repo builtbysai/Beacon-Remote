@@ -43,6 +43,7 @@ export function registerAccountData(
   fresh: (request: FastifyRequest) => Promise<boolean>,
   leaked: LeakCheck,
   tell: Tell,
+  forgetDrive: (account: string) => Promise<void>,
 ) {
   const limit = { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } };
 
@@ -115,11 +116,17 @@ export function registerAccountData(
         (await one("SELECT google_subject FROM accounts WHERE id=$1"))[0]
           ?.google_subject,
       ),
+      googleDriveConnectedAt:
+        (
+          await one(
+            `SELECT connected_at AS "connectedAt" FROM drive_connections WHERE account_id=$1`,
+          )
+        )[0]?.connectedAt ?? null,
       passkeys: await one(
         `SELECT name,created_at AS "createdAt",last_used_at AS "lastUsedAt" FROM passkeys WHERE account_id=$1 ORDER BY created_at`,
       ),
       computers: await one(
-        `SELECT id,name,created_at AS "createdAt",last_seen_at AS "lastSeenAt",revoked_at AS "revokedAt"
+        `SELECT id,name,created_at AS "createdAt",last_seen_at AS "lastSeenAt",revoked_at AS "revokedAt",health
          FROM machines WHERE account_id=$1 ORDER BY created_at`,
       ),
       sessions: await one(
@@ -190,9 +197,19 @@ export function registerAccountData(
       return reply.code(400).send({ error: "Invalid request" });
     const account = await reauthenticate(request, reply, body.data);
     if (!account) return reply;
+    await forgetDrive(account);
     // Foreign keys remove the computers, sessions, helpers, history and sign-in sessions with the account;
     // each computer's next heartbeat is then refused and it shows as unpaired.
-    await pool.query("DELETE FROM accounts WHERE id=$1", [account]);
+    // A connection that ends at this moment holds rows this needs and waits for the account itself. PostgreSQL then
+    // cancels one of the two, and the other finishes at once, so asking again is enough.
+    for (let tries = 1; ; tries++)
+      try {
+        await pool.query("DELETE FROM accounts WHERE id=$1", [account]);
+        break;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "40P01" || tries === 3)
+          throw error;
+      }
     clearSession(reply);
     return { ok: true };
   });

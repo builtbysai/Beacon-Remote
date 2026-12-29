@@ -782,3 +782,15 @@ test("when this page's own decoder gives up while the network is away, the ordin
     });
   }
 });
+
+test("a page that opens with a terminal in front says so with its answer", async () => {
+  const f = fixture();
+  await SignInConnection.start(
+    f.machine,
+    { ...f.callbacks, pictureBehind: () => true },
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  assert.deepEqual(f.socket.sent, [{ ...ANSWERED(f.id), picture: false }]);
+});

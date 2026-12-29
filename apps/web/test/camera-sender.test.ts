@@ -68,6 +68,14 @@ test("the site lets its own pages use the camera and the microphone, and nobody 
   assert.match(caddy, /Permissions-Policy "[^"]*microphone=\(self\)/);
 });
 
+test("the site lets a page play a recording it made", () => {
+  const caddy = readFileSync(
+    new URL("../../../infrastructure/oracle/Caddyfile", import.meta.url),
+    "utf8",
+  );
+  assert.match(caddy, /Content-Security-Policy "[^"]*media-src 'self' blob:;/);
+});
+
 test("a camera that does not start says why", () => {
   const named = (name: string) => new DOMException("", name);
   assert.match(cameraProblem(named("NotAllowedError")), /blocked/);

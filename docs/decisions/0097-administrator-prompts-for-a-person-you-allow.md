@@ -1,6 +1,7 @@
 # 0097: Administrator prompts for a person you allow
 
-Status: proposed on December 28, 2026. Not built: it waits for the owner's yes, because of what it gives away.
+Status: accepted by the owner on December 28, 2026, with the limits below. Not built. It stays off until the security review of
+the sign-in worker.
 
 ## Today
 

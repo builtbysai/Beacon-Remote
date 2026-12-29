@@ -98,6 +98,7 @@ try {
       "created_at",
       "ended_at",
     ],
+    drive_connections: ["account_id", "refresh_token", "connected_at"],
     push_registrations: ["machine_id", "token", "updated_at"],
     phone_alerts: [
       "machine_id",
@@ -207,6 +208,8 @@ try {
       "idle_end",
       "reported_offline",
       "phone",
+      "health",
+      "low_drives",
     ],
     heartbeat_nonces: ["machine_id", "nonce", "received_at"],
     audit_events: ["id", "account_id", "machine_id", "action", "occurred_at"],

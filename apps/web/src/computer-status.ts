@@ -1,5 +1,5 @@
-// A signed-in, unlocked computer whose desktop host is not connected is either starting (after sign-in or a restart)
-// or reconnecting (it was online moments ago and lost its network). Saying "Starting" for a network drop misleads.
+// Windows is running with someone signed in, but the Beacon Remote app there is not connected: it lost its network
+// moments ago, or it is not running or was told to go offline. "Starting" would promise something nobody knows.
 export const RECONNECT_WINDOW_MS = 3 * 60_000;
 
 export function hostReturning(
@@ -15,5 +15,5 @@ export function startingLabel(
   lastSeenAt: string | null | undefined,
   now = Date.now(),
 ): string {
-  return hostReturning(lastSeenAt, now) ? "Reconnecting…" : "Starting host";
+  return hostReturning(lastSeenAt, now) ? "Reconnecting…" : "App not connected";
 }

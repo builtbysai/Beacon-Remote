@@ -1,10 +1,8 @@
 # Unattended owner access
 
-How the owner sets up access that needs no approval on the device. Current state (live in production, with sign-in
-access and the one connection on): a trusted Windows computer is reachable from the lock screen onto the desktop on one
-connection ([ADR 0068](decisions/0068-one-continuous-console-connection.md)); results and open device checks are in the
-[roadmap](roadmap.md). The original design is [ADR 0047](decisions/0047-unattended-owner-access.md); dated records are
-in [history](history/README.md).
+How the owner sets up access that needs no approval on the device. The decision is
+[ADR 0047](decisions/0047-unattended-owner-access.md); the lock screen is explained in
+[the sign-in service](signin-authority.md), and how far each part is proven in [features](features.md).
 
 ## Windows setup
 
@@ -21,8 +19,8 @@ Sharing stays visible. Use **Access** for attended access, trusted view-only acc
 helpers. Setup leaves the existing file and helper choices in place.
 
 **Show as online before anyone signs in to Windows** reports presence only; it gives no access. The **Sign-in screen
-access** page shows local service status and offers repair and disable. Device acceptance is tracked in the
-[roadmap](roadmap.md)'s testing queue.
+access** page shows local service status and offers repair and disable. What still needs a real device is in the
+[testing queue](testing.md#real-device-queue).
 
 The web restart confirmation offers **Reconnect automatically when this computer
 returns**. It waits up to ten minutes, detects a new signed host process or an
@@ -63,43 +61,14 @@ the owner's account can see/control the unlocked phone and receive files. This
 setting is separate from merely enabling accessibility. Guests/support codes
 still require attended approval and Android's MediaProjection consent.
 
-Unattended capture uses Android's documented accessibility screenshot API,
-limited to approximately two frames per second and 720 pixels on the long edge.
-It suits settings and administration, not video playback or audio. Rotation is
-handled. Notifications must be enabled; sharing has persistent Pause and Stop.
-No raw frames are saved or uploaded outside the authorized WebRTC session.
-Secure content is refused, never captured around. Locking, stopping availability,
-revoking accessibility/notifications or turning off unattended ends sharing.
-After unlocking, a new authorized owner connection can be made without a prompt.
-On older Android versions, use the existing attended path.
+Without more, the phone sends about three pictures a second, at most 1920 pixels on the long edge, from Android's
+accessibility screenshots. That suits settings and administration. For smooth video the person allows Android's screen
+capture once on the phone; its notification has a Turn off button. Nothing is saved, and sharing always shows Pause and
+Stop. Protected content is refused, never captured around. Locking the phone, stopping availability, taking back
+accessibility or notifications, or turning off unattended access ends sharing. After unlocking, the owner can connect again
+without a question. Android 10 and older can only be shared with a question.
 
-Both endpoints end unattended sessions after 30 minutes without user input or
-file activity. Transport keep-alives do not extend that idle
-window. Normal short authorization leases and immediate server revocation still
-apply. Android outbound files, sound, full automation/UI-tree tooling and remote
-Windows login are not part of this slice.
+## Ending by itself
 
-## Validation and remaining acceptance
-
-Automated route tests exercise real PostgreSQL for boot binding, signatures,
-replay, replacement, removal, revocation and isolation from desktop credentials.
-Android tests protect the local/policy/owner permission intersection. Run the
-normal root `pnpm check`, native checks and Android unit/lint/debug build. Use a
-separate `_test` database. The generated Gradle build directories are excluded
-from root formatting; source remains checked.
-
-Before release, on a second Windows PC: install/pair, enable once, connect from
-another network without an Allow dialog, transfer a file, lower access while
-disconnected from the backend, verify Stop and held-input release, lock/unlock,
-reboot before and after sign-in, and uninstall. Check service ACLs, key isolation,
-tampered installation rejection and removal of service/key. Repeat on a real
-Android phone: one-time setup, owner reconnect, guest consent, rotation, Pause,
-Stop, permission revocation, protected content, lock/unlock and reboot. Record
-network route, device/OS and actual results; do not substitute compilation or
-emulator results for those checks.
-
-Apply migrations 023 and 024 before a matching backend/web rollout. They are additive;
-rollback may leave the unused table/column in place. Update the backend before
-Windows hosts that emit the v2 signed process marker; roll those hosts back
-before rolling back to an older backend. Keep the existing production
-deployment unchanged until matching artifacts and acceptance are reviewed.
+A phone ends an unattended session after 30 minutes without input or files. For a Windows computer the owner chooses 5, 15, 30 or
+60 minutes, or never, on its page. Keep-alive messages do not count as use.

@@ -11,7 +11,7 @@ type Alerts = {
 
 const KINDS = [
   ["security", "Account security"],
-  ["devices", "Devices added, offline or back"],
+  ["devices", "Devices added, offline, back or almost full"],
   ["people", "Someone connects to a device"],
 ] as const;
 

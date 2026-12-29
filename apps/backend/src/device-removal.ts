@@ -5,7 +5,13 @@ import type { Push } from "./push.js";
 import type { Tell } from "./account-notices.js";
 import { z } from "zod";
 import {
+  POWER_ACTIONS,
+  type PowerAction,
+} from "../../../packages/protocol/src/index.js";
+import {
   supportEndRequest,
+  removalReceipt,
+  receiptMessage,
   uninstallMessage,
 } from "../../../packages/protocol/src/index.js";
 
@@ -20,7 +26,7 @@ export function registerDeviceRemoval(
     machineId: string,
     message: string,
     signature: string,
-    leaving?: boolean,
+    leaving?: boolean | "receipt",
   ) => Promise<boolean>,
   wake: (machineId: string) => void,
   endMachineSessions: (machineId: string) => Promise<void>,
@@ -142,13 +148,14 @@ export function registerDeviceRemoval(
     }
   });
 
-  // Records one restart for a computer its owner trusts with control (ADR 0043), delivered with its next heartbeat. The
+  // Records one restart, or lock, sleep or sign-out (ADR 0102), for a computer its owner trusts with control (ADR 0043), delivered with its next heartbeat. The
   // computer checks its own setting again. `actor` is the person asking when that is not the owner (ADR 0083).
   const recordRestart = async (
     client: PoolClient,
     machine: string,
     account: string,
     actor: string | null,
+    action: "restart" | PowerAction = "restart",
   ) => {
     const found = await client.query<{ host_instance_id: string | null }>(
       `SELECT m.host_instance_id FROM machines m JOIN machine_access a ON a.machine_id=m.id
@@ -157,20 +164,22 @@ export function registerDeviceRemoval(
       [machine, account],
     );
     if (!found.rowCount)
-      return { status: 409, error: "Restart unavailable" } as const;
+      return { status: 409, error: "Not available" } as const;
+    // One at a time, and nothing more while a restart counts down.
     const recent = await client.query(
-      "SELECT 1 FROM machine_restarts WHERE machine_id=$1 AND created_at>now()-interval '2 minutes'",
+      `SELECT 1 FROM machine_restarts WHERE machine_id=$1 AND created_at>now()-interval '2 minutes'
+         AND (action='restart' OR delivered_at IS NULL)`,
       [machine],
     );
     if (recent.rowCount)
-      return { status: 429, error: "Restart already requested" } as const;
+      return { status: 429, error: "Already requested" } as const;
     await client.query(
-      "INSERT INTO machine_restarts(id,machine_id,by_helper) VALUES (gen_random_uuid(),$1,$2)",
-      [machine, actor !== null],
+      "INSERT INTO machine_restarts(id,machine_id,by_helper,action) VALUES (gen_random_uuid(),$1,$2,$3)",
+      [machine, actor !== null, action],
     );
     await client.query(
-      "INSERT INTO audit_events(account_id,machine_id,action,actor_account_id) VALUES ($1,$2,'machine.restart.requested',$3)",
-      [account, machine, actor],
+      "INSERT INTO audit_events(account_id,machine_id,action,actor_account_id) VALUES ($1,$2,$4,$3)",
+      [account, machine, actor, `machine.${action}.requested`],
     );
     return {
       status: 200,
@@ -178,34 +187,41 @@ export function registerDeviceRemoval(
     } as const;
   };
 
-  // Only the owner's own trusted-with-control policy permits it: a restart ends everything on the computer, so it needs
-  // at least the authority of control.
-  app.post("/api/machines/:id/restart", limit, async (request, reply) => {
-    if (!sameOrigin(request))
-      return reply.code(403).send({ error: "Origin rejected" });
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    const path = idParams.safeParse(request.params);
-    if (!path.success)
-      return reply.code(400).send({ error: "Invalid machine" });
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const done = await recordRestart(client, path.data.id, account, null);
-      if (done.status !== 200) {
+  // Only the owner's own trusted-with-control policy permits it: a restart ends everything on the computer, and the
+  // others end or stop what someone there is doing, so they need at least the authority of control.
+  for (const action of ["restart", ...POWER_ACTIONS] as const)
+    app.post(`/api/machines/:id/${action}`, limit, async (request, reply) => {
+      if (!sameOrigin(request))
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const path = idParams.safeParse(request.params);
+      if (!path.success)
+        return reply.code(400).send({ error: "Invalid machine" });
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const done = await recordRestart(
+          client,
+          path.data.id,
+          account,
+          null,
+          action,
+        );
+        if (done.status !== 200) {
+          await client.query("ROLLBACK");
+          return reply.code(done.status).send({ error: done.error });
+        }
+        await client.query("COMMIT");
+        wake(path.data.id);
+        return { ok: true, hostInstanceId: done.hostInstanceId };
+      } catch (error) {
         await client.query("ROLLBACK");
-        return reply.code(done.status).send({ error: done.error });
+        throw error;
+      } finally {
+        client.release();
       }
-      await client.query("COMMIT");
-      wake(path.data.id);
-      return { ok: true, hostInstanceId: done.hostInstanceId };
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
-  });
+    });
 
   // A person the owner allowed to (ADR 0083), only from their own open connection and only while they drive.
   app.post("/api/sessions/:id/restart", limit, async (request, reply) => {
@@ -280,12 +296,77 @@ export function registerDeviceRemoval(
     await endMachineSessions(path.data.id);
     wake(path.data.id);
     await endRelationshipSessions(await syncTeam(pool, account));
-    void tell(account, "computer-removed", [result.rows[0]!.name], request);
     return { ok: true, online: result.rows[0]!.online === true };
   });
 
-  // A device says it has removed itself, signed with its own key: because the owner asked for it here, or because its
-  // person removed it there. Then it leaves the list as if it had been removed here.
+  // Only a receipt for this pairing and this order can advance owner removal.
+  app.post("/api/agent/removal-receipt", limit, async (request, reply) => {
+    const parsed = removalReceipt.safeParse(request.body);
+    if (!parsed.success)
+      return reply.code(400).send({ error: "Invalid request" });
+    const r = parsed.data;
+    if (
+      Math.abs(Date.now() - r.timestamp) > 120_000 ||
+      !(await signedByMachine(
+        r.machineId,
+        receiptMessage(r),
+        r.signature,
+        "receipt",
+      ))
+    )
+      return reply.code(401).send({ error: "Rejected" });
+    const result = await pool.query<{
+      account_id: string;
+      name: string;
+      challenge: string | null;
+      notice_id: string | null;
+    }>(
+      `WITH target AS (
+        SELECT id,removal_stage,removal_challenge,removal_deadline FROM machines WHERE id=$1 AND revoked_at IS NOT NULL
+        AND support_link_id IS NULL AND floor(extract(epoch FROM uninstall_requested_at)*1000)=$2
+        AND (uninstalled_at IS NULL OR removal_stage='verified') FOR UPDATE
+      ), advanced AS (
+        UPDATE machines m SET removal_stage=$3,
+          removal_challenge=CASE WHEN $3='finalizing' THEN gen_random_uuid() ELSE t.removal_challenge END,
+          removal_deadline=CASE WHEN $3='finalizing' THEN now()+interval '120 seconds' ELSE t.removal_deadline END,
+          uninstalled_at=CASE WHEN $3='verified' THEN now() ELSE NULL END
+        FROM target t WHERE m.id=t.id AND (
+          (t.removal_stage IS NULL AND $3='incomplete') OR
+          (t.removal_stage='incomplete' AND $3='finalizing') OR
+          (t.removal_stage='finalizing' AND $3='finalizing' AND t.removal_deadline<=now()) OR
+          (t.removal_stage='finalizing' AND $3='verified' AND t.removal_challenge=$4::uuid AND t.removal_deadline>now()))
+        RETURNING m.id,m.account_id,m.name,m.removal_challenge
+      ), logged AS (
+        INSERT INTO audit_events(account_id,machine_id,action)
+        SELECT account_id,id,CASE WHEN $3='verified' THEN 'machine.uninstalled' ELSE 'machine.removal.' || $3 END FROM advanced
+      ), notice AS (
+        INSERT INTO account_notices(id,account_id,kind,detail)
+        SELECT gen_random_uuid(),account_id,'computer-removed',
+          ARRAY[left(regexp_replace(name,'[[:cntrl:]]','','g'),200),'Device reported successful removal.']
+        FROM advanced WHERE $3='verified' RETURNING id
+      )
+      SELECT m.account_id,m.name,(SELECT id FROM notice) AS notice_id,
+        CASE WHEN $3='finalizing' THEN coalesce(a.removal_challenge,t.removal_challenge) END AS challenge
+      FROM target t JOIN machines m ON m.id=t.id
+      LEFT JOIN advanced a ON a.id=t.id WHERE a.id IS NOT NULL
+        OR (t.removal_stage=$3 AND ($3<>'verified' OR t.removal_challenge=$4::uuid))
+        OR (t.removal_stage='finalizing' AND $3='incomplete')`,
+      [r.machineId, r.requestedAt, r.stage, r.nonce],
+    );
+    const row = result.rows[0];
+    if (!row) return reply.code(409).send({ error: "Order or stage mismatch" });
+    if (row.notice_id)
+      await tell(
+        row.account_id,
+        "computer-removed",
+        [row.name, "Device reported successful removal."],
+        undefined,
+        row.notice_id,
+      );
+    return { ok: true, challenge: row.challenge };
+  });
+
+  // Legacy agents can call this before deleting anything. Keep owner orders pending.
   app.post(
     "/api/agent/uninstall-done",
     { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
@@ -317,7 +398,7 @@ export function registerDeviceRemoval(
       }>(
         `UPDATE machines m SET uninstalled_at=now(),revoked_at=COALESCE(m.revoked_at,now())
          FROM (SELECT id,revoked_at IS NULL AS left,support_link_id FROM machines WHERE id=$1 FOR UPDATE) was
-         WHERE m.id=was.id AND m.uninstalled_at IS NULL RETURNING m.account_id,m.name,was.left,was.support_link_id IS NOT NULL AS support`,
+         WHERE m.id=was.id AND m.uninstall_requested_at IS NULL AND m.uninstalled_at IS NULL RETURNING m.account_id,m.name,was.left,was.support_link_id IS NOT NULL AS support`,
         [id],
       );
       const gone = done.rows[0];

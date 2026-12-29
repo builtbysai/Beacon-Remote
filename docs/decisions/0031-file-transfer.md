@@ -85,4 +85,5 @@ The viewer re-sends an interrupted file automatically when the files channel ret
   list goes on with `from`. Before, a read of more than about 190 KB could not be sent, and it ended every tool on the
   owner's connection (found on the VM on December 26).
 
-Empty files are still not sent to the computer, and a session still takes at most 4 GiB.
+Empty files are sent like any other (December 28), and a computer or phone without enough free space refuses the offer
+before anything is sent. A session still takes at most 4 GiB.

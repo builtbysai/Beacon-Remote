@@ -88,8 +88,9 @@
           <strong>Your computers:</strong> name, public key, when each was last
           online, its displays, its network adapter addresses and a hash of its
           public internet address. The last two are used to wake a sleeping
-          computer. For an available Android phone also the address Google gives
-          it for notifications.
+          computer. From Windows also how busy it is and how full its drives
+          are: only the latest numbers. For an available Android phone also the
+          address Google gives it for notifications.
         </li>
         <li>
           <strong>Your connections and activity:</strong> who connected to which
@@ -147,9 +148,19 @@
         receives your email address, whether Google has verified it, and an
         identifier for your Google account. It keeps the email address and the
         identifier, and uses them only to sign you in. It has no access to your
-        Gmail, Drive, contacts or anything else in your Google account, and does
-        not keep a Google access token. This information is not sold, used for
+        Gmail, contacts or anything else in your Google account, and does not
+        keep a Google access token. This information is not sold, used for
         advertising or used to train AI models.
+      </p>
+      <h2 id="saving-to-google-drive">Saving to Google Drive</h2>
+      <p>
+        If you save a file to your Google Drive, Google asks you for a separate
+        permission first. It lets Beacon Remote make files and folders there and
+        reach only those, nothing else in your Drive. The file goes from your
+        browser straight to Google; Beacon Remote’s server never receives it or
+        its name. The server keeps only the permission, encrypted, until you
+        disconnect Google Drive in Settings or delete your account; both also
+        withdraw it at Google.
       </p>
       <h2 id="who-else-receives-information">Who else receives information</h2>
       <ul>
