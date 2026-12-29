@@ -101,11 +101,12 @@ impl LeaseClient<'_> {
     pub fn discover(&self) -> Result<Option<String>, HostError> {
         discovery(&self.exchange(None)?)
     }
-    pub fn authorize(&self, lease: &str, viewers: Vec<String>) -> Result<SignInMessage, HostError> {
+    pub fn authorize(&self, lease: &str, viewers: &Viewers) -> Result<SignInMessage, HostError> {
         let started = signin_scope::tick();
         let body = self.exchange(Some(lease))?;
-        let mut message =
+        let (mut message, person) =
             SignInMessage::authorization_reply(&body, lease, self.instance, self.console, started)?;
+        let viewers = viewers.for_connection(person.as_deref())?;
         if let SignInMessage::Authorization { peer, .. } = &mut message {
             *peer = Some(self.delegate(lease, viewers)?);
         }
@@ -353,11 +354,44 @@ mod tests {
                 )
                 .unwrap();
         }
-        let body = serde_json::json!({"scope":"windows:sign-in","id":lease,"instanceId":instance,
+        let mut body = serde_json::json!({"scope":"windows:sign-in","id":lease,"instanceId":instance,
             "consoleSessionId":3,"remainingMillis":15000,"controller":"fixture@example.test",
-            "files":false,"clipboard":false,"audio":false,"recording":false,"automation":false})
-        .to_string();
-        let (server, task) = fixture("200 OK", body);
+            "files":false,"clipboard":false,"audio":false,"recording":false,"automation":false});
+        // ADR 0097: a person's browser counts only if this computer approved it, and then no other does.
+        let folder = signin_viewers::tests::Folder::new();
+        let person = SigningKey::from_bytes(&[86; 32]);
+        let person_key = peer_identity::public_key_text(&person);
+        for approved in [false, true] {
+            if approved {
+                folder
+                    .open()
+                    .add_person(person.verifying_key().to_bytes())
+                    .unwrap();
+            }
+            body["personKey"] = person_key.clone().into();
+            let (server, task) = fixture("200 OK", body.to_string());
+            let answer = LeaseClient {
+                http: &http,
+                server: &server,
+                key: &key,
+                machine: &machine,
+                instance: &instance,
+                console: 3,
+                worker_key: &worker_key,
+            }
+            .authorize(&lease, &folder.open());
+            task.join().unwrap();
+            match answer {
+                Ok(SignInMessage::Authorization { peer, .. }) => {
+                    assert!(approved);
+                    assert_eq!(peer.unwrap().viewers, std::slice::from_ref(&person_key));
+                }
+                Ok(_) => panic!("wrong message"),
+                Err(_) => assert!(!approved),
+            }
+        }
+        body.as_object_mut().unwrap().remove("personKey");
+        let (server, task) = fixture("200 OK", body.to_string());
         let before = signin_scope::tick();
         let client = LeaseClient {
             http: &http,
@@ -375,12 +409,16 @@ mod tests {
             expires_at_tick,
             peer,
             ..
-        } = client.authorize(&lease, Vec::new()).unwrap()
+        } = client.authorize(&lease, &folder.open()).unwrap()
         else {
             panic!("wrong message");
         };
         // The service vouches for exactly this lease and this worker's key.
         let peer = peer.unwrap();
+        assert!(
+            peer.viewers.is_empty(),
+            "a person's browser on the owner's connection"
+        );
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()

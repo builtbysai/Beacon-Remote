@@ -949,6 +949,8 @@ export function SignInView({
     const abort = new AbortController();
     let disposed = false;
     let handingOff = false;
+    // The computer's one place was taken at the last try.
+    let taken = false;
     const clear = () => {
       const element = video.current;
       if (element) {
@@ -977,7 +979,9 @@ export function SignInView({
       setStatus(
         everShown.current
           ? "Connection lost."
-          : "Could not reach the computer.",
+          : taken
+            ? "Someone else is connected."
+            : "Could not reach the computer.",
       );
     };
     // A phone that was put away stops this page altogether. Wait for the person to look again before connecting.
@@ -1052,6 +1056,11 @@ export function SignInView({
           setEnded(true);
           setRemoved(true);
           setStatus("Access to this computer was removed.");
+          return;
+        }
+        if (now?.success && now.data.ownerFirst) {
+          setEnded(true);
+          setStatus("The owner connected.");
           return;
         }
         if (now?.success && now.data.state === "other-user") {
@@ -1359,9 +1368,11 @@ export function SignInView({
         }
         connection.current = active;
       })
-      .catch(() => {
-        // Coming back after a drop, one refused attempt is not the end: the old connection may still be closing.
-        if (!disposed && reconnects.current > 0) rewake();
+      .catch((error: unknown) => {
+        // Coming back after a drop, one refused attempt is not the end: the old connection may still be closing. Nor when
+        // the place is taken: a person's connection ends for the owner, whose next try gets it (ADR 0097).
+        taken = error instanceof ApiError && error.status === 409;
+        if (!disposed && (taken || reconnects.current > 0)) rewake();
         else if (!disposed) {
           setEnded(true);
           setStatus("Windows sign-in is unavailable. Try again.");

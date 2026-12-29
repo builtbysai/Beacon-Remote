@@ -191,6 +191,8 @@ export function activityLabel(action: string) {
       return "Support access removed";
     case "support.administrator.allowed":
       return "Administrator prompts allowed for a person";
+    case "support.administrator.connected":
+      return "A person you allowed connected as administrator";
     case "support.administrator.removed":
       return "Administrator prompts no longer allowed for a person";
     case "team.member.added":

@@ -557,5 +557,7 @@ export const signinAuthorityState = z
     wakeable: z.boolean().optional(),
     // ADR 0068: one connection from the lock screen to the desktop (no handoff to a second connection).
     continuity: z.boolean().optional(),
+    // ADR 0097: for a person the owner allowed; they wait while the owner is connected.
+    ownerFirst: z.boolean().optional(),
   })
   .strict();

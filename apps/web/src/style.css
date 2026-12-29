@@ -1040,7 +1040,7 @@ input[type="radio"] {
 .banner-stop {
   padding: 8px 18px;
   border-radius: 999px;
-  background: #ff5a4a;
+  background: #cf3a2b;
   font-weight: 750;
 }
 .segmented {
@@ -1689,7 +1689,6 @@ code.hash {
   margin-left: 2px;
   font-size: 13px;
   font-weight: 700;
-  opacity: 0.65;
 }
 .chip[aria-pressed="true"] {
   background: var(--ink);

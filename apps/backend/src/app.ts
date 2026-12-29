@@ -394,6 +394,7 @@ export async function createApp(
     sessionRequests.stopSession,
     sessionRequests.tellDriver,
     signRemoval,
+    tell,
   );
   registerViewerBrowsers(
     app,

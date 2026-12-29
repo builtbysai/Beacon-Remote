@@ -123,6 +123,10 @@ try {
     ...(process.env.LAB_CONTINUITY === "off"
       ? {}
       : { CONSOLE_CONTINUITY_ENABLED: "true" as const }),
+    // LAB_PERSON=on: a person the owner allows connects as administrator (ADR 0097), which no real server has on yet.
+    ...(process.env.LAB_PERSON === "on"
+      ? { PERSON_ADMINISTRATOR_ENABLED: "true" as const }
+      : {}),
     // LAB_PUSH_KEY, the path of the Firebase sending key, wakes phones for real (ADR 0091).
     ...(process.env.LAB_PUSH_KEY
       ? { PUSH_KEY: readFileSync(process.env.LAB_PUSH_KEY).toString("base64") }

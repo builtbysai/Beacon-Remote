@@ -4,7 +4,7 @@
 //!
 //! The bar opens with who is connected and, after a few seconds, shrinks to its live dot and Stop. Pointing at it, or
 //! anything newly turned on (camera, terminal, tunnel), opens it again. It never disappears. It can be dragged to any
-//! display and takes that display's scale.
+//! display and takes that display's scale. For a person the owner allowed (ADR 0097) it stays open.
 use crate::{native_ui as ui, HostError};
 use std::{
     cell::RefCell,
@@ -110,14 +110,19 @@ pub(crate) struct Banner {
 }
 
 impl Banner {
-    pub(crate) fn show(controller: &str, stop: Arc<AtomicBool>) -> Result<Self, HostError> {
+    /// `person`: not the owner, so the address stays readable the whole time.
+    pub(crate) fn show(
+        controller: &str,
+        person: bool,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Self, HostError> {
         let close = Arc::new(AtomicBool::new(false));
         let controller = controller.to_owned();
         let owned_close = close.clone();
         let thread = std::thread::Builder::new()
             .name("signin-banner".into())
             .spawn(move || {
-                let ended = run(&controller, &stop, &owned_close);
+                let ended = run(&controller, person, &stop, &owned_close);
                 // Losing the notice must not leave sharing invisible: end the scope.
                 if !owned_close.load(Ordering::Acquire) {
                     crate::signin_worker::trace(&match ended {
@@ -472,7 +477,12 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     }
 }
 
-fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(), HostError> {
+fn run(
+    controller: &str,
+    person: bool,
+    stop: &Arc<AtomicBool>,
+    close: &AtomicBool,
+) -> Result<(), HostError> {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // This thread owns no windows yet, so it may move to the owner's desktop.
@@ -600,7 +610,7 @@ fn run(controller: &str, stop: &Arc<AtomicBool>, close: &AtomicBool) -> Result<(
                 } else if pointed || held {
                     open_until = open_until.max(Instant::now() + Duration::from_millis(1200));
                 }
-                let should_open = Instant::now() < open_until;
+                let should_open = person || Instant::now() < open_until;
                 if on != was_on || should_open != open {
                     change(window, |bar| {
                         bar.on = on;

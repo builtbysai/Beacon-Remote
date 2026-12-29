@@ -57,7 +57,12 @@ export async function wakeSignIn(
     if (state.success) {
       // Signed in: only the one path (a worker on the owner's desktop, stage 3) can still answer here.
       // Another account on the console: nothing here to open.
-      if (!state.data.enabled || state.data.state === "other-user")
+      // A person the owner allowed waits while the owner is connected (ADR 0097).
+      if (
+        !state.data.enabled ||
+        state.data.state === "other-user" ||
+        state.data.ownerFirst
+      )
         return false;
       if (
         state.data.state === "signed-in" &&

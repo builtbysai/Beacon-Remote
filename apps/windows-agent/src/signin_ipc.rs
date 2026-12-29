@@ -259,6 +259,8 @@ pub enum SignInMessage {
         peer: Option<PeerDelegation>,
         /// The owner's choice: end the connection after this many minutes without use.
         idle_minutes: Option<u32>,
+        /// Somebody the owner allowed, not the owner (ADR 0097): their address stays on the screen.
+        person: bool,
     },
     Stop {},
     Probe {
@@ -351,6 +353,7 @@ impl SignInMessage {
                 controller,
                 peer,
                 idle_minutes,
+                person: _,
             } => {
                 valid_id(lease_id)
                     && valid_id(instance_id)
@@ -419,13 +422,14 @@ impl SignInMessage {
     /// Decode only after a successful separately signed /signin/authorize
     /// exchange with the configured HTTPS origin. Anchor expiry before the
     /// request, conservatively subtracting network plus later IPC latency.
+    /// Also returns the browser of the person this connection is for, when it is not the owner's (ADR 0097).
     pub fn authorization_reply(
         body: &[u8],
         lease: &str,
         instance: &str,
         console: u32,
         request_started_tick: u64,
-    ) -> io::Result<Self> {
+    ) -> io::Result<(Self, Option<String>)> {
         Self::authorization_reply_at(
             body,
             lease,
@@ -442,7 +446,7 @@ impl SignInMessage {
         console: u32,
         started: u64,
         now: u64,
-    ) -> io::Result<Self> {
+    ) -> io::Result<(Self, Option<String>)> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
         struct Reply {
@@ -460,6 +464,8 @@ impl SignInMessage {
             // Left out by a server from before it.
             #[serde(default)]
             idle_minutes: Option<u32>,
+            #[serde(default)]
+            person_key: Option<String>,
         }
         if body.len() > MAX_MESSAGE || started > now {
             return Err(invalid());
@@ -490,11 +496,12 @@ impl SignInMessage {
             controller: reply.controller,
             peer: None,
             idle_minutes: reply.idle_minutes,
+            person: reply.person_key.is_some(),
         };
         if !message.valid_at(console, now) {
             return Err(invalid());
         }
-        Ok(message)
+        Ok((message, reply.person_key))
     }
 }
 
@@ -842,7 +849,17 @@ mod tests {
         let instance = uuid::Uuid::new_v4().to_string();
         let reply = serde_json::json!({"scope":"windows:sign-in","id":lease,"instanceId":instance,"consoleSessionId":2,"remainingMillis":4000,"controller":"Owner","files":false,"clipboard":false,"audio":false,"recording":false,"automation":false});
         let bytes = serde_json::to_vec(&reply).unwrap();
-        let grant = decode(&bytes, &lease, &instance, 2, 1000, 3000).unwrap();
+        let (grant, person) = decode(&bytes, &lease, &instance, 2, 1000, 3000).unwrap();
+        assert_eq!(person, None, "the owner's");
+        let mut theirs = reply.clone();
+        theirs["personKey"] = serde_json::json!("somebody");
+        let theirs = serde_json::to_vec(&theirs).unwrap();
+        let (shown, person) = decode(&theirs, &lease, &instance, 2, 1000, 3000).unwrap();
+        assert_eq!(person.as_deref(), Some("somebody"));
+        assert!(matches!(
+            shown,
+            SignInMessage::Authorization { person: true, .. }
+        ));
         assert!(matches!(
             grant,
             SignInMessage::Authorization {
@@ -865,7 +882,7 @@ mod tests {
                 3000,
             );
             assert_eq!(timed.is_ok(), accepted);
-            if let Ok(SignInMessage::Authorization { idle_minutes, .. }) = timed {
+            if let Ok((SignInMessage::Authorization { idle_minutes, .. }, _)) = timed {
                 assert_eq!(idle_minutes.map(u64::from), minutes.as_u64());
             }
         }
@@ -944,6 +961,7 @@ mod tests {
             controller: "Owner".into(),
             peer: None,
             idle_minutes: None,
+            person: false,
         };
         assert!(!authority.valid_at(2, now));
         assert!(authority.is_service_message());

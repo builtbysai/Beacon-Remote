@@ -154,9 +154,22 @@ export function registerViewerBrowsers(
        ORDER BY m.name,m.id`,
       [account],
     );
+    // Somebody else's computers this person may administer (ADR 0097): only which of their own browsers it approved.
+    const shared = personAdministrator
+      ? await pool.query<{ id: string; approved: string[] }>(
+          `SELECT m.id,ARRAY(SELECT v.viewer_key FROM viewer_browsers v WHERE v.account_id=$1 AND v.removed_at IS NULL
+             AND v.viewer_key=ANY(COALESCE(e.person_viewers,'{}'))) AS approved
+           FROM support_relationships r JOIN machines m ON m.id=r.machine_id JOIN signin_endpoints e ON e.machine_id=m.id
+           WHERE r.helper_account_id=$1 AND r.may_admin AND r.revoked_at IS NULL AND r.expires_at>now()
+             AND r.team_member_id IS NULL AND r.capability='desktop:control' AND r.tools IS NULL
+             AND m.revoked_at IS NULL AND m.support_link_id IS NULL AND e.enabled`,
+          [account],
+        )
+      : { rows: [] };
     reply.header("Cache-Control", "no-store");
     return {
       browsers: browsers.rows,
+      shared: shared.rows,
       machines: machines.rows.map((row) => ({
         id: row.id,
         name: row.name,

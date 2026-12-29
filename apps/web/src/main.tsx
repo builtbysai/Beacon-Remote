@@ -48,7 +48,7 @@ import { clearPairRequest, takePairRequest } from "./pair-request.js";
 import { SessionHistory } from "./SessionHistory.js";
 import { ComputerInspector } from "./ComputerInspector.js";
 import { replacesRemoved } from "./computer-replacement.js";
-import { AssistPanel } from "./AssistPanel.js";
+import { AssistPanel, type Administered } from "./AssistPanel.js";
 import { SupportInvite } from "./SupportInvite.js";
 import { AccountMenu } from "./AccountMenu.js";
 import { startApp, useOnline } from "./install-app.js";
@@ -127,6 +127,8 @@ function App() {
     name: string;
     abort: AbortController;
     startWith?: "terminal" | "files";
+    /** Somebody else's computer (ADR 0097), which is not in this account's list. */
+    identityKey?: string;
     restart?: { active: boolean; abort: AbortController };
   };
   const signInContext = useRef<SignInIntent | null>(null);
@@ -687,6 +689,50 @@ function App() {
       setMinimized(false);
     }
     return true;
+  }
+
+  // ADR 0097: somebody else's computer, the owner's way. The computer decides whether this browser may.
+  async function administer(machine: Administered): Promise<string | null> {
+    if (view || stale || signInContext.current)
+      return "End the other connection first.";
+    connecting.current?.abort();
+    const attempt = new AbortController();
+    connecting.current = attempt;
+    const state = await api<unknown>(
+      `machines/${machine.id}/signin-authority`,
+      undefined,
+      AbortSignal.any([attempt.signal, AbortSignal.timeout(3000)]),
+    )
+      .then((raw) => signinAuthorityState.safeParse(raw))
+      // Not approved there yet: the page that opens says how.
+      .catch(() => null);
+    if (attempt.signal.aborted) return null;
+    if (state?.success) {
+      if (state.data.ownerFirst)
+        return "The owner is connected. Try again later.";
+      if (state.data.state === "other-user")
+        return "Someone else is signed in on that computer.";
+      if (!state.data.connectable)
+        await wakeSignIn(
+          machine.id,
+          AbortSignal.any([attempt.signal, AbortSignal.timeout(20_000)]),
+        );
+    }
+    if (attempt.signal.aborted || viewNow.current || signInContext.current)
+      return null;
+    cancelRestart();
+    viewContext.current.active = false;
+    viewContext.current = { active: true };
+    forgetView();
+    const context = {
+      machineId: machine.id,
+      name: machine.name,
+      identityKey: machine.identityKey,
+      abort: new AbortController(),
+    };
+    signInContext.current = context;
+    setSignInView(context);
+    return null;
   }
 
   async function openSignInFromDesktop(machine: Machine, session: string) {
@@ -1385,6 +1431,7 @@ function App() {
         ) : page === "assist" ? (
           <>
             <AssistPanel
+              onAdminister={administer}
               sessionActive={view !== null || signInView !== null}
               onClaimed={(grant, name, shared) => {
                 if (
@@ -2207,6 +2254,7 @@ function App() {
             machineId={signInView.machineId}
             name={signInView.name}
             identityKey={
+              signInView.identityKey ??
               machines?.find((item) => item.id === signInView.machineId)
                 ?.identityKey
             }
