@@ -49,6 +49,10 @@ services:
       PUBLIC_SIGNUP: ${PUBLIC_SIGNUP:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SIGNIN_AUTHORITY_ENABLED: ${SIGNIN_AUTHORITY_ENABLED:-}
+      SIGNIN_MEDIA_ENABLED: ${SIGNIN_MEDIA_ENABLED:-}
+      CONTACT_TO: ${CONTACT_TO:-}
+      PUSH_KEY: ${PUSH_KEY:-}
       NODE_OPTIONS: --max-old-space-size=256
     networks: [private]
     depends_on: { postgres: { condition: service_healthy } }

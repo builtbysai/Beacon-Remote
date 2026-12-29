@@ -14,7 +14,7 @@ Quality over feature count: finish and prove what exists before adding to it.
 
 ## Now: prove the release
 
-Everything merged up to 379 is live since December 29 ([deployment](deployment.md)). Saving to Google Drive (355) and administrator
+Everything merged up to 380 is live since December 29 ([deployment](deployment.md)). Saving to Google Drive (355) and administrator
 prompts for another person (0097) are switched off, and crash reports (354) are off until a person switches them on. Next is the owner's PC and phone on it.
 
 ## What the owner does
@@ -76,7 +76,9 @@ The owner's ideas of December 29.
 
 ## P2: research first, each with its own plan and cost
 
-- RDP, VNC or SSH through a gateway: the gateway would see the session, unlike a Beacon connection.
+Researched December 29: [what each takes and costs](research/p2-options.md). Nothing is ordered yet.
+
+- RDP, VNC or SSH through a gateway: not needed after all, the tunnel can carry them to the page.
 - Recovery below Windows: Intel AMT or the owner's own KVM.
 - Native viewers; macOS, Linux, iPhone and iPad.
 - A self-hosting kit; a relay near both ends or a second server costs money.
