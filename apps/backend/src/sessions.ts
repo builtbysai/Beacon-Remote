@@ -453,7 +453,14 @@ export async function registerSessions(
     if (entry.handOver) entry.handOver = "offered";
     send(entry.viewer, { type: "host-away" });
   }
-  async function finish(id: string, status: "ended" | "denied" = "ended") {
+  // Endings still being written: the server closes only after them.
+  const endings = new Set<Promise<void>>();
+  function finish(id: string, status: "ended" | "denied" = "ended") {
+    const ending = end(id, status);
+    endings.add(ending);
+    return ending.finally(() => endings.delete(ending));
+  }
+  async function end(id: string, status: "ended" | "denied") {
     const entry = entries.get(id);
     if (entry?.closed) return;
     // Diagnostic: record which check ended a live session (the nearest callers) and the socket states.
@@ -1972,7 +1979,11 @@ export async function registerSessions(
     },
   });
   app.addHook("onClose", async () => {
-    await Promise.allSettled([...entries.keys()].map((id) => finish(id)));
+    const running = [...endings];
+    await Promise.allSettled([
+      ...running,
+      ...[...entries.keys()].map((id) => finish(id)),
+    ]);
   });
   async function pending(
     machineId: string,
