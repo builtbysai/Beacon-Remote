@@ -784,7 +784,11 @@ fn video(
             drop(retired_encoder);
             crate::signin_worker::trace("video: resting, the picture is not shown");
             while PICTURE_HIDDEN.load(Ordering::Acquire) && on_owner_desktop(&scope) {
-                scope.authorize()?;
+                if let Err(ended) = scope.authorize() {
+                    publish_size((WIDTH, HEIGHT));
+                    scope.stop();
+                    return Err(ended);
+                }
                 thread::sleep(Duration::from_millis(20));
             }
             continue;
