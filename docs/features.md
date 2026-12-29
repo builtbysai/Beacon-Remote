@@ -101,7 +101,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 ## Missing
 
-- Terminal, files, health and power **without starting the picture**. The terminal's hidden picture is only reduced.
+- Terminal and files on a computer that asks first **without starting the picture**.
 - Local-only access when the internet or the server is down.
 - A virtual display for a computer without a monitor.
 - Monitors in windows of their own; game controllers; pointing and drawing on the picture for support.

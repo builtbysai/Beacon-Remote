@@ -24,7 +24,7 @@ export class ClipboardRefused extends Error {
 
 const reasonText: Record<string, string> = {
   off: "Clipboard sharing is off on this computer.",
-  paused: "Sharing is paused on the computer.",
+  paused: "Sharing is paused there.",
   "needs-control": "Clipboard sharing needs control of the computer.",
   "needs-approval": "The computer has not allowed this yet.",
   "too-long": `That text is longer than ${MAX_WRITE_CHARS.toLocaleString()} characters.`,

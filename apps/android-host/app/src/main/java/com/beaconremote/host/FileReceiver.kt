@@ -14,6 +14,7 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.webrtc.DataChannel
 
@@ -21,7 +22,8 @@ import org.webrtc.DataChannel
  * Receiving files from the helper on the `beacon-files-v1` channel (ADR 0031, as the Windows host does it). The
  * channel advertises readiness only with local permission. A file lands in
  * Downloads/Beacon Remote, never replaces anything (Android adds " (1)" to a repeated name), appears only once its
- * length and SHA-256 match, and an unfinished or failed one is deleted. One file at a time; 2 GiB each, 4 GiB a session.
+ * length and SHA-256 match, and a failed or cancelled one is deleted; one whose connection was lost is kept while the
+ * session goes on, and carries on if the viewer's file begins with exactly that part. One file at a time; 2 GiB each, 4 GiB a session.
  * The phone can also offer a file it picked (`send`, even ids, as the Windows host does). It streams only while the
  * viewer has file permission, sharing is live and not paused; a Stop, Pause, cancel or lost channel ends it.
  */
@@ -33,6 +35,10 @@ class FileReceiver(
     private val allowed: () -> Boolean,
     /** True while the person has allowed this viewer to record the session in its own browser. */
     private val recording: () -> Boolean = { false },
+    /** False until this connection's first lease. A viewer that is told "ready" before that is refused at once. */
+    private val begun: () -> Boolean = { true },
+    /** Outlives this connection, not the session. */
+    private val kept: KeptPart<Incoming> = KeptPart { it.delete(context) },
 ) : DataChannel.Observer {
     @Volatile var lastActivity: Long = 0L
         private set
@@ -44,8 +50,8 @@ class FileReceiver(
     @Volatile private var outgoing: Outgoing? = null
     private var nextOutgoingId = 2
 
-    private class Incoming(
-        val id: Int,
+    class Incoming(
+        var id: Int,
         val uri: Uri,
         val stream: OutputStream,
         val size: Long,
@@ -53,6 +59,14 @@ class FileReceiver(
     ) {
         var written = 0L
         val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
+
+        /** What has arrived so far, without ending the running hash. */
+        fun hashSoFar(): String = (digest.clone() as MessageDigest).digest().joinToString("") { "%02x".format(it) }
+
+        fun delete(context: Context) {
+            runCatching { stream.close() }
+            runCatching { context.contentResolver.delete(uri, null, null) }
+        }
     }
 
     private class Outgoing(val id: Int, val uri: Uri, val name: String, val size: Long) {
@@ -65,7 +79,7 @@ class FileReceiver(
 
     fun publishReady() {
         post {
-            if (channel.state() == DataChannel.State.OPEN && (permitted() || recording()))
+            if (channel.state() == DataChannel.State.OPEN && begun() && (permitted() || recording()))
                 send(JSONObject().put("t", "ready").put("maxFile", MAX_FILE).put("chunk", MAX_CHUNK).put("files", permitted()).put("recording", recording())
                     .put("downloadTransferId", pendingTransferId ?: JSONObject.NULL))
         }
@@ -82,12 +96,14 @@ class FileReceiver(
 
     fun stop() {
         post {
-            discard()
+            keep()
             dropOutgoing()
         }
         runCatching { channel.unregisterObserver() }
         runCatching { channel.close() }
         io.shutdown()
+        // The next connection may be offered the same file at once.
+        runCatching { io.awaitTermination(500, TimeUnit.MILLISECONDS) }
     }
 
     private fun post(block: () -> Unit) {
@@ -107,7 +123,7 @@ class FileReceiver(
         when (channel.state()) {
             DataChannel.State.OPEN -> publishReady()
             DataChannel.State.CLOSED, DataChannel.State.CLOSING -> post {
-                discard()
+                keep()
                 dropOutgoing()
             }
             else -> {}
@@ -135,7 +151,7 @@ class FileReceiver(
         val id = body.optInt("id", -1)
         val sending = outgoing?.takeIf { it.id == id }
         when (body.optString("t")) {
-            "offer" -> offer(id, body.optString("name"), body.optLong("size", -1))
+            "offer" -> offer(id, body.optString("name"), body.optLong("size", -1), body.optBoolean("fresh"))
             "end" -> finish(id, body.optString("sha256"))
             "cancel" -> {
                 if (current?.id == id) discard()
@@ -274,13 +290,21 @@ class FileReceiver(
         send(JSONObject().put("t", "reject").put("id", id).put("reason", reason))
     }
 
-    private fun offer(id: Int, proposed: String, size: Long) {
+    private fun offer(id: Int, proposed: String, size: Long, fresh: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return refuse(id, "disk")
         if (!allowed()) return refuse(id, "paused")
         if (current != null) return refuse(id, "busy")
         if (size < 0 || size > MAX_FILE) return refuse(id, "too-large")
         if (total + size > MAX_SESSION) return refuse(id, "session-full")
         val name = safeName(proposed) ?: return refuse(id, "name")
+        kept.take(name, size, fresh)?.let { part ->
+            part.id = id
+            current = part
+            HostState.status = "Receiving $name"
+            val accept = JSONObject().put("t", "accept").put("id", id)
+            if (part.written > 0) accept.put("resume", JSONObject().put("offset", part.written).put("sha256", part.hashSoFar()))
+            return send(accept)
+        }
         // Said before anything is sent, not after most of it has arrived.
         val free = runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull()
         if (free != null && free < size) return refuse(id, "full")
@@ -348,8 +372,14 @@ class FileReceiver(
     private fun discard() {
         val incoming = current ?: return
         current = null
-        runCatching { incoming.stream.close() }
-        runCatching { context.contentResolver.delete(incoming.uri, null, null) }
+        incoming.delete(context)
+    }
+
+    /** The connection is gone, perhaps for a moment. */
+    private fun keep() {
+        val incoming = current ?: return
+        current = null
+        kept.keep(incoming.name, incoming.size, incoming)
     }
 
     companion object {

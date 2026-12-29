@@ -150,10 +150,7 @@ export function sendCopies(
         // Cancelled, and not from here: the person at the computer paused.
         return {
           status: "failed",
-          note:
-            status === "cancelled"
-              ? "Sharing is paused on the computer."
-              : note,
+          note: status === "cancelled" ? "Sharing is paused there." : note,
         };
       } finally {
         signal.removeEventListener("abort", stop);
