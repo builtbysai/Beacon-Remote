@@ -70,6 +70,13 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 29, virtual PC, signed `ddd0740f`:** removed from the site, the app was gone by the first look, known browsers
+  included, and a file it does not own stayed. The installer with the account's code: one press, in the account within 2 s, starts with
+  Windows. Before `ddd0740f` it did not after a removal, because an empty folder counted as an install.
+- **December 29, known browsers (0112), virtual PC `3a1a22d9` and test phone (debug build):** an unknown browser is asked about; once
+  allowed it connects without a question in 1.0 s and 1.9 s; without the proof the connection ends; a strange key is asked about.
+- **December 29, contrast of every form, Chrome, light and dark, 1280 and 390 wide:** field edges 1.06 to 1.23 before, 3 or more
+  after; no text under 4.5. In a live session the viewer's End button was 3.08 and is fixed.
 - **December 29, virtual PC with a software encoder, three viewers, `34415197` before and `bd936195` after:** still screen 217 %
   of a core and 5.5 Mbit/s before, 54 to 90 % and 0.6 to 1.1 Mbit/s after (the owner alone: 27 %). Moving window 240 % before,
   223 to 259 % after: unchanged.
