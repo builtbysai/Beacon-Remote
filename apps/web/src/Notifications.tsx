@@ -11,10 +11,27 @@ type Notification = {
   unread: boolean;
 };
 
-const LOOK_EVERY = 60_000;
+/** A Windows prompt that waits on a computer now (ADR 0103). */
+export type Prompt = {
+  id: string;
+  machineId: string;
+  name: string;
+  program: string;
+  publisher: string;
+};
+export const promptText = ({ name, program, publisher }: Prompt) =>
+  [name, program, publisher].filter(Boolean).join(" · ");
+
+/** A prompt waits two minutes only. */
+const LOOK_EVERY = 20_000;
 
 /** The bell: what happened on the account and its computers, newest first. Opening it marks everything shown as seen. */
-export function Notifications() {
+export function Notifications({
+  onAnswer,
+}: {
+  onAnswer: (machineId: string) => void;
+}) {
+  const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [items, setItems] = useState<Notification[] | null>(null);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -24,11 +41,17 @@ export function Notifications() {
   useEffect(() => {
     let live = true;
     const look = () => {
-      // An open list does not change under the reader.
-      if (document.visibilityState !== "visible" || showing.current) return;
-      api<{ notifications: Notification[] }>("notifications")
-        .then((result) => live && setItems(result.notifications))
-        .catch(() => undefined);
+      if (document.visibilityState !== "visible") return;
+      api<{ notifications: Notification[]; prompts?: Prompt[] }>(
+        "notifications",
+      )
+        .then((result) => {
+          if (!live) return;
+          setPrompts(result.prompts ?? []);
+          // An open list does not change under the reader.
+          if (!showing.current) setItems(result.notifications);
+        })
+        .catch(() => live && setPrompts([]));
     };
     look();
     const timer = window.setInterval(look, LOOK_EVERY);
@@ -51,7 +74,8 @@ export function Notifications() {
     setOpen(false);
     setItems((all) => all?.map((item) => ({ ...item, unread: false })) ?? all);
   }
-  const unread = items?.filter((item) => item.unread).length ?? 0;
+  const unread =
+    prompts.length + (items?.filter((item) => item.unread).length ?? 0);
   return (
     <div
       className="account-menu notifications"
@@ -73,7 +97,7 @@ export function Notifications() {
         onClick={() => {
           if (open) return close();
           setOpen(true);
-          if (unread && items?.[0])
+          if (items?.[0]?.unread)
             void api("notifications/seen", { newest: items[0].id }).catch(
               () => undefined,
             );
@@ -99,6 +123,22 @@ export function Notifications() {
           aria-label="Notifications"
         >
           <h2>Notifications</h2>
+          {prompts.map((prompt) => (
+            <button
+              key={prompt.id}
+              type="button"
+              className="prompt-waiting"
+              data-private="notifications"
+              onClick={() => {
+                close();
+                onAnswer(prompt.machineId);
+              }}
+            >
+              <strong>Windows asks for permission</strong>
+              <span>{promptText(prompt)}</span>
+              <span className="prompt-open">Connect to answer</span>
+            </button>
+          ))}
           {items?.length ? (
             <ul>
               {items.map((item) => (

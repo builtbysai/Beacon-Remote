@@ -111,6 +111,18 @@ try {
       "since",
       "shown",
       "knocked",
+      "prompts",
+      "prompts_shown",
+      "prompts_knocked",
+    ],
+    computer_prompts: [
+      "id",
+      "machine_id",
+      "program",
+      "publisher",
+      "opened_at",
+      "seen_at",
+      "closed_at",
     ],
     event_log: ["id", "account_id", "visit", "at", "name", "detail", "times"],
     error_reports: [

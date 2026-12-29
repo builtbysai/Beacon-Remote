@@ -1922,6 +1922,13 @@ fn run_service() -> Result<(), HostError> {
         }
         let _stop_listener = StopListener(listener_stop.clone());
         crate::failures::keep_sending(server.clone(), paths(machine)?.1, listener_stop.clone());
+        crate::signin_prompt::watch(
+            server.clone(),
+            machine.to_owned(),
+            key.clone(),
+            identity.owner_sid.clone(),
+            listener_stop.clone(),
+        )?;
         start_wake_listener(
             server.clone(),
             machine.to_owned(),
@@ -2509,6 +2516,7 @@ pub fn command(arguments: &[String]) -> Option<Result<(), HostError>> {
         Some("cleanup-local") if arguments.len() <= 3 => Some(cleanup_local()),
         Some("cleanup-all") if arguments.len() == 3 => Some(cleanup_all(&arguments[2])),
         Some("signin-wake") => Some(crate::signin_worker::run_wake(arguments)),
+        Some("signin-prompt") => Some(crate::signin_prompt::run(arguments)),
         Some("unattended-finish") if arguments.len() == 2 => Some(finish_unattended()),
         _ => None,
     }

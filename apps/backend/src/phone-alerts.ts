@@ -6,6 +6,7 @@ import { z } from "zod";
 import { NOTICES, type NoticeKind } from "./account-mail.js";
 import { askedFrom } from "./asked-from.js";
 import { nothingNew } from "./notifications.js";
+import { openPrompts } from "./prompts.js";
 import type { Push } from "./push.js";
 
 type Category = "security" | "devices" | "people";
@@ -35,13 +36,42 @@ const waiting = `phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revok
       OR NOT ${quiet} AND (p.devices AND n.kind=ANY($2::text[]) AND n.detail[1] IS DISTINCT FROM m.name
         OR p.people AND n.kind=ANY($3::text[])))`;
 
+/**
+ * The Windows prompts this phone should show now (ADR 0103). None on a computer its owner is connected to: they see it
+ * there. The phone shows exactly these, so one that is answered or gone disappears from it.
+ */
+const promptsFor = `ARRAY(SELECT q.id FROM ${openPrompts} WHERE c.account_id=m.account_id AND p.prompts AND NOT ${quiet}
+  AND NOT EXISTS (SELECT 1 FROM signin_leases l WHERE l.machine_id=c.id AND l.ended_at IS NULL AND l.expires_at>now())
+  ORDER BY q.id)`;
+
 /** Whether this phone should ask for its alerts now. */
 export async function alertsWait(pool: Pool, machineId: string) {
   const found = await pool.query(
-    `SELECT 1 FROM ${waiting} WHERE p.machine_id=$4 LIMIT 1`,
+    `SELECT 1 FROM ${waiting} WHERE p.machine_id=$4
+     UNION ALL SELECT 1 FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL
+       WHERE p.machine_id=$4 AND p.prompts_shown<>${promptsFor} LIMIT 1`,
     [...KINDS, machineId],
   );
   return Boolean(found.rowCount);
+}
+
+/**
+ * Knocks at the phones whose prompts changed: one account's when a computer said so, everyone's now and then for those
+ * a computer fell silent about. A connected phone too, since a prompt waits two minutes only.
+ */
+export async function promptPhones(pool: Pool, push: Push, account?: string) {
+  const phones = await pool.query<{ id: string; fresh: boolean }>(
+    `UPDATE phone_alerts k SET prompts_knocked=due.now FROM (
+       SELECT p.machine_id AS id,o.now,NOT o.now<@(p.prompts_knocked||p.prompts_shown) AS fresh
+       FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL
+         CROSS JOIN LATERAL (SELECT ${promptsFor} AS now) o
+       WHERE ($1::uuid IS NULL OR m.account_id=$1) AND o.now<>p.prompts_shown AND o.now<>p.prompts_knocked
+         AND EXISTS (SELECT 1 FROM push_registrations r WHERE r.machine_id=m.id)) due
+     WHERE k.machine_id=due.id RETURNING k.machine_id AS id,due.fresh`,
+    [account ?? null],
+  );
+  // One that is gone may wait until the phone wakes: it takes the alert down by itself after two minutes.
+  await Promise.all(phones.rows.map(({ id, fresh }) => push.alert(id, fresh)));
 }
 
 /**
@@ -92,6 +122,7 @@ const choice = z.strictObject({
   security: z.boolean(),
   devices: z.boolean(),
   people: z.boolean(),
+  prompts: z.boolean(),
   quiet: z
     .strictObject({ from: clock, to: clock })
     .refine(({ from, to }) => from !== to)
@@ -150,8 +181,31 @@ export function registerPhoneAlerts(
          WHERE p.machine_id=$4 ORDER BY n.created_at,n.id LIMIT 10`,
         [...KINDS, machineId],
       );
+      const prompts = (
+        await pool.query<{ shown: string[] }>(
+          `UPDATE phone_alerts k SET prompts_shown=due.now,prompts_knocked=due.now FROM (
+             SELECT p.machine_id,${promptsFor} AS now FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL
+             WHERE p.machine_id=$1) due
+           WHERE k.machine_id=due.machine_id RETURNING due.now AS shown`,
+          [machineId],
+        )
+      ).rows[0]?.shown;
+      const open = await pool.query<{
+        id: string;
+        machineId: string;
+        name: string;
+        program: string;
+        publisher: string;
+        at: Date;
+      }>(
+        `SELECT q.id,c.id AS "machineId",c.name,q.program,q.publisher,q.opened_at AS "at" FROM ${openPrompts}
+         WHERE q.id=ANY($1::uuid[]) ORDER BY q.opened_at`,
+        [prompts ?? []],
+      );
       reply.header("Cache-Control", "no-store");
       return {
+        // All of them, every time: the phone takes down what is not named here.
+        prompts: open.rows,
         alerts: rows.rows.map(({ id, kind, detail, at }) => ({
           id,
           category: CATEGORIES[kind] ?? "security",
@@ -172,6 +226,7 @@ export function registerPhoneAlerts(
     const row = (
       await pool.query(
         `SELECT COALESCE(p.security,false) AS security,COALESCE(p.devices,false) AS devices,COALESCE(p.people,false) AS people,
+           COALESCE(p.prompts,false) AS prompts,
            CASE WHEN p.quiet_from IS NULL THEN NULL ELSE json_build_object('from',p.quiet_from,'to',p.quiet_to) END AS quiet
          FROM machines m LEFT JOIN phone_alerts p ON p.machine_id=m.id
          WHERE m.id=$1 AND m.account_id=$2 AND m.phone AND m.revoked_at IS NULL`,
@@ -190,14 +245,14 @@ export function registerPhoneAlerts(
     const body = choice.safeParse(request.body);
     if (!path.success || !body.success)
       return reply.code(400).send({ error: "Invalid request" });
-    const { security, devices, people, quiet: hours } = body.data;
+    const { security, devices, people, prompts, quiet: hours } = body.data;
     // What happened before this choice is not sent after it.
     const saved = await pool.query(
-      `INSERT INTO phone_alerts(machine_id,security,devices,people,quiet_from,quiet_to,time_zone)
-       SELECT id,$3,$4,$5,$6::smallint,$7::smallint,COALESCE((SELECT name FROM pg_timezone_names WHERE name=$8 LIMIT 1),'UTC')
+      `INSERT INTO phone_alerts(machine_id,security,devices,people,quiet_from,quiet_to,time_zone,prompts)
+       SELECT id,$3,$4,$5,$6::smallint,$7::smallint,COALESCE((SELECT name FROM pg_timezone_names WHERE name=$8 LIMIT 1),'UTC'),$9
        FROM machines WHERE id=$1 AND account_id=$2 AND phone AND revoked_at IS NULL
        ON CONFLICT (machine_id) DO UPDATE SET security=EXCLUDED.security,devices=EXCLUDED.devices,people=EXCLUDED.people,
-         quiet_from=EXCLUDED.quiet_from,quiet_to=EXCLUDED.quiet_to,time_zone=EXCLUDED.time_zone,since=now()`,
+         quiet_from=EXCLUDED.quiet_from,quiet_to=EXCLUDED.quiet_to,time_zone=EXCLUDED.time_zone,prompts=EXCLUDED.prompts,since=now()`,
       [
         path.data.id,
         account,
@@ -207,6 +262,7 @@ export function registerPhoneAlerts(
         hours?.from ?? null,
         hours?.to ?? null,
         askedFrom(request).timeZone,
+        prompts,
       ],
     );
     if (!saved.rowCount)

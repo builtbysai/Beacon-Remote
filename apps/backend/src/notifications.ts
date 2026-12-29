@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { NOTICES, type NoticeKind } from "./account-mail.js";
 import type { Tell } from "./account-notices.js";
+import { promptsOf } from "./prompts.js";
 
 /** Reachable in any way: the app, the status service before sign-in, or the sign-in service. */
 const heardWithin = (interval: string) => `(
@@ -57,6 +58,7 @@ export function registerNotifications(
       [account],
     );
     return {
+      prompts: await promptsOf(pool, account),
       notifications: rows.rows.map((row) => ({
         ...row,
         title: NOTICES[row.kind].title,

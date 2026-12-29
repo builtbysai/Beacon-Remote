@@ -93,7 +93,13 @@ test(
         title: string;
         text: string;
       }[];
-    const all = { security: true, devices: true, people: true, quiet: null };
+    const all = {
+      security: true,
+      devices: true,
+      people: true,
+      prompts: false,
+      quiet: null,
+    };
     try {
       for (const id of [mine, theirs]) {
         const token = randomBytes(32).toString("base64url");

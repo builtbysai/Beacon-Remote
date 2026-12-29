@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                          | Version                                                                             | Since                        |
 | ----------------------------- | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server            | `1ed6730d5c26755b30b4508c0771f16c953d95f4`                                          | December 29, 2026, 00:03 UTC |
-| Windows and Android downloads | `b64632f5`                                                                          | The same                     |
+| Website and server            | `02a324aba67727da035687ea877eecb9550ddac8`                                          | December 29, 2026, 00:20 UTC |
+| Windows and Android downloads | `89f056b8`                                                                          | The same                     |
 | Relay                         | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -39,6 +39,15 @@ old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the time
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 29, 00:20 UTC** (website, Windows and Android together): `02a324aba67727da035687ea877eecb9550ddac8`: crash reports from the
+Android app, off until switched on ([354](https://github.com/builtbysai/Beacon-Remote/pull/354)), and the last record
+([365](https://github.com/builtbysai/Beacon-Remote/pull/365)). On the owner's word. Four checks green; the signed Android app updated
+over the last one on the emulator, its switch is off at first, goes on, and the app starts again. The Windows source is that of
+`b64632f5`, so the virtual PC was not run again. Backup at 00:18:42 UTC, rollback tags `rollback-1ed6730d`, verify passed, about 21
+seconds down, `/health` and `/ready` 200, no backend errors, ten health checks passed. Downloads last, from `89f056b8` (the same tree as
+the release), seven files byte-identical as served. Previous manifest `manifest.json.b64632f5`. Not run: a real phone, and a report seen
+in Google's console.
 
 **December 29, 00:03 UTC** (website, Windows and Android together): `1ed6730d5c26755b30b4508c0771f16c953d95f4`: health and power ([357](https://github.com/builtbysai/Beacon-Remote/pull/357)), documents
 ([358](https://github.com/builtbysai/Beacon-Remote/pull/358)), a vanished viewer ([359](https://github.com/builtbysai/Beacon-Remote/pull/359)), empty files and full disks ([360](https://github.com/builtbysai/Beacon-Remote/pull/360)), staying online ([361](https://github.com/builtbysai/Beacon-Remote/pull/361)), signed removal

@@ -5,6 +5,7 @@ type Alerts = {
   security: boolean;
   devices: boolean;
   people: boolean;
+  prompts: boolean;
   /** Whole hours on this browser's clock. */
   quiet: { from: number; to: number } | null;
 };
@@ -13,6 +14,7 @@ const KINDS = [
   ["security", "Account security"],
   ["devices", "Devices added, offline, back or almost full"],
   ["people", "Someone connects to a device"],
+  ["prompts", "Windows asks for permission on a computer"],
 ] as const;
 
 const HOURS = Array.from({ length: 24 }, (_, hour) =>
@@ -49,7 +51,7 @@ export function PhoneAlerts({ machineId }: { machineId: string }) {
     }
   }
   if (!alerts && !failed) return null;
-  const any = alerts && (alerts.security || alerts.devices || alerts.people);
+  const any = alerts && KINDS.some(([kind]) => alerts[kind]);
   return (
     <section className="phone-alerts">
       <h3>Alerts on this phone</h3>

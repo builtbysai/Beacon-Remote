@@ -44,8 +44,8 @@ use windows_sys::Win32::{
             ABOVE_NORMAL_PRIORITY_CLASS, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
             DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
             PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-            STARTUPINFOEXW,
+            PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
         },
     },
 };
@@ -753,25 +753,32 @@ struct Attributes {
     list: Vec<usize>,
     jobs: Box<[HANDLE; 1]>,
     policy: Box<u32>,
+    inherited: Box<[HANDLE; 1]>,
 }
 impl Attributes {
     fn new(job: &Job) -> Result<Self, HostError> {
+        Self::handing(job, null_mut())
+    }
+    /// The new process gets this one handle and no other; none when it is null.
+    fn handing(job: &Job, inherited: HANDLE) -> Result<Self, HostError> {
+        let count = if inherited.is_null() { 2 } else { 3 };
         let mut bytes = 0;
         unsafe {
-            InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut bytes);
+            InitializeProcThreadAttributeList(null_mut(), count, 0, &mut bytes);
         }
         if bytes == 0 || bytes > 65536 {
             return Err("Invalid worker creation attributes".into());
         }
         let mut list = vec![0usize; bytes.div_ceil(std::mem::size_of::<usize>())];
         let ptr = list.as_mut_ptr().cast();
-        if unsafe { InitializeProcThreadAttributeList(ptr, 2, 0, &mut bytes) } == 0 {
+        if unsafe { InitializeProcThreadAttributeList(ptr, count, 0, &mut bytes) } == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
         let mut attributes = Self {
             list,
             jobs: Box::new([job.handle().as_raw_handle()]),
             policy: Box::new(1),
+            inherited: Box::new([inherited]),
         };
         let ptr = attributes.ptr();
         if unsafe {
@@ -796,6 +803,18 @@ impl Attributes {
                     null(),
                 )
             } == 0
+            || (count == 3
+                && unsafe {
+                    UpdateProcThreadAttribute(
+                        ptr,
+                        0,
+                        PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                        attributes.inherited.as_ptr().cast(),
+                        std::mem::size_of::<HANDLE>(),
+                        null_mut(),
+                        null(),
+                    )
+                } == 0)
         {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -2134,14 +2153,95 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
             "Ctrl+Alt+Del could not be sent; pressing a key instead",
         ),
     }
+    match helper(
+        &token,
+        &format!("signin-wake {machine} {console}"),
+        "winsta0\\Default",
+        null_mut(),
+    )? {
+        0 => Ok(()),
+        code => Err(format!("The prompt helper ended with status {code:#010x}").into()),
+    }
+}
+
+/// Runs a short-lived helper on the prompt's own desktop and returns what it said.
+pub(crate) fn ask_helper(
+    machine: &str,
+    console: u32,
+    arguments: &str,
+) -> Result<Vec<u8>, HostError> {
+    use std::io::Read;
+    use windows_sys::Win32::{
+        Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT},
+        System::Pipes::CreatePipe,
+    };
+    system()?;
+    if session_id()? != 0 {
+        return Err("Only the Session 0 sign-in supervisor may start this helper".into());
+    }
+    signin_endpoint::validate_binary(machine, &std::env::current_exe()?)?;
+    let token = worker_token(console)?;
+    let (mut read, mut write) = (null_mut(), null_mut());
+    if unsafe { CreatePipe(&mut read, &mut write, null(), 8192) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let (read, write) = (owned(read)?, owned(write)?);
+    if unsafe {
+        SetHandleInformation(
+            write.as_raw_handle(),
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let code = helper(
+        &token,
+        arguments,
+        "winsta0\\Winlogon",
+        write.as_raw_handle(),
+    )?;
+    // It has ended, and with this end closed the reading below ends too.
+    drop(write);
+    if code != 0 {
+        return Err(format!("The helper ended with status {code:#010x}").into());
+    }
+    let mut said = Vec::new();
+    std::fs::File::from(read)
+        .take(4096)
+        .read_to_end(&mut said)?;
+    Ok(said)
+}
+
+/// The helper's side of `ask_helper`: this thread on the desktop that has the input, on a console that is in use.
+pub(crate) fn enter_prompt_desktop(machine: &str, console: u32) -> Result<(), HostError> {
+    system()?;
+    signin_endpoint::validate_binary(machine, &std::env::current_exe()?)?;
+    if session_id()? != console || locked_console() == Some(console) {
+        return Err("The console is not in use".into());
+    }
+    follow_input_desktop();
+    if !on_input_desktop() {
+        return Err("The prompt's desktop is not available".into());
+    }
+    Ok(())
+}
+
+/// Starts this program again in the console session, as the system, with `output` as its only inherited handle (none
+/// when null), and waits for its exit code. At most five seconds: then it is ended.
+fn helper(
+    token: &OwnedHandle,
+    arguments: &str,
+    desktop: &str,
+    output: HANDLE,
+) -> Result<u32, HostError> {
+    let executable = std::env::current_exe()?;
     let job = Job::new()?;
-    let mut attributes = Attributes::new(&job)?;
+    let mut attributes = Attributes::handing(&job, output)?;
     let executable_wide = wide(&executable.to_string_lossy());
-    let mut command = wide(&format!(
-        "\"{}\" signin-wake {machine} {console}",
-        executable.to_string_lossy()
-    ));
-    let mut desktop = wide("winsta0\\Default");
+    let mut command = wide(&format!("\"{}\" {arguments}", executable.to_string_lossy()));
+    let mut desktop = wide(desktop);
     let windows = windows_directory()?;
     let program_files =
         availability::known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramFiles)?;
@@ -2164,6 +2264,10 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
     startup.StartupInfo.cb = std::mem::size_of_val(&startup) as u32;
     startup.StartupInfo.lpDesktop = desktop.as_mut_ptr();
     startup.lpAttributeList = attributes.ptr();
+    if !output.is_null() {
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdOutput = output;
+    }
     let mut info = PROCESS_INFORMATION::default();
     if unsafe {
         CreateProcessAsUserW(
@@ -2172,7 +2276,7 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
             command.as_mut_ptr(),
             null(),
             null(),
-            0,
+            i32::from(!output.is_null()),
             CREATE_SUSPENDED
                 | DETACHED_PROCESS
                 | CREATE_UNICODE_ENVIRONMENT
@@ -2200,10 +2304,7 @@ pub(crate) fn wake_prompt(machine: &str, console: u32) -> Result<(), HostError> 
         return Err(std::io::Error::last_os_error().into());
     }
     drop(job);
-    match code {
-        0 => Ok(()),
-        code => Err(format!("The prompt helper ended with status {code:#010x}").into()),
-    }
+    Ok(code)
 }
 
 /// What the prompt helper does on the desktop that has the input.

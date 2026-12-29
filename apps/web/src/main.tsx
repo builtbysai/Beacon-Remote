@@ -25,7 +25,13 @@ import { keepPageFresh } from "./fresh-page.js";
 import type { ViewerState } from "./viewer-bars.js";
 import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
-import { Brand, noticeFromHash, ProductPage, pageFromHash } from "./Product.js";
+import {
+  Brand,
+  noticeFromHash,
+  ProductPage,
+  pageFromHash,
+  promptFromHash,
+} from "./Product.js";
 import { NoticePage } from "./NoticePage.js";
 import { Contact } from "./Contact.js";
 import { LiveCharacter } from "./LiveCharacter.js";
@@ -34,7 +40,7 @@ import { api, ApiError } from "./api.js";
 import { AccountPanels } from "./AccountPanels.js";
 import { ApprovedBrowser } from "./ApprovedBrowsers.js";
 import { startEventLog, watchEvents } from "./event-log.js";
-import { Notifications } from "./Notifications.js";
+import { Notifications, type Prompt } from "./Notifications.js";
 import { AddDevice, isAddPage } from "./AddDevice.js";
 import { PairComputer } from "./PairComputer.js";
 import { ApproveComputer } from "./ApproveComputer.js";
@@ -157,6 +163,7 @@ function App() {
     stage: RestartStage;
   } | null>(null);
   const [page, setPage] = useState(pageFromHash);
+  const [asked, setAsked] = useState(promptFromHash);
   const [supportToken, setSupportToken] = useState(supportFromHash);
   const [theme, setTheme] = useState(readTheme);
   const [search, setSearch] = useState("");
@@ -170,8 +177,8 @@ function App() {
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
   useEffect(() => {
     const change = () => {
-      const asked = takePairRequest();
-      if (asked) setPairRequest(asked);
+      const pairing = takePairRequest();
+      if (pairing) setPairRequest(pairing);
       assistEpoch.current++;
       connecting.current?.abort();
       // Another page, or the phone's Back: what is open goes on, out of the way.
@@ -185,6 +192,7 @@ function App() {
       );
       setSupportToken(supportFromHash());
       setPage(pageFromHash());
+      setAsked(promptFromHash());
       setPairOpen(false);
       setPublicMenuOpen(false);
       setSelected(null);
@@ -697,6 +705,24 @@ function App() {
       openSignIn(machine, session)
     );
   }
+
+  function answerPrompt(machineId: string) {
+    const machine = machines?.find((item) => item.id === machineId);
+    if (machine) void connect(machine);
+  }
+  // From a phone's alert. Only a prompt that still waits opens a connection; the link by itself opens nothing.
+  useEffect(() => {
+    if (!asked || !signedIn) return;
+    setAsked(null);
+    window.history.replaceState(null, "", "#computers");
+    api<{ prompts: Prompt[] }>("notifications")
+      .then(({ prompts }) => {
+        const prompt = prompts.find((item) => item.id === asked);
+        if (prompt) answerPrompt(prompt.machineId);
+        else setError("That prompt was answered or has closed.");
+      })
+      .catch(() => setError("Could not open that prompt. Please try again."));
+  }, [signedIn, asked]);
 
   /**
    * The one Connect action (review R02): the person picks a computer, Beacon picks the way in. At the Windows lock or
@@ -1284,7 +1310,7 @@ function App() {
           </nav>
           <div className="header-end">
             <ThemePicker theme={theme} onChange={setTheme} />
-            <Notifications />
+            <Notifications onAnswer={answerPrompt} />
             <AccountMenu page={page} onSignOut={() => void logout()} />
           </div>
         </header>

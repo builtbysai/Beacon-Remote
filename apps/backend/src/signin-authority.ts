@@ -996,5 +996,5 @@ export function registerSigninAuthority(
       client.release();
     }
   });
-  return signaling;
+  return { ...signaling, mediaEnabled };
 }

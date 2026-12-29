@@ -21,8 +21,13 @@ export type Page =
 export const noticeFromHash = () =>
   /^#notice=([0-9a-f-]{36})$/.exec(window.location.hash)?.[1] ?? null;
 
+/** The Windows prompt a phone's alert is about (ADR 0103). */
+export const promptFromHash = () =>
+  /^#answer=([0-9a-f-]{36})$/.exec(window.location.hash)?.[1] ?? null;
+
 export function pageFromHash(): Page {
   const raw = window.location.hash.slice(1);
+  if (promptFromHash()) return "computers";
   if (noticeFromHash()) return "notice";
   // Sign-up and password-reset are views of the sign-in card.
   const page = raw === "signup" || raw === "forgot" ? "signin" : raw;

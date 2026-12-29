@@ -199,11 +199,17 @@ object Api {
     /** Something the account's owner wants this phone to show (ADR 0094). */
     class Alert(val id: String, val category: String, val title: String, val text: String, val at: Long)
 
+    /** A Windows prompt that waits on one of the owner's computers now (ADR 0103). */
+    class Prompt(val id: String, val computer: String, val program: String, val publisher: String)
+
+    /** What this phone should show: new alerts, and every prompt that is open. */
+    class Waiting(val alerts: List<Alert>, val prompts: List<Prompt>)
+
     internal fun alertsMessage(machine: String, timestamp: Long, nonce: String, shown: List<String>) =
         "beacon-remote:alerts:v1\n$machine\n$timestamp\n$nonce\n${shown.joinToString(",")}"
 
     /** What waits for this phone, oldest first. `shown` are those it has just shown, which the server does not send again. */
-    fun alerts(identity: Identity, shown: List<String>, expected: AccessBinding): List<Alert> {
+    fun alerts(identity: Identity, shown: List<String>, expected: AccessBinding): Waiting {
         if (identity.accessBinding() != expected || !identity.paired) throw java.io.IOException("Pairing changed")
         val timestamp = System.currentTimeMillis()
         val nonce = UUID.randomUUID().toString()
@@ -213,8 +219,14 @@ object Api {
         val request = Request.Builder().url("${expected.server}/api/agent/alerts").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("Alerts failed (${response.code})")
-            val list = JSONObject(response.body?.string() ?: "{}").optJSONArray("alerts") ?: JSONArray()
-            return (0 until minOf(list.length(), 10)).map { index ->
+            val answer = JSONObject(response.body?.string() ?: "{}")
+            val open = answer.optJSONArray("prompts") ?: JSONArray()
+            val prompts = (0 until minOf(open.length(), 10)).map { index ->
+                val one = open.getJSONObject(index)
+                Prompt(UUID.fromString(one.getString("id")).toString(), one.getString("name"), one.optString("program"), one.optString("publisher"))
+            }
+            val list = answer.optJSONArray("alerts") ?: JSONArray()
+            val alerts = (0 until minOf(list.length(), 10)).map { index ->
                 val one = list.getJSONObject(index)
                 Alert(
                     UUID.fromString(one.getString("id")).toString(),
@@ -224,6 +236,7 @@ object Api {
                     runCatching { java.time.Instant.parse(one.getString("at")).toEpochMilli() }.getOrDefault(timestamp),
                 )
             }
+            return Waiting(alerts, prompts)
         }
     }
 
