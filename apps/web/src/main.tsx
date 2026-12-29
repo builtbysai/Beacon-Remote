@@ -126,7 +126,7 @@ function App() {
     machineId: string;
     name: string;
     abort: AbortController;
-    terminal?: boolean;
+    startWith?: "terminal" | "files";
     restart?: { active: boolean; abort: AbortController };
   };
   const signInContext = useRef<SignInIntent | null>(null);
@@ -605,7 +605,7 @@ function App() {
       setView(null);
       if (displayId && displayId !== ALL_DISPLAYS)
         await testVideo(machine, "desktop:control", displayId);
-      else await connect(machine, false, view.grant.id);
+      else await connect(machine, undefined, view.grant.id);
     } finally {
       setSwitching(null);
     }
@@ -639,7 +639,7 @@ function App() {
       ) {
         forgetView();
         setView(null);
-        await connect(machine, false, view.grant.id);
+        await connect(machine, undefined, view.grant.id);
       } else {
         setView(null);
         await testVideo(machine, capability, displayId);
@@ -658,7 +658,7 @@ function App() {
   function openSignIn(
     machine: Machine,
     endedDesktop?: string,
-    terminal = false,
+    startWith?: "terminal" | "files",
   ) {
     if (
       machine.revokedAt ||
@@ -678,7 +678,7 @@ function App() {
       machineId: machine.id,
       name: machine.name,
       abort: new AbortController(),
-      terminal,
+      startWith,
     };
     signInContext.current = context;
     setSignInView(context);
@@ -734,7 +734,7 @@ function App() {
    */
   async function connect(
     machine: Machine,
-    terminal = false,
+    startWith?: "terminal" | "files",
     // The session this one takes over from, which has ended.
     endedDesktop?: string,
   ) {
@@ -790,7 +790,7 @@ function App() {
             return;
           }
           if (ready) {
-            openSignIn(machine, endedDesktop, terminal);
+            openSignIn(machine, endedDesktop, startWith);
             return;
           }
           // One connection throughout: no second (desktop helper) connection to fall back to; say what happened.
@@ -801,7 +801,7 @@ function App() {
             return;
           }
         } else {
-          openSignIn(machine, endedDesktop, terminal);
+          openSignIn(machine, endedDesktop, startWith);
           return;
         }
       }
@@ -821,7 +821,7 @@ function App() {
         );
         if (attempt.signal.aborted || connecting.current !== attempt) return;
         if (ready) {
-          openSignIn(machine, endedDesktop, terminal);
+          openSignIn(machine, endedDesktop, startWith);
           return;
         }
         setError(
@@ -830,9 +830,9 @@ function App() {
         return;
       }
     }
-    if (terminal) {
+    if (startWith) {
       setError(
-        `A terminal needs unattended access. Turn it on in Beacon Remote on ${machine.name}.`,
+        `${startWith === "files" ? "Files without the picture need" : "A terminal needs"} unattended access. Turn it on in Beacon Remote on ${machine.name}.`,
       );
       return;
     }
@@ -2043,11 +2043,11 @@ function App() {
                         ? () => void wakeAndConnect(machine)
                         : undefined;
                     })()}
-                    onRequestTerminal={() => {
+                    onRequestOnly={(what) => {
                       const machine = machines.find(
                         (entry) => entry.id === selected,
                       );
-                      if (machine) void connect(machine, true);
+                      if (machine) void connect(machine, what);
                     }}
                     onRequestControl={(displayId) => {
                       const machine = machines.find(
@@ -2207,7 +2207,7 @@ function App() {
                 ?.identityKey
             }
             signal={signInView.abort.signal}
-            startWithTerminal={signInView.terminal}
+            startWith={signInView.startWith}
             minimized={minimized}
             onState={setViewerState}
             onMinimize={() => {

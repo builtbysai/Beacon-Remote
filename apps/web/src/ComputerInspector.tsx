@@ -95,7 +95,7 @@ export function ComputerInspector({
   stale,
   onRequestView,
   onRequestControl,
-  onRequestTerminal,
+  onRequestOnly,
   onWake,
   waking = false,
   viewEnabled = false,
@@ -114,7 +114,8 @@ export function ComputerInspector({
   stale: boolean;
   onRequestView?: (displayId?: string) => void;
   onRequestControl?: (displayId?: string) => void;
-  onRequestTerminal?: () => void;
+  /** Connects with only a terminal or only the files, without the picture. */
+  onRequestOnly?: (what: "terminal" | "files") => void;
   /** Wakes it and then connects; given only when something can wake it. */
   onWake?: () => void;
   waking?: boolean;
@@ -569,14 +570,24 @@ export function ComputerInspector({
             machine.allowControl &&
             controlEnabled &&
             !machine.phone && (
-              <button
-                className="secondary"
-                disabled={cannotConnect || !onRequestTerminal}
-                onClick={() => connecting(onRequestTerminal)}
-                title="Open PowerShell there without its desktop"
-              >
-                Terminal
-              </button>
+              <>
+                <button
+                  className="secondary"
+                  disabled={cannotConnect || !onRequestOnly}
+                  onClick={() => connecting(() => onRequestOnly?.("files"))}
+                  title="Copy files without its desktop"
+                >
+                  Files
+                </button>
+                <button
+                  className="secondary"
+                  disabled={cannotConnect || !onRequestOnly}
+                  onClick={() => connecting(() => onRequestOnly?.("terminal"))}
+                  title="Open PowerShell there without its desktop"
+                >
+                  Terminal
+                </button>
+              </>
             )}
         </div>
         {unavailable && (

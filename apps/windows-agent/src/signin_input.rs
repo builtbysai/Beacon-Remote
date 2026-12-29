@@ -1137,7 +1137,7 @@ enum AttentionInput {
     Ports {
         on: bool,
     },
-    /// ADR 0080: whether the viewer shows the picture; hidden, one a second is enough.
+    /// ADR 0080: whether the viewer shows the picture; hidden, nothing is captured.
     Picture {
         on: bool,
     },

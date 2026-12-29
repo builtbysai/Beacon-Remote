@@ -233,8 +233,16 @@ static PORTS_WANTED: AtomicBool = AtomicBool::new(false);
 static PORTS_CHANGED: AtomicBool = AtomicBool::new(false);
 static PORTS_ON: AtomicBool = AtomicBool::new(false);
 static PICTURE_HIDDEN: AtomicBool = AtomicBool::new(false);
-/// How often a hidden picture is still sent, so that it is there at once when it is shown again.
+/// How often a hidden picture is sent until the connection has begun with it; then nothing is captured.
 const HIDDEN_INTERVAL: Duration = Duration::from_secs(1);
+/// A picture hidden this long is not captured any more. Less, and a glance at the terminal would cost a new start.
+const HIDDEN_FOR: Duration = Duration::from_secs(3);
+/// The viewer trusts the connection once it has shown a picture, and a browser shows none before the second.
+const FIRST_PICTURES: u32 = 3;
+/// Whether capturing and encoding stop until the picture is wanted again.
+fn rests(hidden_for: Option<Duration>, sent: u32) -> bool {
+    hidden_for.is_some_and(|hidden| hidden >= HIDDEN_FOR) && sent >= FIRST_PICTURES
+}
 pub(crate) fn want_terminal(on: bool) {
     TERMINAL_WANTED.store(on, Ordering::Release);
     TERMINAL_CHANGED.store(true, Ordering::Release);
@@ -718,71 +726,98 @@ fn video(
         scope.authorize_signaling()?;
         thread::sleep(Duration::from_millis(2));
     }
-    completion.video.store(false, Ordering::Release);
-    scope.authorize()?;
-    crate::signin_worker::trace("video: starting capture");
-    let mut capture = match SignInCapture::start(scope.clone()) {
-        Ok(capture) => capture,
-        Err(error) => {
-            crate::signin_worker::trace(&format!("video: capture could not start: {error}"));
-            return Err(error);
+    loop {
+        completion.video.store(false, Ordering::Release);
+        scope.authorize()?;
+        crate::signin_worker::trace("video: starting capture");
+        let mut capture = match SignInCapture::start(scope.clone()) {
+            Ok(capture) => capture,
+            Err(error) => {
+                crate::signin_worker::trace(&format!("video: capture could not start: {error}"));
+                return Err(error);
+            }
+        };
+        scope.authorize()?;
+        crate::signin_worker::trace("video: capture started, starting encoder");
+        // Start at the tier for what is on screen: the sign-in screen gets the calm tier (its first picture arrives
+        // sooner); a connection that is already on the owner's desktop starts smooth rather than reopening at once.
+        let desktop = on_owner_desktop(&scope);
+        let (fps, bitrate, _) = tier(desktop);
+        let mut size = encode_size(capture.frame_size(), desktop);
+        let mut retired_encoder = None;
+        let opened = match ready.take() {
+            Some((encoder, at)) if size == (WIDTH, HEIGHT) && at == fps => Ok(encoder),
+            other => {
+                // Closing it takes as long as opening one: after the capture, not before the first picture.
+                retired_encoder = other.map(|(encoder, _)| encoder);
+                open_encoder(size, fps, bitrate_for(bitrate, size))
+            }
+        };
+        let mut encoder = match opened {
+            Ok(encoder) if encoder.is_hardware() || size == (WIDTH, HEIGHT) => encoder,
+            // The screen's own size is for a graphics-card encoder; software keeps Full HD.
+            Ok(_) => {
+                size = (WIDTH, HEIGHT);
+                open_encoder(size, fps, bitrate)?
+            }
+            Err(error) => {
+                crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
+                return Err(error);
+            }
+        };
+        publish_size(size);
+        crate::signin_worker::trace(&format!("video: encoder started at {}x{}", size.0, size.1));
+        let result = frames(
+            &scope,
+            &packets,
+            &mut capture,
+            &mut encoder,
+            &mut retired_encoder,
+            size,
+        );
+        if result.is_ok() {
+            // Nobody looks at the picture: nothing of the screen is captured or encoded until somebody does, or until the
+            // sign-in screen is up, which is always shown.
+            capture.rest();
+            completion.video.store(true, Ordering::Release);
+            drop(encoder);
+            drop(retired_encoder);
+            crate::signin_worker::trace("video: resting, the picture is not shown");
+            while PICTURE_HIDDEN.load(Ordering::Acquire) && on_owner_desktop(&scope) {
+                if let Err(ended) = scope.authorize() {
+                    publish_size((WIDTH, HEIGHT));
+                    scope.stop();
+                    return Err(ended);
+                }
+                // Each look at the session asks Windows several things: five a second, and a picture wanted again at once.
+                for _ in 0..10 {
+                    if !PICTURE_HIDDEN.load(Ordering::Acquire) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
+            continue;
         }
-    };
-    scope.authorize()?;
-    crate::signin_worker::trace("video: capture started, starting encoder");
-    // Start at the tier for what is on screen: the sign-in screen gets the calm tier (its first picture arrives
-    // sooner); a connection that is already on the owner's desktop starts smooth rather than reopening at once.
-    let desktop = on_owner_desktop(&scope);
-    let (fps, bitrate, _) = tier(desktop);
-    let mut size = encode_size(capture.frame_size(), desktop);
-    let mut retired_encoder = None;
-    let opened = match ready.take() {
-        Some((encoder, at)) if size == (WIDTH, HEIGHT) && at == fps => Ok(encoder),
-        other => {
-            // Closing it takes as long as opening one: after the capture, not before the first picture.
-            retired_encoder = other.map(|(encoder, _)| encoder);
-            open_encoder(size, fps, bitrate_for(bitrate, size))
-        }
-    };
-    let mut encoder = match opened {
-        Ok(encoder) if encoder.is_hardware() || size == (WIDTH, HEIGHT) => encoder,
-        // The screen's own size is for a graphics-card encoder; software keeps Full HD.
-        Ok(_) => {
-            size = (WIDTH, HEIGHT);
-            open_encoder(size, fps, bitrate)?
-        }
-        Err(error) => {
-            crate::signin_worker::trace(&format!("video: encoder could not start: {error}"));
-            return Err(error);
-        }
-    };
-    publish_size(size);
-    crate::signin_worker::trace(&format!("video: encoder started at {}x{}", size.0, size.1));
-    let result = frames(
-        &scope,
-        &packets,
-        &mut capture,
-        &mut encoder,
-        &mut retired_encoder,
-        size,
-    );
-    publish_size((WIDTH, HEIGHT));
-    // Stop first, then release what can see or send the screen, then say so; the slow codec release comes last.
-    scope.stop();
-    drop(capture);
-    drop(packets);
-    completion.video.store(true, Ordering::Release);
-    crate::signin_worker::trace("video: capture released");
-    let releasing = Instant::now();
-    drop(encoder);
-    drop(retired_encoder);
-    crate::signin_worker::trace(&format!(
-        "video: encoder released after {} ms",
-        releasing.elapsed().as_millis()
-    ));
-    result
+        publish_size((WIDTH, HEIGHT));
+        // Stop first, then release what can see or send the screen, then say so; the slow codec release comes last.
+        scope.stop();
+        drop(capture);
+        drop(packets);
+        completion.video.store(true, Ordering::Release);
+        crate::signin_worker::trace("video: capture released");
+        let releasing = Instant::now();
+        drop(encoder);
+        drop(retired_encoder);
+        crate::signin_worker::trace(&format!(
+            "video: encoder released after {} ms",
+            releasing.elapsed().as_millis()
+        ));
+        return result;
+    }
 }
 
+/// Sends pictures until the connection ends (an error), or until nobody has looked at them for a while.
 fn frames(
     scope: &Arc<SignInScope>,
     packets: &mpsc::Sender<Packet>,
@@ -819,6 +854,8 @@ fn frames(
     let mut pacer = Pacer::default();
     let mut unseen = desktop && PICTURE_HIDDEN.load(Ordering::Acquire);
     UNSEEN.store(unseen, Ordering::Release);
+    let mut hidden_since = unseen.then(Instant::now);
+    let mut sent = 0;
     let mut rate_limit = picture_limit();
     let mut budget = Budget::default();
     loop {
@@ -827,11 +864,15 @@ fn frames(
         if hidden != unseen {
             unseen = hidden;
             UNSEEN.store(unseen, Ordering::Release);
+            hidden_since = unseen.then(Instant::now);
             // Seen again: a sharp picture at once, whatever the unseen one still owed.
             budget = Budget::default();
             if !unseen {
                 KEYFRAME_WANTED.store(true, Ordering::Release);
             }
+        }
+        if rests(hidden_since.map(|since| since.elapsed()), sent) {
+            return Ok(());
         }
         // The relay's share changed, or the picture is no longer seen: the same encoder goes on at the new rate if it
         // can, without a large keyframe.
@@ -1077,6 +1118,7 @@ fn frames(
         }
         let rate = charged_rate(unseen && first, rate_limit);
         first = false;
+        sent += 1;
         if rate > 0 {
             let bytes = encoded.iter().map(|frame| frame.bytes.len()).sum();
             budget.sent(bytes, rate, Instant::now());
@@ -2075,6 +2117,17 @@ impl Drop for SignInMedia {
 mod tests {
     use super::*;
     use std::io;
+    #[test]
+    fn nothing_is_captured_once_the_picture_has_been_hidden_for_a_while() {
+        let long = Some(HIDDEN_FOR);
+        assert!(rests(long, FIRST_PICTURES));
+        assert!(!rests(None, 1000), "a picture somebody sees goes on");
+        assert!(
+            !rests(Some(Duration::from_secs(1)), 1000),
+            "a glance at the terminal"
+        );
+        assert!(!rests(long, 2), "the connection has not begun yet");
+    }
     #[test]
     fn a_terminal_does_not_wait_for_the_weight_of_the_first_unseen_picture() {
         let start = Instant::now() + Duration::from_secs(10);

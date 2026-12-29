@@ -586,6 +586,8 @@ pub struct SignInCapture {
     reopened: u32,
     /// The monitor choice this capture was opened for (`MONITOR_CHANGES`).
     monitor_changes: u64,
+    /// Let go on purpose while nobody looks at the picture (ADR 0104): the connection goes on without it.
+    resting: bool,
 }
 const MAX_REOPENS: u32 = 5;
 impl SignInCapture {
@@ -664,6 +666,7 @@ impl SignInCapture {
             all: None,
             reopened: 0,
             monitor_changes,
+            resting: false,
         };
         capture.open_current()?;
         Ok(capture)
@@ -757,6 +760,10 @@ impl SignInCapture {
     /// replaced at another size and has nothing to start from).
     pub fn refresh(&mut self) -> Result<(), HostError> {
         self.open_current().inspect_err(|_| self.scope.stop())
+    }
+    /// Lets go of the screen while nobody looks at the picture. Any other end of a capture ends the connection too.
+    pub(crate) fn rest(mut self) {
+        self.resting = true;
     }
     /// The size of the pictures this capture hands out (upright), before the first one arrives.
     pub fn frame_size(&self) -> Option<(u32, u32)> {
@@ -1257,7 +1264,9 @@ fn grab(
 }
 impl Drop for SignInCapture {
     fn drop(&mut self) {
-        self.scope.stop();
+        if !self.resting {
+            self.scope.stop();
+        }
         self.inner.take();
     }
 }
@@ -1366,6 +1375,30 @@ mod tests {
         )
         .unwrap();
         assert!(SignInCapture::start(scope.clone()).is_err());
+        assert!(scope.expired());
+    }
+    #[test]
+    fn letting_go_of_an_unseen_picture_keeps_the_connection_and_any_other_end_does_not() {
+        use std::sync::atomic::AtomicBool;
+        let scope = SignInScope::new(
+            uuid::Uuid::new_v4().to_string(),
+            uuid::Uuid::new_v4().to_string(),
+            2,
+            crate::signin_scope::tick() + 10_000 * crate::signin_scope::TICKS_PER_MILLISECOND,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        let capture = || SignInCapture {
+            scope: scope.clone(),
+            inner: None,
+            all: None,
+            reopened: 0,
+            monitor_changes: 0,
+            resting: false,
+        };
+        capture().rest();
+        assert!(!scope.expired());
+        drop(capture());
         assert!(scope.expired());
     }
 }

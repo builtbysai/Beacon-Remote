@@ -137,6 +137,7 @@ export function FileManager({
   queue,
   jobs,
   onClose,
+  alone,
 }: {
   sender: () => FileSender | null;
   canSend: boolean;
@@ -150,6 +151,8 @@ export function FileManager({
   queue: { current: FileQueue | null };
   jobs: Job[];
   onClose: () => void;
+  /** Shown instead of the desktop (ADR 0104): the way to the desktop, and out. */
+  alone?: { onShowDesktop: () => void; onEnd: () => void };
 }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -346,23 +349,39 @@ export function FileManager({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
-          onClose();
+          if (!alone) onClose();
         }
       }}
     >
       <header>
         <h2>Files</h2>
-        <button
-          ref={closeButton}
-          type="button"
-          className="viewer-panel-close"
-          aria-label="Close files"
-          onClick={onClose}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
-        </button>
+        {alone ? (
+          <span className="files-alone">
+            <button
+              ref={closeButton}
+              type="button"
+              className="secondary"
+              onClick={alone.onShowDesktop}
+            >
+              Show desktop
+            </button>
+            <button type="button" className="secondary" onClick={alone.onEnd}>
+              End
+            </button>
+          </span>
+        ) : (
+          <button
+            ref={closeButton}
+            type="button"
+            className="viewer-panel-close"
+            aria-label="Close files"
+            onClick={onClose}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        )}
       </header>
       {error && <p role="alert">{error}</p>}
       <DriveWaiting drive={google} />
