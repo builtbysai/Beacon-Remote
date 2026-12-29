@@ -46,6 +46,22 @@ measured, and pass or fail. Then change the feature's row in [features.md](featu
 | Two people                | Two accounts                 | Both see the desktop, one drives; removing one ends only theirs                                           |
 | Emails and Google         | The owner                    | Readable in Gmail, Outlook, dark mode and without pictures; one Google sign-in; one save to Drive         |
 
+### Lost connections in fifteen minutes
+
+One computer or phone that shares, another device with the website, both with the release under test. Write down the build and
+the two networks. Allow once at the start; **any second Allow is a failure**, and so is a picture that still moves on the viewer
+after 5 seconds without a network.
+
+1. Viewer: Wi-Fi off for 20 seconds, then on. The picture is back within 10 seconds and typing works.
+2. Shared device: Wi-Fi off for 20 seconds, then on. The same.
+3. Phone that shares: Wi-Fi off, so that it goes on over mobile data. The same.
+4. Send a file of about 1 GB. Do step 1 in the middle, then step 2. It goes on where it was, opens, and has the right size.
+5. Send it again, press Cancel halfway. Nothing of it is left in the folder.
+6. Shared device: Wi-Fi off, press Stop there, Wi-Fi on. The website says "Session ended."
+7. Connect again, then remove the shared device on the website. The session ends at once; the device says it was removed.
+
+Passed means all seven. A failure counts with its step, the time and what both screens said.
+
 ## Input matrix
 
 Checked with a harmless app, comparing what was typed or pressed with what arrived. Nothing is ticked for the current
@@ -77,6 +93,14 @@ Different setups: do not compare the numbers with each other.
 - **December 29, the first session after setup, virtual phone (Android 16, test build):** the app asked for sound and for smooth video at once, and answering
   both after somebody was let in ended that session: Android allows one capture at a time. Now one question follows the other, and neither starts
   a capture while a session allowed by hand runs. Freshly paired and tried both ways: the session stays. The signed app of release `b1781249` updates over the one before and opens.
+- **December 29, a computer removed on the site while its own network was gone, Linux app (virtual), let in by hand:** the session was over 27 ms after the removal; back on the
+  network the computer was refused for good, captured nothing more, and says that it was removed. "Add it again" is its main button now, and
+  adds it. That and the phone's "Pair again" now start at the server the device was removed from; both had gone back to the usual one, which is wrong with a server of one's own.
+- **December 29, a computer's own network gone, Linux app (virtual), let in by hand with control and files:** 10 and 40 s: the session ended after 3 s; now it is back
+  about 2 s after the network, without a second Allow, and the page says "Waiting for" and the computer's name. A 30 MB file cut that way went on and arrived with an
+  equal checksum; typing works after the return. Stop pressed without a network works at once, and the site says so once it is back. The program killed outright: the
+  session ends after 17 s. Gone for more than two minutes: over on both sides. Windows shares this code: its own tests (return, refused, stopped while away) pass, the run on the virtual PC waits for its
+  network card. Not run: a real computer, the connection to the sign-in screen.
 - **December 29, old access after a removal, virtual phone (Android 16, test build), during a session let in by hand:** removed on the site while connected, and
   removed while the phone had no network. The session was over 18 to 27 ms after the removal, the capture stopped, and the returning phone was refused. Repaired: the phone
   then offered only "Go online", which cannot work, and once said "Available to connect"; it now says "Removed." and leads back to pairing. Not run: a real phone.

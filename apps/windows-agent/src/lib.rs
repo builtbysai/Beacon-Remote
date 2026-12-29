@@ -252,6 +252,11 @@ fn post_access(
     }
 }
 
+/// The address of the server this computer belongs to, as it was paired.
+pub fn paired_address() -> Option<String> {
+    Some(load_identity().ok()?.server.clone())
+}
+
 /// How the host window names the server this computer is paired with: its host name, or, for a bare address, what
 /// kind of server it is with the address after it (a raw "127.0.0.1" reads as a fault).
 pub fn paired_server() -> Option<String> {

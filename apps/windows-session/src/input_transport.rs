@@ -36,6 +36,9 @@ pub struct Authority {
     pub end_session_on_input_loss: bool,
     /// Set when control ended only because the viewer is gone: the session waits for the same viewer (ADR 0021).
     pub viewer_lost: Arc<AtomicBool>,
+    /// This computer finds its own way back to the server, so the server's silence is a wait too, not an end. Nothing
+    /// is served meanwhile: that needs a fresh word from the server either way.
+    pub returns: bool,
     /// The one console connection (ADR 0068) goes on through the lock screen, so its tools wait there and carry on once
     /// the owner's desktop is unlocked. Anywhere else, losing the desktop ends them.
     pub waits_for_unlock: bool,
@@ -54,11 +57,12 @@ impl Authority {
     fn only_viewer_missing(&self) -> bool {
         self.session_active.load(Ordering::Acquire)
             && self.deadline.is_none_or(|end| Instant::now() < end)
-            && remaining(
-                self.lease.load(Ordering::Acquire),
-                self.epoch.elapsed().as_millis() as u64,
-            )
-            .is_some()
+            && (self.returns
+                || remaining(
+                    self.lease.load(Ordering::Acquire),
+                    self.epoch.elapsed().as_millis() as u64,
+                )
+                .is_some())
             && (crate::capture::desktop_receives_input() || crate::pause::at_prompt())
     }
     fn note_lost_viewer(&self) {
@@ -123,6 +127,7 @@ fn a_moment_without_renewal_stops_the_tools_but_does_not_end_them() {
         generation: 1,
         end_session_on_input_loss: false,
         viewer_lost: Arc::default(),
+        returns: false,
         waits_for_unlock,
     };
     let stalled = authority(5_000, true);
@@ -154,6 +159,7 @@ fn only_a_lost_viewer_leaves_the_session_standing() {
         generation: 1,
         end_session_on_input_loss: ends,
         viewer_lost: Arc::default(),
+        returns: false,
         waits_for_unlock: false,
     };
     let session = |a: &Authority| a.session_active.load(Ordering::Acquire);
@@ -173,6 +179,10 @@ fn only_a_lost_viewer_leaves_the_session_standing() {
     late.deadline = Some(Instant::now() - Duration::from_millis(1));
     let mut silent = authority(true);
     silent.epoch = Instant::now() - Duration::from_secs(5);
+    let mut returning = authority(true);
+    returning.epoch = silent.epoch;
+    returning.returns = true;
+    assert!(!returning.live(), "nothing is served without a fresh word");
     for ended in [stopped, late, silent] {
         ended.note_lost_viewer();
         assert!(!ended.viewer_lost.load(Ordering::Acquire));
@@ -239,7 +249,7 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
                 }
                 drove = crate::driver::is_driving();
                 if opened {
-                    let lifetime = remaining(authority.lease.load(Ordering::Acquire), authority.epoch.elapsed().as_millis() as u64).ok_or(())?;
+                    let Some(lifetime) = remaining(authority.lease.load(Ordering::Acquire), authority.epoch.elapsed().as_millis() as u64) else { authority.note_lost_viewer(); return Ok(()); };
                     desktop.renew(&authority.session, &authority.session, lifetime, Instant::now()).map_err(|_| ())?;
                 }
             }
@@ -253,7 +263,8 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
                     last_message = Instant::now();
                 }
                 Some(DataChannelEvent::OnMessage(message)) => {
-                    if !opened || authority.ended() || !message.is_string || message.data.len() > 2048 { return Err(()); }
+                    if opened && authority.ended() { authority.note_lost_viewer(); return Ok(()); }
+                    if !opened || !message.is_string || message.data.len() > 2048 { return Err(()); }
                     if rate_start.elapsed() >= Duration::from_secs(1) { rate_start = Instant::now(); messages = 0; }
                     messages += 1;
                     last_message = Instant::now();

@@ -24,8 +24,13 @@ The same wait applied to Windows computers, whose app never returns to a session
   same key: an Allow lasts until the session ends (the owner's decision). Nothing is captured or accepted meanwhile.
 - Stop pressed without a network ends the session on the phone at once. The phone tells the server when the network is back.
 - Just after starting, the app waits up to 100 seconds for Android to connect its control service instead of refusing.
-- An app says whether it returns to a lost session (`reattaches`). Only those are waited for. A Windows session whose
-  app is gone ends at once, and the page opens a new one by itself where unattended access allows it.
+- An app says whether it returns to a lost session (`reattaches`). Only those are waited for.
+- Since December 29, 2026 a Windows or Linux computer returns too when it lost its own line: the program that serves the
+  session looks for the server for two minutes, with the session's own key. Picture, sound, input and files stop when
+  the server's word runs out (3 seconds) and start again only after a fresh one. Its next run cannot take a session over
+  (`sameRunOnly`): an app that started again ends it at once, and a program that hung up without a word is waited for
+  15 seconds only. Stop pressed without a line works at once and is told to the server as soon as there is one. The
+  one connection to the sign-in screen (0068) does not return this way.
 - The phone closes the picture when it loses the server, and the page took that for the end of the session. It now
   resumes. A channel that keeps closing, or carries broken messages, still ends it.
 - One screenshot Android is slow to deliver is asked for again; only 15 seconds of silence end the session.

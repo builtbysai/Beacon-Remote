@@ -433,7 +433,7 @@ class MainActivity : Activity() {
         }
         field("Device name", name)
         field("Pairing code", code)
-        val server = fieldBox(R.id.pair_server, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, 512).apply { setText(PairingText.DEFAULT_SERVER) }
+        val server = fieldBox(R.id.pair_server, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, 512).apply { setText(pairServer ?: PairingText.DEFAULT_SERVER) }
         val serverLabel = HostUi.text(this, "Server address", 15f, true).apply { labelFor = server.id; visibility = View.GONE; setPadding(0, dp(16), 0, dp(8)) }
         server.visibility = View.GONE
         // Where this phone will pair, in plain words, whenever it is not the usual service (review R09). The usual service
@@ -684,6 +684,7 @@ class MainActivity : Activity() {
             card.addView(actions)
         }
         if (removed) card.addView(sessionButton("Pair again", onBlue = false, prominent = true) {
+            pairServer = identity.server
             identity.clear()
             AccessIntents.notice = null
             render()
@@ -1269,6 +1270,8 @@ class MainActivity : Activity() {
         /** The one combined unattended setting, said the same way on pairing and on Access (review R14). */
         private const val UNATTENDED_SUMMARY = "Your account can see, control and unlock this phone without asking. Pause and Stop stay on screen."
         @Volatile private var pairingNotice: String? = null
+        /** The server this phone was removed from: pairing it again starts there. */
+        @Volatile private var pairServer: String? = null
         @Volatile private var page = "device"
     }
 }

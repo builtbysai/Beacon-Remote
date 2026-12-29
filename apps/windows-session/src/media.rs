@@ -33,7 +33,11 @@ use std::{
 use tokio::{sync::mpsc, time::timeout};
 use tokio_tungstenite::{
     connect_async_with_config,
-    tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message},
+    tungstenite::{
+        client::IntoClientRequest,
+        protocol::{frame::coding::CloseCode, WebSocketConfig},
+        Message,
+    },
 };
 use webrtc::{
     media_stream::track_local::{static_sample::TrackLocalStaticSample, TrackLocal},
@@ -227,7 +231,15 @@ fn valid_turn_username(username: &str, id: &str, now_secs: u64) -> bool {
     let Ok(expiry) = expiry.parse::<u64>() else {
         return false;
     };
-    rest == format!("beacon-remote:{id}") && expiry + 120 > now_secs && expiry <= now_secs + 2100
+    // A computer that returned to its session gets a relay user of its own: eight more hex digits.
+    let own = format!("beacon-remote:{id}");
+    let named = rest.strip_prefix(own.as_str()).is_some_and(|extra| {
+        extra.is_empty()
+            || extra.strip_prefix(':').is_some_and(|run| {
+                run.len() == 8 && run.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    });
+    named && expiry + 120 > now_secs && expiry <= now_secs + 2100
 }
 fn validate_ice(grant: &Grant) -> Result<(), Error> {
     validate_ice_servers(&grant.id, &grant.ice_transport_policy, &grant.ice_servers)
@@ -560,18 +572,12 @@ async fn stream(
         .map_err(|_| "Invalid signaling URL")?;
     url.set_path(&format!("/api/sessions/{}/signal", grant.id));
     url.set_query(Some("role=machine"));
-    let mut request = url.as_str().into_client_request()?;
-    request
-        .headers_mut()
-        .insert("Authorization", format!("Bearer {}", grant.token).parse()?);
-    let limits = WebSocketConfig::default()
-        .max_message_size(Some(65536))
-        .max_frame_size(Some(65536));
-    let (mut socket, _) = timeout(
-        Duration::from_secs(10),
-        connect_async_with_config(request, Some(limits), true),
-    )
-    .await??;
+    let dial = Dial {
+        url: url.into(),
+        token: grant.token.clone(),
+        window: RETURN_WINDOW,
+    };
+    let mut socket = timeout(Duration::from_secs(10), dial.open()).await??;
     // The server said "policy" and this computer's own setting agrees. Sharing stays visible
     // through the Stop window below, and Stop, sign-out or revocation still end it.
     let mut control_allowed = control;
@@ -709,7 +715,7 @@ async fn stream(
         Ordering::Release,
     );
     // Refuse media if a visible local Stop control cannot be created.
-    let _indicator = match approval_window {
+    let indicator = match approval_window {
         Some(window) => {
             // The approval window carries on as the sharing card.
             window.set_audio(audio_allowed && desktop);
@@ -735,9 +741,9 @@ async fn stream(
         Duration::from_millis(500),
         socket.send(Message::Text(
             if control && !control_allowed {
-                json!({"type":"consent","accepted":true,"resumable":true,"control":false})
+                json!({"type":"consent","accepted":true,"resumable":true,"reattaches":true,"sameRunOnly":true,"control":false})
             } else {
-                json!({"type":"consent","accepted":true,"resumable":true})
+                json!({"type":"consent","accepted":true,"resumable":true,"reattaches":true,"sameRunOnly":true})
             }
             .to_string()
             .into(),
@@ -763,46 +769,60 @@ async fn stream(
         grant.expires_at_millis,
         deadline,
         active.clone(),
-        authorization.epoch,
-        authorization.lease.clone(),
+        (authorization.epoch, authorization.lease.clone()),
         (
             grant.id.clone(),
             grant.ice_transport_policy.clone(),
             authorization.ice.clone(),
         ),
+        Some(dial),
     );
     let mut generation = 0;
-    loop {
-        if !media_cycle(
-            &mut socket,
-            &grant,
-            deadline,
-            active.clone(),
-            connected.clone(),
-            &mut authorization,
-            generation,
-        )
-        .await?
-        {
-            break;
+    let served: Result<(), Error> = async {
+        loop {
+            if !media_cycle(
+                &mut socket,
+                &grant,
+                deadline,
+                active.clone(),
+                connected.clone(),
+                &mut authorization,
+                generation,
+            )
+            .await?
+            {
+                break;
+            }
+            let Some(resumed) = wait_for_viewer(
+                &mut socket,
+                &grant,
+                deadline,
+                active.clone(),
+                &mut authorization,
+                generation,
+            )
+            .await?
+            else {
+                break;
+            };
+            generation = resumed;
         }
-        if !wait_for_viewer(
-            &mut socket,
-            &grant,
-            deadline,
-            active.clone(),
-            &mut authorization,
-            generation + 1,
-        )
-        .await?
-        {
-            break;
-        }
-        generation += 1;
+        Ok(())
     }
+    .await;
     active.store(false, Ordering::Release);
+    // Over here at once, whatever the network does.
+    drop(indicator);
+    crate::files::discard_parked();
     let _ = timeout(Duration::from_millis(500), socket.close(None)).await;
-    let _ = timeout(Duration::from_secs(1), signaling).await;
+    // Without a line the server is told as soon as there is one again; until then its viewer would wait for nothing.
+    let farewell = if socket.away.load(Ordering::Acquire) {
+        RETURN_WINDOW
+    } else {
+        Duration::from_secs(1)
+    };
+    let _ = timeout(farewell, signaling).await;
+    served?;
     println!("Viewing session ended.");
     Ok(())
 }
@@ -1179,7 +1199,69 @@ async fn send_control_decision(
 
 // Renewal must not wait behind peer setup, encoder creation or peer cleanup.
 // Only this task owns the WebSocket and challenge sequence for the approval.
+/// How long this computer looks for its way back to a session after losing its line; the server holds it as long (ADR 0086).
+const RETURN_WINDOW: Duration = Duration::from_secs(120);
+const RETURN_RETRY: Duration = Duration::from_secs(2);
+
+/// Everything needed to reach the same session again: its address and its own key.
+struct Dial {
+    url: String,
+    token: String,
+    window: Duration,
+}
+impl Dial {
+    async fn open(&self) -> Result<RawSignalSocket, Error> {
+        let mut request = self.url.as_str().into_client_request()?;
+        request
+            .headers_mut()
+            .insert("Authorization", format!("Bearer {}", self.token).parse()?);
+        let limits = WebSocketConfig::default()
+            .max_message_size(Some(65536))
+            .max_frame_size(Some(65536));
+        let (socket, _) = connect_async_with_config(request, Some(limits), true).await?;
+        Ok(socket)
+    }
+    /// Looks for the line until it is there, refused for good, or out of time. `rest` comes first.
+    async fn find(&self, until: Instant, rest: Duration) -> Option<RawSignalSocket> {
+        tokio::time::sleep(rest).await;
+        while Instant::now() < until {
+            let left = until.saturating_duration_since(Instant::now());
+            match timeout(left.min(Duration::from_secs(5)), self.open()).await {
+                Ok(Ok(socket)) => return Some(socket),
+                Ok(Err(error)) if refused(&error) => {
+                    println!("The session is over; the server does not take it back.");
+                    return None;
+                }
+                _ => {}
+            }
+            tokio::time::sleep(RETURN_RETRY.min(until.saturating_duration_since(Instant::now())))
+                .await;
+        }
+        None
+    }
+}
+/// The server's "no" (stopped, removed, expired) is final; anything else may be the network.
+fn refused(error: &Error) -> bool {
+    matches!(
+        error.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+        Some(tokio_tungstenite::tungstenite::Error::Http(answer))
+            if matches!(answer.status().as_u16(), 401 | 403 | 404 | 410)
+    )
+}
+/// How one line to the server came to its end.
+enum Line {
+    /// The server said that the session is over.
+    Ended,
+    /// It is over on this side.
+    Stopped,
+    /// Only the line is gone.
+    Lost,
+}
+
 struct SignalSocket {
+    // Whether a lost line is looked for again, and whether that is happening now.
+    returns: bool,
+    away: Arc<AtomicBool>,
     incoming: mpsc::Receiver<Result<Message, Error>>,
     outgoing: mpsc::Sender<Message>,
     viewer_generation: Arc<AtomicU64>,
@@ -1191,9 +1273,9 @@ impl SignalSocket {
         expires_at: u64,
         deadline: Option<Instant>,
         active: Arc<AtomicBool>,
-        epoch: Instant,
-        lease: Arc<AtomicU64>,
+        (epoch, lease): (Instant, Arc<AtomicU64>),
         ice: (String, String, Arc<std::sync::Mutex<Vec<IceServer>>>),
+        dial: Option<Dial>,
     ) -> (Self, tokio::task::JoinHandle<()>) {
         let (incoming, receiver) = mpsc::channel(32);
         let (outgoing, mut sender) = mpsc::channel(32);
@@ -1201,6 +1283,9 @@ impl SignalSocket {
         let viewer = viewer_generation.clone();
         let permission_requests = Arc::new(AtomicBool::new(false));
         let supports_permissions = permission_requests.clone();
+        let returns = dial.is_some();
+        let away = Arc::new(AtomicBool::new(false));
+        let line_away = away.clone();
         let task = tokio::spawn(async move {
             let _stop = StopOnDrop(active.clone());
             let mut renewals = Renewals::default();
@@ -1209,51 +1294,53 @@ impl SignalSocket {
             let mut generation = 0;
             // What the viewer has been told about pausing; None means "tell it the current state".
             let mut told_paused: Option<(bool, bool)> = None;
-            let result: Result<(), Error> = async {
+            // When this line was opened, and whether the server has yet to greet a returning computer on it.
+            let mut opened = 0;
+            let mut greeting = false;
+            // Set once the line is gone: until when it is looked for.
+            let mut until = Instant::now();
+            let result: Result<Line, Error> = loop {
+                let line: Result<Line, Error> = async {
                 loop {
                     let elapsed = epoch.elapsed().as_millis() as u64;
                     let last = lease.load(Ordering::Acquire);
                     if !active.load(Ordering::Acquire) || deadline.is_some_and(|end| Instant::now() >= end) {
-                        break;
+                        return Ok(Line::Stopped);
                     }
-                    if (last != 0 && remaining(last, elapsed).is_none())
-                        || (last == 0 && elapsed >= MAX_AGE_MS)
-                    {
+                    let lapsed = |now: u64| remaining(last, now).is_none() && now.saturating_sub(opened) >= MAX_AGE_MS;
+                    if lapsed(elapsed) {
                         println!("Signaling stopped: authorization renewal expired.");
-                        break;
+                        return Ok(Line::Lost);
                     }
                     tokio::select! {
                         _ = tick.tick() => {
                             let prompt = crate::pause::at_prompt();
                             let paused = (prompt || crate::pause::is_paused(), prompt);
                             if told_paused != Some(paused) {
-                                if told_paused.is_some() || paused.0 {
-                                    timeout(Duration::from_millis(500), raw.send(Message::Text(json!({"type":"paused","paused":paused.0,"prompt":paused.1}).to_string().into()))).await??;
-                                }
+                                if (told_paused.is_some() || paused.0)
+                                    && !sent(&mut raw, Message::Text(json!({"type":"paused","paused":paused.0,"prompt":paused.1}).to_string().into())).await {return Ok(Line::Lost);}
                                 told_paused = Some(paused);
                             }
                             if Instant::now() >= next {
                                 let nonce = renewals.issue(epoch.elapsed().as_millis() as u64);
-                                timeout(Duration::from_millis(500), raw.send(Message::Text(json!({"type":"renew","nonce":nonce}).to_string().into()))).await??;
+                                if !sent(&mut raw, Message::Text(json!({"type":"renew","nonce":nonce}).to_string().into())).await {return Ok(Line::Lost);}
                                 next = Instant::now() + Duration::from_secs(1);
                             }
                         }
                         message = sender.recv() => {
-                            let Some(message) = message else {break;};
-                            let closing = matches!(message, Message::Close(_));
-                            timeout(Duration::from_millis(500), raw.send(message)).await??;
-                            if closing {break;}
+                            let Some(message) = message else {return Ok(Line::Stopped);};
+                            if matches!(message, Message::Close(_)) {return Ok(Line::Stopped);}
+                            if !sent(&mut raw, message).await {return Ok(Line::Lost);}
                         }
                         message = raw.next() => {
-                            let Some(message) = message else {break;};
-                            let message = message?;
+                            let Some(Ok(message)) = message else {return Ok(Line::Lost);};
                             match &message {
                                 Message::Text(text) if text.len() <= 65536 => {
                                     let body: Value = serde_json::from_str(text)?;
                                     if body["type"] == "lease" {
                                         let now = epoch.elapsed().as_millis() as u64;
-                                        let last = lease.load(Ordering::Acquire);
-                                        if !active.load(Ordering::Acquire) || deadline.is_some_and(|end| Instant::now() >= end) || (last != 0 && remaining(last, now).is_none()) || (last == 0 && now >= MAX_AGE_MS) {break;}
+                                        if !active.load(Ordering::Acquire) || deadline.is_some_and(|end| Instant::now() >= end) {return Ok(Line::Stopped);}
+                                        if lapsed(now) {return Ok(Line::Lost);}
                                         if body["expiresAtMillis"].as_u64() != Some(expires_at) || body["maxAgeMs"].as_u64() != Some(MAX_AGE_MS) {
                                             return Err("Invalid lease".into());
                                         }
@@ -1272,7 +1359,21 @@ impl SignalSocket {
                                         continue;
                                     }
                                     if crate::driver::hear(&body) {continue;}
-                                    if body["type"] == "ended" {break;}
+                                    if body["type"] == "ended" {return Ok(Line::Ended);}
+                                    if greeting && body["type"] == "joined" {
+                                        // Back in the same session: the server counted on, and gave a relay user of its own.
+                                        let next = body["generation"].as_u64().filter(|next| *next > generation && *next <= MAX_GENERATIONS);
+                                        generation = next.filter(|_| body["role"] == "machine").ok_or("Invalid return")?;
+                                        if let Some(servers) = body.get("iceServers") {
+                                            let servers: Vec<IceServer> = serde_json::from_value(servers.clone())?;
+                                            validate_ice_servers(&ice.0, &ice.1, &servers)?;
+                                            if let Ok(mut current) = ice.2.lock() {
+                                                *current = servers;
+                                            }
+                                        }
+                                        greeting = false;
+                                        continue;
+                                    }
                                     if body["type"] == "viewer-detached" {
                                         viewer.store(u64::MAX, Ordering::Release);
                                     } else if body["type"] == "viewer-resumed" {
@@ -1283,7 +1384,10 @@ impl SignalSocket {
                                     }
                                 }
                                 Message::Ping(_) | Message::Pong(_) => continue,
-                                _ => break,
+                                // The server ends a session with a normal close. Any other one may be a restart, or something between.
+                                Message::Close(Some(close)) if close.code == CloseCode::Normal => return Ok(Line::Ended),
+                                Message::Close(_) => return Ok(Line::Lost),
+                                _ => return Ok(Line::Stopped),
                             }
                             // A stalled consumer must never stall renewal or
                             // retain authorization indefinitely.
@@ -1291,17 +1395,81 @@ impl SignalSocket {
                         }
                     }
                 }
-                Ok(())
             }.await;
+                let Some(dial) = dial.as_ref().filter(|_| matches!(line, Ok(Line::Lost))) else {
+                    break line;
+                };
+                // Everything served to the viewer stops now, and stays stopped until the server has spoken again.
+                println!("The line to the server was lost; looking for it.");
+                line_away.store(true, Ordering::Release);
+                viewer.store(u64::MAX, Ordering::Release);
+                let _ = incoming.try_send(Ok(Message::Text(
+                    json!({"type":"viewer-detached"}).to_string().into(),
+                )));
+                // A server that takes the line and drops it before a greeting has not taken the computer back: the time
+                // runs on, and it is not asked without a pause.
+                let mut rest = Duration::ZERO;
+                if greeting {
+                    rest = RETURN_RETRY;
+                } else {
+                    until = Instant::now() + dial.window;
+                }
+                let until = deadline.map_or(until, |end| end.min(until));
+                let found = {
+                    let mut search = std::pin::pin!(dial.find(until, rest));
+                    loop {
+                        tokio::select! {
+                            found = &mut search => break Some(found),
+                            // What was meant for the old line is worth nothing on the next.
+                            message = sender.recv() => if matches!(message, None | Some(Message::Close(_))) {break None;},
+                            _ = tick.tick() => if !active.load(Ordering::Acquire) {break None;},
+                        }
+                    }
+                };
+                // Stopped here meanwhile: the server has yet to hear it.
+                let Some(found) = found else {
+                    break line;
+                };
+                // Refused, or nowhere to be found in time: the server holds the session no longer.
+                let Some(found) = found else {
+                    break Ok(Line::Ended);
+                };
+                println!("The line to the server is back.");
+                raw = found;
+                opened = epoch.elapsed().as_millis() as u64;
+                // No word from the server yet on this line.
+                lease.store(0, Ordering::Release);
+                next = Instant::now();
+                told_paused = None;
+                greeting = true;
+                line_away.store(false, Ordering::Release);
+            };
+            active.store(false, Ordering::Release);
+            let server_knows = matches!(result, Ok(Line::Ended));
             if let Err(error) = result {
                 println!("Signaling stopped: invalid message or stalled transport.");
                 let _ = incoming.try_send(Err(error));
             }
-            active.store(false, Ordering::Release);
+            // The server waits for a computer that returns, so it is told that this one will not.
+            if let Some(dial) = dial.filter(|_| !server_knows) {
+                if line_away.load(Ordering::Acquire) {
+                    match dial.find(until, Duration::ZERO).await {
+                        Some(found) => raw = found,
+                        None => return,
+                    }
+                }
+                sent(
+                    &mut raw,
+                    Message::Text(json!({"type":"stop"}).to_string().into()),
+                )
+                .await;
+            }
             let _ = timeout(Duration::from_millis(500), raw.close(None)).await;
         });
         (
             Self {
+                returns,
+                away,
                 incoming: receiver,
                 outgoing,
                 viewer_generation,
@@ -1322,6 +1490,13 @@ impl SignalSocket {
     }
 }
 
+async fn sent(raw: &mut RawSignalSocket, message: Message) -> bool {
+    matches!(
+        timeout(Duration::from_millis(500), raw.send(message)).await,
+        Ok(Ok(()))
+    )
+}
+
 /// The viewer's line is gone, though the server may not know yet. A viewer that still hears it starts a new connection
 /// at once; one that does not does so when its own line is back.
 async fn lose_viewer(socket: &mut SignalSocket, generation: u64) -> Result<(), Error> {
@@ -1337,40 +1512,49 @@ async fn lose_viewer(socket: &mut SignalSocket, generation: u64) -> Result<(), E
 
 // Capture is fully stopped while waiting; only the original visible local
 // approval survives a bounded browser reload. Stop/lock/expiry still terminate.
+// Answers with the number of the viewer's new connection, or None when the session is over.
 async fn wait_for_viewer(
     socket: &mut SignalSocket,
     grant: &Grant,
     deadline: Option<Instant>,
     active: Arc<AtomicBool>,
     authorization: &mut MediaAuthorization,
-    expected_generation: u64,
-) -> Result<bool, Error> {
+    last_generation: u64,
+) -> Result<Option<u64>, Error> {
     let window = Duration::from_secs(grant.reconnect_seconds.unwrap_or(120).clamp(5, 900));
-    let until = deadline.map_or(Instant::now() + window, |end| {
-        (Instant::now() + window).min(end)
-    });
+    let wait = || {
+        deadline.map_or(Instant::now() + window, |end| {
+            (Instant::now() + window).min(end)
+        })
+    };
+    let mut until = wait();
     let epoch = authorization.epoch;
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     loop {
+        // The viewer cannot come while this computer is away itself; that has its own limit.
+        if socket.away.load(Ordering::Acquire) {
+            until = wait();
+        }
         if !active.load(Ordering::Acquire)
             || Instant::now() >= until
-            || remaining(
-                authorization.lease.load(Ordering::Acquire),
-                epoch.elapsed().as_millis() as u64,
-            )
-            .is_none()
+            || (!socket.returns
+                && remaining(
+                    authorization.lease.load(Ordering::Acquire),
+                    epoch.elapsed().as_millis() as u64,
+                )
+                .is_none())
         {
-            return Ok(false);
+            return Ok(None);
         }
         tokio::select! {
             _ = tick.tick() => {},
             message = socket.next() => {
                 let text = match message { Some(Ok(Message::Text(text))) if text.len() <= 65536 => text,
-                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue, _ => return Ok(false) };
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue, _ => return Ok(None) };
                 let body: Value = serde_json::from_str(&text)?;
                 match body["type"].as_str() {
-                    Some("viewer-resumed") => return Ok(body["generation"].as_u64() == Some(expected_generation) && expected_generation <= MAX_GENERATIONS && active.load(Ordering::Acquire) && Instant::now() < until),
-                    Some("ended") => return Ok(false),
+                    Some("viewer-resumed") => return Ok(body["generation"].as_u64().filter(|next| *next > last_generation && *next <= MAX_GENERATIONS && active.load(Ordering::Acquire) && Instant::now() < until)),
+                    Some("ended") => return Ok(None),
                     // Packets from the old transport cannot start capture.
                     // Nor can a question asked before the server knew that the viewer is gone; nothing is allowed here.
                     Some("candidate" | "answer" | "viewer-detached" | "permission-prompt" | "permission-commit" | "permission-dismiss") => {},
@@ -1544,6 +1728,7 @@ async fn media_cycle(
         None
     };
     let socket_generation = socket.viewer_generation.clone();
+    let returns = socket.returns;
     let permission_version = socket.permission_requests.clone();
     // Control ended because the viewer's line was lost; its session waits for it.
     let viewer_lost = Arc::new(AtomicBool::new(false));
@@ -1561,6 +1746,7 @@ async fn media_cycle(
         generation,
         end_session_on_input_loss,
         viewer_lost: viewer_lost.clone(),
+        returns,
         waits_for_unlock: false,
     };
     let mut input_worker = if grant.capability == "desktop:control" && control_allowed {
@@ -2057,7 +2243,7 @@ async fn media_cycle(
     // ends this connection so the viewer reconnects and receives the new layout, rather than mapping input wrongly.
     let layout_at_start = crate::capture::layout_snapshot();
     let mut layout_ticks: u32 = 0;
-    let result:Result<(),Error> = async {
+    let mut result:Result<(),Error> = async {
         let mut tick=tokio::time::interval(Duration::from_millis(100));
         let mut quality_tick=tokio::time::interval(Duration::from_millis(500));
         let mut quality_reports=0u32;
@@ -2323,13 +2509,20 @@ async fn media_cycle(
         } Ok(())
     }.await;
     // Whichever part noticed first, a connection that ended only for want of its viewer leaves the session waiting.
-    if result.is_ok()
-        && !detached
-        && viewer_lost.load(Ordering::Acquire)
+    // So does one that ended because this computer lost its own line, whatever failed first for want of a network.
+    let word = lease.load(Ordering::Acquire);
+    let line_lost = socket.returns
+        && (socket.viewer_generation.load(Ordering::Acquire) == u64::MAX
+            || (word != 0 && remaining(word, epoch.elapsed().as_millis() as u64).is_none()));
+    if !detached
         && session_active.load(Ordering::Acquire)
+        && (line_lost || (result.is_ok() && viewer_lost.load(Ordering::Acquire)))
     {
         lose_viewer(socket, generation).await?;
         detached = true;
+    }
+    if detached && line_lost {
+        result = Ok(());
     }
     drop(permission_prompt);
     indicator_control.store(false, Ordering::Release);
@@ -2794,13 +2987,13 @@ a=fingerprint:sha-256 {}
             120999,
             Some(Instant::now() + Duration::from_secs(20)),
             active.clone(),
-            epoch,
-            lease.clone(),
+            (epoch, lease.clone()),
             (
                 grant().id,
                 grant().ice_transport_policy,
                 Arc::new(std::sync::Mutex::new(grant().ice_servers)),
             ),
+            None,
         );
         // Reproduce a rebuild/cleanup that lasts longer than one lease. No
         // media consumer reads signaling, and no desktop or consent is opened.
@@ -2824,6 +3017,176 @@ a=fingerprint:sha-256 {}
                 .unwrap()
                 >= 3
         );
+    }
+
+    /// One line of a stand-in server: answers renewals, sends `first`, and hands back what else the computer said.
+    async fn serve(
+        listener: &tokio::net::TcpListener,
+        first: Vec<Value>,
+        hang_up_after: Option<u32>,
+    ) -> Vec<String> {
+        let (connection, _) = listener.accept().await.unwrap();
+        let mut peer = tokio_tungstenite::accept_async(connection).await.unwrap();
+        for body in first {
+            peer.send(Message::Text(body.to_string().into()))
+                .await
+                .unwrap();
+        }
+        let (mut said, mut renewed) = (Vec::new(), 0);
+        while let Some(Ok(message)) = peer.next().await {
+            let Message::Text(text) = message else { break };
+            let body: Value = serde_json::from_str(&text).unwrap();
+            if body["type"] != "renew" {
+                said.push(body["type"].as_str().unwrap().to_owned());
+                continue;
+            }
+            peer.send(Message::Text(json!({"type":"lease","nonce":body["nonce"],"maxAgeMs":MAX_AGE_MS,"expiresAtMillis":120999}).to_string().into())).await.unwrap();
+            renewed += 1;
+            if hang_up_after == Some(renewed) {
+                break;
+            }
+        }
+        said
+    }
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..400 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{what} did not happen within 8 seconds");
+    }
+
+    #[tokio::test]
+    async fn a_computer_that_lost_its_line_returns_to_the_same_session() {
+        // Real signaling sockets only: no consent dialog, capture or media.
+        for mode in ["returns", "refused", "stopped-while-away", "dropped"] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let release = Arc::new(tokio::sync::Notify::new());
+            let released = release.clone();
+            let server = tokio::spawn(async move {
+                assert!(serve(&listener, vec![], Some(1)).await.is_empty());
+                if mode == "refused" {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let (mut connection, _) = listener.accept().await.unwrap();
+                    let _ = connection.read(&mut [0; 4096]).await;
+                    let _ = connection
+                        .write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n")
+                        .await;
+                    let _ = connection.shutdown().await;
+                    return vec![];
+                }
+                released.notified().await;
+                if mode == "dropped" {
+                    // Takes the line and hangs up, again and again.
+                    let mut taken = Vec::new();
+                    while let Ok(Ok((connection, _))) =
+                        timeout(Duration::from_secs(6), listener.accept()).await
+                    {
+                        drop(tokio_tungstenite::accept_async(connection).await);
+                        taken.push("taken".to_owned());
+                    }
+                    return taken;
+                }
+                serve(
+                    &listener,
+                    vec![
+                        json!({"type":"viewer-detached"}),
+                        json!({"type":"joined","role":"machine","generation":1}),
+                        json!({"type":"viewer-resumed","generation":2}),
+                    ],
+                    None,
+                )
+                .await
+            });
+            let dial = Dial {
+                url: format!("ws://{address}"),
+                token: "a".repeat(43),
+                window: Duration::from_secs(if mode == "dropped" { 5 } else { 10 }),
+            };
+            let raw = dial.open().await.unwrap();
+            let active = Arc::new(AtomicBool::new(true));
+            let mut authorization = MediaAuthorization {
+                downloads: Arc::default(),
+                last_activity: Arc::new(AtomicU64::new(0)),
+                control_allowed: false,
+                indicator_control: Arc::new(AtomicBool::new(false)),
+                files_allowed: false,
+                recording_allowed: false,
+                audio_allowed: false,
+                extras: Arc::default(),
+                tools: false,
+                epoch: Instant::now(),
+                lease: Arc::new(AtomicU64::new(0)),
+                ice: Arc::new(std::sync::Mutex::new(grant().ice_servers)),
+            };
+            let (mut socket, pump) = SignalSocket::start(
+                raw,
+                grant().expires_at_millis,
+                None,
+                active.clone(),
+                (authorization.epoch, authorization.lease.clone()),
+                (
+                    grant().id,
+                    grant().ice_transport_policy,
+                    authorization.ice.clone(),
+                ),
+                Some(dial),
+            );
+            let away = socket.away.clone();
+            until("the loss", || away.load(Ordering::Acquire)).await;
+            // The old viewer connection serves nothing any more.
+            assert_eq!(socket.viewer_generation.load(Ordering::Acquire), u64::MAX);
+            if mode == "stopped-while-away" {
+                active.store(false, Ordering::Release);
+            }
+            release.notify_one();
+            let resumed = timeout(
+                Duration::from_secs(8),
+                wait_for_viewer(
+                    &mut socket,
+                    &grant(),
+                    None,
+                    active.clone(),
+                    &mut authorization,
+                    0,
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(resumed, (mode == "returns").then_some(2), "{mode}");
+            assert_eq!(active.load(Ordering::Acquire), mode == "returns", "{mode}");
+            if mode == "returns" {
+                let lease = authorization.lease.clone();
+                until("a fresh word from the server", || {
+                    lease.load(Ordering::Acquire) != 0
+                })
+                .await;
+                active.store(false, Ordering::Release);
+            }
+            timeout(Duration::from_secs(8), pump)
+                .await
+                .unwrap()
+                .unwrap();
+            if mode == "dropped" {
+                let taken = server.await.unwrap().len();
+                assert!((2..=4).contains(&taken), "asked {taken} times in 5 seconds");
+                continue;
+            }
+            // However it ended here, a server that would wait is told.
+            let said = timeout(Duration::from_secs(2), server)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                said.last().map(String::as_str),
+                (mode != "refused").then_some("stop"),
+                "{mode}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2882,13 +3245,13 @@ a=fingerprint:sha-256 {}
                 120999,
                 (!unlimited).then_some(Instant::now() + Duration::from_secs(20)),
                 active.clone(),
-                Instant::now(),
-                lease.clone(),
+                (Instant::now(), lease.clone()),
                 (
                     grant().id,
                     grant().ice_transport_policy,
                     Arc::new(std::sync::Mutex::new(grant().ice_servers)),
                 ),
+                None,
             );
             timeout(Duration::from_secs(4), pump)
                 .await
@@ -3093,13 +3456,13 @@ a=fingerprint:sha-256 {}
                 grant().expires_at_millis,
                 Some(deadline),
                 active.clone(),
-                authorization.epoch,
-                authorization.lease.clone(),
+                (authorization.epoch, authorization.lease.clone()),
                 (
                     grant().id,
                     grant().ice_transport_policy,
                     authorization.ice.clone(),
                 ),
+                None,
             );
             let resumed = timeout(
                 Duration::from_secs(1),
@@ -3109,13 +3472,13 @@ a=fingerprint:sha-256 {}
                     Some(deadline),
                     active,
                     &mut authorization,
-                    1,
+                    0,
                 ),
             )
             .await
             .unwrap()
             .unwrap();
-            assert_eq!(resumed, mode == "resume", "{mode}");
+            assert_eq!(resumed, (mode == "resume").then_some(1), "{mode}");
             let _ = socket.close(None).await;
             let _ = timeout(Duration::from_secs(1), pump).await.unwrap();
             timeout(Duration::from_secs(1), server)
