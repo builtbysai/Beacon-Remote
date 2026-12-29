@@ -15,6 +15,8 @@ pub mod encoder;
 #[cfg(windows)]
 pub mod folder_wire;
 #[cfg(windows)]
+pub mod keyframe_requests;
+#[cfg(windows)]
 pub mod own_windows;
 pub mod peripheral_forward;
 pub mod peripheral_policy;

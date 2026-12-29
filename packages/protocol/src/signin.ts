@@ -202,10 +202,12 @@ export const signinPromptProof = z
       .nullable(),
   })
   .strict();
+/** An ordinary program's question is told in the same shape by the owner's own app, under its own key and purpose. */
 export function signinPromptMessage(
   b: z.infer<typeof signinPromptProof>,
+  purpose: "signin-prompt" | "program-question" = "signin-prompt",
 ): string {
-  return `beacon-remote:signin-prompt:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${
+  return `beacon-remote:${purpose}:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${
     b.prompt
       ? `${b.prompt.id}\n${b.prompt.program}\n${b.prompt.publisher}`
       : "none"

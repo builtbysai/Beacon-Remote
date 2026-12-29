@@ -117,6 +117,7 @@ try {
     ],
     computer_prompts: [
       "id",
+      "kind",
       "machine_id",
       "program",
       "publisher",

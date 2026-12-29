@@ -225,45 +225,30 @@ pub struct Rest {
     version: Option<u64>,
     changed: Instant,
     sent: Instant,
-    keyframe: Instant,
-}
-#[derive(Debug, PartialEq, Eq)]
-pub enum Turn {
-    Wait,
-    Send,
-    /// Few pictures also means few of the encoder's own keyframes, which it counts in pictures.
-    SendKeyframe,
 }
 impl Rest {
     const AFTER: Duration = Duration::from_secs(2);
     const INTERVAL: Duration = Duration::from_millis(200);
-    const KEYFRAME: Duration = Duration::from_secs(4);
 
     pub fn new(now: Instant) -> Self {
         Self {
             version: None,
             changed: now,
             sent: now,
-            keyframe: now,
         }
     }
-    /// `version` counts what the capture has delivered.
-    pub fn turn(&mut self, version: u64, now: Instant) -> Turn {
+    /// Whether to send a picture now. `version` counts the changes on the screen; `asked` is a viewer that lost the
+    /// picture and does not wait.
+    pub fn send(&mut self, version: u64, asked: bool, now: Instant) -> bool {
         if self.version.replace(version) != Some(version) {
             self.changed = now;
         }
         let still = now.duration_since(self.changed) >= Self::AFTER;
-        if still && now.duration_since(self.sent) < Self::INTERVAL {
-            return Turn::Wait;
+        if still && !asked && now.duration_since(self.sent) < Self::INTERVAL {
+            return false;
         }
         self.sent = now;
-        if !still {
-            self.keyframe = now;
-        } else if now.duration_since(self.keyframe) >= Self::KEYFRAME {
-            self.keyframe = now;
-            return Turn::SendKeyframe;
-        }
-        Turn::Send
+        true
     }
 }
 
@@ -396,21 +381,17 @@ mod tests {
         let at = |ms| start + Duration::from_millis(ms);
         let mut rest = Rest::new(start);
         for ms in (0..2000).step_by(33) {
-            assert_eq!(rest.turn(7, at(ms)), Turn::Send, "still getting sharper");
+            assert!(rest.send(7, false, at(ms)), "still getting sharper");
         }
-        let turns: Vec<_> = (2000..8000)
+        let sent = (2000..8000)
             .step_by(10)
-            .map(|ms| rest.turn(7, at(ms)))
-            .filter(|turn| *turn != Turn::Wait)
-            .collect();
-        assert!((28..=31).contains(&turns.len()), "{}", turns.len());
-        assert_eq!(
-            turns.iter().filter(|t| **t == Turn::SendKeyframe).count(),
-            1
-        );
+            .filter(|ms| rest.send(7, false, at(*ms)))
+            .count();
+        assert!((28..=31).contains(&sent), "{sent}");
         // In the middle of a rest.
-        assert_eq!(rest.turn(7, at(8001)), Turn::Wait);
-        assert_eq!(rest.turn(8, at(8002)), Turn::Send);
-        assert_eq!(rest.turn(8, at(8035)), Turn::Send);
+        assert!(!rest.send(7, false, at(8001)));
+        assert!(rest.send(7, true, at(8002)), "the viewer lost it");
+        assert!(rest.send(8, false, at(8003)), "a change");
+        assert!(rest.send(8, false, at(8035)));
     }
 }

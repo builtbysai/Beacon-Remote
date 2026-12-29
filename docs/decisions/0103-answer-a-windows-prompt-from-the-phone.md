@@ -29,13 +29,27 @@ read the alert goes out without it.
 ## What others learn
 
 The server keeps the computer, the program's name and the publisher line for a day, and that a prompt was up in the owner's
-activity. Never a picture, a path or the answer. Google's push says only "ask the server" ([0091](0091-phone-push.md)); on a lock
+activity. A program's or a person's question is told the same way. Never a picture, a path or the answer. Google's push says only "ask the server" ([0091](0091-phone-push.md)); on a lock
 screen the alert names neither the computer nor the program.
+
+## Beacon's own question
+
+Somebody else who asks to connect to a computer that asks first is told the same way, eight seconds after asking: their
+address, and whether they want to see or also control. It goes once it is answered, withdrawn or two minutes old. The owner
+presses Allow or Decline in the computer's own window, over their own connection.
+
+## Questions of ordinary programs
+
+The owner's app tells of a message box that came up after the last key or mouse movement and has waited for a minute. Any
+input takes the alert down: somebody has seen it. Only windows with one to four buttons and nothing to type into or choose
+from count, so that file dialogs, settings and installers stay quiet. The server learns the program's name and the window's
+title, never what the box says; a title with a path stays on the computer. The report is signed with the computer's key and
+has a purpose of its own.
 
 ## Not yet
 
-Questions from ordinary programs, and Beacon's own on a computer set to ask first. A computer without unattended control
-cannot be answered from afar.
+A small picture of the question in the alert. Boxes that a program draws itself instead of using a Windows dialog, such as
+Explorer's "Replace or skip". A computer without unattended control cannot be answered from afar.
 
 ## Going back
 

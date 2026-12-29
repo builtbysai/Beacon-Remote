@@ -6,13 +6,14 @@ use crate::{
     broker_link::{cost, queue, read_frames, writer, Outgoing, Window},
     broker_wire::{Direction, Frame, Start, LANE_WINDOW, MAX_LANES, VIDEO_WINDOW},
     signin_media::{
-        configured_peer, hidden_name, is_keyframe_request, local_candidate, reveal, video_track,
-        AbortOnDrop, MAX_LOOKUPS, SSRC,
+        configured_peer, hidden_name, local_candidate, reveal, video_track, AbortOnDrop,
+        MAX_LOOKUPS, SSRC,
     },
     signin_relay::{lane_channel, own_channel, owner_permission},
     signin_signaling::{Binding, Candidate, Command, Credential, Event, Gate, SignInSignaling},
     HostError,
 };
+use beacon_remote_session::keyframe_requests::is_keyframe_request;
 use bytes::BytesMut;
 use rtc::media::Sample;
 use std::{

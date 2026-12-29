@@ -11,10 +11,15 @@ type Notification = {
   unread: boolean;
 };
 
-/** A Windows prompt that waits on a computer now (ADR 0103). */
+const ASKS = {
+  windows: "Windows asks for permission",
+  program: "A program asks something",
+  person: "Someone wants to connect",
+};
+/** What waits on a computer now (ADR 0103). */
 export type Prompt = {
   id: string;
-  kind: "windows" | "person";
+  kind: keyof typeof ASKS;
   machineId: string;
   name: string;
   program: string;
@@ -135,11 +140,7 @@ export function Notifications({
                 onAnswer(prompt.machineId);
               }}
             >
-              <strong>
-                {prompt.kind === "person"
-                  ? "Someone wants to connect"
-                  : "Windows asks for permission"}
-              </strong>
+              <strong>{ASKS[prompt.kind]}</strong>
               <span>{promptText(prompt)}</span>
               <span className="prompt-open">Connect to answer</span>
             </button>

@@ -1,6 +1,7 @@
 //! Bounded view-only media; desktop requires local consent and visible Stop.
 use crate::encoder::Encoder;
 use crate::renewal::{remaining, Renewals, MAX_AGE_MS};
+use beacon_remote_session::keyframe_requests::{is_keyframe_request, KeyframeRequests};
 use futures_util::{SinkExt, StreamExt};
 use rtc::{
     interceptor::Registry,
@@ -42,6 +43,8 @@ use webrtc::{
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+/// A lost picture is sent whole again at most this often.
+const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 // Peers replaced within one session; matches the server (ADR 0021).
 const MAX_GENERATIONS: u64 = 1024;
 #[derive(Clone, Deserialize)]
@@ -1362,7 +1365,10 @@ async fn media_cycle(
     if audio_allowed && desktop {
         engine.register_codec(audio_codec.clone(), RtpCodecKind::Audio)?;
     }
-    let registry = register_default_interceptors(Registry::new(), &mut engine)?;
+    let registry = register_default_interceptors(Registry::new(), &mut engine)?.with(
+        rtc::interceptor::Slot::from(14_000),
+        KeyframeRequests::default(),
+    );
     let config = RTCConfigurationBuilder::new()
         .with_ice_transport_policy(if grant.ice_transport_policy == "relay" {
             RTCIceTransportPolicy::Relay
@@ -1639,18 +1645,37 @@ async fn media_cycle(
         crate::adapt::TIERS[crate::adapt::START].fps,
     ));
     let worker_fps = video_fps.clone();
+    // A viewer that lost the picture asks for a whole one; without that none is sent but the first.
+    let keyframe_wanted = Arc::new(AtomicBool::new(false));
+    let worker_keyframe = keyframe_wanted.clone();
+    let requests = track.clone();
+    // Ends with this connection.
+    let mut keyframe_task = tokio::task::JoinSet::new();
+    keyframe_task.spawn(async move {
+        while let Some(event) = requests.poll().await {
+            if let webrtc::media_stream::track_local::TrackLocalEvent::OnRtcpPacket(packets) = event
+            {
+                if packets
+                    .iter()
+                    .any(|packet| is_keyframe_request(packet.as_ref()))
+                {
+                    keyframe_wanted.store(true, Ordering::Release);
+                }
+            }
+        }
+    });
     let worker = tokio::task::spawn_blocking(move || -> Result<(), Error> {
         // A graphics encoder at the doubled rate when the tier allows it, otherwise software at the tier's own rate.
         let open = |tier: crate::adapt::Tier| -> Result<(Encoder, u32), Error> {
             let fast = crate::adapt::encoded_fps(tier, true);
-            let encoder = Encoder::new(tier.width, tier.height, fast, tier.bitrate)?;
+            let encoder = Encoder::on_request(tier.width, tier.height, fast, tier.bitrate)?;
             let fps = crate::adapt::encoded_fps(tier, encoder.is_hardware());
             if fps == fast {
                 return Ok((encoder, fps));
             }
             drop(encoder);
             Ok((
-                Encoder::software(tier.width, tier.height, fps, tier.bitrate)?,
+                Encoder::software_on_request(tier.width, tier.height, fps, tier.bitrate)?,
                 fps,
             ))
         };
@@ -1689,6 +1714,7 @@ async fn media_cycle(
         // Where the host's share of the delay goes, summarised every 10 seconds (counts and milliseconds only).
         let mut timing = crate::adapt::FrameTiming::default();
         let mut rest = crate::adapt::Rest::new(Instant::now());
+        let mut keyframe_sent = None::<Instant>;
         while worker_active.load(Ordering::Acquire)
             && worker_session_active.load(Ordering::Acquire)
             && deadline.is_none_or(|end| Instant::now() < end)
@@ -1734,13 +1760,10 @@ async fn media_cycle(
             }
             backed_up = None;
             if let Some(screens) = &capture {
-                match rest.turn(screens.version(), Instant::now()) {
-                    crate::adapt::Turn::Wait => {
-                        std::thread::sleep(Duration::from_millis(8));
-                        continue;
-                    }
-                    crate::adapt::Turn::Send => {}
-                    crate::adapt::Turn::SendKeyframe => encoder.force_keyframe(),
+                let asked = worker_keyframe.load(Ordering::Acquire);
+                if !rest.send(screens.version(), asked, Instant::now()) {
+                    std::thread::sleep(Duration::from_millis(8));
+                    continue;
                 }
             }
             let started = Instant::now();
@@ -1781,6 +1804,13 @@ async fn media_cycle(
             {
                 break;
             }
+            if worker_keyframe.load(Ordering::Acquire)
+                && keyframe_sent.is_none_or(|at| at.elapsed() >= KEYFRAME_GAP)
+            {
+                worker_keyframe.store(false, Ordering::Release);
+                keyframe_sent = Some(Instant::now());
+                encoder.force_keyframe();
+            }
             let encode_started = Instant::now();
             let encoded = match encoder.encode(&nv12, index) {
                 Ok(frames) => frames,
@@ -1788,7 +1818,8 @@ async fn media_cycle(
                     // A graphics driver that misbehaves mid-session must not end the session.
                     println!("Hardware encoder failed ({error}); switching to software.");
                     fps = crate::adapt::encoded_fps(tier, false);
-                    encoder = Encoder::software(tier.width, tier.height, fps, tier.bitrate)?;
+                    encoder =
+                        Encoder::software_on_request(tier.width, tier.height, fps, tier.bitrate)?;
                     worker_fps.store(fps, Ordering::Release);
                     index = 0;
                     continue;

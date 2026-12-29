@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS computer_prompts (
   seen_at timestamptz NOT NULL DEFAULT now(),
   closed_at timestamptz
 );
-CREATE UNIQUE INDEX IF NOT EXISTS computer_prompts_open ON computer_prompts(machine_id) WHERE closed_at IS NULL;
+-- One open at a time: see 055, which allows one of each kind.
 ALTER TABLE phone_alerts ADD COLUMN IF NOT EXISTS prompts boolean NOT NULL DEFAULT false;
 -- The prompts this phone shows now, and those it was last knocked for.
 ALTER TABLE phone_alerts ADD COLUMN IF NOT EXISTS prompts_shown uuid[] NOT NULL DEFAULT '{}';

@@ -233,6 +233,8 @@ export function activityLabel(action: string) {
       return "Connection closed";
     case "windows.prompt.opened":
       return "Windows asked for permission";
+    case "program.question.opened":
+      return "A program asked something";
     case "signin.wake.requested":
       return "Password prompt brought up";
     case "signin.handoff.ready":

@@ -42,9 +42,9 @@ test(
     };
     const origin = "https://remote.example.test";
     let app: Awaited<ReturnType<typeof createApp>> | undefined;
-    const [endpoint, phone, outsider] = [1, 2, 3].map(() =>
+    const [endpoint, phone, outsider, app_] = [1, 2, 3, 4].map(() =>
       generateKeyPairSync("ed25519"),
-    ) as [Keys, Keys, Keys];
+    ) as [Keys, Keys, Keys, Keys];
     type Keys = { publicKey: KeyObject; privateKey: KeyObject };
     const raw = (key: Keys) =>
       key.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
@@ -127,7 +127,7 @@ test(
       }
       await pool.query(
         "INSERT INTO machines(id,account_id,name,public_key,phone,last_seen_at) VALUES ($1,$2,'Desk',$3,false,now()),($4,$2,'Phone',$5,true,now())",
-        [computer, account, randomBytes(32), handset, raw(phone)],
+        [computer, account, raw(app_), handset, raw(phone)],
       );
       await pool.query(
         "INSERT INTO machine_access(machine_id,mode,allow_control) VALUES ($1,'trusted',true)",
@@ -218,6 +218,52 @@ test(
       assert.deepEqual(knocks, [false]);
       assert.deepEqual([await onPhone(), await bell()], [[], []]);
 
+      // An ordinary program's question, told by the owner's app: next to Windows' own, and neither closes the other.
+      const question = async (
+        prompt: ReturnType<typeof ask> | null,
+        signer = app_,
+      ) => {
+        const body = {
+          version: 1 as const,
+          machineId: computer,
+          timestamp: Date.now(),
+          nonce: randomUUID(),
+          prompt,
+          signature: "",
+        };
+        body.signature = sign(
+          null,
+          Buffer.from(signinPromptMessage(body, "program-question")),
+          signer.privateKey,
+        ).toString("base64");
+        const answer = await app!.inject({
+          method: "POST",
+          url: "/api/agent/question",
+          payload: body,
+        });
+        await settle();
+        return answer.statusCode;
+      };
+      const asks = { ...ask(), program: "Notepad", publisher: "Save changes?" };
+      assert.equal(await question(asks, endpoint), 401, "another key");
+      await pool.query(
+        "UPDATE computer_prompts SET closed_at=now() WHERE closed_at IS NULL",
+      );
+      assert.equal(await question(asks), 200);
+      const prompt = ask();
+      assert.equal(await report(prompt), 200);
+      assert.deepEqual(
+        (await onPhone()).map(({ id }) => id),
+        [asks.id, prompt.id],
+      );
+      assert.equal(await report(null), 200);
+      assert.deepEqual(
+        (await bell()).map(({ id, publisher }) => [id, publisher]),
+        [[asks.id, "Save changes?"]],
+      );
+      assert.equal(await question(null), 200);
+      assert.deepEqual([await onPhone(), await bell()], [[], []]);
+
       // Somebody else who asks to connect: after a moment, until it is answered. The owner's own request is not news.
       const wants = async (who: string, age = "9 seconds") => {
         const id = randomUUID();
@@ -265,7 +311,7 @@ test(
         "SELECT count(*)::int AS n FROM audit_events WHERE machine_id=$1 AND action='windows.prompt.opened'",
         [computer],
       );
-      assert.equal(logged.rows[0].n, 4);
+      assert.equal(logged.rows[0].n, 5);
     } finally {
       await app?.close();
       await pool.end();

@@ -78,7 +78,7 @@ unsafe fn name_is(text: *const u16, name: &str) -> bool {
 }
 
 /// One line of at most `MOST` units, as the server takes it.
-fn line(text: &str) -> String {
+pub(crate) fn line(text: &str) -> String {
     let mut units = 0;
     text.chars()
         .filter(|c| !c.is_control())

@@ -34,6 +34,8 @@ pub mod network;
 mod power;
 #[cfg(windows)]
 pub mod question;
+#[cfg(all(windows, feature = "signin-media"))]
+mod questions;
 mod removal;
 #[cfg(windows)]
 mod sas_policy;
@@ -910,6 +912,14 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
     if let Some(folder) = beacon_remote_core::failures::user_folder() {
         crate::failures::keep_sending(server.clone(), folder, cancel.clone());
     }
+    #[cfg(feature = "signin-media")]
+    questions::watch(
+        client.clone(),
+        &server,
+        identity.machine_id.clone(),
+        key.clone(),
+        cancel.clone(),
+    )?;
     println!("Beacon Remote is reporting presence. No desktop capture or remote control is active. Ctrl+C stops this process.");
     while !cancel.load(Ordering::Acquire) {
         helpers.feature_relay();

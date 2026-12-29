@@ -391,6 +391,7 @@ export async function createApp(
     pool,
     signin.mediaEnabled,
     async (account) => push && promptPhones(pool, push, account),
+    signedByMachine,
   );
   registerSessionPeople(app, pool, accountOrGuest, sameOrigin, {
     controlEnabled: sessionRequests.controlEnabled,
