@@ -1,6 +1,6 @@
 # 0099: Saving to the person's own Google Drive
 
-Status: accepted December 28, 2026; built, off until the owner has done the steps below. The owner asked for an explicit
+Status: accepted December 28, 2026; built. On since December 29, after a real save by the owner. The owner asked for an explicit
 export of chosen files and cleaned reports, with the narrow permission only.
 
 ## Decision

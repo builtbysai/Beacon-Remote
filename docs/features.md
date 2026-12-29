@@ -102,11 +102,11 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 ## Built, not live
 
-| Feature                                             | Where                                     | Before it goes live                           |
-| --------------------------------------------------- | ----------------------------------------- | --------------------------------------------- |
-| Save files to the person's own Google Drive         | Live since December 28, switched off      | One real save with the owner's Google account |
-| Sandboxed network process (0069)                    | `agent/broker*.rs`, switched off          | A security review                             |
-| Administrator prompts for a person you allow (0097) | Built, `PERSON_ADMINISTRATOR_ENABLED` off | An independent security review                |
+| Feature                                             | Where                                     | Before it goes live            |
+| --------------------------------------------------- | ----------------------------------------- | ------------------------------ |
+| Save files to the person's own Google Drive         | Live, on since December 29                | A large file and a folder      |
+| Sandboxed network process (0069)                    | `agent/broker*.rs`, switched off          | A security review              |
+| Administrator prompts for a person you allow (0097) | Built, `PERSON_ADMINISTRATOR_ENABLED` off | An independent security review |
 
 ## Missing
 
