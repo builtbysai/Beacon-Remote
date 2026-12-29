@@ -34,15 +34,36 @@ pub struct Authority {
     pub viewer_generation: Arc<AtomicU64>,
     pub generation: u64,
     pub end_session_on_input_loss: bool,
+    /// Set when control ended only because the viewer is gone: the session waits for the same viewer (ADR 0021).
+    pub viewer_lost: Arc<AtomicBool>,
     /// The one console connection (ADR 0068) goes on through the lock screen, so its tools wait there and carry on once
     /// the owner's desktop is unlocked. Anywhere else, losing the desktop ends them.
     pub waits_for_unlock: bool,
 }
 impl Authority {
+    /// The end of control always stops the picture. The session goes on only when nothing but the viewer is missing.
     fn end_input(&self) {
         if self.end_session_on_input_loss {
-            self.session_active.store(false, Ordering::Release);
+            if !self.viewer_lost.load(Ordering::Acquire) {
+                self.session_active.store(false, Ordering::Release);
+            }
             self.peer_active.store(false, Ordering::Release);
+        }
+    }
+    /// Whether everything on this computer still stands: the approval, the server's word and a desktop in use.
+    fn only_viewer_missing(&self) -> bool {
+        self.session_active.load(Ordering::Acquire)
+            && self.deadline.is_none_or(|end| Instant::now() < end)
+            && remaining(
+                self.lease.load(Ordering::Acquire),
+                self.epoch.elapsed().as_millis() as u64,
+            )
+            .is_some()
+            && (crate::capture::desktop_receives_input() || crate::pause::at_prompt())
+    }
+    fn note_lost_viewer(&self) {
+        if self.only_viewer_missing() {
+            self.viewer_lost.store(true, Ordering::Release);
         }
     }
     /// Whether anything may be served now: the connection holds and the desktop is in use. For the one connection that
@@ -101,6 +122,7 @@ fn a_moment_without_renewal_stops_the_tools_but_does_not_end_them() {
         viewer_generation: Arc::new(AtomicU64::new(1)),
         generation: 1,
         end_session_on_input_loss: false,
+        viewer_lost: Arc::default(),
         waits_for_unlock,
     };
     let stalled = authority(5_000, true);
@@ -115,6 +137,47 @@ fn a_moment_without_renewal_stops_the_tools_but_does_not_end_them() {
     over.session_active.store(false, Ordering::Release);
     assert!(over.ended());
 }
+#[cfg(test)]
+#[test]
+fn only_a_lost_viewer_leaves_the_session_standing() {
+    let authority = |ends: bool| Authority {
+        last_activity: Arc::default(),
+        session: "test".into(),
+        display_id: None,
+        deadline: None,
+        epoch: Instant::now() - Duration::from_millis(10),
+        lease: Arc::new(AtomicU64::new(1)),
+        session_active: Arc::new(AtomicBool::new(true)),
+        peer_active: Arc::new(AtomicBool::new(true)),
+        connected: Arc::new(AtomicBool::new(false)),
+        viewer_generation: Arc::new(AtomicU64::new(1)),
+        generation: 1,
+        end_session_on_input_loss: ends,
+        viewer_lost: Arc::default(),
+        waits_for_unlock: false,
+    };
+    let session = |a: &Authority| a.session_active.load(Ordering::Acquire);
+    let picture = |a: &Authority| a.peer_active.load(Ordering::Acquire);
+    // The picture always stops with control; the approval stays only for a viewer that is gone.
+    let gone = authority(true);
+    gone.viewer_lost.store(true, Ordering::Release);
+    gone.end_input();
+    assert!(session(&gone) && !picture(&gone));
+    let broken = authority(true);
+    broken.end_input();
+    assert!(!session(&broken) && !picture(&broken));
+    // Stopped there, out of time, or without the server's word: never "only the viewer".
+    let stopped = authority(true);
+    stopped.session_active.store(false, Ordering::Release);
+    let mut late = authority(true);
+    late.deadline = Some(Instant::now() - Duration::from_millis(1));
+    let mut silent = authority(true);
+    silent.epoch = Instant::now() - Duration::from_secs(5);
+    for ended in [stopped, late, silent] {
+        ended.note_lost_viewer();
+        assert!(!ended.viewer_lost.load(Ordering::Acquire));
+    }
+}
 struct EndAuthority<'a>(&'a Authority);
 impl Drop for EndAuthority<'_> {
     fn drop(&mut self) {
@@ -124,8 +187,8 @@ impl Drop for EndAuthority<'_> {
 pub fn start(channel: Arc<dyn Channel>, authority: Authority) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let result = run(channel.clone(), &authority).await;
-        // Control has no transport-recovery authority. Cleanup is owned by run's
-        // ControlledDesktop drop; a lost peer always requires new local approval.
+        // Cleanup is owned by run's ControlledDesktop drop. A viewer whose line was lost may come back to the same
+        // approval while the server holds the session; every other end of control ends the session.
         authority.end_input();
         if !authority.end_session_on_input_loss {
             let _ = tokio::time::timeout(Duration::from_millis(500), channel.close()).await;
@@ -159,7 +222,7 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
             _ = tick.tick() => {
                 // Before channel opening allow ICE setup; after opening, any loss
                 // of input authority releases held state, without waiting for input.
-                if !authority.session_active.load(Ordering::Acquire) || !authority.peer_active.load(Ordering::Acquire) || authority.deadline.is_some_and(|end| Instant::now() >= end) || (opened && (authority.ended() || last_message.elapsed() >= Duration::from_secs(30))) { return Ok(()); }
+                if !authority.session_active.load(Ordering::Acquire) || !authority.peer_active.load(Ordering::Acquire) || authority.deadline.is_some_and(|end| Instant::now() >= end) || (opened && (authority.ended() || last_message.elapsed() >= Duration::from_secs(30))) { authority.note_lost_viewer(); return Ok(()); }
                 if opened && !quiet && last_message.elapsed() >= Duration::from_millis(1500) {
                     desktop.release_held();
                     quiet = true;
@@ -229,7 +292,7 @@ async fn run(channel: Arc<dyn Channel>, authority: &Authority) -> Result<(), ()>
                         tokio::time::timeout(Duration::from_millis(500), channel.send_text(&reply.to_string())).await.map_err(|_| ())?.map_err(|_| ())?;
                     }
                 }
-                Some(DataChannelEvent::OnClose | DataChannelEvent::OnError) | None => return Ok(()),
+                Some(DataChannelEvent::OnClose | DataChannelEvent::OnError) | None => { authority.note_lost_viewer(); return Ok(()); }
                 _ => {},
             }
         }

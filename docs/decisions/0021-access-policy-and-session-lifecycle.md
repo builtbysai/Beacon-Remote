@@ -38,7 +38,7 @@ the limits without weakening the protections.
 ## Approval
 
 - `local`: the person at the computer chooses Allow (the existing consent window). A request left unanswered ends after
-  120 s. Once allowed, reconnects within the reconnect window do not ask again.
+  120 s. Once allowed, reconnects within the reconnect window do not ask again, with control too (built on December 29, 2026).
 - `policy`: only when the computer's policy is `trusted` and (for control) allows control. The server records
   `approval = policy` and the policy version. The native helper accepts that only when the computer's own local
   setting also says trusted access is on, so the server alone cannot create unattended access. Sharing stays visible:

@@ -58,6 +58,8 @@ type Entry = {
   frameWindow: number;
   pendingFrames: number;
   resumable?: boolean;
+  // Control was asked for and not allowed: a viewer that comes back is told so again.
+  watching?: boolean;
   // The host said that it comes back to this same session after losing its connection.
   reattaches?: boolean;
   // The app that served this session was started again: its next run is offered the session, and says anew
@@ -1889,6 +1891,7 @@ export async function registerSessions(
               }
               live.resumable = body.accepted && body.resumable === true;
               live.reattaches = live.resumable && body.reattaches === true;
+              live.watching = body.control === false;
               toViewer(live, {
                 type: "consent",
                 accepted: body.accepted,
@@ -1968,7 +1971,12 @@ export async function registerSessions(
         for (const message of queued) send(socket, message);
       }
       if (resuming) {
-        send(socket, { type: "consent", accepted: true, resumable: true });
+        send(socket, {
+          type: "consent",
+          accepted: true,
+          resumable: true,
+          ...(live.watching ? { control: false } : {}),
+        });
         send(live.machine, {
           type: "viewer-resumed",
           generation: live.generation,

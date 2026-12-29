@@ -1322,6 +1322,19 @@ impl SignalSocket {
     }
 }
 
+/// The viewer's line is gone, though the server may not know yet. A viewer that still hears it starts a new connection
+/// at once; one that does not does so when its own line is back.
+async fn lose_viewer(socket: &mut SignalSocket, generation: u64) -> Result<(), Error> {
+    println!("The viewer's connection was lost; waiting for it to come back.");
+    let retry = json!({"type":"retry","generation":generation}).to_string();
+    timeout(
+        Duration::from_millis(500),
+        socket.send(Message::Text(retry.into())),
+    )
+    .await??;
+    Ok(())
+}
+
 // Capture is fully stopped while waiting; only the original visible local
 // approval survives a bounded browser reload. Stop/lock/expiry still terminate.
 async fn wait_for_viewer(
@@ -1359,7 +1372,8 @@ async fn wait_for_viewer(
                     Some("viewer-resumed") => return Ok(body["generation"].as_u64() == Some(expected_generation) && expected_generation <= MAX_GENERATIONS && active.load(Ordering::Acquire) && Instant::now() < until),
                     Some("ended") => return Ok(false),
                     // Packets from the old transport cannot start capture.
-                    Some("candidate" | "answer" | "viewer-detached") => {},
+                    // Nor can a question asked before the server knew that the viewer is gone; nothing is allowed here.
+                    Some("candidate" | "answer" | "viewer-detached" | "permission-prompt" | "permission-commit" | "permission-dismiss") => {},
                     _ => return Err("Unexpected recovery signaling".into()),
                 }
             }
@@ -1531,6 +1545,8 @@ async fn media_cycle(
     };
     let socket_generation = socket.viewer_generation.clone();
     let permission_version = socket.permission_requests.clone();
+    // Control ended because the viewer's line was lost; its session waits for it.
+    let viewer_lost = Arc::new(AtomicBool::new(false));
     let input_authority = |end_session_on_input_loss| crate::input_transport::Authority {
         last_activity: authorization.last_activity.clone(),
         session: grant.id.clone(),
@@ -1544,6 +1560,7 @@ async fn media_cycle(
         viewer_generation: socket_generation.clone(),
         generation,
         end_session_on_input_loss,
+        viewer_lost: viewer_lost.clone(),
         waits_for_unlock: false,
     };
     let mut input_worker = if grant.capability == "desktop:control" && control_allowed {
@@ -2107,6 +2124,7 @@ async fn media_cycle(
                         if let (Some(before), Some(now)) = (&layout_at_start, crate::capture::layout_snapshot()) {
                             if !beacon_remote_session::display_layout::diff(before, &now).is_empty() {
                                 println!("Display layout changed; ending this connection so the viewer reconnects with the new layout.");
+                                viewer_lost.store(true, Ordering::Release);
                                 break;
                             }
                         }
@@ -2153,7 +2171,10 @@ async fn media_cycle(
                     }
                     if disconnected.load(Ordering::Acquire) {
                         let lost = disconnected_at.get_or_insert_with(Instant::now);
-                        if lost.elapsed() >= Duration::from_secs(3) {break;}
+                        if lost.elapsed() >= Duration::from_secs(3) {
+                            viewer_lost.store(true, Ordering::Release);
+                            break;
+                        }
                     } else {
                         disconnected_at = None;
                     }
@@ -2301,6 +2322,15 @@ async fn media_cycle(
             }
         } Ok(())
     }.await;
+    // Whichever part noticed first, a connection that ended only for want of its viewer leaves the session waiting.
+    if result.is_ok()
+        && !detached
+        && viewer_lost.load(Ordering::Acquire)
+        && session_active.load(Ordering::Acquire)
+    {
+        lose_viewer(socket, generation).await?;
+        detached = true;
+    }
     drop(permission_prompt);
     indicator_control.store(false, Ordering::Release);
     active.store(false, Ordering::Release);
