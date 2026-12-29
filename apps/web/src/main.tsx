@@ -709,10 +709,13 @@ function App() {
   function answerPrompt(machineId: string) {
     const machine = machines?.find((item) => item.id === machineId);
     if (machine) void connect(machine);
+    else setError("That computer is no longer in your account.");
   }
   // From a phone's alert. Only a prompt that still waits opens a connection; the link by itself opens nothing.
+  // It waits for the devices and for what this site allows: without those, Connect would pick the wrong way in.
+  const ready = signedIn && mediaEnabled && machines !== null;
   useEffect(() => {
-    if (!asked || !signedIn) return;
+    if (!asked || !ready) return;
     setAsked(null);
     window.history.replaceState(null, "", "#computers");
     api<{ prompts: Prompt[] }>("notifications")
@@ -722,7 +725,7 @@ function App() {
         else setError("That prompt was answered or has closed.");
       })
       .catch(() => setError("Could not open that prompt. Please try again."));
-  }, [signedIn, asked]);
+  }, [ready, asked]);
 
   /**
    * The one Connect action (review R02): the person picks a computer, Beacon picks the way in. At the Windows lock or
