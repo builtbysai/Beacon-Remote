@@ -1,7 +1,7 @@
 use beacon_remote_agent::{
     forget_identity, is_paired, newer_version_page, open_in_browser, pair, pair_in_browser,
     pair_link::pairing_link,
-    paired_server,
+    paired_address, paired_server,
     session_hub::{self, View},
     HostStatus,
 };
@@ -94,6 +94,8 @@ struct App {
     leaving: Cell<bool>,
     /// The server refused this computer's key: removed from the account, or the clock is wrong.
     refused: Cell<bool>,
+    // Where this computer is added next: the server it was removed from, or the usual one.
+    server: RefCell<String>,
     newer: RefCell<Option<String>>,
 }
 
@@ -170,6 +172,7 @@ impl App {
             alive: Cell::new(Instant::now()),
             leaving: Cell::new(false),
             refused: Cell::new(false),
+            server: RefCell::new(SERVER.into()),
             newer: RefCell::default(),
         });
         // While the screen is shared, the window with Stop cannot be put away, only made small.
@@ -509,8 +512,12 @@ impl App {
     fn setup(self: &Rc<Self>, content: &gtk::Box, problem: &str) {
         content.append(&line("Add this computer", "title"));
         let name = name_box(content);
-        let server = gtk::Entry::builder().text(SERVER).build();
-        let other = gtk::Expander::builder().label("Your own server").build();
+        let address = self.server.borrow().clone();
+        let server = gtk::Entry::builder().text(&address).build();
+        let other = gtk::Expander::builder()
+            .label("Your own server")
+            .expanded(address != SERVER)
+            .build();
         other.set_child(Some(&server));
         content.append(&other);
         if !problem.is_empty() {
@@ -537,7 +544,10 @@ impl App {
         }
         if self.refused.get() {
             let app = self.clone();
-            content.append(&button("Add it again", "", move || {
+            content.append(&button("Add it again", "main", move || {
+                if let Some(address) = paired_address() {
+                    app.server.replace(address.trim_end_matches('/').into());
+                }
                 let problem = forget_identity()
                     .err()
                     .map(|error| error.to_string())
@@ -554,7 +564,12 @@ impl App {
         let running = self.running.borrow().is_some();
         content.append(&button(
             if running { "Go offline" } else { "Go online" },
-            if running { "" } else { "main" },
+            // Refused by the server, going online only fails again.
+            if running || self.refused.get() {
+                ""
+            } else {
+                "main"
+            },
             move || {
                 if running {
                     app.go_offline();
