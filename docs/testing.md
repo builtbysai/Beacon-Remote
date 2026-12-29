@@ -77,6 +77,11 @@ Different setups: do not compare the numbers with each other.
 - **December 29, the first session after setup, virtual phone (Android 16, test build):** the app asked for sound and for smooth video at once, and answering
   both after somebody was let in ended that session: Android allows one capture at a time. Now one question follows the other, and neither starts
   a capture while a session allowed by hand runs. Freshly paired and tried both ways: the session stays. The signed app of release `b1781249` updates over the one before and opens.
+- **December 29, a computer's own network gone, Linux app (virtual), let in by hand with control and files:** 10 and 40 s: the session ended after 3 s; now it is back
+  about 2 s after the network, without a second Allow, and the page says "Waiting for" and the computer's name. A 30 MB file cut that way went on and arrived with an
+  equal checksum; typing works after the return. Stop pressed without a network works at once, and the site says so once it is back. The program killed outright: the
+  session ends after 17 s. Gone for more than two minutes: over on both sides. Windows shares this code: its own tests (return, refused, stopped while away) pass, the run on the virtual PC waits for its
+  network card. Not run: a real computer, the connection to the sign-in screen.
 - **December 29, old access after a removal, virtual phone (Android 16, test build), during a session let in by hand:** removed on the site while connected, and
   removed while the phone had no network. The session was over 18 to 27 ms after the removal, the capture stopped, and the returning phone was refused. Repaired: the phone
   then offered only "Go online", which cannot work, and once said "Available to connect"; it now says "Removed." and leads back to pairing. Not run: a real phone.

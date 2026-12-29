@@ -153,6 +153,7 @@ where
         generation: 1,
         end_session_on_input_loss: false,
         viewer_lost: Arc::default(),
+        returns: false,
         waits_for_unlock: true,
     };
     let drive_slot: crate::drive_transport::GrantSlot = Arc::new(std::sync::Mutex::new(
@@ -599,6 +600,7 @@ mod tests {
             generation: 1,
             end_session_on_input_loss: false,
             viewer_lost: Arc::default(),
+            returns: false,
             waits_for_unlock: true,
         };
         let served = [

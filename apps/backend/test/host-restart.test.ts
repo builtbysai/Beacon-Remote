@@ -115,7 +115,11 @@ test(
         assert.equal(answer.statusCode, 200);
         return answer.json().sessions as { id: string; token: string }[];
       };
-      const open = async (run: string, reattaches: boolean) => {
+      const open = async (
+        run: string,
+        reattaches: boolean,
+        sameRunOnly?: boolean,
+      ) => {
         const created = await app.inject({
           method: "POST",
           url: `/api/machines/${id}/sessions`,
@@ -135,6 +139,7 @@ test(
           accepted: true,
           resumable: true,
           reattaches,
+          ...(sameRunOnly ? { sameRunOnly } : {}),
         });
         await viewer.got("consent");
         return { grant, viewer, host };
@@ -287,6 +292,47 @@ test(
           ]);
           await second.viewer.got("ended");
           assert.equal(await status(second.grant.id), "ended");
+        },
+      );
+
+      await t.test(
+        "a computer's program returns to its own session, its next run never",
+        async () => {
+          for (const approval of ["local", "policy"] as const) {
+            const pc = await computer(approval);
+            const first = randomUUID();
+            const { grant, viewer, host } = await pc.open(first, true, true);
+            const back = () =>
+              connect(grant.id, "machine", {
+                authorization: `Bearer ${grant.token}`,
+              });
+            host.socket.terminate();
+            await viewer.got("host-away");
+            assert.deepEqual(await pc.beat(first), []);
+            const same = await back();
+            assert.equal((await same.got("joined")).generation, 1);
+            await viewer.closed;
+            assert.equal(await status(grant.id), "active");
+            // The app itself started again: nothing is offered to it, also not what its own policy allowed.
+            assert.deepEqual(await pc.beat(randomUUID()), []);
+            assert.equal(await status(grant.id), "ended");
+            await assert.rejects(back());
+          }
+          // Stop pressed without a line is heard as soon as there is one.
+          const pc = await computer("local");
+          const { grant, viewer, host } = await pc.open(
+            randomUUID(),
+            true,
+            true,
+          );
+          host.socket.terminate();
+          await viewer.got("host-away");
+          const late = await connect(grant.id, "machine", {
+            authorization: `Bearer ${grant.token}`,
+          });
+          late.send({ type: "stop" });
+          await late.closed;
+          assert.equal(await status(grant.id), "ended");
         },
       );
 

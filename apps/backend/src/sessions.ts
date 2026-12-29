@@ -62,6 +62,8 @@ type Entry = {
   watching?: boolean;
   // The host said that it comes back to this same session after losing its connection.
   reattaches?: boolean;
+  // Its next run cannot take the session over; without its process the session is over.
+  sameRunOnly?: boolean;
   // The app that served this session was started again: its next run is offered the session, and says anew
   // whether it accepts it (ADR 0086).
   handOver?: "offered" | "attached";
@@ -119,6 +121,9 @@ export function viewerAttachGraceOpen(createdAt: number, now: number) {
 // An unattended host whose own connection drops may re-attach this long before the session ends.
 // Capture and input stay stopped while it is detached (ADR 0086).
 const HOST_RECONNECT_MS = 120_000;
+// A computer's program that hung up without a word has either crashed or lost its line. A lost line is found again within
+// seconds, and nobody should wait two minutes for a crashed one. A line that fell silent gets the full time.
+const HOST_HUNG_UP_MS = 15_000;
 // An app that starts again this often within this time is failing, not returning.
 const MAX_HAND_OVERS = 3;
 const HAND_OVER_SPAN_MS = 60_000;
@@ -193,6 +198,8 @@ const signal = z.discriminatedUnion("type", [
       resumable: z.boolean().optional(),
       // The host returns to this session by itself after losing its connection. Left out: it does not.
       reattaches: z.boolean().optional(),
+      // Only the process that asked returns; the app's next run knows nothing of the session (Windows and Linux).
+      sameRunOnly: z.boolean().optional(),
       // False when the person at the computer approved viewing but not the control that was asked for.
       control: z.boolean().optional(),
     })
@@ -445,9 +452,9 @@ export async function registerSessions(
     entry.permissions.detach();
     send(entry.machine, { type: "viewer-detached" });
   }
-  function detachHost(entry: Entry) {
+  function detachHost(entry: Entry, wait = HOST_RECONNECT_MS) {
     entry.machine = undefined;
-    entry.machineDetachedUntil = performance.now() + HOST_RECONNECT_MS;
+    entry.machineDetachedUntil = performance.now() + wait;
     entry.permissions.detach();
     if (entry.handOver) entry.handOver = "offered";
     send(entry.viewer, { type: "host-away" });
@@ -1882,6 +1889,7 @@ export async function registerSessions(
               }
               live.resumable = body.accepted && body.resumable === true;
               live.reattaches = live.resumable && body.reattaches === true;
+              live.sameRunOnly = body.sameRunOnly === true;
               live.watching = body.control === false;
               toViewer(live, {
                 type: "consent",
@@ -1932,7 +1940,10 @@ export async function registerSessions(
         } else if (role === "machine" && live.machine !== socket) {
           // A replaced host socket closing is not the end of the session.
         } else if (hostMayReattach(live, socket)) {
-          detachHost(live);
+          detachHost(
+            live,
+            live.sameRunOnly ? HOST_HUNG_UP_MS : HOST_RECONNECT_MS,
+          );
         } else if (role !== "viewer" || live.viewer === socket) {
           hungUp();
         }
@@ -2047,7 +2058,11 @@ export async function registerSessions(
       const lately = (entry.handedOver ?? []).filter(
         (at) => performance.now() - at < HAND_OVER_SPAN_MS,
       );
-      if (row.approval !== "policy" || lately.length >= MAX_HAND_OVERS) {
+      if (
+        row.approval !== "policy" ||
+        entry.sameRunOnly ||
+        lately.length >= MAX_HAND_OVERS
+      ) {
         await finish(row.id);
         continue;
       }
