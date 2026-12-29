@@ -960,6 +960,15 @@ impl Worker {
             && self.console_ok()
             && unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } == WAIT_TIMEOUT
     }
+    /// `media_ready`, asking the worker again when its last answer is too old. On a busy computer a pass of the service
+    /// can take longer than an answer counts, and "not ready" ends the viewer's connection.
+    pub(crate) fn media_ready_now(&mut self) -> bool {
+        if !fresh_ready(self.last_ready, Instant::now()) {
+            // A failure leaves it not ready; the service's next pass ends the worker for it.
+            let _ = self.probe();
+        }
+        self.media_ready()
+    }
     pub(crate) fn retire_for_handoff(&mut self) -> Option<RetiredLease> {
         if self.retired || self.disable_requested() || self.revoke.requested() {
             self.retire_detail = format!(

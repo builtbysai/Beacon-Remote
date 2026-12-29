@@ -2257,7 +2257,8 @@ fn run_service() -> Result<(), HostError> {
                     }
                     let active_instance = worker
                         .as_ref()
-                        .map_or(instance.as_str(), |active| active.instance.as_str());
+                        .map_or(instance.as_str(), |active| active.instance.as_str())
+                        .to_owned();
                     if let Some(active) = worker.as_ref() {
                         // A continuing worker on its owner's unlocked desktop (ADR 0068); otherwise the sign-in screen.
                         state = if active.continuing()
@@ -2280,12 +2281,15 @@ fn run_service() -> Result<(), HostError> {
                     let timestamp =
                         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
                     let nonce = uuid::Uuid::new_v4().to_string();
-                    let worker_public_key = worker.as_ref().map(|active| active.public_key());
+                    let worker_public_key =
+                        worker.as_ref().map(|active| active.public_key().to_owned());
                     // A fresh private probe is connection readiness, not physical
                     // capture/input acceptance. Default builds cannot report it.
-                    let worker_ready = worker.as_ref().is_some_and(|active| active.media_ready());
+                    let worker_ready = worker
+                        .as_mut()
+                        .is_some_and(|active| active.media_ready_now());
                     let readiness = if worker_ready { "ready" } else { "unavailable" };
-                    let message = format!("beacon-remote:signin-heartbeat:v2\n{machine}\n{timestamp}\n{nonce}\n{active_instance}\n{console}\n{state}\n{readiness}\n{}",worker_public_key.unwrap_or("off"));
+                    let message = format!("beacon-remote:signin-heartbeat:v2\n{machine}\n{timestamp}\n{nonce}\n{active_instance}\n{console}\n{state}\n{readiness}\n{}",worker_public_key.as_deref().unwrap_or("off"));
                     let response = http.post(server.join("/api/signin/heartbeat")?).json(&serde_json::json!({"version":1,"machineId":machine,"timestamp":timestamp,"nonce":nonce,
                     "instanceId":active_instance,"consoleSessionId":console,"state":state,"workerReady":worker_ready,"workerPublicKey":worker_public_key,"signature":STANDARD.encode(key.sign(message.as_bytes()).to_bytes())})).send();
                     acknowledged = false;
@@ -2329,7 +2333,7 @@ fn run_service() -> Result<(), HostError> {
                         refused = matches!(status.as_u16(), 401 | 403);
                     }
                     let note = format!(
-                        "heartbeat console {console} state {state} acknowledged {acknowledged} worker {} | {}",
+                        "heartbeat console {console} state {state} acknowledged {acknowledged} worker {} ready {worker_ready} | {}",
                         worker.is_some(),
                         crate::signin_worker::console_probe()
                     );
