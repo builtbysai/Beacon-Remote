@@ -33,7 +33,12 @@ class Identity(private val context: Context) {
     /** Whether the person wants this phone reachable; kept across restarts, cleared by Stop being available. */
     var wantsAvailable: Boolean
         get() = prefs.getBoolean("available", false)
-        set(value) = prefs.edit().putBoolean("available", value).apply()
+        set(value) = prefs.edit().putBoolean("available", value).apply { if (value) remove("removed") }.apply()
+
+    /** The server no longer accepts this phone: only pairing it again helps. Going online asks once more. */
+    var removed: Boolean
+        get() = prefs.getBoolean("removed", false)
+        set(value) = prefs.edit().putBoolean("removed", value).apply()
 
     /** Clipboard sharing with a viewer: "off", "button" (only when the viewer presses a button, the default) or "auto". */
     var clipboardMode: String

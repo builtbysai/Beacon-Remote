@@ -77,6 +77,9 @@ Different setups: do not compare the numbers with each other.
 - **December 29, the first session after setup, virtual phone (Android 16, test build):** the app asked for sound and for smooth video at once, and answering
   both after somebody was let in ended that session: Android allows one capture at a time. Now one question follows the other, and neither starts
   a capture while a session allowed by hand runs. Freshly paired and tried both ways: the session stays. The signed app of release `b1781249` updates over the one before and opens.
+- **December 29, old access after a removal, virtual phone (Android 16, test build), during a session let in by hand:** removed on the site while connected, and
+  removed while the phone had no network. The session was over 18 to 27 ms after the removal, the capture stopped, and the returning phone was refused. Repaired: the phone
+  then offered only "Go online", which cannot work, and once said "Available to connect"; it now says "Removed." and leads back to pairing. Not run: a real phone.
 - **December 29, the phone's own network gone, virtual phone (Android 16, test build), let in by hand:** the session ended at once; now it returns by
   itself within 3 s of the network after 5 to 20 s, also through Android's own change from mobile data to Wi-Fi. A 30 MB file cut that way arrived with an equal
   checksum; 1 GB was refused by name for want of space. Stop pressed without a network holds, and the site says so once it is back. The screen now says that

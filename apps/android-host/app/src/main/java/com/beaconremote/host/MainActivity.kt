@@ -533,7 +533,7 @@ class MainActivity : Activity() {
 
     // ---- Device tab --------------------------------------------------------------------------------------------
 
-    private fun friendlyStatus(): String = if (HostState.status == "Available") "Available to connect" else HostState.status
+    private fun friendlyStatus(): String = if (identity.removed && !HostState.sharing) "Removed from your account" else if (HostState.status == "Available") "Available to connect" else HostState.status
 
     private fun toggleAvailability() {
         if (identity.wantsAvailable) {
@@ -579,7 +579,7 @@ class MainActivity : Activity() {
             textSize = 15f
             typeface = HostUi.bold(context)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setTextColor(color(if (HostState.status == "Available" || HostState.watched) R.color.beacon_green else R.color.beacon_muted))
+            setTextColor(color(if ((HostState.status == "Available" && !identity.removed) || HostState.watched) R.color.beacon_green else R.color.beacon_muted))
         })
         head.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(head)
@@ -622,6 +622,7 @@ class MainActivity : Activity() {
         val sharing = HostState.sharing
         val paused = sharing && HostState.paused
         val offline = !sharing && !identity.wantsAvailable
+        val removed = offline && identity.removed
         val unattended = identity.unattended
         // Colour is content: brand blue while someone sees the screen (Stop is the action), sun while paused, mint when
         // private and reachable, plain tile when offline. The words always say the state too.
@@ -638,6 +639,7 @@ class MainActivity : Activity() {
             paused -> "Sharing paused."
             sharing && !HostState.watched -> "Waiting."
             sharing -> "Sharing your screen."
+            removed -> "Removed."
             offline -> "Offline."
             else -> "Not sharing."
         }
@@ -645,6 +647,7 @@ class MainActivity : Activity() {
             paused -> "The viewer sees no updates."
             sharing && !HostState.watched -> "Nobody sees your screen now."
             sharing -> if (HostState.controlling) "The viewer can see, touch and type." else "The viewer can see your screen."
+            removed -> "Pair this phone again to use it."
             offline -> "Not accepting connections."
             unattended -> "Your account connects without asking. Anyone else needs your approval."
             else -> "You approve each request here."
@@ -680,6 +683,11 @@ class MainActivity : Activity() {
             }.apply { tag = "session-stop" }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
             card.addView(actions)
         }
+        if (removed) card.addView(sessionButton("Pair again", onBlue = false, prominent = true) {
+            identity.clear()
+            AccessIntents.notice = null
+            render()
+        }.apply { tag = "pair-again" }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         return card
     }
 
@@ -1218,7 +1226,7 @@ class MainActivity : Activity() {
 
     /** Everything on a paired screen that can change by itself. When it changes the screen is drawn again. */
     private fun currentSignature(): String = listOf(
-        identity.paired, page, HostState.status, HostState.sharing, HostState.watched, HostState.paused, HostState.controlling, identity.wantsAvailable,
+        identity.paired, identity.removed, page, HostState.status, HostState.sharing, HostState.watched, HostState.paused, HostState.controlling, identity.wantsAvailable,
         identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, StandingScreen.active,
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         if (identity.paired) identity.name else "", notificationsReady(),
