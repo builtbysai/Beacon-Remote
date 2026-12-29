@@ -107,7 +107,7 @@ services:
 
   # Relays video when two computers cannot reach each other directly. Needs UDP 3478 and the relay range open.
   turn:
-    image: coturn/coturn:4.7.0-alpine
+    image: coturn/coturn:4.13.0@sha256:ad82d29a60c549878ca5a062220cab737518f56814b806fac5bcb4b366b7f974
     command: ["-c", "/etc/coturn/turnserver.conf"]
     volumes:
       - ./secrets/turnserver.conf:/etc/coturn/turnserver.conf:ro

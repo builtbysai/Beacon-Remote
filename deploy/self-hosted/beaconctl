@@ -27,6 +27,10 @@ if [ -f .env ] && ! grep -q '^REMOVAL_SIGNING_KEY=.' .env; then
   sed -i '/^REMOVAL_SIGNING_KEY=$/d' .env
   printf '\nREMOVAL_SIGNING_KEY=%s\n' "$(secret)" >> .env
 fi
+# The relay sets max-bps aside for every place, so the first settings allowed four places in all: half a session.
+if [ -f secrets/turnserver.conf ] && grep -q '^bps-capacity=16000000$' secrets/turnserver.conf; then
+  sed -i 's/^bps-capacity=16000000$/bps-capacity=160000000/; s/^total-quota=20$/total-quota=40/' secrets/turnserver.conf
+fi
 
 case "${1:-help}" in
   setup)
@@ -66,9 +70,9 @@ no-dtls
 no-cli
 no-multicast-peers
 stale-nonce=600
-total-quota=20
+total-quota=40
 user-quota=4
-bps-capacity=16000000
+bps-capacity=160000000
 max-bps=4000000
 denied-peer-ip=0.0.0.0-0.255.255.255
 denied-peer-ip=10.0.0.0-10.255.255.255
