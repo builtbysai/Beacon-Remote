@@ -70,6 +70,15 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 29, virtual PC with a software encoder, three viewers, `34415197` before and `bd936195` after:** still screen 217 %
+  of a core and 5.5 Mbit/s before, 54 to 90 % and 0.6 to 1.1 Mbit/s after (the owner alone: 27 %). Moving window 240 % before,
+  223 to 259 % after: unchanged.
+- **December 29, the same, 1 Mbit/s with 5 % loss and 100 ms more, moving window, `34415197` before and `a5114839` after:** the
+  owner's first 12 s went from 0.3 pictures a second with a round trip of 22 s to 20 with 0.22 s; a helper's from 2 with 11 s to
+  7 with 0.27 s. A good line and one of 10 Mbit/s: 22 to 23 a second, as before. The loss is the browser's own simulation.
+- **December 29, virtual PC and test phone, `bd936195`:** a program's message box on phone and bell 66 s after it came up; opened
+  from the bell, answered, gone from the phone within 1 s. Somebody asking to connect: on the phone after 17 s, gone 2 s after
+  they gave up, Allow pressed from the bell.
 - **December 28, baseline, virtual PC with a software encoder at 1080p, one viewer on the same PC, `220787d`:** Connect to picture
   1.66 s median, 1.85 s p95 (13 of 13). Keystroke to picture 87 ms median, 98 ms p95 (60 of 60). One core busy: 27 % on a
   still picture (70 % before this build), 8 % with only files, 3 % with nobody connected. Memory 157, 29 and 13 MB.

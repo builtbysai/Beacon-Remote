@@ -13,6 +13,8 @@ pub mod drive_wire;
 #[cfg(windows)]
 pub mod encoder;
 #[cfg(windows)]
+pub mod feedback;
+#[cfg(windows)]
 pub mod folder_wire;
 #[cfg(windows)]
 pub mod own_windows;

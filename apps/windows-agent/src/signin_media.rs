@@ -10,7 +10,11 @@ use crate::{
     signin_signaling::{Candidate, Command, Event, Ready, SignInSignaling},
     HostError,
 };
-use beacon_remote_session::{encoder::Encoder, pixels};
+use beacon_remote_session::{
+    encoder::Encoder,
+    feedback::{is_keyframe_request, Feedback, Path as ViewerPath},
+    pixels,
+};
 use rtc::{
     interceptor::Registry,
     media::Sample,
@@ -33,7 +37,7 @@ use std::{
     os::windows::io::AsRawHandle,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -352,71 +356,25 @@ const SEND_BUFFER: usize = 1024 * 1024;
 pub(crate) const MAX_LOOKUPS: usize = 4;
 /// How long before an unused connection ends the viewer is asked whether someone is still there.
 const IDLE_WARNING: Duration = Duration::from_secs(60);
+/// The way to the viewer of the connection that is open. The video loop runs on a thread of its own.
+static PATH: Mutex<Option<Arc<ViewerPath>>> = Mutex::new(None);
+fn path() -> Option<Arc<ViewerPath>> {
+    PATH.lock().ok()?.clone()
+}
+fn follow_path() -> Arc<ViewerPath> {
+    let path = ViewerPath::new(SSRC);
+    if let Ok(mut open) = PATH.lock() {
+        *open = Some(path.clone());
+    }
+    path
+}
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
-/// Marks the viewer's keyframe requests for this worker (inbound RTCP otherwise stops at the interceptors) and lets
-/// everything else through untouched. Last in the chain, so the NACK responder and reports still see all of it.
-#[derive(Default)]
-struct KeyframeRequests {
-    read: std::collections::VecDeque<rtc::interceptor::TaggedPacket>,
-    write: std::collections::VecDeque<rtc::interceptor::TaggedPacket>,
-}
-pub(crate) fn is_keyframe_request(packet: &dyn rtc::rtcp::Packet) -> bool {
-    let payload = packet.as_any();
-    payload.is::<rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication>()
-        || payload.is::<rtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest>()
-}
-impl rtc::sansio::Protocol<rtc::interceptor::TaggedPacket, rtc::interceptor::TaggedPacket, ()>
-    for KeyframeRequests
-{
-    type Rout = rtc::interceptor::TaggedPacket;
-    type Wout = rtc::interceptor::TaggedPacket;
-    type Eout = ();
-    type Error = rtc::shared::error::Error;
-    type Time = Instant;
-    fn handle_read(
-        &mut self,
-        mut message: rtc::interceptor::TaggedPacket,
-    ) -> Result<(), Self::Error> {
-        if let rtc::interceptor::Packet::Rtcp(packets) = &message.message.packet {
-            let requests: Vec<Box<dyn rtc::rtcp::Packet>> = packets
-                .iter()
-                .filter(|packet| is_keyframe_request(packet.as_ref()))
-                .cloned()
-                .collect();
-            if requests.is_empty() {
-                return Ok(());
-            }
-            message.message.packet = rtc::interceptor::Packet::Rtcp(requests);
-            message
-                .message
-                .add(rtc::interceptor::Attribute::DeliverToApplication);
-        }
-        self.read.push_back(message);
-        Ok(())
-    }
-    fn poll_read(&mut self) -> Option<Self::Rout> {
-        self.read.pop_front()
-    }
-    fn handle_write(&mut self, message: rtc::interceptor::TaggedPacket) -> Result<(), Self::Error> {
-        self.write.push_back(message);
-        Ok(())
-    }
-    fn poll_write(&mut self) -> Option<Self::Wout> {
-        self.write.pop_front()
-    }
-}
 /// Ends a background task when the connection it serves ends.
 pub(crate) struct AbortOnDrop(pub(crate) tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }
-}
-impl rtc::interceptor::Interceptor for KeyframeRequests {
-    fn bind_local_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
-    fn unbind_local_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
-    fn bind_remote_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
-    fn unbind_remote_stream(&mut self, _info: &rtc::interceptor::StreamInfo) {}
 }
 /// The input channel is open and its display message sent: the viewer has taken the input channel, so feature
 /// channels may follow (the viewer refuses a feature channel that arrives before it).
@@ -926,6 +884,11 @@ fn frames(
                 }
             }
         }
+        // The line is full: what is on its way arrives sooner if nothing more follows.
+        if path().is_some_and(|path| path.is_behind(Instant::now())) {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        }
         // Within a limit, a picture that weighed more than its time is paid for before the next one is taken.
         if rate_limit > 0 && budget.spent(Instant::now()) {
             thread::sleep(Duration::from_millis(5));
@@ -1039,13 +1002,18 @@ fn frames(
             && keyframe_sent.is_none_or(|at: Instant| at.elapsed() >= KEYFRAME_GAP)
         {
             KEYFRAME_WANTED.store(false, Ordering::Release);
-            keyframe_sent = Some(Instant::now());
-            encoder.force_keyframe();
-            keyframes_asked += 1;
-            if keyframes_asked.is_power_of_two() {
-                crate::signin_worker::trace(&format!(
-                    "video: keyframe sent on the viewer's request ({keyframes_asked} so far)"
-                ));
+            // Asked while the last one is still on its way: the viewer asks again if that does not help.
+            if keyframe_sent
+                .is_none_or(|at| path().is_none_or(|path| path.is_through(at, Instant::now())))
+            {
+                keyframe_sent = Some(Instant::now());
+                encoder.force_keyframe();
+                keyframes_asked += 1;
+                if keyframes_asked.is_power_of_two() {
+                    crate::signin_worker::trace(&format!(
+                        "video: keyframe sent on the viewer's request ({keyframes_asked} so far)"
+                    ));
+                }
             }
         }
         let encoding = Instant::now();
@@ -1364,7 +1332,7 @@ pub(crate) fn configured_peer(
     engine.register_codec(codec.clone(), RtpCodecKind::Video)?;
     let registry = register_default_interceptors(Registry::new(), &mut engine)?.with(
         rtc::interceptor::Slot::from(14_000),
-        KeyframeRequests::default(),
+        Feedback::new(follow_path()),
     );
     let ice: Vec<_> = ready
         .ice_servers
@@ -1741,6 +1709,7 @@ async fn peer(
                                 signaling.send(Command::Route{relayed:through})?;
                             }
                             if let Some(rate)=relay_rate.as_mut() {
+                                if let Some(carried)=path().and_then(|path|path.take_carried()) {rate.full(carried,Instant::now());}
                                 if let Ok(Some((loss,trip)))=timeout(Duration::from_millis(100),report(&sender)).await {rate.observe(loss,trip,Instant::now());}
                                 let limit=rate.limit();
                                 if RELAY_RATE.swap(limit,Ordering::AcqRel)!=limit {

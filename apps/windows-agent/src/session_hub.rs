@@ -16,7 +16,7 @@ use std::{
 };
 
 /// What the window should show right now.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct View {
     /// A request waiting for an answer, and when it was received.
     pub prompt: Option<(Prompt, Instant)>,

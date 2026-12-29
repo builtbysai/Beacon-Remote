@@ -221,6 +221,8 @@ pub fn list_displays() -> Result<(), Error> {
 struct FrameState {
     latest: Option<Snapshot>,
     frames: u64,
+    /// Counts the pictures that differ from the one before. Windows also delivers one when a program redrew the same.
+    version: u64,
     copy_time: Duration,
     first_frame_latency: Option<Duration>,
 }
@@ -296,10 +298,13 @@ impl GraphicsCaptureApiHandler for Handler {
             height,
             bgra: Vec::new(),
         });
-        latest.width = width;
-        latest.height = height;
-        latest.bgra.clear();
-        latest.bgra.extend_from_slice(pixels);
+        if (latest.width, latest.height) != (width, height) || latest.bgra != pixels {
+            latest.width = width;
+            latest.height = height;
+            latest.bgra.clear();
+            latest.bgra.extend_from_slice(pixels);
+            state.version += 1;
+        }
         state.frames += 1;
         state.copy_time += readback.elapsed();
         state
@@ -428,6 +433,14 @@ impl Screens {
             })
             .collect::<Result<Vec<_>, Error>>()?;
         Ok(Self { displays, desktop })
+    }
+
+    /// Counts the changes on the displays shown.
+    pub(crate) fn version(&self) -> u64 {
+        self.displays
+            .iter()
+            .filter_map(|(capture, _)| Some(capture.source.flags.state.lock().ok()?.version))
+            .sum()
     }
 
     /// Draws the newest picture into `nv12` of the given size. False while a display has not given its first one.

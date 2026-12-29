@@ -6,7 +6,7 @@ import { z } from "zod";
 import { NOTICES, type NoticeKind } from "./account-mail.js";
 import { askedFrom } from "./asked-from.js";
 import { nothingNew } from "./notifications.js";
-import { openPrompts } from "./prompts.js";
+import { type OpenPrompt, openPrompts, promptFields } from "./prompts.js";
 import type { Push } from "./push.js";
 
 type Category = "security" | "devices" | "people";
@@ -37,7 +37,7 @@ const waiting = `phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revok
         OR p.people AND n.kind=ANY($3::text[])))`;
 
 /**
- * The Windows prompts this phone should show now (ADR 0103). None on a computer its owner is connected to: they see it
+ * The prompts this phone should show now (ADR 0103). None on a computer its owner is connected to: they see it
  * there. The phone shows exactly these, so one that is answered or gone disappears from it.
  */
 const promptsFor = `ARRAY(SELECT q.id FROM ${openPrompts} WHERE c.account_id=m.account_id AND p.prompts AND NOT ${quiet}
@@ -190,15 +190,8 @@ export function registerPhoneAlerts(
           [machineId],
         )
       ).rows[0]?.shown;
-      const open = await pool.query<{
-        id: string;
-        machineId: string;
-        name: string;
-        program: string;
-        publisher: string;
-        at: Date;
-      }>(
-        `SELECT q.id,c.id AS "machineId",c.name,q.program,q.publisher,q.opened_at AS "at" FROM ${openPrompts}
+      const open = await pool.query<OpenPrompt>(
+        `SELECT ${promptFields} FROM ${openPrompts}
          WHERE q.id=ANY($1::uuid[]) ORDER BY q.opened_at`,
         [prompts ?? []],
       );

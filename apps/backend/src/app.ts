@@ -296,10 +296,10 @@ export async function createApp(
     if (push) void alertPhones(pool, push).catch(() => undefined);
   }, 60 * 1000);
   availabilityTimer.unref();
-  // A computer that fell silent, or its owner connecting, says nothing by itself.
+  // A computer that fell silent, somebody who asks to connect, or its owner connecting says nothing by itself.
   const promptTimer = setInterval(() => {
     if (push) void promptPhones(pool, push).catch(() => undefined);
-  }, 15 * 1000);
+  }, 5 * 1000);
   promptTimer.unref();
   app.addHook("onClose", async () => {
     clearInterval(availabilityTimer);
@@ -391,6 +391,7 @@ export async function createApp(
     pool,
     signin.mediaEnabled,
     async (account) => push && promptPhones(pool, push, account),
+    signedByMachine,
   );
   registerSessionPeople(app, pool, accountOrGuest, sameOrigin, {
     controlEnabled: sessionRequests.controlEnabled,

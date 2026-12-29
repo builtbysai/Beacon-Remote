@@ -14,7 +14,7 @@ const KINDS = [
   ["security", "Account security"],
   ["devices", "Devices added, offline, back or almost full"],
   ["people", "Someone connects to a device"],
-  ["prompts", "Windows asks for permission on a computer"],
+  ["prompts", "A computer asks something"],
 ] as const;
 
 const HOURS = Array.from({ length: 24 }, (_, hour) =>

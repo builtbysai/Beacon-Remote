@@ -195,6 +195,18 @@ impl Controller {
         None
     }
 
+    /// The line was full and carried this much: straight to the best picture it can take, not one step at a time.
+    pub fn observe_full(&mut self, carried: u32, now: Instant) -> Option<Tier> {
+        let most = carried / 100 * 85;
+        let fits = TIERS
+            .iter()
+            .position(|tier| tier.bitrate <= most)
+            .unwrap_or(TIERS.len() - 1);
+        (fits > self.tier)
+            .then(|| self.move_to(fits, now))
+            .flatten()
+    }
+
     /// Encoding cost. `busy` is the average share of the frame interval spent converting and
     /// encoding. Above this the computer, not the network, is the limit, so quality steps down
     /// and the controller does not climb back into a tier it cannot sustain.
@@ -216,6 +228,39 @@ impl Controller {
         let scale = (f64::from(up.width) * f64::from(up.height) * f64::from(up.fps))
             / (f64::from(now.width) * f64::from(now.height) * f64::from(now.fps));
         busy * scale < 0.7
+    }
+}
+
+/// Spares a screen where nothing moves: a changed picture goes out at the frame rate, one that has not changed for two
+/// seconds five times a second. Until then it is repeated at the full rate, while it still gets sharper.
+pub struct Rest {
+    version: Option<u64>,
+    changed: Instant,
+    sent: Instant,
+}
+impl Rest {
+    const AFTER: Duration = Duration::from_secs(2);
+    const INTERVAL: Duration = Duration::from_millis(200);
+
+    pub fn new(now: Instant) -> Self {
+        Self {
+            version: None,
+            changed: now,
+            sent: now,
+        }
+    }
+    /// Whether to send a picture now. `version` counts the changes on the screen; `asked` is a viewer that lost the
+    /// picture and does not wait.
+    pub fn send(&mut self, version: u64, asked: bool, now: Instant) -> bool {
+        if self.version.replace(version) != Some(version) {
+            self.changed = now;
+        }
+        let still = now.duration_since(self.changed) >= Self::AFTER;
+        if still && !asked && now.duration_since(self.sent) < Self::INTERVAL {
+            return false;
+        }
+        self.sent = now;
+        true
     }
 }
 
@@ -340,5 +385,34 @@ mod tests {
         // 1280x720@20 busy 0.6 would be 0.6 * 1.5 = 0.9 of a frame at 720p30.
         assert!(!controller.may_upgrade_for_cost(0.6));
         assert!(controller.may_upgrade_for_cost(0.3));
+    }
+
+    #[test]
+    fn a_full_line_goes_straight_to_what_it_carries() {
+        let now = Instant::now();
+        let mut control = Controller::new(now);
+        assert_eq!(control.observe_full(8_000_000, now), None, "never up");
+        assert_eq!(control.observe_full(1_000_000, now), Some(TIERS[3]));
+        assert_eq!(control.observe_full(1_000_000, now), None);
+        assert_eq!(control.observe_full(10_000, now), Some(TIERS[4]));
+    }
+    #[test]
+    fn a_still_screen_is_sent_seldom_and_a_change_at_once() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut rest = Rest::new(start);
+        for ms in (0..2000).step_by(33) {
+            assert!(rest.send(7, false, at(ms)), "still getting sharper");
+        }
+        let sent = (2000..8000)
+            .step_by(10)
+            .filter(|ms| rest.send(7, false, at(*ms)))
+            .count();
+        assert!((28..=31).contains(&sent), "{sent}");
+        // In the middle of a rest.
+        assert!(!rest.send(7, false, at(8001)));
+        assert!(rest.send(7, true, at(8002)), "the viewer lost it");
+        assert!(rest.send(8, false, at(8003)), "a change");
+        assert!(rest.send(8, false, at(8035)));
     }
 }

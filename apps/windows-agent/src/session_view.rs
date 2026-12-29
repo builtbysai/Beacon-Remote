@@ -67,6 +67,7 @@ fn wide(value: &str) -> Vec<u16> {
 
 struct Page {
     palette: ui::Palette,
+    clocks: [Option<String>; 2],
     scale: f32,
     view: View,
     // What the person has ticked on the first request.
@@ -120,6 +121,7 @@ pub unsafe fn embed(parent: HWND, client: RECT, scale: f32) -> Result<HWND, io::
     RegisterClassW(&description);
     let page = Box::into_raw(Box::new(Page {
         palette: ui::palette(),
+        clocks: Default::default(),
         scale,
         view: session_hub::view(),
         control: false,
@@ -342,6 +344,31 @@ fn clock(milliseconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// The times on the page, as shown now: until a request declines by itself, and what is left of the session.
+fn clocks(view: &View) -> [Option<String>; 2] {
+    [
+        view.prompt
+            .as_ref()
+            .map(|prompt| clock(session_hub::time_left(prompt).as_millis() as u64)),
+        view.session
+            .as_ref()
+            .and_then(|session| session.remaining_ms.map(clock)),
+    ]
+}
+
+/// Whether anything but the times changed. Everybody who watches this screen pays for each redraw, so without a change
+/// there is none.
+fn differs(before: &View, now: &View) -> bool {
+    let timeless = |view: &View| {
+        let mut view = view.clone();
+        for state in view.session.iter_mut().chain(&mut view.people) {
+            state.remaining_ms = state.remaining_ms.map(|_| 0);
+        }
+        view
+    };
+    timeless(before) != timeless(now)
+}
+
 unsafe fn paint(window: HWND, page: &Page) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let hdc = BeginPaint(window, &mut ps);
@@ -449,14 +476,16 @@ unsafe fn paint(window: HWND, page: &Page) {
                 ui::Align::Left,
                 true,
             );
+            // Two or three names need the room down to the card.
+            let several = view.people.len() > 1;
             canvas.text(
                 &who(&view.people, &session.controller),
-                (86.0, 42.0, 406.0, 22.0),
-                13.0,
+                (86.0, 42.0, 406.0, if several { 48.0 } else { 22.0 }),
+                if several { 12.0 } else { 13.0 },
                 400,
                 p.muted,
                 ui::Align::Left,
-                true,
+                !several,
             );
             canvas.fill(28.0, 92.0, 464.0, 96.0, 16.0, p.surface);
             canvas.stroke(28.0, 92.0, 464.0, 96.0, 16.0, p.line, 1.0);
@@ -651,9 +680,18 @@ unsafe extern "system" fn procedure(
             return 1;
         }
         WM_TIMER => {
-            (*page).view = session_hub::view();
-            arrange(window, &mut *page);
-            InvalidateRect(window, null(), 0);
+            let view = session_hub::view();
+            let moved = differs(&(*page).view, &view);
+            let clocks = clocks(&view);
+            let ticked = clocks != (*page).clocks;
+            (*page).view = view;
+            (*page).clocks = clocks;
+            if moved {
+                arrange(window, &mut *page);
+            }
+            if moved || ticked {
+                InvalidateRect(window, null(), 0);
+            }
             return 0;
         }
         WM_COMMAND if (wparam >> 16) == BN_CLICKED as usize => {
@@ -766,6 +804,36 @@ mod preview {
             detail: "Allow mouse and keyboard for this connection".into(),
             deadline_ms: 120_000,
         }
+    }
+    #[test]
+    fn nothing_new_draws_nothing() {
+        let view = |ms, paused| {
+            let session = SessionState {
+                remaining_ms: Some(ms),
+                paused,
+                ..state()
+            };
+            View {
+                prompt: None,
+                people: vec![session.clone()],
+                session: Some(session),
+            }
+        };
+        let before = view(59_900, false);
+        assert!(!differs(&before, &view(58_900, false)));
+        assert_eq!(clocks(&before), clocks(&view(59_400, false)));
+        assert_ne!(clocks(&before), clocks(&view(58_900, false)));
+        assert!(differs(&before, &view(59_900, true)));
+        assert!(differs(&before, &View::default()));
+        // A request that waits counts down although nothing else about it changes.
+        let asked = |ago| View {
+            prompt: Some((
+                prompt(PromptKind::First),
+                Instant::now() - std::time::Duration::from_secs(ago),
+            )),
+            ..View::default()
+        };
+        assert_ne!(clocks(&asked(1)), clocks(&asked(3)));
     }
     #[test]
     fn everyone_connected_is_named_with_the_driver_first() {
@@ -891,6 +959,23 @@ mod preview {
                     prompt: None,
                     session: Some(state()),
                     people: Vec::new(),
+                },
+            );
+            let person = |name: &str, driving| SessionState {
+                controller: name.into(),
+                driving,
+                ..state()
+            };
+            shot(
+                &format!("{dir}/people.ppm"),
+                View {
+                    prompt: None,
+                    session: Some(state()),
+                    people: vec![
+                        person("somebody.with.a.long.name@example.test", true),
+                        person("another.person@example.test", false),
+                        person("third.person@example.test", false),
+                    ],
                 },
             );
             shot(
