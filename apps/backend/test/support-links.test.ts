@@ -73,7 +73,12 @@ test(
     const links = async () =>
       (
         await app.inject({ method: "GET", url: "/api/support-links", headers })
-      ).json().links as { id: string; state: string; machineId: string }[];
+      ).json().links as {
+        id: string;
+        state: string;
+        machineId: string;
+        identityKey: string | null;
+      }[];
     const tokenOf = (link: string) => link.slice(link.indexOf("=") + 1);
     try {
       // The link needs a signed-in technician and the web origin.
@@ -101,6 +106,7 @@ test(
         0,
       );
       assert.equal((await links())[0]!.state, "waiting");
+      assert.equal((await links())[0]!.identityKey, null);
 
       // The recipient sees who is asking before downloading anything.
       const preview = await app.inject({
@@ -138,6 +144,15 @@ test(
         404,
       );
       assert.equal((await links())[0]!.state, "offline");
+      // The key the helper compares is the one that claimed the link.
+      const stored = await pool.query<{ public_key: Buffer }>(
+        "SELECT public_key FROM machines WHERE id=$1",
+        [machine],
+      );
+      assert.equal(
+        (await links())[0]!.identityKey,
+        stored.rows[0]!.public_key.toString("base64url"),
+      );
 
       // It is a temporary computer: it can never raise its own access, and it is not a permanent machine.
       const timestamp = Date.now();

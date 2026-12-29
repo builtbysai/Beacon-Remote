@@ -3324,6 +3324,15 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             state.start();
         } else {
             ShowWindow(window, SW_SHOW);
+            // The installer's question named this code, and the person agreed to it there (ADR 0107).
+            let code = std::env::var("BEACON_SETUP_CODE")
+                .ok()
+                .filter(|code| first_run && !state.paired && !code.is_empty() && code.len() <= 16);
+            if let Some(code) = &code {
+                text(state.code, code);
+                state.manual = true;
+                state.controls();
+            }
             if state.paired || first_run {
                 state.start();
             }

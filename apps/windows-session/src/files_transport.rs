@@ -368,6 +368,7 @@ impl Outbound {
             }
             Control::Done { id } if *id == current => {
                 let name = self.name();
+                files::SENT_COUNT.fetch_add(1, Ordering::AcqRel);
                 self.finish(&format!("Sent {name}"));
             }
             Control::Failed { id, .. } if *id == current => {

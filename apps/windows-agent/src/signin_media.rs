@@ -352,8 +352,8 @@ const MAX_MESSAGE: u32 = 256 * 1024;
 const RECEIVE_BUFFER: u32 = 1024 * 1024;
 /// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
 const SEND_BUFFER: usize = 1024 * 1024;
-/// Hidden viewer addresses looked up per connection (a browser sends one or two).
-pub(crate) const MAX_LOOKUPS: usize = 4;
+use beacon_remote_session::local_name::look_up;
+pub(crate) use beacon_remote_session::local_name::{hidden_name, MAX_LOOKUPS};
 /// How long before an unused connection ends the viewer is asked whether someone is still there.
 const IDLE_WARNING: Duration = Duration::from_secs(60);
 /// The way to the viewer of the connection that is open. The video loop runs on a thread of its own.
@@ -453,45 +453,17 @@ pub(crate) fn local_candidate(
     }
     Ok(Some(candidate))
 }
-/// The random name a browser puts in place of its own local address ("<uuid>.local"), if `candidate` has one.
-pub(crate) fn hidden_name(candidate: &str) -> Option<&str> {
-    let name = candidate.split_whitespace().nth(4)?;
-    let id = name.strip_suffix(".local")?;
-    (id.len() == 36 && uuid::Uuid::try_parse(id).is_ok()).then_some(name)
-}
-/// `candidate` with `address` in place of its hidden name, if a viewer on this network could have that address.
-fn revealed(candidate: &str, address: std::net::IpAddr) -> Option<String> {
-    let name = hidden_name(candidate)?;
-    if address.is_loopback() || address.is_unspecified() || address.is_multicast() {
-        return None;
-    }
-    Some(candidate.replacen(name, &address.to_string(), 1))
-}
-/// Looks up a hidden name with Windows' own multicast DNS, which has its firewall rules and asks on every adapter (the
-/// WebRTC stack's own socket has neither). Without the address this computer cannot send to the viewer first, so its
-/// firewall drops the viewer's direct packets and two computers on one network connect through the internet.
+/// Sends `candidate` with the address behind its hidden name, once Windows has found it.
 pub(crate) async fn reveal(
     mut candidate: RTCIceCandidateInit,
     found: mpsc::Sender<RTCIceCandidateInit>,
 ) {
-    let Some(name) = hidden_name(&candidate.candidate).map(str::to_owned) else {
-        return;
-    };
-    let Ok(Ok(addresses)) =
-        timeout(Duration::from_secs(5), tokio::net::lookup_host((name, 9))).await
-    else {
-        crate::signin_worker::trace("viewer's local name: not on this network");
-        return;
-    };
-    // A browser's name stands for one address; take IPv4 first, as this connection's sockets are.
-    if let Some(address) = addresses
-        .map(|address| address.ip())
-        .find(|address| address.is_ipv4())
-        .and_then(|address| revealed(&candidate.candidate, address))
-    {
+    if let Some(address) = look_up(&candidate.candidate).await {
         crate::signin_worker::trace("viewer's local name: found on this network");
         candidate.candidate = address;
         let _ = found.send(candidate).await;
+    } else {
+        crate::signin_worker::trace("viewer's local name: not on this network");
     }
 }
 #[async_trait::async_trait]
@@ -2288,30 +2260,6 @@ mod tests {
         async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
             self.channels.try_send(channel).unwrap();
         }
-    }
-    #[test]
-    fn only_a_browsers_hidden_address_is_looked_up_and_replaced() {
-        let line = |address: &str| {
-            format!("candidate:1 1 udp 2113937151 {address} 63860 typ host generation 0 ufrag uyWe")
-        };
-        let hidden = line("034e559e-9108-499a-8caf-80db7205a3b1.local");
-        assert_eq!(
-            super::revealed(&hidden, "192.168.1.20".parse().unwrap()),
-            Some(line("192.168.1.20"))
-        );
-        for address in ["127.0.0.1", "0.0.0.0", "224.0.0.251"] {
-            assert_eq!(super::revealed(&hidden, address.parse().unwrap()), None);
-        }
-        for name in [
-            "192.168.1.20",
-            "printer.local",
-            "034e559e-9108-499a-8caf-80db7205a3b1.example.com",
-            "034e559e910849 9a8caf80db7205a3b1.local",
-            ".local",
-        ] {
-            assert_eq!(super::hidden_name(&line(name)), None, "{name}");
-        }
-        assert_eq!(super::hidden_name("candidate:1"), None);
     }
     #[test]
     fn a_frame_after_a_quiet_moment_is_followed_at_once_but_the_rate_holds() {

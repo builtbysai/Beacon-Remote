@@ -64,15 +64,15 @@ In this order. Effort: S up to a day, M a few days, L more.
 
 ### Adding a computer and helping somebody
 
-The owner's ideas of December 29, the most useful first. On the plan, not yet ordered to be built.
+The owner's ideas of December 29.
 
-| #   | Work                                                                            | What exists                                                                                                                | What is missing                                                                                                              |
-| --- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 14  | "Add to my account" with one click, no code, on a PC whose browser is signed in | One address with the code in it ([0088](decisions/0088-one-address-for-a-new-device.md))                                   | The app and the signed-in page find each other on the same PC; the page shows which computer it adds. Decision record        |
-| 15  | An installer from the account that adds the computer, once and within minutes   | The same address; a support link already carries its code in the file's name ([0038](decisions/0038-temporary-support.md)) | The same for a permanent computer. Whoever has the file could add their computer, so it is short-lived and the owner is told |
-| 16  | Support by link, with the person's code to compare on the helper's screen       | The link, nothing installed, everything removed at the end (0038)                                                          | The code on both screens before the first Allow                                                                              |
-| 17  | A new browser or phone approved once from a device already trusted              | Built for the owner's computers ([0078](decisions/0078-approve-each-browser.md))                                           | The same proof for people let in by hand, whom the server still names                                                        |
-| 18  | A short note to the person after a support session: what was opened and changed | The history of connections, for the owner ([0093](decisions/0093-history-that-stays.md))                                   | The note itself, without file names or screen contents. Decision record                                                      |
+| #   | Work                                                                            | What exists                                                                                                        | What is missing                                                       |
+| --- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| 14  | "Add to my account" with one click, no code, on a PC whose browser is signed in | Built: the app opens the page, which asks to add that computer by name ([0074](decisions/0074-setup-in-one-go.md)) | A real PC                                                             |
+| 15  | An installer from the account that adds the computer, once and within minutes   | Built: [0107](decisions/0107-an-installer-that-adds-the-computer.md)                                               | A real PC                                                             |
+| 16  | Support by link, with the person's code to compare on the helper's screen       | Built: [0106](decisions/0106-a-note-after-support.md)                                                              | A real support session                                                |
+| 17  | A new browser or phone approved once from a device already trusted              | Built for the owner's computers ([0078](decisions/0078-approve-each-browser.md))                                   | The same proof for people let in by hand, whom the server still names |
+| 18  | A short note to the person after a support session                              | Built: [0106](decisions/0106-a-note-after-support.md), on their computer only                                      | A real support session                                                |
 
 ## P2: research first, each with its own plan and cost
 

@@ -65,6 +65,11 @@ pub struct SessionState {
     pub recording_active: bool,
     /// A short note about a file in flight.
     pub note: String,
+    /// How many files have arrived whole in this connection, and how many went to the viewer.
+    #[serde(default)]
+    pub received: u32,
+    #[serde(default)]
+    pub sent: u32,
     /// Milliseconds left, or none when the session lasts until stopped.
     pub remaining_ms: Option<u64>,
 }

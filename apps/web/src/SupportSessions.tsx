@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { fromBase64url, supportKeyCode } from "@beacon-remote/protocol";
 import { api, ApiError } from "./api.js";
 import type { ViewGrant } from "./LiveView.js";
 import { SupportSessionPanel } from "./SupportSessionPanel.js";
@@ -12,6 +13,7 @@ type Link = {
   state: "waiting" | "connected" | "offline" | "ended" | "expired";
   endedBy: "technician" | "recipient" | "expired" | null;
   machineId: string | null;
+  identityKey: string | null;
   name: string | null;
   expiresAtMillis: number;
   untilMillis: number | null;
@@ -25,6 +27,54 @@ const STATE_TEXT: Record<Link["state"], string> = {
   ended: "Finished",
   expired: "Link expired unused",
 };
+
+// Whose code was compared already, for this tab. A person's computer has a new key for each link.
+const compared = {
+  has: (id: string) => sessionStorage.getItem(`support-code-${id}`) === "same",
+  add: (id: string) => sessionStorage.setItem(`support-code-${id}`, "same"),
+};
+
+/** Somebody else may have opened the link: the person reads the code in their window, and the helper compares. */
+function CompareCode({
+  identityKey,
+  busy,
+  onSame,
+  onDifferent,
+}: {
+  identityKey: string;
+  busy: boolean;
+  onSame: () => void;
+  onDifferent: () => void;
+}) {
+  const [code, setCode] = useState("");
+  useEffect(() => {
+    let live = true;
+    const key = fromBase64url(identityKey);
+    if (key)
+      void supportKeyCode(key).then((value) => {
+        if (live) setCode(value);
+      });
+    return () => {
+      live = false;
+    };
+  }, [identityKey]);
+  return (
+    <div className="support-code">
+      <p>
+        Ask them to read you the code in their window. Is it{" "}
+        <strong>{code || "…"}</strong>?
+      </p>
+      <span className="support-actions">
+        <button disabled={busy || !code} onClick={onSame}>
+          Same code
+        </button>
+        <button className="secondary" disabled={busy} onClick={onDifferent}>
+          Different, end support
+        </button>
+      </span>
+    </div>
+  );
+}
 
 // A technician's support queue (ADR 0038): make a one-use link, send it, and connect when the person has run it.
 export function SupportSessions({
@@ -44,6 +94,7 @@ export function SupportSessions({
   const [error, setError] = useState("");
   const [opened, setOpened] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [, setComparedNow] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -129,6 +180,8 @@ export function SupportSessions({
     }
   }
 
+  const sameCode = (link: Link) =>
+    link.machineId !== null && compared.has(link.machineId);
   const open = (links ?? []).filter(
     (link) => link.state !== "ended" && link.state !== "expired",
   );
@@ -210,7 +263,7 @@ export function SupportSessions({
                   </small>
                 </span>
                 <span className="support-actions">
-                  {link.state === "connected" && (
+                  {link.state === "connected" && sameCode(link) && (
                     <>
                       <button
                         className="secondary"
@@ -229,7 +282,7 @@ export function SupportSessions({
                       )}
                     </>
                   )}
-                  {link.machineId && (
+                  {link.machineId && sameCode(link) && (
                     <button
                       className="secondary"
                       onClick={() =>
@@ -247,6 +300,17 @@ export function SupportSessions({
                     {link.state === "waiting" ? "Cancel" : "End support"}
                   </button>
                 </span>
+                {link.identityKey && link.machineId && !sameCode(link) && (
+                  <CompareCode
+                    identityKey={link.identityKey}
+                    busy={busy}
+                    onSame={() => {
+                      compared.add(link.machineId!);
+                      setComparedNow((count) => count + 1);
+                    }}
+                    onDifferent={() => void end(link.id)}
+                  />
+                )}
                 {opened === link.id && link.machineId && (
                   <SupportSessionPanel
                     machineId={link.machineId}
