@@ -15,6 +15,8 @@ import {
   hostProofWire,
   sessionPermissionSignal,
   supportCode,
+  viewerKeyWire,
+  viewerProofWire,
   personTool,
   personTools,
 } from "../../../packages/protocol/src/index.js";
@@ -41,6 +43,7 @@ type Session = {
   host_console_session_id: number | string | null;
   handoff_browser_token_hash: string | null;
   driving: boolean;
+  viewer_key: string | null;
 };
 type Role = "viewer" | "machine";
 type Authorization = { session: Session; role: Role; request: FastifyRequest };
@@ -170,6 +173,8 @@ const signal = z.discriminatedUnion("type", [
       type: z.literal("answer"),
       sdp: z.string().min(1).max(32768),
       generation: z.number().int().min(0).max(MAX_GENERATIONS).optional(),
+      // The browser's word for its own answer, relayed unchanged; the computer checks it (ADR 0112).
+      peer: viewerProofWire.optional(),
     })
     .strict(),
   z
@@ -536,6 +541,7 @@ export async function registerSessions(
       tools?: string[] | null;
       hostContext?: { instanceId: string; consoleSessionId: number };
       handoffBrowser?: string;
+      viewerKey?: string;
     },
   ): Promise<{ session: Session; replaced: string[] } | "busy"> {
     await client.query(
@@ -630,9 +636,10 @@ export async function registerSessions(
       host_console_session_id: input.hostContext?.consoleSessionId ?? null,
       handoff_browser_token_hash: input.handoffBrowser ?? null,
       driving,
+      viewer_key: input.viewerKey ?? null,
     };
     await client.query(
-      "INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,approval,policy_version,display_id,relationship_id,host_instance_id,host_console_session_id,handoff_browser_token_hash,driving,tools) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+      "INSERT INTO view_sessions(id,account_id,machine_id,source,token_hash,expires_at,status,capability,approval,policy_version,display_id,relationship_id,host_instance_id,host_console_session_id,handoff_browser_token_hash,driving,tools,viewer_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
       [
         session.id,
         input.account,
@@ -651,6 +658,7 @@ export async function registerSessions(
         session.handoff_browser_token_hash,
         session.driving,
         session.tools,
+        session.viewer_key,
       ],
     );
     const action = `${session.capability === "desktop:control" ? "desktop.control" : "desktop.view"}.requested:${session.source}`;
@@ -703,6 +711,7 @@ export async function registerSessions(
           // Automatic restart recovery must never fall back to a local Allow prompt.
           requirePolicy: z.boolean().default(false),
           signinLeaseId: z.uuid().optional(),
+          viewerKey: viewerKeyWire.optional(),
           hostContext: z
             .object({
               instanceId: z.uuid(),
@@ -805,6 +814,7 @@ export async function registerSessions(
           handoffBrowser: body.data.signinLeaseId
             ? browserHash(request)
             : undefined,
+          viewerKey: body.data.viewerKey,
         });
         if (opened === "busy") {
           await client.query("ROLLBACK");
@@ -1167,6 +1177,7 @@ export async function registerSessions(
           capability: z
             .enum(["desktop:view", "desktop:control"])
             .default("desktop:view"),
+          viewerKey: viewerKeyWire.optional(),
         })
         .strict()
         .safeParse(request.body ?? {});
@@ -1219,6 +1230,7 @@ export async function registerSessions(
           displayId: null,
           support: true,
           relationshipId: path.data.id,
+          viewerKey: body.data.viewerKey,
         });
         if (opened === "busy") {
           await client.query("ROLLBACK");
@@ -1987,6 +1999,7 @@ export async function registerSessions(
           approval: session.approval,
           displayId: session.display_id,
           viaRelationship: session.relationship_id !== null,
+          ...(session.viewer_key ? { viewerKey: session.viewer_key } : {}),
           ...(session.tools ? { tools: session.tools } : {}),
           approvalExpiresAtMillis: session.created_at.getTime() + 120000,
           reconnectSeconds: reconnectSeconds(session),

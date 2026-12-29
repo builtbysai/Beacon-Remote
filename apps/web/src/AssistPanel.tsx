@@ -1,3 +1,4 @@
+import { namedBrowser } from "./viewer-key.js";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api.js";
 import type { ViewGrant } from "./LiveView.js";
@@ -66,7 +67,7 @@ export function AssistPanel({
       await connection.request(async () => {
         const grant = await api<ViewGrant & { machineName: string }>(
           `relationships/${id}/sessions`,
-          { capability },
+          { capability, ...(await namedBrowser()) },
         );
         return {
           grant,

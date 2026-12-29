@@ -196,13 +196,20 @@ test(
         (await request("helper", { capability: "desktop:control" })).statusCode,
         403,
       );
-      const session = await request("helper");
+      // The browser's key goes to the computer as it is, and nothing that is not a key does (ADR 0112).
+      const viewerKey = "A".repeat(43);
+      assert.equal(
+        (await request("helper", { viewerKey: "A".repeat(44) })).statusCode,
+        400,
+      );
+      const session = await request("helper", { viewerKey });
       assert.equal(session.statusCode, 200);
       assert.equal(session.json().approval, "local");
       const pending = (await beat()).sessions[0]!;
       assert.equal(pending.id, session.json().id);
       assert.equal(pending.approval, "local");
       assert.equal(pending.controller, `${helper}@example.test`);
+      assert.equal((pending as { viewerKey?: string }).viewerKey, viewerKey);
       await pool.query("UPDATE view_sessions SET status='active' WHERE id=$1", [
         pending.id,
       ]);

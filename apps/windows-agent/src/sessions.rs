@@ -254,11 +254,30 @@ impl Helpers {
             // skips the local Allow.
             let controlling = grant["capability"].as_str() == Some("desktop:control");
             // A remembered helper is covered by the helpers setting, not by trusted access.
-            let trusted_here = if grant["viaRelationship"].as_bool() == Some(true) {
-                local.helpers >= if controlling { 2 } else { 1 }
-            } else {
+            let own = grant["viaRelationship"].as_bool() != Some(true);
+            let allowed_here = if own {
                 local.trusted && (!controlling || local.allow_control)
+            } else {
+                local.helpers >= if controlling { 2 } else { 1 }
             };
+            // And only for a browser somebody here let in before, which then has to prove itself (ADR 0112). Any
+            // other one is asked about, and remembered once it was allowed.
+            let browser = grant["viewerKey"]
+                .as_str()
+                .filter(|key| crate::known_browsers::valid(key));
+            let trusted_here = allowed_here
+                && browser.is_some_and(|key| crate::known_browsers::knows(key, own, controlling));
+            object.insert(
+                "localRemember".into(),
+                Value::Bool(
+                    browser.is_some()
+                        && if own {
+                            local.trusted
+                        } else {
+                            local.helpers > 0
+                        },
+                ),
+            );
             // File transfer without the consent window only for this account's own sessions.
             let files_here =
                 grant["viaRelationship"].as_bool() != Some(true) && local.trusted && local.files;
@@ -349,7 +368,7 @@ impl Helpers {
             // The helper draws nothing: its reports come back here and the host window shows them.
             #[cfg(windows)]
             if let Some(stdout) = child.stdout.take() {
-                crate::session_hub::attach(stdout, &pipe);
+                crate::session_hub::attach(stdout, &pipe, browser.map(|key| (key.to_owned(), own)));
             }
             {
                 let mut stops = self

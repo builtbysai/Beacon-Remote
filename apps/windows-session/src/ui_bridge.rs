@@ -131,6 +131,13 @@ pub struct Link {
 
 static LINK: OnceLock<Arc<Link>> = OnceLock::new();
 
+/// Tells the host that the browser which was just allowed proved its key (ADR 0112).
+pub fn report_known(control: bool) {
+    if let Some(link) = LINK.get() {
+        link.send(&ToHost::Known { control });
+    }
+}
+
 impl Link {
     fn new(
         out: Option<Box<dyn Write + Send>>,

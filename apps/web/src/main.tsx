@@ -46,6 +46,7 @@ import { PairComputer } from "./PairComputer.js";
 import { ApproveComputer } from "./ApproveComputer.js";
 import { clearPairRequest, takePairRequest } from "./pair-request.js";
 import { SessionHistory } from "./SessionHistory.js";
+import { namedBrowser } from "./viewer-key.js";
 import { Dialog } from "./Dialog.js";
 import { ComputerInspector } from "./ComputerInspector.js";
 import { replacesRemoved } from "./computer-replacement.js";
@@ -442,6 +443,7 @@ function App() {
         source: "desktop",
         capability,
         requirePolicy: true,
+        ...(await namedBrowser()),
         ...(displayId ? { displayId } : {}),
       });
       await resolveViewRequest(
@@ -620,6 +622,7 @@ function App() {
       await resolveViewRequest(
         api<ViewGrant>(`relationships/${shared.id}/sessions`, {
           capability: shared.capability,
+          ...(await namedBrowser()),
         }),
         // Leaving the page or closing the ended session withdraws the request.
         () => viewNow.current === view,
@@ -991,6 +994,7 @@ function App() {
           source: "desktop",
           capability,
           ...(displayId ? { displayId } : {}),
+          ...(await namedBrowser()),
         }),
         () => context.active,
         (grant) =>

@@ -79,6 +79,12 @@ pub struct Grant {
     // Added by the local agent: this computer takes connections from its own network only (ADR 0109).
     #[serde(default)]
     local_home_only: bool,
+    // The browser's own public key (ADR 0112). Without a prompt here, it has to prove it.
+    #[serde(default)]
+    viewer_key: Option<String>,
+    // Added by the local agent: remember that browser once somebody here allowed it.
+    #[serde(default)]
+    local_remember: bool,
     // The display the viewer chose, from the list this computer reported. None is the primary.
     #[serde(default)]
     display_id: Option<String>,
@@ -130,6 +136,46 @@ impl Tools {
 impl Grant {
     fn tools(&self) -> Tools {
         self.tools.as_deref().map_or(Tools::ALL, Tools::from_names)
+    }
+    /// Nobody here is asked: the server says "policy", and this computer's own setting and list of browsers agree.
+    fn by_policy(&self) -> bool {
+        self.source == "desktop" && self.approval.as_deref() == Some("policy") && self.local_trusted
+    }
+    /// Whether the browser named for this session made exactly this answer to exactly this offer. The server passes the
+    /// answer on and could replace it, so nothing else it says about the viewer counts (ADR 0112).
+    fn viewer_proven(
+        &self,
+        generation: u64,
+        offer_nonce: Option<&str>,
+        sdp: &str,
+        proof: &Value,
+    ) -> bool {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use beacon_remote_core::peer_identity as peer;
+        let check = || -> Option<bool> {
+            let named = self.viewer_key.as_deref()?;
+            if proof["key"].as_str()? != named {
+                return Some(false);
+            }
+            let key: [u8; 32] = URL_SAFE_NO_PAD.decode(named).ok()?.try_into().ok()?;
+            Some(
+                peer::verify(
+                    &key,
+                    &peer::Statement {
+                        session_id: self.id.clone(),
+                        generation,
+                        role: peer::Role::Viewer,
+                        fingerprint: peer::sdp_fingerprint(sdp)?,
+                        nonce: offer_nonce?.to_owned(),
+                        expires_at_ms: proof["expiresAtMs"].as_u64()?,
+                    },
+                    proof["signature"].as_str()?,
+                    now_millis().ok()?,
+                )
+                .is_ok(),
+            )
+        };
+        check().unwrap_or(false)
     }
     /// The proof that this offer is from this computer, or `None` when the agent gave no session key.
     fn peer_proof(
@@ -528,7 +574,7 @@ async fn stream(
     let mut recording_allowed = false;
     // Sound is only ever what the person ticked in the consent window; trusted sessions never carry it.
     let mut audio_allowed = false;
-    let by_policy = desktop && grant.approval.as_deref() == Some("policy") && grant.local_trusted;
+    let by_policy = grant.by_policy();
     if by_policy {
         files_allowed = grant.local_files;
         recording_allowed = grant.local_recording;
@@ -1643,6 +1689,7 @@ async fn media_cycle(
         .local_description()
         .await
         .ok_or("Missing local description")?;
+    let mut offer_nonce = None;
     timeout(
         Duration::from_millis(500),
         socket.send(Message::Text(
@@ -1651,6 +1698,7 @@ async fn media_cycle(
                     json!({"type":"offer","sdp":description.sdp,"generation":generation});
                 // Beside the offer, a public proof of who made it (ADR 0061); the viewer checks it.
                 if let Some(proof) = grant.peer_proof(generation, &description.sdp) {
+                    offer_nonce = Some(proof.statement.nonce.clone());
                     offer["peer"] = serde_json::to_value(proof)?;
                 }
                 offer
@@ -1997,7 +2045,7 @@ async fn media_cycle(
         let mut disconnected_at=None::<Instant>;
         let mut last_sample=None::<Instant>;
         loop {
-            if grant.approval.as_deref()==Some("policy") && grant.local_trusted &&
+            if grant.by_policy() &&
                 epoch.elapsed().as_millis().saturating_sub(u128::from(authorization.last_activity.load(Ordering::Acquire))) >= 30*60*1000 {
                 println!("Unattended session ended after 30 minutes without input or file activity.");
                 break;
@@ -2143,6 +2191,9 @@ async fn media_cycle(
                             if body["generation"].as_u64().unwrap_or(0) != generation {continue;}
                             if answered{return Err("Repeated answer".into());}
                             let sdp=body["sdp"].as_str().filter(|s|s.len()<=32768).ok_or("Invalid answer")?;
+                            let proven=grant.viewer_proven(generation,offer_nonce.as_deref(),sdp,&body["peer"]);
+                            if grant.by_policy() && !proven {return Err("The browser did not prove that it is one allowed on this computer".into());}
+                            if proven && grant.local_remember && !grant.by_policy() {crate::ui_bridge::report_known(control_allowed);}
                             let sdp=if home_only {home::answer(sdp)} else {sdp.into()};
                             timeout(Duration::from_secs(2),pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await??;
                             answered=true;
@@ -2300,6 +2351,57 @@ mod tests {
             .unwrap()
             .extend(peer.as_object().unwrap().clone());
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn only_the_browser_named_for_the_session_can_answer_without_a_prompt() {
+        use beacon_remote_core::peer_identity as peer;
+        let sdp = |byte: &str| {
+            format!(
+                "v=0\r\na=fingerprint:sha-256 {}\r\n",
+                vec![byte; 32].join(":")
+            )
+        };
+        let browser = ed25519_dalek::SigningKey::from_bytes(&[3u8; 32]);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[4u8; 32]);
+        let grant = grant_with(serde_json::json!({
+            "approval": "policy", "localTrusted": true, "viewerKey": peer::public_key_text(&browser)
+        }));
+        assert!(grant.by_policy());
+        let nonce = "AAAAAAAAAAAAAAAAAAAAAA";
+        let end = now_millis().unwrap() + 30_000;
+        let answer = |key: &ed25519_dalek::SigningKey, named: &ed25519_dalek::SigningKey| {
+            let signature = peer::sign(
+                key,
+                &peer::Statement {
+                    session_id: grant.id.clone(),
+                    generation: 2,
+                    role: peer::Role::Viewer,
+                    fingerprint: peer::sdp_fingerprint(&sdp("AB")).unwrap(),
+                    nonce: nonce.into(),
+                    expires_at_ms: end,
+                },
+            )
+            .unwrap();
+            serde_json::json!({"key": peer::public_key_text(named), "expiresAtMs": end, "signature": signature})
+        };
+        let good = answer(&browser, &browser);
+        assert!(grant.viewer_proven(2, Some(nonce), &sdp("AB"), &good));
+        // Someone else's answer in its place, another offer, another round, no proof at all.
+        assert!(!grant.viewer_proven(2, Some(nonce), &sdp("CD"), &good));
+        assert!(!grant.viewer_proven(2, Some("BBBBBBBBBBBBBBBBBBBBBB"), &sdp("AB"), &good));
+        assert!(!grant.viewer_proven(2, None, &sdp("AB"), &good));
+        assert!(!grant.viewer_proven(3, Some(nonce), &sdp("AB"), &good));
+        assert!(!grant.viewer_proven(2, Some(nonce), &sdp("AB"), &Value::Null));
+        // A browser this session was not given to, honest about itself or not.
+        assert!(!grant.viewer_proven(2, Some(nonce), &sdp("AB"), &answer(&other, &other)));
+        assert!(!grant.viewer_proven(2, Some(nonce), &sdp("AB"), &answer(&other, &browser)));
+        assert!(!grant_with(serde_json::json!({})).viewer_proven(
+            2,
+            Some(nonce),
+            &sdp("AB"),
+            &good
+        ));
     }
 
     #[test]
