@@ -3380,7 +3380,7 @@ pub fn show_startup_error() {
 mod fit_tests {
     use super::{
         clip_ago, clip_mode_from, desktop_unattended_configured, fit_factor, missing_field,
-        pairing_link, LocalAccess,
+        LocalAccess,
     };
 
     #[test]

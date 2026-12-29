@@ -4961,3 +4961,7 @@ html:has(.live-view:not(.minimized)) {
 .support-form .person-tools label:last-of-type:nth-of-type(odd) {
   grid-column: 1 / -1;
 }
+
+.access-rows:empty {
+  display: none;
+}

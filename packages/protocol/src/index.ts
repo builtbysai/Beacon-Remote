@@ -167,6 +167,8 @@ export const heartbeat = z
     personTools: z.boolean().optional(),
     // A phone or tablet; left out means a computer.
     phone: z.literal(true).optional(),
+    // A Linux computer: it always asks there (ADR 0115).
+    linux: z.literal(true).optional(),
     // This computer can end the owner's connection when it is not used; left out means it cannot.
     idleEnd: z.boolean().optional(),
     // It takes connections from its own network only (ADR 0109).
@@ -316,6 +318,7 @@ export interface Machine {
   canEndIdle?: boolean;
   /** It takes connections from its own network only; it can be changed only there (ADR 0109). */
   homeOnly?: boolean;
+  linux?: boolean;
   // A computer made by a one-use support link (ADR 0038); it lives in the support queue, not the everyday list.
   temporary?: boolean;
   // The owner asked to uninstall this computer (ADR 0039): pending until it confirms, then uninstalledAt is set.

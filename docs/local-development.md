@@ -56,6 +56,14 @@ A viewer and a host on the same desktop take the focus from each other. Test inp
   a second app with `-PlabSuffix=.lab`, run `adb reverse tcp:3012 tcp:3012` and use `http://127.0.0.1:3012`.
 - Always name the device with `adb -s`.
 
+## Linux
+
+- The app (`apps/linux-host`) needs Ubuntu 22.04 or newer with Rust, `libgtk-4-dev` and `nasm`, and an X11 desktop in a real login
+  session: it reads the lock and the active person from logind. Without a screen, Xvfb on a login session does.
+- `cargo test -p beacon-remote-linux -p beacon-remote-session`; the rest of the workspace is for Windows.
+- `scripts/build-linux.sh` makes the package. Build it in the image of `scripts/linux-builder.Dockerfile`, so that it runs on older systems too.
+- On WSL, take care that `DISPLAY` is not `:0`: that is the real screen of the PC.
+
 ## Checks
 
 See [testing](testing.md). The backend tests need `TEST_DATABASE_URL` with a database that ends in `_test`, and run one file at

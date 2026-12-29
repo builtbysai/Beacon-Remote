@@ -94,6 +94,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 | Alerts on the website, by email and on phones (0090, 0094) | Virtual   | `backend/notifications.ts`, `phone-alerts.ts`                        | `notifications`, `phone-alerts`    | Real Gmail and Outlook; a finished transfer        |
 | Questions on a computer told to the phone and bell (0103)  | Virtual   | `signin_prompt.rs`, `questions.rs`, `backend/prompts.ts`             | `prompts`                          | A real phone                                       |
 | Health with an almost-full alert; lock, sleep and sign out | Virtual   | `agent/health.rs`, `backend/health.ts`                               | `health-and-power`                 | Sleep on a real computer                           |
+| Linux computers with X11, always asking (0115)             | In a PR   | `apps/linux-host`, `session/linux/`                                  | in each file, `linux` in CI        | A real Linux PC                                    |
 | Android crash reports, off until switched on               | Automated | `android/CrashReports.kt`                                            | `CrashReportsTest`                 | A real crash on a real phone                       |
 | Signed updates, install and removal (0028, 0074, 0081)     | Virtual   | `agent/update.rs`, `removal.rs`, `apps/windows-setup`                | in each file, `Test-Installer.ps1` | A real computer; self-signed certificate; rollback |
 | Your own server ([guide](self-hosting.md))                 | Automated | `deploy/self-hosted`                                                 |                                    | A run on a rented server                           |
@@ -114,7 +115,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 - Monitors in windows of their own; game controllers; pointing and drawing on the picture for support.
 - H.265, AV1, 4:4:4 colour, 120 Hz, HDR.
 - One capture and encode shared by several viewers.
-- A native viewer; iPhone or iPad as anything but a browser; macOS and Linux computers (0066).
+- A native viewer; iPhone or iPad as anything but a browser; macOS computers; Linux on Wayland, on ARM or without asking (0066, 0115).
 - Microphone of this device over there, USB, smart cards, serial ports: these need signed drivers.
 - RDP, VNC and SSH through a gateway; Intel AMT.
 

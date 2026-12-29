@@ -1018,6 +1018,9 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
             "network": network_report(),
             "homeOnly": home_only(),
         });
+        if cfg!(target_os = "linux") {
+            report["linux"] = true.into();
+        }
         if let Some(health) = health.get() {
             report["health"] = serde_json::to_value(health)?;
         }
@@ -1306,6 +1309,25 @@ fn remove_this_computer(machine: &str) {
     }
 }
 
+/// Takes the key and settings of a computer that the server no longer knows, so that it can be added again.
+#[cfg(not(windows))]
+pub fn forget_identity() -> Result<(), HostError> {
+    let path = state_path()?;
+    // The key last: whatever stops this before then can be tried again.
+    for file in [
+        "access.dpapi",
+        "browsers.dpapi",
+        removal::SERVER_KEY,
+        "identity.key",
+    ] {
+        match fs::remove_file(path.with_file_name(file)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 #[cfg(not(windows))]
 fn forget_this_computer(machine: &str) -> Result<(), HostError> {
     let identity = load_identity()?;
@@ -1332,19 +1354,7 @@ fn forget_this_computer(machine: &str) -> Result<(), HostError> {
             .as_str()
             .ok_or("Missing completion challenge")?,
     )?;
-    let path = state_path()?;
-    // The key last: whatever stops this before then can be tried again.
-    for file in [
-        "access.dpapi",
-        "browsers.dpapi",
-        removal::SERVER_KEY,
-        "identity.key",
-    ] {
-        match fs::remove_file(path.with_file_name(file)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
-    }
+    forget_identity()?;
     tell("verified", challenge).map(|_| ())
 }
 

@@ -1,5 +1,5 @@
 use beacon_remote_agent::{
-    is_paired, newer_version_page, open_in_browser, pair, pair_in_browser,
+    forget_identity, is_paired, newer_version_page, open_in_browser, pair, pair_in_browser,
     pair_link::pairing_link,
     paired_server,
     session_hub::{self, View},
@@ -92,6 +92,8 @@ struct App {
     alive: Cell<Instant>,
     /// The person pressed Stop or closed the computer's line; the programs that share are ending.
     leaving: Cell<bool>,
+    /// The server refused this computer's key: removed from the account, or the clock is wrong.
+    refused: Cell<bool>,
     newer: RefCell<Option<String>>,
 }
 
@@ -167,6 +169,7 @@ impl App {
             pairing: RefCell::default(),
             alive: Cell::new(Instant::now()),
             leaving: Cell::new(false),
+            refused: Cell::new(false),
             newer: RefCell::default(),
         });
         // While the screen is shared, the window with Stop cannot be put away, only made small.
@@ -238,6 +241,7 @@ impl App {
     }
 
     fn go_online(&self) {
+        self.refused.set(false);
         self.resting("Connecting…", false);
         let cancel = Arc::new(AtomicBool::new(false));
         *self.running.borrow_mut() = Some(cancel.clone());
@@ -301,10 +305,13 @@ impl App {
                     *self.running.borrow_mut() = None;
                     match problem {
                         // Removed by its owner; the program is taking out what is left (see below).
-                        Some(problem) if problem.starts_with("Identity rejected") => self.resting(
-                            "The server no longer knows this computer, or its clock is wrong",
-                            true,
-                        ),
+                        Some(problem) if problem.starts_with("Identity rejected") => {
+                            self.refused.set(true);
+                            self.resting(
+                                "This computer was removed from the account, or its clock is wrong",
+                                true,
+                            );
+                        }
                         Some(problem) => self.resting(&problem, true),
                         None => self.resting("Offline", false),
                     }
@@ -526,6 +533,17 @@ impl App {
         if let Some(page) = self.newer.borrow().clone() {
             content.append(&button("Get the new version", "main", move || {
                 open_in_browser(&page)
+            }));
+        }
+        if self.refused.get() {
+            let app = self.clone();
+            content.append(&button("Add it again", "", move || {
+                let problem = forget_identity()
+                    .err()
+                    .map(|error| error.to_string())
+                    .unwrap_or_default();
+                app.refused.set(false);
+                app.rest(Page::Setup { problem });
             }));
         }
         let start = gtk::CheckButton::with_label("Open when I sign in");

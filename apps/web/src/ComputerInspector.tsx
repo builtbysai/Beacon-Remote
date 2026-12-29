@@ -678,7 +678,7 @@ export function ComputerInspector({
                     />
                   )}
                 <div className="access-rows">
-                  {!machine.revokedAt && (
+                  {!machine.revokedAt && !machine.linux && (
                     <AccessChoice
                       label="When you connect"
                       level={
@@ -765,9 +765,11 @@ export function ComputerInspector({
                   )}
                 {!trusted && !machine.revokedAt && (
                   <p className="note">
-                    {machine.phone
-                      ? "Turn on more in the app on the phone."
-                      : "Turn on more in the Beacon Remote app there."}
+                    {machine.linux
+                      ? "Someone at this computer allows each connection."
+                      : machine.phone
+                        ? "Turn on more in the app on the phone."
+                        : "Turn on more in the Beacon Remote app there."}
                   </p>
                 )}
                 {machine.phone && !machine.revokedAt && (

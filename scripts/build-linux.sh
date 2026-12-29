@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Linux app as a .deb into dist/. Build on the oldest system it should run on: a newer C library is not
 # accepted by older ones. scripts/linux-builder.Dockerfile is one, and then the commit and its date (YYYYMMDDHHMM) come
-# in as BEACON_SOURCE_COMMIT and BEACON_SOURCE_DATE. Needs Rust, libgtk-4-dev, nasm and dpkg-dev.
+# in as BEACON_SOURCE_COMMIT and BEACON_SOURCE_DATE. Needs Rust, libgtk-4-dev, nasm, python3 and dpkg-dev.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export BEACON_SOURCE_COMMIT="${BEACON_SOURCE_COMMIT:-$(git rev-parse HEAD)}"
@@ -24,6 +24,10 @@ install -d "$root/usr/bin"
 ln -s ../lib/beacon-remote/beacon-remote "$root/usr/bin/beacon-remote"
 install -Dm644 -t "$root/usr/share/applications" apps/linux-host/package/beacon-remote.desktop
 install -Dm644 -t "$root/usr/share/icons/hicolor/scalable/apps" apps/linux-host/package/beacon-remote.svg
+
+install -d "$root/usr/share/doc/beacon-remote"
+python3 scripts/linux-copyright.py > "$root/usr/share/doc/beacon-remote/copyright"
+chmod 644 "$root/usr/share/doc/beacon-remote/copyright"
 
 # What the programs are linked with, by package name.
 mkdir "$folder/debian"

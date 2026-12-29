@@ -644,7 +644,7 @@ export async function createApp(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     const result = await pool.query(
-      `SELECT m.id,m.name,m.phone,m.group_name AS "group",m.tags,m.note,m.favourite,m.last_seen_at AS "lastSeenAt",m.revoked_at AS "revokedAt",m.host_instance_id AS "hostInstanceId",
+      `SELECT m.id,m.name,m.phone,m.linux,m.group_name AS "group",m.tags,m.note,m.favourite,m.last_seen_at AS "lastSeenAt",m.revoked_at AS "revokedAt",m.host_instance_id AS "hostInstanceId",
        m.host_console_session_id::double precision AS "hostConsoleSessionId",
        translate(encode(m.public_key,'base64'),'+/=','-_') AS "identityKey",
        ${interactiveReadySql} AS online,
@@ -1073,7 +1073,7 @@ export async function createApp(
       }
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
-           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11,home_only=$12
+           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11,home_only=$12,linux=$13
          WHERE id=$1`,
         [
           body.machineId,
@@ -1088,6 +1088,7 @@ export async function createApp(
           body.idleEnd === true,
           body.phone === true,
           body.homeOnly === true,
+          body.linux === true,
         ],
       );
       if (body.health)

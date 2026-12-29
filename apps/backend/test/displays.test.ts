@@ -88,9 +88,27 @@ test(
         ],
       );
       // A malformed display list is refused outright.
+      for (const id of [
+        "evil\n",
+        "<b>",
+        "\\\\.\\OTHER1",
+        "all",
+        "x".repeat(33),
+      ])
+        assert.equal(
+          (await beat({ displays: [{ ...displays[0], id }] })).statusCode,
+          400,
+          id,
+        );
+      // Linux names the connector (ADR 0115).
       assert.equal(
-        (await beat({ displays: [{ ...displays[0], id: "evil" }] })).statusCode,
-        400,
+        (
+          await beat({
+            displays: [{ ...displays[0], id: "HDMI-A-1" }],
+            linux: true,
+          })
+        ).statusCode,
+        200,
       );
       assert.equal((await beat({ displays })).statusCode, 200);
       const listed = (

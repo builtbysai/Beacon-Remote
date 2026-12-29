@@ -1,7 +1,7 @@
 # Linux host: feasibility and first vertical slice
 
-Status: research, 2026-10-14. Nothing here is built. It needs a Linux machine to verify; the plan is written so the first
-slice can be tried on any Ubuntu or Fedora desktop and a Raspberry Pi.
+Status: research, 2026-10-14. The X11 slice is built ([0115](../decisions/0115-linux-computers.md)); what follows stays the plan for
+Wayland and the Raspberry Pi.
 
 ## What has to be true
 
