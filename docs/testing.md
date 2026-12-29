@@ -70,6 +70,14 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 29, an own server (Ubuntu 24.04 in WSL; a name of the lab only, so the certificate was Caddy's own, and the computer reached the
+  server past it by a plain local entrance):** set up from a clone, first account by its link, a Linux computer added, a session with a direct line
+  and one through the relay with nothing else allowed. Open to the outside: only the website and the relay. Update with a changed database; an
+  update that does not build and one whose database step fails: the old version kept running with its data. A damaged backup changed
+  nothing. Back to the version before the change, with the older backup restored. Found and repaired: the relay had room for half a session, a
+  computer with many network adapters left the browser no place at the relay (also on the live site), the server named the project's
+  STUN server, and `beaconctl` could not be started after a clone. Not tried: the internet, a public certificate, Windows and Android
+  against it, email.
 - **December 29, Linux, a virtual X11 desktop (Ubuntu 24.04 in WSL, Xvfb, openbox; not a real PC), package built on 22.04:** installed,
   upgraded with the account kept, uninstalled. Added by browser and by link; asked with the window hidden, declined, timed out after two minutes,
   allowed. Picture, mouse, right button, wheel, keyboard with characters beyond ASCII, Copy text, files both ways with equal checksums, one of two

@@ -111,7 +111,7 @@ function iceConfiguration(ready: SignInReady): RTCConfiguration {
       const expires = Number(split?.[0]);
       if (
         !server.credential ||
-        split?.slice(1).join(":") !== `beacon-remote:${ready.leaseId}` ||
+        split?.slice(1).join(":") !== `beacon-remote:${ready.leaseId}:viewer` ||
         !Number.isSafeInteger(expires) ||
         expires * 1000 <= Date.now() ||
         expires * 1000 > Date.now() + 331_000

@@ -92,6 +92,9 @@ rejected. Rate limiting and existing no-store/log-redaction policy apply. The
 username contains an opaque session UUID, no email or computer name. Expiry is
 rounded down to a second and never extends the existing session deadline.
 
+Since December 29, 2026 the browser and the computer are two relay users (`...:<session id>:viewer` and `...:<session id>`). Coturn counts
+places per user, and a computer asks for one per network adapter, so under one name it could leave the browser none.
+
 Configured relay credentials now travel in both browser creation grants and
 signed machine heartbeat responses. The helper validates session-bound username,
 bounded URLs/password fields and all/relay policy before consent or RTC setup.

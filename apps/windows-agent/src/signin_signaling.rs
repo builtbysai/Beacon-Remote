@@ -338,7 +338,6 @@ struct Protocol {
 }
 fn valid_ice(ready: &Ready, lease: &str) -> bool {
     if !matches!(ready.ice_transport_policy.as_str(), "all" | "relay")
-        || ready.ice_servers.is_empty()
         || ready.ice_servers.len() > 2
     {
         return false;

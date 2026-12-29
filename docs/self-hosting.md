@@ -12,6 +12,7 @@ sending email, and only the website and the relay face the internet.
 ## Before you start
 
 - A server with Docker and the Compose plugin, `git` and `openssl`. Linux x86-64 or arm64.
+- `docker compose version` has to work, also as the user who runs `beaconctl`.
 - A domain name you control, pointing at the server's public IPv4 address (an `A` record).
 - Open: TCP 80 and 443 (website and certificate), UDP 443 (HTTP/3, optional), UDP 3478 and UDP 49160 to 49200 (relay).
 - Resources: 1 vCPU and 2 GB of RAM is enough for a household or a small team (a few computers and a couple of simultaneous
@@ -39,12 +40,13 @@ new link) or, if you configure email, by public sign-up (below).
 
 ## Pointing computers at your server
 
-The website you just set up is the one the Windows host pairs with: in the Beacon Remote window enter your server address
-(`https://remote.example.com`) when pairing, and the host remembers it. The temporary-support program and the installer
+The website you just set up is the one your computers pair with: in the Beacon Remote window enter your server address
+(`remote.example.com`) when pairing, and the app remembers it. The certificate has to be publicly trusted, as the one Caddy gets
+is; the apps accept no certificate of your own making. The temporary-support program and the installer
 carry a default server baked in at build time. To publish builds that default to yours, build with
 `BEACON_DEFAULT_SERVER=https://remote.example.com` set (see `docs/deployment.md`) and put the files in `deploy/self-hosted/downloads/`
-with the manifest that `scripts/publish-download.mjs` writes; the Downloads page serves them. The official builds default to
-the hosted service, so a self-hosted server needs its own build (`BEACON_DEFAULT_SERVER`).
+with the manifest that `scripts/publish-download.mjs` writes; the Downloads page serves them. The normal apps for
+Windows, Android and Linux need no build of your own: the address is entered when pairing.
 
 ## Email (optional)
 
@@ -72,8 +74,13 @@ Android app of your own.
 ./beaconctl backup              # ./backups/beacon-<time>.dump, the 14 newest kept
 ./beaconctl restore backups/beacon-20261014T120000Z.dump
 ./beaconctl update              # backup, git pull, rebuild, wait until healthy
-./beaconctl rollback            # previous backend build
+./beaconctl rollback            # back to the previous server and website
 ```
+
+An update that cannot be fetched, built or applied to the database stops and leaves the old version running. If fetching stops because of a
+local change to `beaconctl` (set up before December 29, 2026 with `chmod +x`), run `git checkout beaconctl && git pull` once.
+
+Update the server before the apps on your computers: a newer app stays offline at an older server.
 
 Keep backups somewhere else too (copy `./backups` off the server on a schedule). Updates are forward-only for the database:
 if a new version changed the schema and you need to go back, run `rollback` and then `restore` the backup `update` made just

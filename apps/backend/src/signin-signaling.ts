@@ -12,7 +12,7 @@ import {
 } from "../../../packages/protocol/src/index.js";
 import { sessionPermissionSignal } from "../../../packages/protocol/src/session-permissions.js";
 import type { Config } from "./config.js";
-import { relayCredentials, RelayDivision } from "./relay.js";
+import { relayCredentials, RelayDivision, stunServers } from "./relay.js";
 import { SessionPermissionRequests } from "./session-permissions.js";
 import {
   signinLiveLease,
@@ -259,12 +259,14 @@ export function registerSigninSignaling(
       urls: string[];
       username?: string;
       credential?: string;
-    }[] = [{ urls: [config.STUN_URL ?? "stun:129.213.128.206:3478"] }];
+    }[] = stunServers(config);
     if (config.TURN_URLS && config.TURN_SECRET) {
       const credentials = relayCredentials(
         config,
         context.id,
         context.relay_deadline,
+        // Its own relay user, so that the computer cannot take every place.
+        socket === entry.viewer ? "viewer" : undefined,
       );
       iceServers.push({
         urls: credentials.urls,

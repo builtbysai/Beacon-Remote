@@ -276,6 +276,40 @@ test("scoped negotiation answers the worker and admits only the connected dedica
   assert.deepEqual(f.ended, ["unavailable"]);
 });
 
+test("a server without a relay is fine; a relay login must be this lease's own for the browser", async () => {
+  for (const [side, peers] of [
+    [undefined, 1],
+    [":viewer", 1],
+    ["", 0],
+  ] as const) {
+    const f = fixture();
+    const connection = await SignInConnection.start(
+      f.machine,
+      f.callbacks,
+      new AbortController().signal,
+      f.ports,
+    );
+    const expires = Math.floor(Date.now() / 1000) + 120;
+    const iceServers =
+      side === undefined
+        ? []
+        : [
+            {
+              urls: ["turn:relay.example:3478?transport=udp"],
+              username: `${expires}:beacon-remote:${f.id}${side}`,
+              credential: "fixture",
+            },
+          ];
+    const { ready, offer } = honest(f);
+    f.socket.receive({ ...ready, iceServers });
+    f.socket.receive({ type: "peer-ready", scope: "windows:sign-in" });
+    f.socket.receive(offer);
+    await flush();
+    assert.equal(f.peers, peers, String(side));
+    connection.stop();
+  }
+});
+
 test("unavailable reservations never open a socket or peer", async () => {
   const f = fixture(false);
   await assert.rejects(

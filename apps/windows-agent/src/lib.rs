@@ -701,6 +701,33 @@ pub fn identity_key_code() -> Option<String> {
     ))
 }
 
+/// Why a server typed or linked by a person did not answer, in words for that person.
+fn not_reached(error: reqwest::Error) -> HostError {
+    let host = error
+        .url()
+        .and_then(|url| url.host_str())
+        .unwrap_or("the server")
+        .to_owned();
+    let mut cause: Option<&dyn std::error::Error> = Some(&error);
+    while let Some(found) = cause {
+        if found.to_string().contains("certificate") {
+            return format!("The certificate of {host} is not publicly trusted.").into();
+        }
+        cause = found.source();
+    }
+    format!("No answer from {host}. Check the address and this computer's connection.").into()
+}
+
+/// An address as people type it: without `https://` it means that.
+fn typed_server(server: &str) -> Result<reqwest::Url, HostError> {
+    let server = server.trim();
+    if server.contains("://") {
+        validate_server(server)
+    } else {
+        validate_server(&format!("https://{server}"))
+    }
+}
+
 pub fn pair(server: &str, name: &str, code: String) -> Result<(), HostError> {
     let mut code = zeroize::Zeroizing::new(code);
     let path = state_path()?;
@@ -710,7 +737,7 @@ pub fn pair(server: &str, name: &str, code: String) -> Result<(), HostError> {
             "Already paired; revoke and forget the old identity before pairing again".into(),
         );
     }
-    let server = validate_server(server)?;
+    let server = typed_server(server)?;
     if name.trim().is_empty() || name.chars().count() > 80 || code.len() > 256 {
         return Err("Enter a computer name and a valid pairing code".into());
     }
@@ -720,7 +747,7 @@ pub fn pair(server: &str, name: &str, code: String) -> Result<(), HostError> {
     let key = SigningKey::generate(&mut rand::rng());
     let response = client.post(server.join("/api/agent/enroll")?).json(&serde_json::json!({
             "version": 1, "code": &*code, "name": name, "publicKey": STANDARD.encode(key.verifying_key().as_bytes()),
-        })).send()?;
+        })).send().map_err(not_reached)?;
     code.zeroize();
     if !response.status().is_success() {
         return Err("Enrollment rejected; obtain a new code and try again".into());
@@ -747,7 +774,7 @@ pub fn pair_in_browser(
         return Err("This computer is already paired".into());
     }
     let client = client()?;
-    let server = validate_server(server)?;
+    let server = typed_server(server)?;
     if name.trim().is_empty() || name.chars().count() > 80 {
         return Err("Give this computer a name of up to 80 characters".into());
     }
@@ -757,7 +784,8 @@ pub fn pair_in_browser(
         .json(&serde_json::json!({
             "version": 1, "name": name, "publicKey": STANDARD.encode(key.verifying_key().as_bytes()),
         }))
-        .send()?;
+        .send()
+        .map_err(not_reached)?;
     if !response.status().is_success() {
         return Err("The server did not accept the request. Try again in a minute".into());
     }
@@ -1929,6 +1957,18 @@ mod local_access_tests {
 
 #[cfg(test)]
 mod browser_pairing_tests {
+    #[test]
+    fn a_typed_address_means_https_and_nothing_weaker() {
+        let typed = |text| super::typed_server(text).map(String::from).ok();
+        assert_eq!(
+            typed(" remote.example.com "),
+            Some("https://remote.example.com/".into())
+        );
+        assert_eq!(typed("http://remote.example.com"), None);
+        assert_eq!(typed("remote.example.com/path"), None);
+        assert_eq!(typed(""), None);
+    }
+
     #[test]
     fn the_approval_page_is_on_the_chosen_server_and_takes_only_a_code() {
         let server = super::validate_server("https://remote.example.com").unwrap();

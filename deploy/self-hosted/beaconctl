@@ -13,11 +13,24 @@ set -euo pipefail
 cd "$(dirname "$0")"
 compose() { docker compose "$@"; }
 need_env() { [ -f .env ] || { echo "No .env yet. Run: ./beaconctl setup <domain> <public-ip>" >&2; exit 1; }; }
+images="beacon-remote-selfhosted-backend beacon-remote-selfhosted-web"
+# Gives every image of the first tag the second one too, where it exists.
+retag() {
+  for image in $images; do
+    if docker image inspect "$image:$1" >/dev/null 2>&1; then docker tag "$image:$1" "$image:$2"; fi
+  done
+}
+sql() { compose exec -T postgres psql -q -c 'SET client_min_messages=warning' -v ON_ERROR_STOP=1 -U remote_admin -d postgres "$@"; }
 secret() { openssl rand -hex 32; }
 # Servers set up before this key existed get one the first time any command runs (ADR 0081).
 if [ -f .env ] && ! grep -q '^REMOVAL_SIGNING_KEY=.' .env; then
   sed -i '/^REMOVAL_SIGNING_KEY=$/d' .env
   printf '\nREMOVAL_SIGNING_KEY=%s\n' "$(secret)" >> .env
+fi
+# The relay sets max-bps aside for every place, so the first settings allowed four places in all: half a session.
+if [ -f secrets/turnserver.conf ] && grep -q '^bps-capacity=16000000$' secrets/turnserver.conf; then
+  sed -i 's/^bps-capacity=16000000$/bps-capacity=160000000/; s/^total-quota=20$/total-quota=40/' secrets/turnserver.conf
+  compose restart turn >/dev/null 2>&1 || true
 fi
 
 case "${1:-help}" in
@@ -58,9 +71,9 @@ no-dtls
 no-cli
 no-multicast-peers
 stale-nonce=600
-total-quota=20
+total-quota=40
 user-quota=4
-bps-capacity=16000000
+bps-capacity=160000000
 max-bps=4000000
 denied-peer-ip=0.0.0.0-0.255.255.255
 denied-peer-ip=10.0.0.0-10.255.255.255
@@ -105,19 +118,41 @@ EOF
     file="${2:-}"; [ -f "$file" ] || { echo "Usage: ./beaconctl restore <backup file>" >&2; exit 2; }
     read -r -p "This replaces the current data with $file. Type yes to continue: " answer
     [ "$answer" = "yes" ] || exit 1
+    # Into a new database first: a damaged file changes nothing.
+    sql -c 'DROP DATABASE IF EXISTS beacon_remote_new' -c 'CREATE DATABASE beacon_remote_new OWNER remote_app'
+    if ! compose exec -T postgres pg_restore -U remote_admin -d beacon_remote_new --exit-on-error --no-owner --role=remote_app < "$file"; then
+      sql -c 'DROP DATABASE beacon_remote_new'
+      echo "This backup could not be read. Nothing was changed." >&2; exit 1
+    fi
     compose stop web backend
-    compose exec -T postgres pg_restore -U remote_admin -d beacon_remote --clean --if-exists --no-owner --role=remote_app < "$file"
+    sql -c 'DROP DATABASE IF EXISTS beacon_remote_before' -c 'ALTER DATABASE beacon_remote RENAME TO beacon_remote_before' \
+      -c 'ALTER DATABASE beacon_remote_new RENAME TO beacon_remote'
     compose up -d
+    sql -c 'DROP DATABASE beacon_remote_before'
     echo "Restored."
     ;;
   update)
     need_env
-    "$0" backup
-    for image in beacon-remote-selfhosted-backend; do
-      docker image inspect "$image" >/dev/null 2>&1 && docker tag "$image" "$image:previous"
-    done
-    git -C ../.. pull --ff-only
-    compose up -d --build
+    bash "$0" backup
+    git -C ../.. pull --ff-only || { echo "The new version could not be fetched. Nothing was changed." >&2; exit 1; }
+    # The new version's own script does the rest.
+    exec bash ./beaconctl finish-update
+    ;;
+  finish-update)
+    need_env
+    # Built and tried on the database while the old version still runs; only then is it replaced.
+    retag latest running
+    if ! compose build; then
+      retag running latest
+      echo "The new version could not be built. The old one keeps running." >&2; exit 1
+    fi
+    if ! compose run --rm -T migrate; then
+      retag running latest
+      echo "The database could not be updated, for the reason above. The old version keeps running." >&2; exit 1
+    fi
+    retag running previous
+    for image in $images; do docker rmi "$image:running" >/dev/null 2>&1 || true; done
+    compose up -d || true
     for _ in $(seq 1 30); do
       if compose exec -T backend node -e "fetch('http://127.0.0.1:3010/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then
         echo "Updated and healthy."; exit 0
@@ -130,9 +165,10 @@ EOF
   rollback)
     need_env
     docker image inspect beacon-remote-selfhosted-backend:previous >/dev/null 2>&1 || { echo "No previous build is kept yet." >&2; exit 1; }
-    docker tag beacon-remote-selfhosted-backend:previous beacon-remote-selfhosted-backend
-    compose up -d --no-build backend
-    echo "Backend rolled back. If the update changed the database, restore the backup it made first: ./beaconctl restore backups/<file>"
+    retag previous latest
+    # Without its schema step: the older version knows fewer changes than the database has.
+    compose up -d --no-build --no-deps backend web
+    echo "Rolled back to the previous version. If the update changed the database, restore the backup it made first: ./beaconctl restore backups/<file>"
     ;;
   logs)
     need_env

@@ -38,6 +38,15 @@ export class RelayDivision {
     }
   }
 }
+/** Where a program asks for its own public address: the configured server, else this server's own relay, which answers that
+ * too, else nowhere. Never a server that belongs to someone else. */
+export function stunServers(config: Config): { urls: string[] }[] {
+  const relay = config.TURN_URLS?.[0]
+    ?.replace(/^turns?:/, "stun:")
+    .replace(/\?.*$/, "");
+  const url = config.STUN_URL ?? relay;
+  return url ? [{ urls: [url] }] : [];
+}
 // A reconnect passes its own `variant` so the relay sees a new user, not the dropped connection's
 // still-allocated one (the relay refuses extra allocations per user with error 486).
 export function relayCredentials(

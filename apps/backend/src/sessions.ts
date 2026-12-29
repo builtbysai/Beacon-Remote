@@ -20,7 +20,7 @@ import {
   personTool,
   personTools,
 } from "../../../packages/protocol/src/index.js";
-import { relayCredentials, relayExpiry } from "./relay.js";
+import { relayCredentials, relayExpiry, stunServers } from "./relay.js";
 import { interactiveReadySql } from "./machine-readiness.js";
 import { signinLeaseJoins, signinLiveHandoff } from "./signin-shared.js";
 import { SessionPermissionRequests } from "./session-permissions.js";
@@ -384,10 +384,9 @@ export async function registerSessions(
       return reply.code(inserted.rowCount ? 204 : 202).send();
     },
   );
-  const iceServers = [
-    { urls: [config.STUN_URL ?? "stun:129.213.128.206:3478"] },
-  ];
+  const iceServers = stunServers(config);
   const iceTransportPolicy = config.ICE_TRANSPORT_POLICY ?? "all";
+  // The browser is its own relay user: a computer with many network adapters takes every place one user has.
   // `browser`: only replies that go to a browser viewer may carry the TCP/TLS relay list; computers get UDP only.
   function sessionIce(session: Session, variant?: string, browser = false) {
     if (!config.TURN_URLS || !config.TURN_SECRET) return iceServers;
@@ -395,7 +394,7 @@ export async function registerSessions(
       config,
       session.id,
       relayExpiry(session.expires_at ?? new Date(0)),
-      variant,
+      variant ?? (browser ? "viewer" : undefined),
     );
     const credentials = {
       username: relay.username,
@@ -453,7 +452,14 @@ export async function registerSessions(
     if (entry.handOver) entry.handOver = "offered";
     send(entry.viewer, { type: "host-away" });
   }
-  async function finish(id: string, status: "ended" | "denied" = "ended") {
+  // Endings still being written: the server closes only after them.
+  const endings = new Set<Promise<void>>();
+  function finish(id: string, status: "ended" | "denied" = "ended") {
+    const ending = end(id, status);
+    endings.add(ending);
+    return ending.finally(() => endings.delete(ending));
+  }
+  async function end(id: string, status: "ended" | "denied") {
     const entry = entries.get(id);
     if (entry?.closed) return;
     // Diagnostic: record which check ended a live session (the nearest callers) and the socket states.
@@ -1972,7 +1978,11 @@ export async function registerSessions(
     },
   });
   app.addHook("onClose", async () => {
-    await Promise.allSettled([...entries.keys()].map((id) => finish(id)));
+    const running = [...endings];
+    await Promise.allSettled([
+      ...running,
+      ...[...entries.keys()].map((id) => finish(id)),
+    ]);
   });
   async function pending(
     machineId: string,

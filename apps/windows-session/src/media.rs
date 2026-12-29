@@ -233,7 +233,7 @@ fn validate_ice(grant: &Grant) -> Result<(), Error> {
     validate_ice_servers(&grant.id, &grant.ice_transport_policy, &grant.ice_servers)
 }
 fn validate_ice_servers(id: &str, policy: &str, servers: &[IceServer]) -> Result<(), Error> {
-    if !matches!(policy, "all" | "relay") || servers.is_empty() || servers.len() > 2 {
+    if !matches!(policy, "all" | "relay") || servers.len() > 2 {
         return Err("Invalid ICE policy or servers".into());
     }
     let now_secs = now_millis()? / 1000;
@@ -3142,7 +3142,10 @@ a=fingerprint:sha-256 {}
         assert!(validate_ice(&valid).is_ok());
         valid.ice_servers[0].credential = Some("unexpected".into());
         assert!(validate_ice(&valid).is_err());
+        // A server without a relay names none: then only direct connections work.
         valid.ice_servers.clear();
+        assert!(validate_ice(&valid).is_ok());
+        valid.ice_transport_policy = "relay".into();
         assert!(validate_ice(&valid).is_err());
     }
 }
