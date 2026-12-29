@@ -102,6 +102,8 @@ struct State {
     ending: Option<JoinHandle<()>>,
     ended_at: Option<Instant>,
     started: bool,
+    /// The code to read out is shown.
+    coded: bool,
     root: std::path::PathBuf,
     download: Option<std::path::PathBuf>,
 }
@@ -323,9 +325,14 @@ impl State {
             self.started = true;
             if status == HostStatus::Online {
                 if let Some(code) = support::code() {
-                    self.set_status(&format!(
-                        "Ready. You approve each connection.\nYour code: {code}. Read it to the person helping you."
-                    ));
+                    self.set_status(
+                        "Ready. You approve each connection.\nRead this code to the person helping you:",
+                    );
+                    // Large, in place of the line about removal, which the box below says too.
+                    let info = GetDlgItem(self.window, H_INFO);
+                    SendMessageW(info, WM_SETFONT, self.fonts[0] as usize, 1);
+                    self.coded = true;
+                    SetWindowTextW(info, wide(&code).as_ptr());
                     continue;
                 }
             }
@@ -488,6 +495,7 @@ unsafe extern "system" fn procedure(
             let p = &(*state).palette;
             let color = match GetDlgCtrlID(lparam as HWND) {
                 H_HEADING => p.strong,
+                H_INFO if (*state).coded => p.strong,
                 H_STATUS | H_INFO => p.muted,
                 _ => p.text,
             };
@@ -640,6 +648,7 @@ pub fn show(token: Option<&str>) -> Result<(), io::Error> {
             ending: None,
             ended_at: None,
             started: false,
+            coded: false,
             root: root.clone(),
             download: download.clone(),
         };
