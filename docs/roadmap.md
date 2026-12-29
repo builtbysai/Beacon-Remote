@@ -219,8 +219,8 @@ Only when somebody really uses them.
 ## The next three pull requests
 
 1. **Recovery and files under stress (P0 2 and 3).** Done on the virtual Linux computer and phone (388 to 392): silent lines, the phone's or computer's own network, 1 GB with cuts,
-   conflict, full disk, empty file, Cancel, old access after a removal. Left: the same on the virtual PC, and one short sheet
-   for the owner's devices.
+   conflict, full disk, empty file, Cancel, old access after a removal. Left: the same on the virtual PC, and the
+   [fifteen-minute run](testing.md#lost-connections-in-fifteen-minutes) on the owner's devices.
 2. **Why is it gone, and what can I do (U1).** The five cases above, each made on purpose on the virtual PC. Waits for the owner's word.
 3. **Your own server, proven (G4).** Done in the lab: set up, account, computer, direct and relayed session, update, restore and three kinds of failed update.
 

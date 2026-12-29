@@ -46,6 +46,22 @@ measured, and pass or fail. Then change the feature's row in [features.md](featu
 | Two people                | Two accounts                 | Both see the desktop, one drives; removing one ends only theirs                                           |
 | Emails and Google         | The owner                    | Readable in Gmail, Outlook, dark mode and without pictures; one Google sign-in; one save to Drive         |
 
+### Lost connections in fifteen minutes
+
+One computer or phone that shares, another device with the website, both with the release under test. Write down the build and
+the two networks. Allow once at the start; **any second Allow is a failure**, and so is a picture that still moves on the viewer
+after 5 seconds without a network.
+
+1. Viewer: Wi-Fi off for 20 seconds, then on. The picture is back within 10 seconds and typing works.
+2. Shared device: Wi-Fi off for 20 seconds, then on. The same.
+3. Phone that shares: Wi-Fi off, so that it goes on over mobile data. The same.
+4. Send a file of about 1 GB. Do step 1 in the middle, then step 2. It goes on where it was, opens, and has the right size.
+5. Send it again, press Cancel halfway. Nothing of it is left in the folder.
+6. Shared device: Wi-Fi off, press Stop there, Wi-Fi on. The website says "Session ended."
+7. Connect again, then remove the shared device on the website. The session ends at once; the device says it was removed.
+
+Passed means all seven. A failure counts with its step, the time and what both screens said.
+
 ## Input matrix
 
 Checked with a harmless app, comparing what was typed or pressed with what arrived. Nothing is ticked for the current
