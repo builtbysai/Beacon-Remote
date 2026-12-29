@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                          | Version                                                                             | Since                        |
 | ----------------------------- | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server            | `33cd99fff607a843af91111f1a15b7a31f48dc46`                                          | December 29, 2026, 04:47 UTC |
-| Windows and Android downloads | `33cd99ff`                                                                          | The same                     |
+| Website and server            | `6445b85e0b4f5c518811c94f8d642871641d63aa`                                          | December 29, 2026, 08:18 UTC |
+| Windows and Android downloads | `ddd0740f`                                                                          | The same                     |
 | Relay                         | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -39,6 +39,16 @@ old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the time
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 29, 08:18 UTC** (website, Windows and Android together): `6445b85e0b4f5c518811c94f8d642871641d63aa`: support by link and an
+installer that adds the computer ([373](https://github.com/builtbysai/Beacon-Remote/pull/373)), pointing and drawing ([376](https://github.com/builtbysai/Beacon-Remote/pull/376)), own network only and switching devices, and less data on
+a limited line ([378](https://github.com/builtbysai/Beacon-Remote/pull/378)), "Without asking" only for a known browser, readable fields in every form, and starting with Windows after a
+new install ([379](https://github.com/builtbysai/Beacon-Remote/pull/379)). Administrator prompts for another person ([371](https://github.com/builtbysai/Beacon-Remote/pull/371), [375](https://github.com/builtbysai/Beacon-Remote/pull/375)) are in it, switched off, as is Google Drive. On the
+owner's word. Four checks green. The apps are built from `ddd0740f`, the same tree. On the virtual PC with that signed build: removal,
+install with a code, connect. The signed Android app opens on the emulator; its connections were tested with the debug build. Backup at
+08:15:44 UTC, rollback tags `rollback-33cd99ff`, verify passed, about 37 seconds down, `/health` and `/ready` 200, no backend errors, ten
+health checks passed. Downloads last, seven files byte-identical as served. Previous manifest `manifest.json.33cd99ff`. Not run: any
+physical device.
 
 **December 29, 04:47 UTC** (website, Windows and Android together, one commit): `33cd99fff607a843af91111f1a15b7a31f48dc46`: Windows
 prompts on the phone ([366](https://github.com/builtbysai/Beacon-Remote/pull/366)), back after a crash, and Files and Terminal without the picture ([367](https://github.com/builtbysai/Beacon-Remote/pull/367)), files to a phone
