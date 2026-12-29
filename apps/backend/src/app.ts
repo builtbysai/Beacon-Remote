@@ -77,7 +77,7 @@ import { registerDevicePairing } from "./device-pairing.js";
 import { registerBootAvailability } from "./boot-availability.js";
 import { registerSigninAuthority } from "./signin-authority.js";
 import { registerViewerBrowsers } from "./viewer-browsers.js";
-import { interactiveReadySql } from "./machine-readiness.js";
+import { goneSql, interactiveReadySql } from "./machine-readiness.js";
 
 // A support code is typed by hand, so it is short-lived and single-use.
 const SUPPORT_CODE_MINUTES = 15;
@@ -630,13 +630,13 @@ export async function createApp(
        ${interactiveReadySql} AS online,
        COALESCE(a.mode,'attended') AS "accessMode",COALESCE(a.allow_control,false) AS "allowControl",COALESCE(a.helpers_unattended,'off') AS "helpersUnattended",m.displays,m.idle_minutes AS "idleMinutes",m.idle_end AS "canEndIdle",(m.support_link_id IS NOT NULL) AS temporary,
        m.health,m.low_drives AS "lowDrives",(m.revoked_at IS NULL AND n.found) AS wakeable,
-       (m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false) AND n.found
+       (m.revoked_at IS NULL AND (${goneSql} OR NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)) AND n.found
          OR ($2 AND m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
            AND EXISTS (SELECT 1 FROM push_registrations p WHERE p.machine_id=m.id))) AS "canWake",
        (m.uninstall_requested_at IS NOT NULL AND m.uninstalled_at IS NULL) AS "uninstallPending",
        m.uninstalled_at AS "uninstalledAt", CASE WHEN m.removal_stage='finalizing' AND m.removal_deadline<=now()
          THEN 'unknown' ELSE m.removal_stage END AS "removalStage",
-       CASE WHEN m.revoked_at IS NULL AND b.last_seen_at>now()-interval '45 seconds'
+       CASE WHEN m.revoked_at IS NULL AND (${goneSql} OR b.last_seen_at>now()-interval '45 seconds' AND b.state NOT IN ('asleep','off'))
          THEN b.state ELSE NULL END AS "bootState"
        FROM machines m LEFT JOIN machine_access a ON a.machine_id=m.id
        LEFT JOIN boot_agents b ON b.machine_id=m.id

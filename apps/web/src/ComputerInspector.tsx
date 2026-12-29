@@ -197,9 +197,13 @@ export function ComputerInspector({
               ? hostReturning(machine.lastSeenAt)
                 ? "Reconnecting…"
                 : "Open Beacon Remote on it and choose Go online."
-              : machine.phone
-                ? "Offline. Open Beacon Remote on the phone."
-                : "Offline. Check its power and network."
+              : machine.bootState === "asleep"
+                ? "Asleep. Wake it to connect."
+                : machine.bootState === "off"
+                  ? "Shut down. Turn it on to connect."
+                  : machine.phone
+                    ? "Offline. Open Beacon Remote on the phone."
+                    : "Offline. Check its power and network."
         : sessionActive
           ? "End the current session first."
           : !viewEnabled
@@ -327,7 +331,11 @@ export function ComputerInspector({
               ? hostReturning(machine.lastSeenAt)
                 ? "Reconnecting…"
                 : "App not connected"
-              : "Offline";
+              : machine.bootState === "asleep"
+                ? "Asleep"
+                : machine.bootState === "off"
+                  ? "Off"
+                  : "Offline";
   const panel = useRef<HTMLElement>(null);
   const sheet = useMediaQuery("(max-width: 1100px)");
   useModalSheet(panel, sheet);
