@@ -12,6 +12,7 @@ import {
   type ViewScale,
   zoomStep,
 } from "./view-preferences.js";
+import { OwnNetworkNote } from "./OwnNetworkNote.js";
 import { ViewerIcon } from "./viewer-icons";
 import { Character, toneFor } from "./Characters.js";
 import { connectionAdvice } from "./connection-route";
@@ -221,6 +222,7 @@ export function LiveView({
   phone,
   locked = false,
   identityKey,
+  homeOnly,
   onFirstFrame,
   onOpenWindowsSignIn,
   onReconnect,
@@ -230,6 +232,8 @@ export function LiveView({
   name: string;
   // The computer's identity key from the server, to check the host's proof against (ADR 0061).
   identityKey?: string;
+  /** The computer takes connections from its own network only. */
+  homeOnly?: boolean | undefined;
   // Picks the computer's own colour so the viewer shows the same character as the list.
   machineId?: string;
   phone?: boolean;
@@ -2366,6 +2370,7 @@ export function LiveView({
                   ? `${name} is locked.`
                   : status || "Connecting…"}
               </span>
+              {homeOnly && !ended && <OwnNetworkNote />}
               {ended && onReconnect && (
                 <button
                   type="button"

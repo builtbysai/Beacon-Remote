@@ -221,6 +221,7 @@ try {
       "favourite",
       "idle_minutes",
       "idle_end",
+      "home_only",
       "reported_offline",
       "phone",
       "health",

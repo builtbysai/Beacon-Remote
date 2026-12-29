@@ -147,6 +147,7 @@ pub(crate) fn broker_start(
         lease_id: binding.lease,
         instance_id: binding.instance,
         console_session_id: binding.console,
+        home_only: signin_endpoint::home_only(),
     })
 }
 pub(crate) trait Gate: Send + Sync {

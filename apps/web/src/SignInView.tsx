@@ -57,7 +57,7 @@ import type { TouchMode } from "./touch-input.js";
 import {
   readViewPreferences,
   saveViewPreferences,
-  startsWithAllDisplays,
+  openingDisplay,
 } from "./view-preferences.js";
 import {
   ClipboardClient,
@@ -74,6 +74,8 @@ import { DriveClient } from "./drive-client.js";
 import type { TerminalClient } from "./terminal-client.js";
 import { PortTunnels, type Tunnel } from "./port-tunnels.js";
 import { TunnelPanel } from "./TunnelPanel.js";
+import { chooseLessData, usesLessData, watchLine } from "./less-data.js";
+import { OwnNetworkNote } from "./OwnNetworkNote.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import { monitorLabel, type MonitorState } from "./monitor-choice.js";
@@ -97,6 +99,7 @@ export function SignInView({
   machineId,
   name,
   identityKey,
+  homeOnly,
   signal,
   onClose,
   onDesktop,
@@ -110,6 +113,8 @@ export function SignInView({
   name: string;
   /** The key the server lists for this computer, checked against the one this browser remembers (ADR 0061). */
   identityKey: string | undefined;
+  /** The computer takes connections from its own network only. */
+  homeOnly?: boolean | undefined;
   signal: AbortSignal;
   onClose: () => void;
   onDesktop: (grant: ViewGrant, transfer: () => void) => boolean;
@@ -624,6 +629,26 @@ export function SignInView({
         new CustomEvent("beacon-picture", { detail: !pictureBehind }),
       );
   }, [terminalOffered, pictureBehind]);
+  // ADR 0110: less data for the picture. Decided anew when the phone moves between Wi-Fi and mobile data.
+  const [lessDataOffered, setLessDataOffered] = useState(false);
+  const [lessData, setLessData] = useState(usesLessData);
+  useEffect(() => {
+    const element = video.current;
+    const offered = (event: Event) =>
+      setLessDataOffered((event as CustomEvent).detail === true);
+    element?.addEventListener("beacon-less-data-offered", offered);
+    const stop = watchLine(() => setLessData(usesLessData()));
+    return () => {
+      element?.removeEventListener("beacon-less-data-offered", offered);
+      stop();
+    };
+  }, []);
+  useEffect(() => {
+    if (lessDataOffered)
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-less-data", { detail: lessData }),
+      );
+  }, [lessDataOffered, lessData]);
   const beginsBehind = useRef(false);
   beginsBehind.current =
     (terminalOpen && terminalShown) || filesAlone || minimized;
@@ -850,16 +875,17 @@ export function SignInView({
   // Windows puts an idle password prompt away after a short while; the view raises it again and reconnects, as a
   // person at the keyboard would by pressing a key, a few times per opening.
   const [attempt, setAttempt] = useState(0);
-  // Every monitor at once from the start, where that is how this computer is viewed. Asked once per connection, after
-  // its first picture; the button changes it afterwards.
-  const askedForAll = useRef(-1);
+  // The displays as this computer was last viewed. Asked once per connection, after its first picture; the button
+  // changes it afterwards.
+  const askedForDisplay = useRef(-1);
   useEffect(() => {
-    if (!picture || monitors.count < 2 || !monitors.canShowAll) return;
-    if (askedForAll.current === attempt) return;
-    askedForAll.current = attempt;
-    if (!monitors.all && startsWithAllDisplays(machineId))
+    if (!picture || monitors.count < 2) return;
+    if (askedForDisplay.current === attempt) return;
+    askedForDisplay.current = attempt;
+    const detail = openingDisplay(machineId, monitors);
+    if (detail !== null)
       video.current?.dispatchEvent(
-        new CustomEvent("beacon-monitor", { detail: "all" }),
+        new CustomEvent("beacon-monitor", { detail }),
       );
   }, [picture, monitors, attempt, machineId]);
   // The last picture of this computer, shown while a stream is being replaced instead of a black screen.
@@ -1802,6 +1828,7 @@ export function SignInView({
             onMonitor={(next) => {
               saveViewPreferences(machineId, {
                 displays: next === "all" ? "all" : "one",
+                ...(next === "all" ? {} : { display: next }),
               });
               video.current?.dispatchEvent(
                 new CustomEvent("beacon-monitor", { detail: next }),
@@ -1983,6 +2010,18 @@ export function SignInView({
               />
             )}
             <h3>This connection</h3>
+            {lessDataOffered && (
+              <PanelTool
+                icon="lessData"
+                label="Use less data"
+                note="Picture up to 8 MB a minute"
+                on={lessData}
+                onClick={() => {
+                  chooseLessData(!lessData);
+                  setLessData(!lessData);
+                }}
+              />
+            )}
             <PanelTool
               icon="more"
               label="Details"
@@ -2034,6 +2073,7 @@ export function SignInView({
               role="status"
             >
               <span>{status}</span>
+              {homeOnly && !ended && <OwnNetworkNote />}
               {ended &&
                 !removed &&
                 identity?.state !== "changed" &&

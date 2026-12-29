@@ -35,6 +35,8 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   // ADR 0082: tunnels to ports on or off (only when the display message has `ports`).
   z.object({ type: z.literal("ports"), on: z.boolean() }).strict(),
   z.object({ type: z.literal("picture"), on: z.boolean() }).strict(),
+  // ADR 0110: less data for the picture, or as much as it needs (only when the display message has `lessData`).
+  z.object({ type: z.literal("less_data"), on: z.boolean() }).strict(),
   // Roadmap M4: share a folder of this device as a drive on the computer (only when the display message has
   // `shareFolder`).
   z.object({ type: z.literal("share_folder"), on: z.boolean() }).strict(),
@@ -462,6 +464,8 @@ export const signinDisplay = z
     terminal: z.literal(true).optional(),
     // This computer carries tunnels to ports on request (`ports`), on the `beacon-ports-v1` channel (ADR 0082).
     ports: z.literal(true).optional(),
+    // This computer holds the picture to less data on request (`less_data`, ADR 0110).
+    lessData: z.literal(true).optional(),
     // This computer shows a folder the viewer shares as a drive (`share_folder`, ADR 0072).
     shareFolder: z.literal(true).optional(),
     // This computer can show the viewer's camera as its own (`camera`), on the `beacon-camera-v1` channel (ADR 0073).

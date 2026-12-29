@@ -17,6 +17,7 @@ pub mod feedback;
 #[cfg(windows)]
 pub mod folder_wire;
 #[cfg(windows)]
+pub mod home;
 pub mod local_name;
 #[cfg(windows)]
 pub mod own_windows;

@@ -164,14 +164,41 @@ static RELAY_RATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 static UNSEEN: AtomicBool = AtomicBool::new(false);
 /// What a picture nobody sees may use, so that a terminal works on a weak connection (ADR 0080).
 const UNSEEN_RATE: u32 = 100_000;
+/// ADR 0110: the viewer asked for less data, for a phone on a mobile plan.
+static LESS_DATA: AtomicBool = AtomicBool::new(false);
+/// 7.5 MB a minute at the most. A still screen needs next to nothing either way.
+const LESS_DATA_RATE: u32 = 1_000_000;
+pub(crate) fn want_less_data(on: bool) {
+    if LESS_DATA.swap(on, Ordering::AcqRel) != on {
+        crate::signin_worker::trace(if on {
+            "rate: the viewer asked for less data"
+        } else {
+            "rate: the viewer no longer asks for less data"
+        });
+    }
+}
+fn less_data() -> bool {
+    LESS_DATA.load(Ordering::Acquire)
+}
 /// The most the picture may use now, or 0 for no limit.
 fn picture_limit() -> u32 {
-    let relay = RELAY_RATE.load(Ordering::Acquire);
-    match (UNSEEN.load(Ordering::Acquire), relay) {
-        (true, 0) => UNSEEN_RATE,
-        (true, _) => UNSEEN_RATE.min(relay),
-        (false, _) => relay,
-    }
+    lowest([
+        RELAY_RATE.load(Ordering::Acquire),
+        if UNSEEN.load(Ordering::Acquire) {
+            UNSEEN_RATE
+        } else {
+            0
+        },
+        if less_data() { LESS_DATA_RATE } else { 0 },
+    ])
+}
+/// The lowest of several limits, where 0 is none.
+fn lowest(limits: [u32; 3]) -> u32 {
+    limits
+        .into_iter()
+        .filter(|limit| *limit > 0)
+        .min()
+        .unwrap_or(0)
 }
 /// The rate a picture is paid for at. A browser shows nothing before its second picture, and a terminal opens after that:
 /// the first unseen one, a whole detailed desktop, would hold the second back for half a minute at `UNSEEN_RATE`.
@@ -289,7 +316,7 @@ fn display_message(
         "encodedWidth": width, "encodedHeight": height,
         "cursorComposited": true, "localCursor": !(owner_desktop && all),
         "touch": true, "pen": true, "relativeMouse": true, "latencyPing": true, "fastFrames": true,
-        "sound": true, "terminal": true, "ports": true, "shareFolder": true, "shareFolderWrite": true,
+        "sound": true, "terminal": true, "ports": true, "lessData": true, "shareFolder": true, "shareFolderWrite": true,
         "appWindows": true, "appWindow": crate::signin_window::shown(),
     });
     if owner_desktop {
@@ -352,6 +379,7 @@ const MAX_MESSAGE: u32 = 256 * 1024;
 const RECEIVE_BUFFER: u32 = 1024 * 1024;
 /// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
 const SEND_BUFFER: usize = 1024 * 1024;
+pub(crate) use beacon_remote_session::home;
 use beacon_remote_session::local_name::look_up;
 pub(crate) use beacon_remote_session::local_name::{hidden_name, MAX_LOOKUPS};
 /// How long before an unused connection ends the viewer is asked whether someone is still there.
@@ -1287,6 +1315,7 @@ async fn input(
 
 pub(crate) fn configured_peer(
     ready: &Ready,
+    home_only: bool,
     handler: Arc<dyn PeerConnectionEventHandler>,
 ) -> Result<(RTCRtpCodecParameters, PeerConnectionBuilder<String>), HostError> {
     let mut engine = MediaEngine::default();
@@ -1309,6 +1338,7 @@ pub(crate) fn configured_peer(
     let ice: Vec<_> = ready
         .ice_servers
         .iter()
+        .filter(|_| !home_only)
         .map(|server| RTCIceServer {
             urls: server.urls.clone(),
             username: server.username.clone().unwrap_or_default(),
@@ -1328,7 +1358,7 @@ pub(crate) fn configured_peer(
     }
     let config = RTCConfigurationBuilder::new()
         .with_ice_servers(ice)
-        .with_ice_transport_policy(if ready.ice_transport_policy == "relay" {
+        .with_ice_transport_policy(if ready.ice_transport_policy == "relay" && !home_only {
             RTCIceTransportPolicy::Relay
         } else {
             RTCIceTransportPolicy::All
@@ -1350,7 +1380,11 @@ pub(crate) fn configured_peer(
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(handler)
         // The WebRTC stack expands the wildcard into one socket per local interface, so each becomes a host candidate.
-        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()]);
+        .with_udp_addrs(if home_only {
+            home::sockets().ok_or_else(rejected)?
+        } else {
+            vec!["0.0.0.0:0".to_owned()]
+        });
     Ok((codec, builder))
 }
 pub(crate) fn video_track(codec: RTCRtpCodec) -> Result<Arc<TrackLocalStaticSample>, HostError> {
@@ -1588,8 +1622,11 @@ async fn peer(
 ) -> Result<(), HostError> {
     scope.authorize_signaling()?;
     let (candidates, mut candidate_receiver) = mpsc::channel(16);
+    // Read anew for each connection; an unreadable mark counts as set (ADR 0109).
+    let home_only = crate::signin_endpoint::home_only();
     let (codec, builder) = configured_peer(
         &ready,
+        home_only,
         Arc::new(Handler {
             changes: Arc::default(),
             scope: scope.clone(),
@@ -1638,6 +1675,8 @@ async fn peer(
             // The relay's share (ADR 0079): which way the connection goes, and how much the picture may use there. A direct
             // connection gets the same rate without a share, so a filling path lowers the picture instead of freezing it.
             RELAY_RATE.store(0,Ordering::Release);
+            // Every viewer says for itself whether it wants less.
+            want_less_data(false);
             let mut relays=Vec::<(String,u16)>::new();
             let mut route=None::<bool>;
             let mut relay_rate=None::<RelayRate>;
@@ -1660,7 +1699,7 @@ async fn peer(
                     let copy=(small && packet.desktop).then(||data.clone());
                     checked(&scope,true,track.sample_writer(SSRC,payload).write_sample(&Sample{data,duration:sample_duration(&mut last_sample),..Sample::new(Instant::now())})).await?;
                     trace.sent(pressed);
-                    if let (Some(fast),Some(copy))=(fast.as_mut(),copy) {fast.copy(copy);}
+                    if let (Some(fast),Some(copy))=(fast.as_mut(),copy.filter(|_|!less_data())) {fast.copy(copy);}
                 },
 
                 _=tick.tick()=>{
@@ -1699,6 +1738,7 @@ async fn peer(
                     for _ in 0..16 {let Some(event)=signaling.try_event()? else {break;};match event {
                         Event::Answer(sdp)=>{
                             if answered{return Err(rejected());}
+                            let sdp=if home_only {home::answer(&sdp)} else {sdp};
                             checked(&scope,false,pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await?;
                             answered=true;
                             for candidate in remote.drain(..){checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
@@ -1711,6 +1751,7 @@ async fn peer(
                                 lookups+=1;
                                 tokio::spawn(reveal(candidate.clone(),reveals.clone()));
                             }
+                            if home_only && !home::allows(&candidate.candidate) {continue;}
                             if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
                             else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                         },
@@ -1727,6 +1768,7 @@ async fn peer(
                     }}
                 },
                 Some(candidate)=revealed_candidates.recv()=>{
+                    if home_only && !home::allows(&candidate.candidate) {continue;}
                     if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
                     else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                 },
@@ -2077,6 +2119,17 @@ mod tests {
     use super::*;
     use std::io;
     #[test]
+    fn the_lowest_limit_counts_and_none_is_no_limit() {
+        assert_eq!(lowest([0, 0, 0]), 0);
+        assert_eq!(lowest([0, 0, LESS_DATA_RATE]), LESS_DATA_RATE);
+        // A relay that can carry less than that still decides, and so does a picture nobody sees.
+        assert_eq!(lowest([400_000, 0, LESS_DATA_RATE]), 400_000);
+        assert_eq!(
+            lowest([16_000_000, UNSEEN_RATE, LESS_DATA_RATE]),
+            UNSEEN_RATE
+        );
+    }
+    #[test]
     fn nothing_is_captured_once_the_picture_has_been_hidden_for_a_while() {
         let long = Some(HIDDEN_FOR);
         assert!(rests(long, FIRST_PICTURES));
@@ -2204,7 +2257,7 @@ mod tests {
         // capture/input adapter, remote server, STUN or privileged identity.
         timeout(Duration::from_secs(5), async {
             let ready = ready_fixture();
-            let (codec, builder) = configured_peer(&ready, Arc::new(NoDesktop)).unwrap();
+            let (codec, builder) = configured_peer(&ready, false, Arc::new(NoDesktop)).unwrap();
             let pc = builder
                 .with_udp_addrs(vec!["127.0.0.1:0".to_owned()])
                 .build()
@@ -2301,8 +2354,8 @@ mod tests {
             let (viewer_candidates,mut from_viewer)=mpsc::channel(16);
             let (channels,mut opened)=mpsc::channel(2);
             let ready=ready_fixture();
-            let (codec,host)=configured_peer(&ready,Arc::new(Loopback{candidates:host_candidates,channels:channels.clone()})).unwrap();
-            let (_,viewer)=configured_peer(&ready,Arc::new(Loopback{candidates:viewer_candidates,channels})).unwrap();
+            let (codec,host)=configured_peer(&ready,false,Arc::new(Loopback{candidates:host_candidates,channels:channels.clone()})).unwrap();
+            let (_,viewer)=configured_peer(&ready,false,Arc::new(Loopback{candidates:viewer_candidates,channels})).unwrap();
             let host=Arc::new(host.with_udp_addrs(vec!["127.0.0.1:0".to_owned()]).build().await.unwrap());
             let viewer=Arc::new(viewer.with_udp_addrs(vec!["127.0.0.1:0".to_owned()]).build().await.unwrap());
             host.add_track(video_track(codec.rtp_codec).unwrap() as Arc<dyn TrackLocal>).await.unwrap();

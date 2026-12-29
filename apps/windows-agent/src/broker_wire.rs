@@ -44,6 +44,8 @@ pub struct Start {
     pub worker_public_key: String,
     /// Single-use, short-lived signaling proof (the request's `Authorization` value), opaque to the broker.
     pub proof: String,
+    /// This computer takes connections from its own network only (ADR 0109).
+    pub home_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +396,7 @@ mod tests {
             server: "https://example.test/".into(),
             worker_public_key: "a2V5".into(),
             proof: "Beacon-SignIn cHJvb2Y".into(),
+            home_only: true,
         })
     }
 

@@ -2,6 +2,7 @@
 use crate::encoder::Encoder;
 use crate::renewal::{remaining, Renewals, MAX_AGE_MS};
 use beacon_remote_session::feedback::{is_keyframe_request, Feedback, Path as ViewerPath};
+use beacon_remote_session::home;
 use beacon_remote_session::local_name::{hidden_name, look_up, MAX_LOOKUPS};
 use futures_util::{SinkExt, StreamExt};
 use rtc::{
@@ -75,6 +76,9 @@ pub struct Grant {
     // Added by the local agent for this account's own trusted sessions: the helper is the owner.
     #[serde(default)]
     local_recording: bool,
+    // Added by the local agent: this computer takes connections from its own network only (ADR 0109).
+    #[serde(default)]
+    local_home_only: bool,
     // The display the viewer chose, from the list this computer reported. None is the primary.
     #[serde(default)]
     display_id: Option<String>,
@@ -1373,8 +1377,9 @@ async fn media_cycle(
         rtc::interceptor::Slot::from(14_000),
         Feedback::new(path.clone()),
     );
+    let home_only = grant.local_home_only;
     let config = RTCConfigurationBuilder::new()
-        .with_ice_transport_policy(if grant.ice_transport_policy == "relay" {
+        .with_ice_transport_policy(if grant.ice_transport_policy == "relay" && !home_only {
             RTCIceTransportPolicy::Relay
         } else {
             RTCIceTransportPolicy::All
@@ -1386,6 +1391,7 @@ async fn media_cycle(
                 .map_err(|_| "ICE servers unavailable")?
                 .clone()
                 .into_iter()
+                .filter(|_| !home_only)
                 .map(|s| RTCIceServer {
                     urls: s.urls,
                     username: s.username.unwrap_or_default(),
@@ -1414,7 +1420,11 @@ async fn media_cycle(
                 .with_multicast_dns_mode(MulticastDnsMode::Disabled)
                 .build(),
         )
-        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
+        .with_udp_addrs(if home_only {
+            home::sockets().ok_or("This computer is on no network of its own")?
+        } else {
+            vec!["0.0.0.0:0".to_owned()]
+        })
         .build()
         .await?;
     let track = Arc::new(TrackLocalStaticSample::new(
@@ -2120,6 +2130,7 @@ async fn media_cycle(
                     if !reported_first_packet {println!("First video packet sent: generation {generation}, {} ms.",setup_started.elapsed().as_millis()); reported_first_packet=true;}
                 }
                 Some(candidate)=found_names.recv()=>{
+                    if home_only && !home::allows(&candidate.candidate) {continue;}
                     if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
                     else if remote_candidates.len()<16 {remote_candidates.push(candidate);}
                 }
@@ -2132,7 +2143,8 @@ async fn media_cycle(
                             if body["generation"].as_u64().unwrap_or(0) != generation {continue;}
                             if answered{return Err("Repeated answer".into());}
                             let sdp=body["sdp"].as_str().filter(|s|s.len()<=32768).ok_or("Invalid answer")?;
-                            timeout(Duration::from_secs(2),pc.set_remote_description(RTCSessionDescription::answer(sdp.into())?)).await??;
+                            let sdp=if home_only {home::answer(sdp)} else {sdp.into()};
+                            timeout(Duration::from_secs(2),pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await??;
                             answered=true;
                             for candidate in remote_candidates.drain(..) {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
                         }
@@ -2152,6 +2164,7 @@ async fn media_cycle(
                                         });
                                     }
                                 }
+                                else if home_only && !home::allows(&candidate.candidate) {}
                                 else if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
                                 else {if remote_candidates.len()>=16 {return Err("Too many early candidates".into());} remote_candidates.push(candidate);}
                             }

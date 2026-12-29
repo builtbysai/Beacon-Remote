@@ -1141,6 +1141,10 @@ enum AttentionInput {
     Picture {
         on: bool,
     },
+    /// ADR 0110: whether the picture is to use less data.
+    LessData {
+        on: bool,
+    },
     /// Roadmap M7: the owner's application windows, to pick one.
     ListWindows {},
     /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
@@ -1159,6 +1163,7 @@ impl SignInEvent {
                         | AttentionInput::LocalCursor { .. }
                         | AttentionInput::FastFrames {}
                         | AttentionInput::Picture { .. }
+                        | AttentionInput::LessData { .. }
                 )
         )
     }
@@ -1379,6 +1384,11 @@ impl SignInInput {
                     // Nothing stays held on a screen nobody sees.
                     state.process(command.sequence, &Input::ReleaseAll, signin_scope::tick())?;
                     crate::signin_media::show_picture(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::LessData { on }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_less_data(*on);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::ListWindows {}) => {

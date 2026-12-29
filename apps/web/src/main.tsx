@@ -46,6 +46,7 @@ import { PairComputer } from "./PairComputer.js";
 import { ApproveComputer } from "./ApproveComputer.js";
 import { clearPairRequest, takePairRequest } from "./pair-request.js";
 import { SessionHistory } from "./SessionHistory.js";
+import { Dialog } from "./Dialog.js";
 import { ComputerInspector } from "./ComputerInspector.js";
 import { replacesRemoved } from "./computer-replacement.js";
 import { AssistPanel, type Administered } from "./AssistPanel.js";
@@ -735,6 +736,26 @@ function App() {
     return null;
   }
 
+  // Going from one computer to another: one question, then the open one ends and the other opens.
+  const [next, setNext] = useState<{
+    machine: Machine;
+    startWith: "terminal" | "files" | undefined;
+    from: string;
+    agreed: boolean;
+  } | null>(null);
+  function endOpen() {
+    connecting.current?.abort();
+    closeSignIn();
+    setView(null);
+    setMinimized(false);
+  }
+  useEffect(() => {
+    // Not before the open one is gone: only one connection is ever open.
+    if (!next?.agreed || view || signInView) return;
+    setNext(null);
+    void connect(next.machine, next.startWith);
+  }, [next, view, signInView]);
+
   async function openSignInFromDesktop(machine: Machine, session: string) {
     const pageContext = viewContext.current;
     connecting.current?.abort();
@@ -786,7 +807,8 @@ function App() {
   ) {
     const open = viewNow.current ?? signInContext.current;
     if (!endedDesktop && open) {
-      setError(`You are connected to ${open.name}. End that first.`);
+      if (open.machineId === machine.id) setMinimized(false);
+      else setNext({ machine, startWith, from: open.name, agreed: false });
       return;
     }
     // One way in at a time: a second Connect while a password prompt is being brought up replaces the first, and a
@@ -1908,8 +1930,7 @@ function App() {
                 )}
                 {visibleMachines.map((machine) => {
                   const live = machine.online && !stale && !machine.revokedAt;
-                  const canView =
-                    mediaEnabled && !busy && live && view === null;
+                  const canView = mediaEnabled && !busy && live;
                   return (
                     <article
                       key={machine.id}
@@ -2158,18 +2179,31 @@ function App() {
             </small>
           </span>
           <button onClick={() => setMinimized(false)}>Return</button>
-          <button
-            className="live-pill-end"
-            onClick={() => {
-              connecting.current?.abort();
-              closeSignIn();
-              setView(null);
-              setMinimized(false);
-            }}
-          >
+          <button className="live-pill-end" onClick={endOpen}>
             {viewerState === "ended" ? "Close" : "End"}
           </button>
         </div>
+      )}
+      {next && !next.agreed && (
+        <Dialog
+          title={`Open ${next.machine.name}?`}
+          titleId="switch-title"
+          onClose={() => setNext(null)}
+        >
+          <p>
+            This ends {next.from}. Anything still copying or running in its
+            terminal stops.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setNext({ ...next, agreed: true });
+              endOpen();
+            }}
+          >
+            End it and open
+          </button>
+        </Dialog>
       )}
       {!view && switching && (
         <section
@@ -2210,6 +2244,7 @@ function App() {
           locked={viewHost?.bootState === "locked"}
           onFirstFrame={desktopShown}
           identityKey={viewHost?.identityKey}
+          homeOnly={viewHost?.homeOnly}
           minimized={minimized}
           onState={setViewerState}
           onMinimize={() => {
@@ -2257,6 +2292,10 @@ function App() {
               signInView.identityKey ??
               machines?.find((item) => item.id === signInView.machineId)
                 ?.identityKey
+            }
+            homeOnly={
+              machines?.find((item) => item.id === signInView.machineId)
+                ?.homeOnly
             }
             signal={signInView.abort.signal}
             startWith={signInView.startWith}
