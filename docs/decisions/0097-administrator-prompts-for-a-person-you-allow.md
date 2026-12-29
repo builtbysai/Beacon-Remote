@@ -48,6 +48,8 @@ The person at the computer answers the prompt. If nobody is there, the owner con
 - **Their connection.** The server makes one only while the owner allows it and the computer lists that person's browser, and
   checks both again four times a second. It tells the computer which browser it is for, and the computer looks in its own list:
   for a person only that one browser, for the owner only the owner's. A server that says something else lets in nobody new.
+- Taking the right away ended an open connection in 0.3 seconds on the virtual PC. The computer drops the browser from its own
+  list within 20 seconds.
 - One at a time. The owner's Connect ends the person's connection, and the person cannot come back for 30 seconds or while the
   owner is connected.
 - Their address is on the notice on the screen the whole time; the owner's own notice shrinks after a few seconds. The owner gets an alert, a line in the activity with who it was, and the
