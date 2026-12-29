@@ -33,6 +33,9 @@ const paths: Record<string, string> = {
   // A fingertip and what it touches.
   touch:
     "M9 11V6.5a1.8 1.8 0 0 1 3.6 0V11l4.6 1a2 2 0 0 1 1.6 2.2l-.6 4.8a2 2 0 0 1-2 1.8h-4.4a3 3 0 0 1-2.4-1.2L5.5 15a1.6 1.6 0 0 1 2.4-2L9 14zM6.2 8.5a4.8 4.8 0 0 1 9.2 0",
+  // A pencil.
+  point:
+    "M4.5 19.5l1-4.5L16 4.5a1.5 1.5 0 0 1 2.1 0l1.4 1.4a1.5 1.5 0 0 1 0 2.1L9 18.5zM14 6.5l3.5 3.5",
   // Two ends and the way between them.
   tunnel:
     "M4 8a4 4 0 0 1 0 8M20 8a4 4 0 0 0 0 8M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5",

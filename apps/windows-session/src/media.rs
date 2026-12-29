@@ -1609,6 +1609,24 @@ async fn media_cycle(
     } else {
         None
     };
+    // Pointing and drawing on the shared screen (ADR 0108). It ends with the connection.
+    if desktop {
+        let channel = pc
+            .create_data_channel(
+                "beacon-pointer-v1",
+                Some(webrtc::data_channel::RTCDataChannelInit {
+                    ordered: true,
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        crate::pointer::start(
+            crate::channel::rtc(channel),
+            input_authority(false),
+            grant.display_id.clone(),
+            &grant.controller,
+        );
+    }
     pc.set_local_description(pc.create_offer(None).await?)
         .await?;
     let description = pc

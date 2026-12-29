@@ -870,6 +870,11 @@
 }
 
 /* Instant local feedback where a press happened; the device's own answer follows. */
+.live-view .viewer-stage.pointing,
+.live-view .viewer-stage.pointing video {
+  cursor: crosshair !important;
+  touch-action: none;
+}
 .live-view .viewer-ripple {
   position: absolute;
   width: 44px;
