@@ -30,6 +30,7 @@ fi
 # The relay sets max-bps aside for every place, so the first settings allowed four places in all: half a session.
 if [ -f secrets/turnserver.conf ] && grep -q '^bps-capacity=16000000$' secrets/turnserver.conf; then
   sed -i 's/^bps-capacity=16000000$/bps-capacity=160000000/; s/^total-quota=20$/total-quota=40/' secrets/turnserver.conf
+  compose restart turn >/dev/null 2>&1 || true
 fi
 
 case "${1:-help}" in
@@ -134,6 +135,11 @@ EOF
     need_env
     bash "$0" backup
     git -C ../.. pull --ff-only || { echo "The new version could not be fetched. Nothing was changed." >&2; exit 1; }
+    # The new version's own script does the rest.
+    exec bash ./beaconctl finish-update
+    ;;
+  finish-update)
+    need_env
     # Built and tried on the database while the old version still runs; only then is it replaced.
     retag latest running
     if ! compose build; then
