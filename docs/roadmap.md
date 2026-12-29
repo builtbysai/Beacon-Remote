@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated December 28, 2026, from the owner's product brief of that day. This is the one current plan. What exists and how
+Updated December 29, 2026, from the owner's product brief of that day. This is the one current plan. What exists and how
 far it is proven is in [features](features.md); how to test is in [testing](testing.md); what is live is in
 [deployment](deployment.md).
 
@@ -14,7 +14,7 @@ Quality over feature count: finish and prove what exists before adding to it.
 
 ## Now: prove the release
 
-354 to 364 are live since December 29 ([deployment](deployment.md)). Saving to Google Drive (355) is switched off, and crash
+Everything merged up to 370 is live since December 29 ([deployment](deployment.md)). Saving to Google Drive (355) is switched off, and crash
 reports (354) are off until a person switches them on. Next is the owner's PC and phone on it.
 
 ## What the owner does
@@ -33,9 +33,9 @@ In this order. Effort: S up to a day, M a few days, L more.
 
 | #   | Work                              | Status                               | Next step                                                                                                                                                        | Done when                                                                                              | Effort |
 | --- | --------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ |
-| 1   | Stay online                       | 361, live; crashes since             | Every program of an installed app came back after a crash on the virtual PC; next, days on a real one                                                            | One broken answer or a crash never leaves a computer offline                                           | S      |
+| 1   | Stay online                       | 361 and 367, live                    | Every program of an installed app came back after a crash on the virtual PC; next, days on a real one                                                            | One broken answer or a crash never leaves a computer offline                                           | S      |
 | 2   | Take over after a lost connection | 359, live                            | An unlock lost once on a busy computer: changed, then 5 of 5 right after a cut on the virtual PC. Next, Wi-Fi to mobile, sleep and browser crash on real devices | A new browser of the owner takes over at once; a revoked session never returns                         | M      |
-| 3   | Files that always arrive          | 360, live; phone since               | A PC and a phone both carry on after a lost connection, on the virtual ones. Next, real ones                                                                     | Equal checksums after a drop; conflicts, a full disk and Cancel are handled                            | S      |
+| 3   | Files that always arrive          | 360 and 368, live                    | A PC and a phone both carry on after a lost connection, on the virtual ones. Next, real ones                                                                     | Equal checksums after a drop; conflicts, a full disk and Cancel are handled                            | S      |
 | 4   | A new baseline                    | Virtual PC measured, also with three | [Numbers](testing.md#latest-results). Next, a real PC                                                                                                            | Median and p95 for first picture, keystroke, reconnect, CPU, memory and bit rate; one viewer and three | M      |
 | 5   | Adaptive picture                  | Works on a weak direct line, virtual | A full line is seen within a second and the picture waits for it. Next, a real weak line                                                                         | At 1 Mbit/s with 5 % loss the picture stays and input answers within a second                          | M      |
 | 6   | Connection details                | Complete on the virtual PC and phone | It was missing in the viewer for Windows computers; now there under More, Details. Next, a real session                                                          | Route, delay, bit rate, loss, frames, decode time, last reconnect                                      | S      |
@@ -58,9 +58,21 @@ In this order. Effort: S up to a day, M a few days, L more.
 | 8   | Travel mode                                         | Not started                                                                                                                            | After P0 2 and 5                                                                                                                                                |
 | 9   | Virtual display; a window for each monitor          | Not started                                                                                                                            | Check drivers and signing first                                                                                                                                 |
 | 10  | Game controllers, keyboard shortcuts                | Not started                                                                                                                            | Decision record                                                                                                                                                 |
-| 11  | Crash reports from the phone                        | 354, merged, off until switched on                                                                                                     | A crash from a real phone, seen in the console                                                                                                                  |
+| 11  | Crash reports from the phone                        | 354, live, off until switched on                                                                                                       | A crash from a real phone, seen in the console                                                                                                                  |
 | 12  | Save to Google Drive                                | 355, live, switched off                                                                                                                | One real save, then switch it on                                                                                                                                |
 | 13  | Administrator prompts for a person you allow        | Decided December 28: [0097](decisions/0097-administrator-prompts-for-a-person-you-allow.md) with its limits                            | In work and off: the owner's choice and the approval at the computer are built, the connection is next. On only after the security review of the sign-in worker |
+
+### Adding a computer and helping somebody
+
+The owner's ideas of December 29, the most useful first. On the plan, not yet ordered to be built.
+
+| #   | Work                                                                            | What exists                                                                                                                | What is missing                                                                                                              |
+| --- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 14  | "Add to my account" with one click, no code, on a PC whose browser is signed in | One address with the code in it ([0088](decisions/0088-one-address-for-a-new-device.md))                                   | The app and the signed-in page find each other on the same PC; the page shows which computer it adds. Decision record        |
+| 15  | An installer from the account that adds the computer, once and within minutes   | The same address; a support link already carries its code in the file's name ([0038](decisions/0038-temporary-support.md)) | The same for a permanent computer. Whoever has the file could add their computer, so it is short-lived and the owner is told |
+| 16  | Support by link, with the person's code to compare on the helper's screen       | The link, nothing installed, everything removed at the end (0038)                                                          | The code on both screens before the first Allow                                                                              |
+| 17  | A new browser or phone approved once from a device already trusted              | Built for the owner's computers ([0078](decisions/0078-approve-each-browser.md))                                           | The same proof for people let in by hand, whom the server still names                                                        |
+| 18  | A short note to the person after a support session: what was opened and changed | The history of connections, for the owner ([0093](decisions/0093-history-that-stays.md))                                   | The note itself, without file names or screen contents. Decision record                                                      |
 
 ## P2: research first, each with its own plan and cost
 

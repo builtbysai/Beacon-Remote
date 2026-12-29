@@ -83,6 +83,9 @@ function ContactForm({
         <div className="contact-sent" role="status">
           <Character tone="mint" mood="happy" className="empty-char" />
           <p>Thank you. We answer to {email}.</p>
+          <button type="button" onClick={onClose}>
+            Done
+          </button>
         </div>
       </Dialog>
     );

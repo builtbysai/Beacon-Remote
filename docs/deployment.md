@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                          | Version                                                                             | Since                        |
 | ----------------------------- | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server            | `02a324aba67727da035687ea877eecb9550ddac8`                                          | December 29, 2026, 00:20 UTC |
-| Windows and Android downloads | `89f056b8`                                                                          | The same                     |
+| Website and server            | `33cd99fff607a843af91111f1a15b7a31f48dc46`                                          | December 29, 2026, 04:47 UTC |
+| Windows and Android downloads | `33cd99ff`                                                                          | The same                     |
 | Relay                         | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -39,6 +39,15 @@ old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the time
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 29, 04:47 UTC** (website, Windows and Android together, one commit): `33cd99fff607a843af91111f1a15b7a31f48dc46`: Windows
+prompts on the phone ([366](https://github.com/builtbysai/Beacon-Remote/pull/366)), back after a crash, and Files and Terminal without the picture ([367](https://github.com/builtbysai/Beacon-Remote/pull/367)), files to a phone
+that carry on ([368](https://github.com/builtbysai/Beacon-Remote/pull/368)), asleep and off said apart ([369](https://github.com/builtbysai/Beacon-Remote/pull/369)), weak lines, several viewers and programs' questions
+([370](https://github.com/builtbysai/Beacon-Remote/pull/370)). On the owner's word. Four checks green. On the virtual PC with the signed build: update, connect, 24 pictures a
+second, three viewers. The signed Android app starts on a fresh emulator; its alerts were tested with the debug build of the
+same source. Backup at 04:35:37 UTC, rollback tags `rollback-02a324ab`, verify passed, about 22 seconds down, `/health` and
+`/ready` 200, no backend errors, ten health checks passed. Downloads last, the zip, installer, app, manifest and signature
+byte-identical as served. Previous manifest `manifest.json.89f056b8`. Not run: any physical device.
 
 **December 29, 00:20 UTC** (website, Windows and Android together): `02a324aba67727da035687ea877eecb9550ddac8`: crash reports from the
 Android app, off until switched on ([354](https://github.com/builtbysai/Beacon-Remote/pull/354)), and the last record

@@ -54,6 +54,9 @@
   --green: #11803f;
   --red: #cf2f25;
   --red-wash: #fde8e5;
+  /* Red words on the red wash, and the edge of a field: 4.5:1 and 3:1. */
+  --red-text: #b3261e;
+  --field-edge: #8a877e;
   --tint-mint: #dff6ec;
   --tint-sun: #fff0c4;
   --tint-blue: #dde8ff;
@@ -85,6 +88,8 @@
   --green: #52d08f;
   --red: #ff7d72;
   --red-wash: #3a1f1c;
+  --red-text: #ff9a90;
+  --field-edge: #7d7b75;
   --tint-mint: #12332b;
   --tint-sun: #392f14;
   --tint-blue: #172544;
@@ -199,7 +204,7 @@ summary {
   padding: 12px 16px;
   border-radius: 14px;
   background: var(--red-wash);
-  color: var(--red);
+  color: var(--red-text);
   font-size: 15px;
   font-weight: 650;
 }
@@ -4472,12 +4477,47 @@ button.dialog-close:hover {
   display: grid;
   gap: 14px;
 }
-.contact-form textarea {
-  min-height: 130px;
+/* The dark window has the colour of a field, so a field needs its own and an edge. */
+.contact-form :is(input:not([type="checkbox"]), textarea) {
+  border: 1.5px solid var(--field-edge);
+  background: var(--surface);
+  font-weight: 400;
+}
+.contact-form :is(input, textarea):focus {
+  border-color: var(--accent);
+  /* Shown only where Windows uses its own high-contrast colours, which drop the ring. */
+  outline: 2px solid transparent;
 }
 .contact-form textarea {
-  font-weight: 400;
-  background: var(--tile);
+  display: block;
+  min-height: 130px;
+}
+.contact-form textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.contact-form .filter-chips {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.contact-form .chip {
+  padding: 0 8px;
+  border: 1.5px solid var(--field-edge);
+  background: var(--surface);
+}
+.contact-form .chip:hover {
+  background: var(--tile-hover);
+}
+.contact-form .chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.contact-form .error {
+  margin: 0;
+}
+/* It says "Sending…", so it stays readable. */
+.contact-form button[type="submit"]:disabled {
+  opacity: 0.75;
 }
 .contact-form label {
   margin: 0;
@@ -4490,13 +4530,12 @@ button.dialog-close:hover {
 }
 .contact-form label.check input {
   flex: none;
-  width: auto;
-  min-height: 0;
   margin: 0;
 }
 .contact-form label.check {
   display: flex;
   align-items: center;
+  min-height: 44px;
   gap: 10px;
   font-weight: 500;
 }
@@ -4509,6 +4548,10 @@ button.dialog-close:hover {
   justify-items: center;
   gap: 8px;
   text-align: center;
+  overflow-wrap: anywhere;
+}
+.contact-sent button {
+  width: 100%;
 }
 @keyframes sheet-in {
   from {
