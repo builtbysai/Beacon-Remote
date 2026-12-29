@@ -138,7 +138,14 @@ test(
           "INSERT INTO audit_events(account_id,action) VALUES ($1,'desktop.left')",
           [id],
         )
-        .then(() => ending.query("COMMIT"));
+        .then(
+          () => ending.query("COMMIT"),
+          // PostgreSQL may also cancel this side. Until it lets go of the session, the deletion waits.
+          async (error: { code?: string }) => {
+            await ending.query("ROLLBACK");
+            assert.equal(error.code, "40P01");
+          },
+        );
       ending.release();
       const removed = await removing;
       assert.equal(removed.statusCode, 200);
