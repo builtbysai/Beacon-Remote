@@ -75,7 +75,7 @@ test(
       (await pool.query("SELECT status FROM view_sessions WHERE id=$1", [id]))
         .rows[0].status as string;
     let address = 0;
-    const computer = async () => {
+    const computer = async (approval: "policy" | "local" = "policy") => {
       const id = randomUUID();
       // Requests are limited per address; each computer's come from one of their own.
       const remoteAddress = `10.0.0.${++address}`;
@@ -88,10 +88,11 @@ test(
           keys.publicKey.export({ type: "spki", format: "der" }).subarray(-32),
         ],
       );
-      await pool.query(
-        "INSERT INTO machine_access(machine_id,mode,allow_control) VALUES ($1,'trusted',true)",
-        [id],
-      );
+      if (approval === "policy")
+        await pool.query(
+          "INSERT INTO machine_access(machine_id,mode,allow_control) VALUES ($1,'trusted',true)",
+          [id],
+        );
       const beat = async (run: string) => {
         const timestamp = Date.now();
         const nonce = randomUUID();
@@ -123,7 +124,7 @@ test(
           payload: { source: "desktop" },
         });
         assert.equal(created.statusCode, 200);
-        assert.equal(created.json().approval, "policy");
+        assert.equal(created.json().approval, approval);
         const grant = (await beat(run))[0]!;
         const viewer = await connect(grant.id, "viewer", headers);
         const host = await connect(grant.id, "machine", {
@@ -242,6 +243,52 @@ test(
         assert.deepEqual(await phone.beat(randomUUID()), []);
         assert.equal(await status(grant.id), "ended");
       });
+
+      await t.test(
+        "what a person allowed waits for the same run, never for the next",
+        async () => {
+          const phone = await computer("local");
+          const first = randomUUID();
+          const { grant, viewer, host } = await phone.open(first, true);
+          const back = () =>
+            connect(grant.id, "machine", {
+              authorization: `Bearer ${grant.token}`,
+            });
+          host.socket.terminate();
+          await viewer.got("host-away");
+          // Nobody else's key opens it, and the phone is not asked again.
+          await assert.rejects(
+            connect(grant.id, "machine", {
+              authorization: `Bearer ${"x".repeat(43)}`,
+            }),
+          );
+          assert.deepEqual(await phone.beat(first), []);
+          const same = await back();
+          assert.equal((await same.got("joined")).generation, 1);
+          assert.equal(await status(grant.id), "active");
+
+          // The app started again: that Allow is over, and its key with it.
+          assert.deepEqual(await phone.beat(randomUUID()), []);
+          assert.equal(await status(grant.id), "ended");
+          await assert.rejects(back());
+
+          // Taken off the account while it is away: it cannot return either.
+          const other = await computer("local");
+          const second = await other.open(randomUUID(), true);
+          second.host.socket.terminate();
+          await second.viewer.got("host-away");
+          await pool.query("UPDATE machines SET revoked_at=now() WHERE id=$1", [
+            (
+              await pool.query(
+                "SELECT machine_id FROM view_sessions WHERE id=$1",
+                [second.grant.id],
+              )
+            ).rows[0].machine_id,
+          ]);
+          await second.viewer.got("ended");
+          assert.equal(await status(second.grant.id), "ended");
+        },
+      );
 
       await t.test("an app that never returns is not waited for", async () => {
         const pc = await computer();

@@ -228,9 +228,12 @@ class ShareSession(
             .put("generation", prompt.generation).put("id", prompt.id).put("approved", approved).toString())
     }
 
+    private fun signaling(): Request =
+        Request.Builder().url(server.replaceFirst("http", "ws") + "/api/sessions/${grant.id}/signal?role=machine")
+            .header("Authorization", "Bearer ${grant.token}").build()
+
     private fun connect(accepted: Boolean, resume: Boolean = false) {
-        val url = server.replaceFirst("http", "ws") + "/api/sessions/${grant.id}/signal?role=machine"
-        val request = Request.Builder().url(url).header("Authorization", "Bearer ${grant.token}").build()
+        val request = signaling()
         socket =
             Api.http.newWebSocket(
                 request,
@@ -241,8 +244,8 @@ class ShareSession(
                                 // Same bearer, same session. The server drops the old viewer so it reconnects and
                                 // asks for a fresh offer; the lease restarts from zero.
                                 if (webSocket !== socket || ended) return@post
-                                if (!(Identity(context).wantsAvailable && Identity(context).unattended && UnattendedAccess.ready(context))) {
-                                    end("Unattended access was turned off or the phone was locked")
+                                if (!localActionsAllowed()) {
+                                    end("Sharing is no longer allowed here")
                                     return@post
                                 }
                                 leaseEpoch = SystemClock.elapsedRealtime()
@@ -258,7 +261,7 @@ class ShareSession(
                                 end(if (accepted) "Sharing notifications are unavailable" else "Declined")
                                 return@post
                             }
-                            val consent = JSONObject().put("type", "consent").put("accepted", true).put("resumable", true).put("reattaches", unattended)
+                            val consent = JSONObject().put("type", "consent").put("accepted", true).put("resumable", true).put("reattaches", true)
                             // Control was asked for but not allowed: the viewer is told it is view only.
                             if (grant.capability == "desktop:control" && !controlAllowed) consent.put("control", false)
                             webSocket.send(consent.toString())
@@ -295,12 +298,12 @@ class ShareSession(
             )
     }
 
-    /** The signaling socket failed. An unattended session waits briefly for the network instead of ending. */
+    /** The signaling socket failed. The session waits briefly for the network: what was allowed stays allowed until it ends. */
     private fun connectionLost() {
         if (ended) return
         // A retry that failed while already waiting just keeps waiting until the window closes.
         if (reconnectDeadline != 0L) return
-        if (unattended && connectedOnce) {
+        if (connectedOnce) {
             reconnectDeadline = SystemClock.elapsedRealtime() + RECONNECT_WINDOW
             lastReconnectAttempt = SystemClock.elapsedRealtime()
             // Stop sending and release input now; the capture keeps its place but the lease is not fresh.
@@ -315,6 +318,11 @@ class ShareSession(
 
     private fun tick() {
         if (ended) return
+        val watched = viewer.connected(viewer.generation) && leased()
+        if (HostState.watched != watched) {
+            HostState.watched = watched
+            HostState.refreshNotification?.invoke()
+        }
         if (!SharingNotifications.ready(context)) {
             end("Sharing notifications are unavailable")
             return
@@ -869,6 +877,8 @@ class ShareSession(
         // A silent goodbye looks like a lost network, and the viewer would wait for a return.
         if (tell) runCatching { socket?.send(JSONObject().put("type", "stop").toString()) }
         runCatching { socket?.close(1000, null) }
+        // Without a fresh word from the server the goodbye may not have arrived.
+        if (tell && !leased()) Farewell.say(signaling(), if (reconnectDeadline != 0L) reconnectDeadline else SystemClock.elapsedRealtime() + RECONNECT_WINDOW)
         closePeer()
         keptFile.end()
         runCatching { capturer?.stopCapture() }

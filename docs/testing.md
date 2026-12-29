@@ -77,6 +77,11 @@ Different setups: do not compare the numbers with each other.
 - **December 29, the first session after setup, virtual phone (Android 16, test build):** the app asked for sound and for smooth video at once, and answering
   both after somebody was let in ended that session: Android allows one capture at a time. Now one question follows the other, and neither starts
   a capture while a session allowed by hand runs. Freshly paired and tried both ways: the session stays. The signed app of release `b1781249` updates over the one before and opens.
+- **December 29, the phone's own network gone, virtual phone (Android 16, test build), let in by hand:** the session ended at once; now it returns by
+  itself within 3 s of the network after 5 to 20 s, also through Android's own change from mobile data to Wi-Fi. A 30 MB file cut that way arrived with an equal
+  checksum; 1 GB was refused by name for want of space. Stop pressed without a network holds, and the site says so once it is back. The screen now says that
+  nobody sees it meanwhile, and Stop keeps its place. The app started again ends such a session (server test). Files run at about 0.5 MB/s there: 70 % of
+  the time goes into the emulator's slow clock, so this says nothing about a real phone. Not run: a real phone, 1 GB to a phone.
 - **December 29, files under stress, Linux `b1781249` (virtual), files allowed, no control:** 1 GB while the viewer had no line for 5, 30 and 90 s:
   the same file went on from 26 and 41 %, equal SHA-256. Found and repaired in the page: it stood still for over ten seconds after each return while it read
   everything again (now 3 s to go on, from 51 %), and for half a second at a time while sending (now about 20 ms, 7 % slower). The same name again
