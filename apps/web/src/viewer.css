@@ -153,12 +153,12 @@
   padding: 0 16px;
   border: 0;
   border-radius: 8px;
-  background: var(--v-red);
+  background: #cf2f25;
   color: #fff;
   font-weight: 650;
 }
 .live-view .viewer-stop:hover {
-  background: #f0555a;
+  background: #b8281f;
 }
 .live-view .stop-short {
   display: none;
