@@ -50,7 +50,7 @@ The person at the computer answers the prompt. If nobody is there, the owner con
   for a person only that one browser, for the owner only the owner's. A server that says something else lets in nobody new.
 - One at a time. The owner's Connect ends the person's connection, and the person cannot come back for 30 seconds or while the
   owner is connected.
-- Their address is on the notice on the screen. The owner gets an alert, a line in the activity with who it was, and the
+- Their address is on the notice on the screen the whole time; the owner's own notice shrinks after a few seconds. The owner gets an alert, a line in the activity with who it was, and the
   connection in the list of sessions. A reconnection within half a minute is not told again.
 - "Administrator" beside the computer under Assist, for the person. Switching the server's flag off ends what is open.
 

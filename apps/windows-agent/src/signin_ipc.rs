@@ -259,6 +259,8 @@ pub enum SignInMessage {
         peer: Option<PeerDelegation>,
         /// The owner's choice: end the connection after this many minutes without use.
         idle_minutes: Option<u32>,
+        /// Somebody the owner allowed, not the owner (ADR 0097): their address stays on the screen.
+        person: bool,
     },
     Stop {},
     Probe {
@@ -351,6 +353,7 @@ impl SignInMessage {
                 controller,
                 peer,
                 idle_minutes,
+                person: _,
             } => {
                 valid_id(lease_id)
                     && valid_id(instance_id)
@@ -493,6 +496,7 @@ impl SignInMessage {
             controller: reply.controller,
             peer: None,
             idle_minutes: reply.idle_minutes,
+            person: reply.person_key.is_some(),
         };
         if !message.valid_at(console, now) {
             return Err(invalid());
@@ -850,8 +854,12 @@ mod tests {
         let mut theirs = reply.clone();
         theirs["personKey"] = serde_json::json!("somebody");
         let theirs = serde_json::to_vec(&theirs).unwrap();
-        let (_, person) = decode(&theirs, &lease, &instance, 2, 1000, 3000).unwrap();
+        let (shown, person) = decode(&theirs, &lease, &instance, 2, 1000, 3000).unwrap();
         assert_eq!(person.as_deref(), Some("somebody"));
+        assert!(matches!(
+            shown,
+            SignInMessage::Authorization { person: true, .. }
+        ));
         assert!(matches!(
             grant,
             SignInMessage::Authorization {
@@ -953,6 +961,7 @@ mod tests {
             controller: "Owner".into(),
             peer: None,
             idle_minutes: None,
+            person: false,
         };
         assert!(!authority.valid_at(2, now));
         assert!(authority.is_service_message());

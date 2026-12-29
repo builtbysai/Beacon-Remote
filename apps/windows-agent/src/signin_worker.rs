@@ -1834,6 +1834,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
     let mut draining = None;
     // ADR 0068: who is connected (from the last authorization), and the notice on the owner's desktop once continuing.
     let mut controller_name = String::new();
+    let mut controller_is_person = false;
     let mut banner: Option<crate::signin_banner::Banner> = None;
     channel.send(
         &SignInMessage::Ready {
@@ -2022,6 +2023,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                     if banner.is_none() {
                         banner = Some(crate::signin_banner::Banner::show(
                             &controller_name,
+                            controller_is_person,
                             indicator.stop_signal(),
                         )?);
                     }
@@ -2036,6 +2038,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                     controller,
                     peer,
                     idle_minutes,
+                    person,
                 } => {
                     if !cfg!(feature = "signin-media") {
                         return Err("Sign-in media is not enabled in this build".into());
@@ -2055,6 +2058,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
                     note(machine, "authorization received");
                     indicator.authorize(&controller)?;
                     controller_name = controller.clone();
+                    controller_is_person = person;
                     note(machine, "owner shown on the Disable window");
                     STAGE.store(21, std::sync::atomic::Ordering::Relaxed);
                     if let Some(active) = &scope.0 {

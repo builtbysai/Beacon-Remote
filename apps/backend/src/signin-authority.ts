@@ -465,14 +465,17 @@ export function registerSigninAuthority(
     }
   });
 
-  app.get("/api/machines/:id/signin-authority", async (request, reply) => {
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    const parsed = pathSchema.safeParse(request.params);
-    if (!parsed.success)
-      return reply.code(400).send({ error: "Invalid computer" });
-    const result = await pool.query(
-      `SELECT e.enabled,e.state,
+  app.get(
+    "/api/machines/:id/signin-authority",
+    viewerPolling,
+    async (request, reply) => {
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const parsed = pathSchema.safeParse(request.params);
+      if (!parsed.success)
+        return reply.code(400).send({ error: "Invalid computer" });
+      const result = await pool.query(
+        `SELECT e.enabled,e.state,
       COALESCE(e.enabled AND e.worker_ready AND e.worker_public_key IS NOT NULL AND e.instance_id IS NOT NULL
         AND e.console_session_id BETWEEN 1 AND 4294967294 AND ${readyState} AND e.last_seen_at>now()-interval '15 seconds'
         AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control),false) AS "endpointReady",
@@ -481,28 +484,29 @@ export function registerSigninAuthority(
         AND l.expires_at>now()) AS "ownerConnected"
       FROM machines m LEFT JOIN signin_endpoints e ON e.machine_id=m.id
       WHERE m.id=$1 AND ${mayConnect} AND m.revoked_at IS NULL AND m.support_link_id IS NULL`,
-      [parsed.data.id, account, people, browserOf(request)],
-    );
-    if (!result.rowCount)
-      return reply.code(404).send({ error: "Computer unavailable" });
-    // A person waits while the owner is connecting or connected.
-    const yields =
-      !result.rows[0].mine &&
-      (ownerFirst(parsed.data.id) || result.rows[0].ownerConnected);
-    return {
-      enabled: Boolean(result.rows[0].enabled),
-      // A worker on the owner's desktop is, for the viewer, a signed-in computer.
-      state:
-        result.rows[0].state === "owner-desktop"
-          ? "signed-in"
-          : (result.rows[0].state ?? "unavailable"),
-      endpointReady: enabled && !yields && result.rows[0].endpointReady,
-      connectable: mediaEnabled && !yields && result.rows[0].endpointReady,
-      wakeable: mediaEnabled && !yields && Boolean(result.rows[0].wakeable),
-      ...(continuity ? { continuity: true } : {}),
-      ...(yields ? { ownerFirst: true } : {}),
-    };
-  });
+        [parsed.data.id, account, people, browserOf(request)],
+      );
+      if (!result.rowCount)
+        return reply.code(404).send({ error: "Computer unavailable" });
+      // A person waits while the owner is connecting or connected.
+      const yields =
+        !result.rows[0].mine &&
+        (ownerFirst(parsed.data.id) || result.rows[0].ownerConnected);
+      return {
+        enabled: Boolean(result.rows[0].enabled),
+        // A worker on the owner's desktop is, for the viewer, a signed-in computer.
+        state:
+          result.rows[0].state === "owner-desktop"
+            ? "signed-in"
+            : (result.rows[0].state ?? "unavailable"),
+        endpointReady: enabled && !yields && result.rows[0].endpointReady,
+        connectable: mediaEnabled && !yields && result.rows[0].endpointReady,
+        wakeable: mediaEnabled && !yields && Boolean(result.rows[0].wakeable),
+        ...(continuity ? { continuity: true } : {}),
+        ...(yields ? { ownerFirst: true } : {}),
+      };
+    },
+  );
 
   app.post("/api/machines/:id/signin-wake", async (request, reply) => {
     if (request.headers.origin !== config.WEB_ORIGIN)
