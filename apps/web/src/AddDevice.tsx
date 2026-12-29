@@ -15,6 +15,9 @@ export const isAddPage = (pathname: string) => /^\/add\/?$/.test(pathname);
 /** What to type on the device: the site's name, then the code. */
 export const addAddress = (host: string, code: string) => `${host}/add#${code}`;
 
+/** The installer reads the code from its own name and asks once: install and join (ADR 0107). */
+export const setupName = (code: string) => `BeaconRemoteSetup-${code}.exe`;
+
 /** Opened on the device being added: install, then hand the code to the app, which asks before it joins. */
 export function AddDevice() {
   const code = addCode(window.location.pathname, window.location.hash);
@@ -50,6 +53,27 @@ export function AddDevice() {
         </>
       ) : !android && !windows ? (
         <p>It works on Windows PCs and Android phones.</p>
+      ) : windows ? (
+        <>
+          {file && (
+            <a
+              className="button"
+              href={`/downloads/${file}`}
+              download={setupName(code)}
+            >
+              Download
+            </a>
+          )}
+          <p>Open the file. It installs Beacon Remote and adds this PC.</p>
+          <p>
+            Already installed?{" "}
+            <a href={pairingLink(window.location.origin, code)}>Add this PC</a>
+          </p>
+          <p className="fine">
+            It joins the account that made the code <code>{code}</code>. Not
+            yours? Close this page.
+          </p>
+        </>
       ) : (
         <>
           <ol>
@@ -71,7 +95,7 @@ export function AddDevice() {
                 className="button"
                 href={pairingLink(window.location.origin, code)}
               >
-                Add {android ? "this phone" : "this PC"}
+                Add this phone
               </a>
             </li>
           </ol>

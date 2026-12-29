@@ -25,6 +25,9 @@ The person reads their helper a code of eight letters and digits, made from the 
 sees the same code and can connect only after saying it is the same; "Different" ends support. This finds somebody else who
 opened the link first. It protects the helper from the wrong person, and every connection is still allowed at the computer.
 
+Windows asked the person about its firewall in the middle of their first session, over everything else, because the WebRTC stack
+opened a listening port to look up local names. Windows now does that lookup itself, as in the sign-in worker.
+
 ## Not done
 
 An email or a saved copy of the note, and a list of what was changed in Windows: Beacon does not watch that.

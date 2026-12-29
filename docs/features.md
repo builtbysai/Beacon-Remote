@@ -32,7 +32,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 | Wake a computer through another device (0042)              | Automated                               | `backend/device-removal.ts`, `android/WakeNeighbour.kt`         | `wake-on-lan`, `WakeNeighbourTest`        | Needs a real computer with a network cable                        |
 | Wake a sleeping phone by push (0091)                       | Virtual                                 | `backend/push.ts`, `android/Push.kt`                            | `push`                                    | A real phone asleep for an hour                                   |
 | Restart and reconnect (0043, 0083)                         | Virtual                                 | `backend/device-removal.ts`, `web/restart-reconnect.ts`         | `remote-restart`, `restart-reconnect`     | A real cold boot                                                  |
-| Temporary support without installing (0038, 0040)          | Automated                               | `apps/windows-setup/src/support.rs`, `backend/support-links.ts` | `support-links`, `support-workflow`       | A run with a second person's computer                             |
+| Temporary support without installing (0038, 0040, 0106)    | Automated                               | `apps/windows-setup/src/support.rs`, `backend/support-links.ts` | `support-links`, `support-workflow`       | A run with a second person's computer                             |
 | Several people, one driver (0076)                          | Virtual                                 | `agent/signin_viewers.rs`, `backend/session-people.ts`          | `session-people`                          | One capture and encode per person: about 60 % CPU for three       |
 
 ## Picture and input
@@ -92,16 +92,14 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 ## Built, not live
 
-| Feature                                                                          | Where                                                                                 | Before it goes live                           |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Health with an almost-full alert; lock, sleep, sign out; terminal on a weak line | [PR 357](https://github.com/builtbysai/Beacon-Remote/pull/357), run on the virtual PC | Sleep on a real computer                      |
-| Save files to the person's own Google Drive                                      | [PR 355](https://github.com/builtbysai/Beacon-Remote/pull/355)                        | One real save with the owner's Google account |
-| Android crash reports, off until switched on                                     | [PR 354](https://github.com/builtbysai/Beacon-Remote/pull/354)                        | A real phone                                  |
-| Sandboxed network process (0069)                                                 | `agent/broker*.rs`, switched off                                                      | A security review                             |
+| Feature                                             | Where                                                         | Before it goes live                           |
+| --------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| Save files to the person's own Google Drive         | Live since December 28, switched off                          | One real save with the owner's Google account |
+| Sandboxed network process (0069)                    | `agent/broker*.rs`, switched off                              | A security review                             |
+| Administrator prompts for a person you allow (0097) | Choice and approval built, `PERSON_ADMINISTRATOR_ENABLED` off | The connection, then a security review        |
 
 ## Missing
 
-- Terminal and files on a computer that asks first **without starting the picture**.
 - Local-only access when the internet or the server is down.
 - A virtual display for a computer without a monitor.
 - Monitors in windows of their own; game controllers; pointing and drawing on the picture for support.

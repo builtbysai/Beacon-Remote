@@ -538,7 +538,11 @@ unsafe extern "system" fn procedure(
             }
             return 0;
         }
-        question::ASK if !state.is_null() => return question::answer(window, (*state).scale),
+        question::ASK if !state.is_null() => {
+            // Support is over: the sharing page goes first, or it would be laid out again on top of the note.
+            (*state).follow_session();
+            return question::answer(window, (*state).scale);
+        }
         WM_TIMER if !state.is_null() => {
             (*state).poll();
             return 0;

@@ -2,14 +2,17 @@
 use crate::encoder::Encoder;
 use crate::renewal::{remaining, Renewals, MAX_AGE_MS};
 use beacon_remote_session::feedback::{is_keyframe_request, Feedback, Path as ViewerPath};
+use beacon_remote_session::local_name::{hidden_name, look_up, MAX_LOOKUPS};
 use futures_util::{SinkExt, StreamExt};
 use rtc::{
+    ice::mdns::MulticastDnsMode,
     interceptor::Registry,
     media::Sample,
     media_stream::MediaStreamTrack,
     peer_connection::configuration::{
         interceptor_registry::register_default_interceptors,
         media_engine::{MediaEngine, MIME_TYPE_H264, MIME_TYPE_OPUS},
+        setting_engine::SettingEngineBuilder,
     },
     rtp_transceiver::rtp_sender::{
         RTCRtpCodec, RTCRtpCodecParameters, RTCRtpCodingParameters, RTCRtpEncodingParameters,
@@ -1405,6 +1408,12 @@ async fn media_cycle(
             started: setup_started,
             generation,
         }))
+        // Windows looks up a viewer's local name (local_name.rs); the stack's own listening port would raise the firewall question.
+        .with_setting_engine(
+            SettingEngineBuilder::new()
+                .with_multicast_dns_mode(MulticastDnsMode::Disabled)
+                .build(),
+        )
         .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
         .build()
         .await?;
@@ -1952,6 +1961,8 @@ async fn media_cycle(
         let mut reported_first_packet=false;
         let mut requested_retry=false;
         let mut remote_candidates=Vec::<RTCIceCandidateInit>::new();
+        let (names,mut found_names)=mpsc::channel::<RTCIceCandidateInit>(MAX_LOOKUPS);
+        let mut lookups=0;
         let mut control_advertised: Vec<&'static str> = Vec::new();
         let mut upgraded_control = false;
 
@@ -2090,6 +2101,10 @@ async fn media_cycle(
                     timeout(budget,track.sample_writer(7_230_001,payload).write_sample(&Sample{data:bytes::Bytes::from(packet.bytes),duration,..Sample::new(Instant::now())})).await??;
                     if !reported_first_packet {println!("First video packet sent: generation {generation}, {} ms.",setup_started.elapsed().as_millis()); reported_first_packet=true;}
                 }
+                Some(candidate)=found_names.recv()=>{
+                    if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
+                    else if remote_candidates.len()<16 {remote_candidates.push(candidate);}
+                }
                 message=socket.next()=>{
                     let text=match message {Some(Ok(Message::Text(text)))=>text,Some(Ok(Message::Ping(_) | Message::Pong(_)))=>continue,other=>{println!("Signaling stopped: the server closed the connection ({}).",match other {None=>"stream ended".to_owned(),Some(Ok(message))=>format!("{message:?}").chars().take(60).collect(),Some(Err(error))=>error.to_string()});break}};
                     if text.len()>65536 {return Err("Oversized signaling".into());}
@@ -2108,7 +2123,18 @@ async fn media_cycle(
                             let candidate=body["candidate"].as_str().filter(|s|s.len()<=2048).ok_or("Invalid candidate")?;
                             if !candidate.is_empty(){
                                 let candidate=RTCIceCandidateInit{candidate:candidate.into(),sdp_mid:body["sdpMid"].as_str().map(String::from),sdp_mline_index:body["sdpMLineIndex"].as_u64().map(|v|v as u16),..Default::default()};
-                                if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
+                                if hidden_name(&candidate.candidate).is_some() {
+                                    if lookups<MAX_LOOKUPS {
+                                        lookups+=1;
+                                        let names=names.clone();
+                                        tokio::spawn(async move {
+                                            if let Some(found)=look_up(&candidate.candidate).await {
+                                                let _=names.send(RTCIceCandidateInit{candidate:found,..candidate}).await;
+                                            }
+                                        });
+                                    }
+                                }
+                                else if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
                                 else {if remote_candidates.len()>=16 {return Err("Too many early candidates".into());} remote_candidates.push(candidate);}
                             }
                         }
