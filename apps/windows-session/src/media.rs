@@ -1,6 +1,7 @@
 //! Bounded view-only media; desktop requires local consent and visible Stop.
 use crate::encoder::Encoder;
 use crate::renewal::{remaining, Renewals, MAX_AGE_MS};
+use crate::share::Joined;
 use beacon_remote_session::feedback::{is_keyframe_request, Feedback, Path as ViewerPath};
 use beacon_remote_session::home;
 use beacon_remote_session::local_name::{hidden_name, look_up, MAX_LOOKUPS};
@@ -53,6 +54,9 @@ use webrtc::{
 type Error = Box<dyn std::error::Error + Send + Sync>;
 /// A lost picture is sent whole again at most this often.
 const KEYFRAME_GAP: Duration = Duration::from_millis(500);
+/// How long a full line may hold up a picture shared with other viewers, and how long that viewer then goes alone.
+const SHARED_WAIT: Duration = Duration::from_millis(250);
+const ALONE: Duration = Duration::from_secs(10);
 // Peers replaced within one session; matches the server (ADR 0021).
 const MAX_GENERATIONS: u64 = 1024;
 #[derive(Clone, Deserialize)]
@@ -1966,6 +1970,7 @@ async fn media_cycle(
             }
         }
     });
+    let runtime = tokio::runtime::Handle::current();
     let worker = tokio::task::spawn_blocking(move || -> Result<(), Error> {
         // A graphics encoder at the doubled rate when the tier allows it, otherwise software at the tier's own rate.
         let open = |tier: crate::adapt::Tier| -> Result<(Encoder, u32), Error> {
@@ -1988,6 +1993,14 @@ async fn media_cycle(
         } else {
             None
         };
+        // What others must want to take the same picture. Unknown: not shared.
+        let shared_display =
+            crate::capture::display(worker_display.as_deref())
+                .ok()
+                .map(|display| match whole {
+                    Some(_) => crate::capture::ALL_DISPLAYS.to_owned(),
+                    None => display.id,
+                });
         let wanted_tier = || {
             let tier = crate::adapt::TIERS[worker_quality.load(Ordering::Acquire)];
             whole.map_or(tier, |desktop| {
@@ -2017,6 +2030,10 @@ async fn media_cycle(
         let mut timing = crate::adapt::FrameTiming::default();
         let mut rest = crate::adapt::Rest::new(Instant::now());
         let mut keyframe_sent = None::<Instant>;
+        // Another viewer's process may encode this very picture already, or want ours (ADR 0116).
+        let mut shared = Joined::Alone;
+        let mut join_at = Instant::now();
+        let mut held_up = None::<Instant>;
         while worker_active.load(Ordering::Acquire)
             && worker_session_active.load(Ordering::Acquire)
             && deadline.is_none_or(|end| Instant::now() < end)
@@ -2035,11 +2052,19 @@ async fn media_cycle(
                 // Drop the capture source, including cached pixels, while the
                 // viewer is absent. Its lifetime is independent of local Stop.
                 capture.take();
+                if matches!(shared, Joined::Taken(_)) {
+                    encoder.force_keyframe();
+                }
+                shared = Joined::Alone;
+                join_at = Instant::now();
+                held_up = None;
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
             let wanted = wanted_tier();
             if wanted != tier {
+                shared = Joined::Alone;
+                join_at = Instant::now();
                 // A new encoder starts with a keyframe, so the viewer recovers at once.
                 tier = wanted;
                 (encoder, fps) = open(tier)?;
@@ -2048,6 +2073,38 @@ async fn media_cycle(
                 index = 0;
             }
             let interval = Duration::from_micros(1_000_000 / u64::from(fps));
+            // A line that is full must not hold the others up, nor fall behind them: that viewer goes alone for a while.
+            if packets.capacity() == 0 || worker_path.is_behind(Instant::now()) {
+                let since = *held_up.get_or_insert_with(Instant::now);
+                let with_others = match &shared {
+                    Joined::Taken(_) => true,
+                    Joined::Offered(offer) => offer.is_taken(),
+                    Joined::Alone => false,
+                };
+                if with_others && since.elapsed() >= SHARED_WAIT {
+                    println!("Video: alone for a while, this line is full.");
+                    if matches!(shared, Joined::Taken(_)) {
+                        encoder.force_keyframe();
+                        worker_fps.store(fps, Ordering::Release);
+                    }
+                    shared = Joined::Alone;
+                    join_at = Instant::now() + ALONE;
+                }
+            } else {
+                held_up = None;
+            }
+            if desktop && matches!(shared, Joined::Alone) && Instant::now() >= join_at {
+                shared = match &shared_display {
+                    Some(id) => crate::share::join(&runtime, &crate::share::name(id, tier), fps),
+                    None => Joined::Alone,
+                };
+                join_at = Instant::now() + ALONE;
+                if let Joined::Taken(taken) = &shared {
+                    println!("Video: the picture another viewer already gets.");
+                    capture.take();
+                    worker_fps.store(taken.fps, Ordering::Release);
+                }
+            }
             // The network sender still has the last frames queued: skip this one rather than encode a frame that
             // cannot be sent (dropping an encoded frame would break the picture until the next keyframe). A slow
             // moment lowers the frame rate instead of ending the session; only a sender stuck for seconds ends it.
@@ -2066,8 +2123,57 @@ async fn media_cycle(
                 std::thread::sleep(Duration::from_millis(8));
                 continue;
             }
+            if let Joined::Taken(taken) = &shared {
+                if worker_keyframe.load(Ordering::Acquire)
+                    && keyframe_sent.is_none_or(|at| at.elapsed() >= KEYFRAME_GAP)
+                {
+                    worker_keyframe.store(false, Ordering::Release);
+                    if keyframe_sent.is_none_or(|at| worker_path.is_through(at, Instant::now())) {
+                        keyframe_sent = Some(Instant::now());
+                        taken.ask_for_whole();
+                    }
+                }
+                let picture = taken.next(Duration::from_millis(20));
+                // This process captures nothing now, so it asks itself what its own capture would have: is this still
+                // the person's own desktop, and may this viewer still see it?
+                if !crate::capture::desktop_receives_input() {
+                    encoder.force_keyframe();
+                    shared = Joined::Alone;
+                    if crate::pause::settling() {
+                        continue;
+                    }
+                    return Err("Desktop capture ended".into());
+                }
+                if crate::pause::is_paused()
+                    || !worker_session_active.load(Ordering::Acquire)
+                    || worker_viewer_generation.load(Ordering::Acquire) != generation
+                {
+                    continue;
+                }
+                match picture {
+                    Ok(None) => {}
+                    Ok(Some((frame, cost))) => {
+                        worker_cost.store(cost, Ordering::Release);
+                        // There was room above, and only this thread fills it.
+                        if packets.try_send(frame).is_err() {
+                            worker_active.store(false, Ordering::Release);
+                            return Err("Media sender had already ended".into());
+                        }
+                    }
+                    // The other viewer left, or changed its quality: at once with somebody else, or by itself.
+                    Err(crate::share::Gone) => {
+                        println!("Video: the shared picture ended.");
+                        encoder.force_keyframe();
+                        worker_fps.store(fps, Ordering::Release);
+                        shared = Joined::Alone;
+                        join_at = Instant::now();
+                    }
+                }
+                continue;
+            }
+            let others_ask = matches!(&shared, Joined::Offered(offer) if offer.wants_whole());
             if let Some(screens) = &capture {
-                let asked = worker_keyframe.load(Ordering::Acquire);
+                let asked = others_ask || worker_keyframe.load(Ordering::Acquire);
                 if !rest.send(screens.version(), asked, Instant::now()) {
                     std::thread::sleep(Duration::from_millis(8));
                     continue;
@@ -2111,12 +2217,17 @@ async fn media_cycle(
             {
                 break;
             }
-            if worker_keyframe.load(Ordering::Acquire)
+            if (others_ask || worker_keyframe.load(Ordering::Acquire))
                 && keyframe_sent.is_none_or(|at| at.elapsed() >= KEYFRAME_GAP)
             {
                 worker_keyframe.store(false, Ordering::Release);
+                if let Joined::Offered(offer) = &shared {
+                    offer.whole_given();
+                }
                 // Asked while the last one is still on its way: the viewer asks again if that does not help.
-                if keyframe_sent.is_none_or(|at| worker_path.is_through(at, Instant::now())) {
+                if others_ask
+                    || keyframe_sent.is_none_or(|at| worker_path.is_through(at, Instant::now()))
+                {
                     keyframe_sent = Some(Instant::now());
                     encoder.force_keyframe();
                 }
@@ -2132,6 +2243,9 @@ async fn media_cycle(
                         Encoder::software_on_request(tier.width, tier.height, fps, tier.bitrate)?;
                     worker_fps.store(fps, Ordering::Release);
                     index = 0;
+                    // Those who take it were told another rate.
+                    shared = Joined::Alone;
+                    join_at = Instant::now();
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -2147,6 +2261,9 @@ async fn media_cycle(
             }
             let mut dropped = false;
             for packet in encoded {
+                if let Joined::Offered(offer) = &shared {
+                    offer.give(&packet, worker_cost.load(Ordering::Acquire));
+                }
                 match packets.try_send(packet) {
                     Ok(()) => {}
                     Err(mpsc::error::TrySendError::Closed(_)) => {
