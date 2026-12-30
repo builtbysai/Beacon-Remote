@@ -101,7 +101,9 @@ Different setups: do not compare the numbers with each other.
 - **December 30, the same laptop, privacy, camera, health:** the cover fills the screen, keeps out of the viewer's picture, leaves Stop on top and is gone when the session ends. That its keyboard is
   blocked was not tried by a person. The browser's test camera arrived in a recording on the laptop after 0.2 s, about 19 pictures a second of 20. Memory and free space agree with Windows.
 - **December 30, the same laptop asleep (modern standby):** Sleep on its page put it to sleep in 2 s and warned that nothing at home can wake it. It stayed online, and Connect
-  failed: [0124](decisions/0124-a-sleeping-laptop-answers.md).
+  failed: [0124](decisions/0124-a-sleeping-laptop-answers.md). After a few minutes Windows stops all programs there, and no service can switch the screen on, so nothing can
+  connect until a key is pressed. With 605c42e7 (its availability service only, put in place while the laptop slept) the site says "Asleep since …. Press a key on it."
+  instead of "Locked" with a sign-in button that could not work. Not tried yet: Connect in the first minute, and the way back.
 - **December 30, the same laptop, failures found:** 3 of 5 connections failed while the viewer's PC was busy, because the server closed a connection with more than 16
   addresses waiting. A browser that names all its addresses went through a private network 10 of 10 times beside a cable
   ([0123](decisions/0123-cable-before-wifi-before-a-vpn.md)). Characters that come without a key (€, é, emoji from the Windows touch keyboard) were dropped by the page. All
