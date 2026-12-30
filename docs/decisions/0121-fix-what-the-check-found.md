@@ -23,8 +23,9 @@ Status: built December 29, 2026, under the owner's go-ahead for the five opportu
 ## Tested
 
 Virtual PC, December 29, from the website in a real browser: a drive at 7 of 80 GB free was off the list after its bin was emptied; nine-day-old temporary files went and those of today stayed; a
-program that took the whole processor closed and the processor was off the list. With such a program at ordinary rank the PC could not be reached at all, so the
-Windows app and its services now run ahead of ordinary programs, as the sign-in worker did already.
+program that took the whole processor at the lowest rank closed and the processor was off the list. **Not proven:** the same program at ordinary rank. There the virtual PC can hardly be reached,
+SSH included, until it ends. The Windows app and its services now run ahead of ordinary programs, as the sign-in worker did already; it did not change that on the
+virtual PC. On a real computer with every core busy the check itself took 4.3 seconds. A real slow PC has to show it.
 
 ## Not done
 
