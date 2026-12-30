@@ -518,10 +518,10 @@ test("a stalled SDP handler cannot accumulate an unbounded signaling queue", asy
       sdpMid: "0",
       sdpMLineIndex: 0,
     });
-  // As many as a computer with many network adapters sends at once.
-  for (let n = 0; n < 64; n++) address(n);
+  // The offer waits already. A computer with many network adapters sends all its addresses at once.
+  for (let n = 0; n < 63; n++) address(n);
   assert.equal(f.socket.closed, 0);
-  address(64);
+  address(63);
   assert.equal(f.socket.closed, 1);
   assert.equal(connection.canInput(), false);
   release();
