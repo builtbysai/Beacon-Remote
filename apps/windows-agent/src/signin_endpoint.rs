@@ -2106,44 +2106,9 @@ fn run_service() -> Result<(), HostError> {
                 crate::pause(&cancel, Duration::from_millis(500));
                 continue;
             }
-            // "Go offline" in the owner's app: the worker ends as with Stop, and nothing here answers the server until
-            // "Go online" or until the owner signs out. Only a removal is still asked for, as when switched off.
-            if crate::offline::chosen_by(&identity.owner_sid) {
-                let since = *offline_since.get_or_insert_with(|| {
-                    diag(machine, "the owner went offline");
-                    Instant::now()
-                });
-                WAKE_LISTEN.store(0, Ordering::Release);
-                WAKE_HEARD.store(0, Ordering::Release);
+            let offline = crate::offline::chosen_by(&identity.owner_sid);
+            if offline {
                 pending_handoff = None;
-                acknowledged = false;
-                if let Some(active) = worker.as_mut() {
-                    // Its last seconds: the viewer is told why it ends.
-                    let ended = active.probe().is_err();
-                    if active.disable_requested() {
-                        revoke.request();
-                        continue;
-                    }
-                    if ended || since.elapsed() >= Duration::from_secs(2) {
-                        worker.take();
-                    }
-                }
-                if worker.is_none() && Instant::now() >= next_removal {
-                    next_removal = Instant::now() + Duration::from_secs(60);
-                    if removal_ordered(&http, &server, machine, &key, &instance, server_key.get()) {
-                        signin_files::create(&ordered, &[], signin_files::PRIVATE_FILE)?;
-                        remove();
-                        return Ok(());
-                    }
-                }
-                crate::pause(&cancel, Duration::from_millis(250));
-                continue;
-            }
-            if offline_since.take().is_some() {
-                diag(machine, "the owner went online again");
-                worker.take();
-                next_heartbeat = Instant::now();
-                next_launch = Instant::now();
             }
             // A desktop handoff waiting for signing in to finish.
             offer_handoff(
@@ -2185,6 +2150,44 @@ fn run_service() -> Result<(), HostError> {
                         }
                     }
                 });
+            }
+            // "Go offline" in the owner's app: the worker ends as with Stop, and nothing here answers the server until
+            // "Go online" or until the owner signs out. Only a removal is still asked for, as when switched off.
+            if offline {
+                let since = *offline_since.get_or_insert_with(|| {
+                    diag(machine, "the owner went offline");
+                    Instant::now()
+                });
+                WAKE_LISTEN.store(0, Ordering::Release);
+                WAKE_HEARD.store(0, Ordering::Release);
+                acknowledged = false;
+                if let Some(active) = worker.as_mut() {
+                    // Its last seconds: the viewer is told why it ends.
+                    let ended = active.probe().is_err();
+                    if active.disable_requested() {
+                        revoke.request();
+                        continue;
+                    }
+                    if ended || since.elapsed() >= Duration::from_secs(2) {
+                        worker.take();
+                    }
+                }
+                if worker.is_none() && Instant::now() >= next_removal {
+                    next_removal = Instant::now() + Duration::from_secs(60);
+                    if removal_ordered(&http, &server, machine, &key, &instance, server_key.get()) {
+                        signin_files::create(&ordered, &[], signin_files::PRIVATE_FILE)?;
+                        remove();
+                        return Ok(());
+                    }
+                }
+                crate::pause(&cancel, Duration::from_millis(250));
+                continue;
+            }
+            if offline_since.take().is_some() {
+                diag(machine, "the owner went online again");
+                worker.take();
+                next_heartbeat = Instant::now();
+                next_launch = Instant::now();
             }
             let epoch = session_epoch.load(Ordering::Acquire);
             // ADR 0068: the owner signed in on this worker's console. With continuity on, the same connection follows
