@@ -35,6 +35,9 @@ pub struct Prompt {
     /// Extras not offered, because the owner withholds them from this person: "files", "recording", "audio".
     #[serde(default)]
     pub withheld: Vec<String>,
+    /// The person names a folder with their Allow (Linux; on Windows the dialog comes after it).
+    #[serde(default)]
+    pub folder: bool,
     /// What the extra access is, in words (more requests).
     pub detail: String,
     /// Milliseconds the person has to answer.
@@ -128,6 +131,9 @@ pub enum ToHelper {
         recording: bool,
         #[serde(default)]
         audio: bool,
+        /// The folder to show, when the prompt asked for one.
+        #[serde(default)]
+        folder: Option<std::path::PathBuf>,
     },
     Stop,
     Pause {
@@ -227,6 +233,7 @@ mod tests {
             control: true,
             unlimited: false,
             withheld: Vec::new(),
+            folder: false,
             detail: String::new(),
             deadline_ms: 120_000,
         }
@@ -244,6 +251,7 @@ mod tests {
             files: false,
             recording: false,
             audio: false,
+            folder: Some("/home/person/Plans".into()),
         };
         assert_eq!(parse_to_helper(&encode(&answer)), Ok(answer));
         assert_eq!(
@@ -262,7 +270,8 @@ mod tests {
                 control: false,
                 files: false,
                 recording: false,
-                audio: false
+                audio: false,
+                folder: None,
             })
         );
     }

@@ -90,6 +90,10 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 30, copies and the shared folder on Linux, virtual X11 desktop and virtual PC, only a relay between them, development build:** 5 MB Linux to Windows and
+  42 MB back with equal SHA-256. A folder of 403 files, 1.1 GB, Windows to Linux at about 4 MB/s, with Linux's network silent for 15 s halfway: it went on by itself where it
+  was, all contents and dates equal. Stop in the Linux window: ended on both sides, nothing left over. Shared folder: chosen, declined, run out after a minute, a name that is not
+  there. The remote person's clicks on the chooser did nothing. Not tried: a real Linux PC, two real networks.
 - **December 29, virtual PC, `8a1a3420`:** let in by hand, the computer's own network silent for 15 s: back in two seconds, no second
   Allow. Silent for 40 s: **the sharing program crashed when the line came back** and the session ended. Cause: Windows unloads screen
   capture when the last capture ends, and the program kept its address. Older builds crashed the same way seven times on this virtual

@@ -42,7 +42,7 @@ mod clipboard;
 mod copy_folder;
 #[cfg(any(windows, target_os = "linux"))]
 mod device_copy;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod drive_transport;
 #[cfg(any(windows, target_os = "linux", test))]
 mod driver;
@@ -77,11 +77,9 @@ mod renewal;
 #[cfg(any(windows, target_os = "linux"))]
 mod share;
 #[cfg(target_os = "linux")]
-use absent::{
-    audio, clipboard_transport, drive_transport, folder_picker, print_transport, ui_tree_transport,
-};
+use absent::{audio, clipboard_transport, folder_picker, print_transport, ui_tree_transport};
 #[cfg(target_os = "linux")]
-use beacon_remote_session::{capture, encoder};
+use beacon_remote_session::{capture, drive_exec, drive_map, drive_wire, encoder};
 #[cfg(windows)]
 mod sound_transport;
 #[cfg(windows)]

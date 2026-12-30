@@ -8,7 +8,7 @@ pub mod camera_wire;
 pub mod display_layout;
 pub mod drive_exec;
 pub mod drive_map;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod drive_wire;
 #[cfg(windows)]
 pub mod encoder;

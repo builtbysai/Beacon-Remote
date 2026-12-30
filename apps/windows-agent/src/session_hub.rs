@@ -280,6 +280,34 @@ pub fn alive() {
 
 /// The person's answer to the pending request. Decline is `allow: false`.
 pub fn answer(id: u32, allow: bool, control: bool, files: bool, recording: bool, audio: bool) {
+    reply(ToHelper::Answer {
+        id,
+        allow,
+        control: allow && control,
+        files: allow && files,
+        recording: allow && recording,
+        audio: allow && audio,
+        folder: None,
+    });
+}
+
+/// Allows the pending request, which asked for a folder, with this one.
+pub fn allow_folder(id: u32, folder: std::path::PathBuf) {
+    reply(ToHelper::Answer {
+        id,
+        allow: true,
+        control: false,
+        files: false,
+        recording: false,
+        audio: false,
+        folder: Some(folder),
+    });
+}
+
+fn reply(mut answer: ToHelper) {
+    let ToHelper::Answer { id, allow, .. } = answer else {
+        return;
+    };
     let for_relay = hub().relay_prompt.as_ref().is_some_and(|(p, _)| p.id == id);
     if for_relay {
         if let Some(pipe) = relay_pipe() {
@@ -293,6 +321,7 @@ pub fn answer(id: u32, allow: bool, control: bool, files: bool, recording: bool,
                     files: false,
                     recording: false,
                     audio: false,
+                    folder: None,
                 },
             );
         }
@@ -310,18 +339,11 @@ pub fn answer(id: u32, allow: bool, control: bool, files: bool, recording: bool,
             .take_if(|(prompt, _)| shown_id(helper.number, prompt.id) == id)?;
         Some((prompt.id, helper.pipe.upgrade()?))
     });
-    if let Some((id, pipe)) = asked {
-        write(
-            &pipe,
-            &ToHelper::Answer {
-                id,
-                allow,
-                control: allow && control,
-                files: allow && files,
-                recording: allow && recording,
-                audio: allow && audio,
-            },
-        );
+    if let Some((asked, pipe)) = asked {
+        if let ToHelper::Answer { id, .. } = &mut answer {
+            *id = asked;
+        }
+        write(&pipe, &answer);
     }
 }
 
@@ -359,6 +381,7 @@ mod tests {
             control: false,
             unlimited: false,
             withheld: Vec::new(),
+            folder: false,
             detail: String::new(),
             deadline_ms: 5_000,
         };
