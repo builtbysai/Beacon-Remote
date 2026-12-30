@@ -866,6 +866,13 @@ async fn receive(
                             refuse("changed").await;
                             return Err(Stop::Ended("changed"));
                         }
+                        // Before anything can refuse it, so that a refusal has a name, too.
+                        events
+                            .send(Event::Named {
+                                name: name.clone(),
+                                size,
+                            })
+                            .await?;
                         let part = match Incoming::of_copy(&folder, &folder, &name, size, &copy) {
                             Ok(mut part) => {
                                 part.dated(modified);
@@ -881,7 +888,6 @@ async fn receive(
                             mark = Some(now);
                         }
                         progress.size = size;
-                        events.send(Event::Named { name, size }).await?;
                         let (offset, sha256) = part.resume_point();
                         word(&channel, &Word::From { offset, sha256 }).await?;
                         incoming = Some(part);
@@ -898,6 +904,12 @@ async fn receive(
                             refuse("changed").await;
                             return Err(Stop::Ended("changed"));
                         }
+                        events
+                            .send(Event::Named {
+                                name: name.clone(),
+                                size,
+                            })
+                            .await?;
                         let opened = Collecting::open(&folder, &copy, size);
                         let here = match opened {
                             Ok(here) => here,
@@ -911,12 +923,6 @@ async fn receive(
                             mark = Some(now);
                         }
                         progress.size = size;
-                        events
-                            .send(Event::Named {
-                                name: name.clone(),
-                                size,
-                            })
-                            .await?;
                         let have = here.done as u64;
                         word(&channel, &Word::Have { items: have }).await?;
                         collecting = Some((here, name, items));

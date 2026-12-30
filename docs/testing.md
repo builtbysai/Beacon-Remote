@@ -29,22 +29,24 @@ measured, and pass or fail. Then change the feature's row in [features.md](featu
 
 ## Real-device queue
 
-| What                      | Needs                        | Passes when                                                                                               |
-| ------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------- |
-| First-time setup          | A second Windows computer    | One question, one administrator prompt; online after a restart; removed without leaving anything          |
-| Lock screen to desktop    | A real computer              | Connect, password, desktop, administrator prompt and lock again on one connection                         |
-| Cold boot, wake and sleep | A real computer with a cable | Off or asleep, then Wake and connect reaches the desktop; Sleep on its page puts it to sleep              |
-| Phone wake-up             | A real phone                 | Asleep for an hour it answers Connect, also with the maker's battery saver on                             |
-| Phone as a host           | A real phone                 | Allow, Pause, Stop, rotation, lock, files both ways; nothing is shared after Stop or a removed permission |
-| Copy text from a picture  | A real phone                 | The text is right and lands on the clipboard                                                              |
-| Several monitors          | A real computer with two     | Each alone and all together, also with different scales; one unplugged                                    |
-| Camera, sound, printing   | Camera, headphones, printer  | The camera shows in a call, sound is in step, a page comes out                                            |
-| Change of network         | A phone on Wi-Fi and mobile  | The picture is back in seconds without a new Allow; the relay takes over when nothing direct exists       |
-| Files                     | Any two devices              | 1 GB arrives with an equal checksum; a drop in the middle resumes; Cancel leaves nothing behind           |
-| Picture stays on the card | A graphics card              | The log says "picture stays on it" through a lock, a prompt and a monitor switch, and it is faster        |
-| Encoder                   | NVIDIA, AMD                  | `beacon-remote-session.exe encoder-benchmark` says HARDWARE, and a five-minute session does not stall     |
-| Two people                | Two accounts                 | Both see the desktop, one drives; removing one ends only theirs                                           |
-| Emails and Google         | The owner                    | Readable in Gmail, Outlook, dark mode and without pictures; one Google sign-in; one save to Drive         |
+| What                      | Needs                        | Passes when                                                                                                                            |
+| ------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| First-time setup          | A second Windows computer    | One question, one administrator prompt; online after a restart; removed without leaving anything                                       |
+| Lock screen to desktop    | A real computer              | Connect, password, desktop, administrator prompt and lock again on one connection                                                      |
+| Cold boot, wake and sleep | A real computer with a cable | Off or asleep, then Wake and connect reaches the desktop; Sleep on its page puts it to sleep                                           |
+| Phone wake-up             | A real phone                 | Asleep for an hour it answers Connect, also with the maker's battery saver on                                                          |
+| Phone as a host           | A real phone                 | Allow, Pause, Stop, rotation, lock, files both ways; nothing is shared after Stop or a removed permission                              |
+| Copy text from a picture  | A real phone                 | The text is right and lands on the clipboard                                                                                           |
+| Several monitors          | A real computer with two     | Each alone and all together, also with different scales; one unplugged                                                                 |
+| Camera, sound, printing   | Camera, headphones, printer  | The camera shows in a call, sound is in step, a page comes out                                                                         |
+| Change of network         | A phone on Wi-Fi and mobile  | The picture is back in seconds without a new Allow; the relay takes over when nothing direct exists                                    |
+| Files                     | Any two devices              | 1 GB arrives with an equal checksum; a drop in the middle resumes; Cancel leaves nothing behind                                        |
+| Between two computers     | Two computers, two networks  | A folder of 1 GB arrives complete with the page closed; restarting either one halfway carries on; the page says when it uses the relay |
+| Go on elsewhere           | A phone and a PC             | "Go on here" opens the same tool and display; the first page says so and does not come back by itself                                  |
+| Picture stays on the card | A graphics card              | The log says "picture stays on it" through a lock, a prompt and a monitor switch, and it is faster                                     |
+| Encoder                   | NVIDIA, AMD                  | `beacon-remote-session.exe encoder-benchmark` says HARDWARE, and a five-minute session does not stall                                  |
+| Two people                | Two accounts                 | Both see the desktop, one drives; removing one ends only theirs                                                                        |
+| Emails and Google         | The owner                    | Readable in Gmail, Outlook, dark mode and without pictures; one Google sign-in; one save to Drive                                      |
 
 ### Lost connections in fifteen minutes
 
