@@ -2,6 +2,8 @@
 //! each caller; this library never captures a screen or injects input.
 #[cfg(windows)]
 pub mod attach_policy;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod awake;
 #[cfg(windows)]
 pub mod camera_decode;
 pub mod camera_wire;

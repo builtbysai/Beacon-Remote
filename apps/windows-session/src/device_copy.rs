@@ -329,6 +329,7 @@ async fn connect(
     .await?;
 
     let roads = Roads::here();
+    let _awake = beacon_remote_session::awake::Awake::working();
     let (candidates, mut own) = mpsc::channel(64);
     let (channels, mut opened) = mpsc::channel(1);
     let (lost_now, mut lost) = mpsc::channel(1);

@@ -1623,6 +1623,7 @@ async fn media_cycle(
     let failed = Arc::new(AtomicBool::new(false));
     let (local_candidates, mut candidate_receiver) = mpsc::channel(road::MAX_WAITING);
     let roads = Roads::here();
+    let _awake = beacon_remote_session::awake::Awake::showing();
     let lease = authorization.lease.clone();
     let epoch = authorization.epoch;
     let mut engine = MediaEngine::default();

@@ -386,6 +386,7 @@ const MAX_MESSAGE: u32 = 256 * 1024;
 const RECEIVE_BUFFER: u32 = 1024 * 1024;
 /// Bytes a data channel may hold unacknowledged before a send waits (a few file chunks in flight).
 const SEND_BUFFER: usize = 1024 * 1024;
+use beacon_remote_session::awake::Awake;
 pub(crate) use beacon_remote_session::home;
 use beacon_remote_session::local_name::look_up;
 pub(crate) use beacon_remote_session::local_name::{hidden_name, MAX_LOOKUPS};
@@ -722,6 +723,7 @@ fn video(
         completion.video.store(false, Ordering::Release);
         scope.authorize()?;
         crate::signin_worker::trace("video: starting capture");
+        let awake = Awake::showing();
         let mut capture = match SignInCapture::start(scope.clone()) {
             Ok(capture) => capture,
             Err(error) => {
@@ -772,6 +774,8 @@ fn video(
             // sign-in screen is up, which is always shown.
             capture.rest();
             completion.video.store(true, Ordering::Release);
+            drop(awake);
+            let _awake = Awake::working();
             drop(encoder);
             drop(retired_encoder);
             crate::signin_worker::trace("video: resting, the picture is not shown");
