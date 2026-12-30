@@ -582,7 +582,7 @@ export function FileManager({
                       <button
                         type="button"
                         className="secondary"
-                        disabled={busy || folderChosen}
+                        disabled={busy}
                         onClick={() =>
                           void attempt(async () => {
                             await copies.copy(
@@ -605,8 +605,8 @@ export function FileManager({
                 {folderChosen && !here && (
                   <p>
                     {picker
-                      ? "Choose a folder under This device first."
-                      : "Use Chrome or Edge to save whole folders."}
+                      ? "To download a folder, choose one under This device first."
+                      : "Use Chrome or Edge to download whole folders."}
                   </p>
                 )}
                 {mayChange && asking === null && (

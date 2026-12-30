@@ -6,6 +6,7 @@
 //! its proof fits the key in the order. A broken connection ends the attempt; the part stays, and the next one carries on.
 use crate::{
     channel::{rtc, Channel},
+    copy_folder::{self, Collecting, Listing},
     files::{Incoming, Outgoing, Refusal},
     media::{now_millis, validate_ice_servers, IceServer},
 };
@@ -17,7 +18,9 @@ use beacon_remote_core::{
 use bytes::BytesMut;
 use rtc::{
     ice::mdns::MulticastDnsMode,
-    peer_connection::configuration::setting_engine::SettingEngineBuilder,
+    peer_connection::{
+        configuration::setting_engine::SettingEngineBuilder, transport::RTCIceCandidateType,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,7 +35,7 @@ use webrtc::{
     peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
         RTCIceCandidateInit, RTCIceServer, RTCPeerConnectionIceEvent, RTCPeerConnectionState,
-        RTCSessionDescription,
+        RTCSessionDescription, RTCStatsReportEntry, StatsSelector,
     },
     runtime::TokioRuntime,
 };
@@ -60,9 +63,9 @@ pub struct Order {
     session_key: String,
     delegation_end: u64,
     delegation: String,
-    /// The file, or the folder it goes into.
+    /// The file or folder, or the folder it goes into.
     path: PathBuf,
-    /// What the file was when the copy began: the sender's size and time, the receiver's size.
+    /// What it was when the copy began: the sender's size and time, the receiver's size.
     mark: Option<String>,
     /// The name it got, when it had arrived already and only the other side does not know.
     finished: Option<String>,
@@ -105,6 +108,10 @@ pub enum Event {
         sent: u64,
         size: u64,
     },
+    /// Whether it goes over the relay, because the two cannot reach each other.
+    Way {
+        relayed: bool,
+    },
     /// The whole file is here, under this name. Said before the sender hears it: whatever happens to the line now, it
     /// is not copied a second time.
     Kept {
@@ -138,7 +145,27 @@ enum Word {
     File {
         name: String,
         size: u64,
+        #[serde(default)]
+        modified: Option<u64>,
     },
+    /// A whole folder follows: its items one after the other, without waiting for an answer.
+    Folder {
+        name: String,
+        items: u64,
+        size: u64,
+    },
+    /// So many of them are there already.
+    Have {
+        items: u64,
+    },
+    /// The next one. Without a size it is an empty folder.
+    Item {
+        at: Vec<String>,
+        size: Option<u64>,
+        modified: Option<u64>,
+    },
+    /// That was the last one.
+    Whole,
     From {
         offset: u64,
         sha256: String,
@@ -344,8 +371,17 @@ async fn connect(
         }
     };
     let mut servers = Vec::new();
+    let mut look = tokio::time::interval(Duration::from_secs(5));
+    let mut way = None;
     let result = 'meeting: loop {
         tokio::select! {
+            _ = look.tick(), if copying.is_some() => {
+                let now = match &peer { Some(peer) => relayed(peer).await, None => None };
+                if now.is_some() && now != way {
+                    way = now;
+                    events.send(Event::Way { relayed: now == Some(true) }).await?;
+                }
+            }
             _ = tokio::time::sleep_until(until), if copying.is_none() => break 'meeting Err(Stop::Again),
             done = async { copying.as_mut().expect("asked only then").await }, if copying.is_some() => {
                 break 'meeting done.unwrap_or(Err(Stop::Again));
@@ -454,6 +490,25 @@ async fn connect(
     result
 }
 
+/// Whether the pair of addresses in use has the relay at either end.
+async fn relayed(peer: &Arc<dyn PeerConnection>) -> Option<bool> {
+    let report = peer.get_stats(Instant::now(), StatsSelector::None);
+    let report = tokio::time::timeout(Duration::from_millis(500), report)
+        .await
+        .ok()?;
+    let pair = report
+        .candidate_pairs()
+        .max_by_key(|pair| pair.bytes_sent + pair.bytes_received)?;
+    let used = [&pair.local_candidate_id, &pair.remote_candidate_id];
+    let relay = report.iter().any(|entry| match entry {
+        RTCStatsReportEntry::LocalCandidate(one) | RTCStatsReportEntry::RemoteCandidate(one) => {
+            used.contains(&&one.stats.id) && one.candidate_type == RTCIceCandidateType::Relay
+        }
+        _ => false,
+    });
+    Some(relay)
+}
+
 /// The right computer may still be answering an earlier attempt, after one of the two began again.
 fn refused(link: &Link<'_>, proof: &identity::WireProof, now: u64) -> Stop {
     if link.is_the_other(proof, now) {
@@ -463,23 +518,38 @@ fn refused(link: &Link<'_>, proof: &identity::WireProof, now: u64) -> Stop {
     }
 }
 
-async fn open_source(order: &Order, events: &mpsc::Sender<Event>) -> Result<Outgoing, Stop> {
-    let mark = std::fs::metadata(&order.path)
-        .and_then(|now| {
-            let time = now.modified()?.duration_since(std::time::UNIX_EPOCH);
-            Ok(format!(
-                "{}-{}",
-                now.len(),
-                time.map_or(0, |time| time.as_nanos())
-            ))
-        })
-        .map_err(|_| Stop::Ended("source"))?;
+enum Source {
+    File(Outgoing, Option<u64>),
+    Folder(Listing),
+}
+
+async fn open_source(order: &Order, events: &mpsc::Sender<Event>) -> Result<Source, Stop> {
+    let now = std::fs::metadata(&order.path).map_err(|_| Stop::Ended("source"))?;
+    let time = now
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    let listing = if now.is_dir() {
+        Some(copy_folder::list(&order.path).map_err(Stop::Ended)?)
+    } else {
+        None
+    };
+    let mark = match &listing {
+        Some(listing) => listing.mark.clone(),
+        None => format!("{}-{}", now.len(), time.map_or(0, |time| time.as_nanos())),
+    };
     match &order.mark {
         Some(before) if *before != mark => return Err(Stop::Ended("changed")),
         Some(_) => {}
         None => events.send(Event::Mark { mark }).await?,
     }
-    Outgoing::open(&order.path).map_err(|_| Stop::Ended("source"))
+    if let Some(listing) = listing {
+        return Ok(Source::Folder(listing));
+    }
+    let modified = time.and_then(|time| u64::try_from(time.as_millis()).ok());
+    Outgoing::open(&order.path)
+        .map(|file| Source::File(file, modified))
+        .map_err(|_| Stop::Ended("source"))
 }
 
 /// The last word must arrive before this side goes away: the other side hangs up when it has it.
@@ -523,75 +593,232 @@ impl Progress {
 /// Reasons the other side may give. Anything else it says is shown as no reason at all.
 fn known(reason: &str) -> &'static str {
     [
-        "size", "name", "disk", "full", "changed", "damaged", "source", "stopped",
+        "size", "name", "disk", "full", "changed", "damaged", "source", "stopped", "many",
     ]
     .into_iter()
     .find(|known| *known == reason)
     .unwrap_or("refused")
 }
 
-async fn send(
+/// What the other side says, or that the line is ready for more.
+enum Heeded {
+    Word(Word),
+    Line,
+}
+
+/// The sending side of the line.
+struct Sending {
     channel: Arc<dyn Channel>,
-    mut source: Outgoing,
-    events: mpsc::Sender<Event>,
-) -> Result<Event, Stop> {
-    let mut progress = Progress {
-        events,
-        size: source.size,
-        told: Instant::now(),
-    };
-    let (mut streaming, mut full) = (false, false);
-    loop {
-        tokio::select! {
-            event = tokio::time::timeout(SILENT, channel.poll()) => match event?.ok_or("closed")? {
-                DataChannelEvent::OnOpen => {
-                    channel.set_buffered_amount_low_threshold(256 * 1024).await?;
-                    channel.set_buffered_amount_high_threshold(1024 * 1024).await?;
-                    word(&channel, &Word::File { name: source.name.clone(), size: source.size }).await?;
-                }
-                DataChannelEvent::OnBufferedAmountHigh => full = true,
-                DataChannelEvent::OnBufferedAmountLow => full = false,
-                DataChannelEvent::OnMessage(message) if message.is_string => {
-                    match serde_json::from_slice::<Word>(&message.data)? {
-                        Word::From { offset, sha256 } if !streaming => {
-                            if source.restart_at(offset, Some(&sha256), || true).is_err() {
-                                source.restart_at(0, None, || true).map_err(|_| Stop::Ended("source"))?;
-                                word(&channel, &Word::Fresh).await?;
-                            }
-                            streaming = true;
-                        }
-                        Word::Done { name } => return Ok(Event::Done { name }),
-                        Word::No { reason } => return Err(Stop::Ended(known(&reason))),
-                        _ => return Err(Stop::Again),
-                    }
-                }
-                DataChannelEvent::OnMessage(_) | DataChannelEvent::OnClose | DataChannelEvent::OnError => {
-                    return Err(Stop::Again);
-                }
-                _ => {}
-            },
-            _ = tokio::task::yield_now(), if streaming && !full => {
-                match source.next_chunk() {
-                    Ok(Some(bytes)) => {
-                        channel.send(BytesMut::from(&bytes[..])).await?;
-                        progress.at(source.sent());
-                    }
-                    Ok(None) => {
-                        streaming = false;
-                        let Ok(sha256) = source.digest() else {
-                            word(&channel, &Word::No { reason: "changed".into() }).await?;
-                            return Err(Stop::Ended("changed"));
-                        };
-                        word(&channel, &Word::End { sha256 }).await?;
-                    }
-                    Err(_) => {
-                        word(&channel, &Word::No { reason: "source".into() }).await?;
-                        return Err(Stop::Ended("source"));
-                    }
-                }
+    full: bool,
+    progress: Progress,
+    /// Bytes of the files before this one.
+    before: u64,
+}
+impl Sending {
+    async fn heed(&mut self) -> Result<Heeded, Stop> {
+        let event = tokio::time::timeout(SILENT, self.channel.poll()).await?;
+        match event.ok_or("closed")? {
+            DataChannelEvent::OnBufferedAmountHigh => self.full = true,
+            DataChannelEvent::OnBufferedAmountLow => self.full = false,
+            DataChannelEvent::OnMessage(message) if message.is_string => {
+                return match serde_json::from_slice::<Word>(&message.data)? {
+                    Word::No { reason } => Err(Stop::Ended(known(&reason))),
+                    word => Ok(Heeded::Word(word)),
+                };
+            }
+            DataChannelEvent::OnMessage(_)
+            | DataChannelEvent::OnClose
+            | DataChannelEvent::OnError => return Err(Stop::Again),
+            _ => {}
+        }
+        Ok(Heeded::Line)
+    }
+
+    async fn word(&mut self) -> Result<Word, Stop> {
+        loop {
+            if let Heeded::Word(word) = self.heed().await? {
+                return Ok(word);
             }
         }
     }
+
+    async fn open(&self) -> Result<(), Stop> {
+        loop {
+            match tokio::time::timeout(SILENT, self.channel.poll())
+                .await?
+                .ok_or("closed")?
+            {
+                DataChannelEvent::OnOpen => break,
+                DataChannelEvent::OnClose | DataChannelEvent::OnError => return Err(Stop::Again),
+                _ => {}
+            }
+        }
+        let channel = &self.channel;
+        channel
+            .set_buffered_amount_low_threshold(256 * 1024)
+            .await?;
+        channel
+            .set_buffered_amount_high_threshold(1024 * 1024)
+            .await?;
+        Ok(())
+    }
+
+    /// Tells the other side why nothing more comes.
+    async fn give_up(&self, reason: &'static str) -> Stop {
+        let _ = last_word(
+            &self.channel,
+            &Word::No {
+                reason: reason.into(),
+            },
+        )
+        .await;
+        Stop::Ended(reason)
+    }
+
+    /// Begins where the other side is, if what it has is the beginning of this file.
+    async fn begin(&self, source: &mut Outgoing, offset: u64, sha256: &str) -> Result<(), Stop> {
+        if source.restart_at(offset, Some(sha256), || true).is_err() {
+            if source.restart_at(0, None, || true).is_err() {
+                return Err(self.give_up("source").await);
+            }
+            word(&self.channel, &Word::Fresh).await?;
+        }
+        Ok(())
+    }
+
+    async fn pour(&mut self, source: &mut Outgoing) -> Result<(), Stop> {
+        loop {
+            // A line that is not full is only looked at in passing.
+            let heeded = if self.full {
+                Some(self.heed().await?)
+            } else {
+                tokio::select! {
+                    biased;
+                    heeded = self.heed() => Some(heeded?),
+                    _ = tokio::task::yield_now() => None,
+                }
+            };
+            match heeded {
+                Some(Heeded::Word(_)) => return Err(Stop::Again),
+                Some(Heeded::Line) => continue,
+                None => {}
+            }
+            match source.next_chunk() {
+                Ok(Some(bytes)) => {
+                    self.channel.send(BytesMut::from(&bytes[..])).await?;
+                    self.progress.at(self.before + source.sent());
+                }
+                Ok(None) => {
+                    let Ok(sha256) = source.digest() else {
+                        return Err(self.give_up("changed").await);
+                    };
+                    self.before += source.size;
+                    return word(&self.channel, &Word::End { sha256 }).await;
+                }
+                Err(_) => return Err(self.give_up("source").await),
+            }
+        }
+    }
+
+    async fn done(&mut self) -> Result<Event, Stop> {
+        match self.word().await? {
+            Word::Done { name } => Ok(Event::Done { name }),
+            _ => Err(Stop::Again),
+        }
+    }
+}
+
+async fn send(
+    channel: Arc<dyn Channel>,
+    source: Source,
+    events: mpsc::Sender<Event>,
+) -> Result<Event, Stop> {
+    let mut line = Sending {
+        channel: channel.clone(),
+        full: false,
+        progress: Progress {
+            events,
+            size: 0,
+            told: Instant::now(),
+        },
+        before: 0,
+    };
+    line.open().await?;
+    let listing = match source {
+        Source::File(mut file, modified) => {
+            line.progress.size = file.size;
+            let (name, size) = (file.name.clone(), file.size);
+            word(
+                &channel,
+                &Word::File {
+                    name,
+                    size,
+                    modified,
+                },
+            )
+            .await?;
+            return match line.word().await? {
+                Word::Done { name } => Ok(Event::Done { name }),
+                Word::From { offset, sha256 } => {
+                    line.begin(&mut file, offset, &sha256).await?;
+                    line.pour(&mut file).await?;
+                    line.done().await
+                }
+                _ => Err(Stop::Again),
+            };
+        }
+        Source::Folder(listing) => listing,
+    };
+    line.progress.size = listing.size;
+    word(
+        &channel,
+        &Word::Folder {
+            name: listing.name.clone(),
+            items: listing.items.len() as u64,
+            size: listing.size,
+        },
+    )
+    .await?;
+    let have = match line.word().await? {
+        Word::Done { name } => return Ok(Event::Done { name }),
+        Word::Have { items } => usize::try_from(items).map_err(|_| Stop::Again)?,
+        _ => return Err(Stop::Again),
+    };
+    if have > listing.items.len() {
+        return Err(line.give_up("changed").await);
+    }
+    line.before = listing.items[..have]
+        .iter()
+        .filter_map(|item| item.size)
+        .sum();
+    let mut first = true;
+    for item in &listing.items[have..] {
+        let next = Word::Item {
+            at: item.at.clone(),
+            size: item.size,
+            modified: item.modified,
+        };
+        let Some(size) = item.size else {
+            word(&channel, &next).await?;
+            continue;
+        };
+        let mut file = match Outgoing::open(&item.path(&listing.root)) {
+            Ok(file) if file.size == size => file,
+            Ok(_) => return Err(line.give_up("changed").await),
+            Err(_) => return Err(line.give_up("source").await),
+        };
+        word(&channel, &next).await?;
+        // Only the first one can have begun before.
+        if std::mem::take(&mut first) {
+            let Word::From { offset, sha256 } = line.word().await? else {
+                return Err(Stop::Again);
+            };
+            line.begin(&mut file, offset, &sha256).await?;
+        }
+        line.pour(&mut file).await?;
+    }
+    word(&channel, &Word::Whole).await?;
+    line.done().await
 }
 
 async fn receive(
@@ -603,6 +830,9 @@ async fn receive(
     events: mpsc::Sender<Event>,
 ) -> Result<Event, Stop> {
     let mut incoming: Option<Incoming> = None;
+    // A folder: where it is collected, what it is called, and how many items it has.
+    let mut collecting: Option<(Collecting, String, u64)> = None;
+    let mut first = true;
     let mut progress = Progress {
         events: events.clone(),
         size: 0,
@@ -622,7 +852,11 @@ async fn receive(
         {
             DataChannelEvent::OnMessage(message) if message.is_string => {
                 match serde_json::from_slice::<Word>(&message.data)? {
-                    Word::File { name, size } if incoming.is_none() => {
+                    Word::File {
+                        name,
+                        size,
+                        modified,
+                    } if incoming.is_none() && collecting.is_none() => {
                         if let Some(name) = finished {
                             last_word(&channel, &Word::Done { name: name.clone() }).await?;
                             return Ok(Event::Done { name });
@@ -632,8 +866,11 @@ async fn receive(
                             refuse("changed").await;
                             return Err(Stop::Ended("changed"));
                         }
-                        let part = match Incoming::of_copy(&folder, &name, size, &copy) {
-                            Ok(part) => part,
+                        let part = match Incoming::of_copy(&folder, &folder, &name, size, &copy) {
+                            Ok(mut part) => {
+                                part.dated(modified);
+                                part
+                            }
                             Err(refusal) => {
                                 refuse(why(&refusal)).await;
                                 return Err(Stop::Ended(why(&refusal)));
@@ -649,17 +886,105 @@ async fn receive(
                         word(&channel, &Word::From { offset, sha256 }).await?;
                         incoming = Some(part);
                     }
+                    Word::Folder { name, items, size }
+                        if incoming.is_none() && collecting.is_none() =>
+                    {
+                        if let Some(name) = finished {
+                            last_word(&channel, &Word::Done { name: name.clone() }).await?;
+                            return Ok(Event::Done { name });
+                        }
+                        let now = format!("{items}-{size}");
+                        if mark.as_ref().is_some_and(|before| *before != now) {
+                            refuse("changed").await;
+                            return Err(Stop::Ended("changed"));
+                        }
+                        let opened = Collecting::open(&folder, &copy, size);
+                        let here = match opened {
+                            Ok(here) => here,
+                            Err(refusal) => {
+                                refuse(why(&refusal)).await;
+                                return Err(Stop::Ended(why(&refusal)));
+                            }
+                        };
+                        if mark.is_none() {
+                            events.send(Event::Mark { mark: now.clone() }).await?;
+                            mark = Some(now);
+                        }
+                        progress.size = size;
+                        events
+                            .send(Event::Named {
+                                name: name.clone(),
+                                size,
+                            })
+                            .await?;
+                        let have = here.done as u64;
+                        word(&channel, &Word::Have { items: have }).await?;
+                        collecting = Some((here, name, items));
+                    }
+                    Word::Item { at, size, modified } if incoming.is_none() => {
+                        let (here, _, items) = collecting.as_mut().ok_or("no folder")?;
+                        let next = if here.done as u64 >= *items {
+                            Err(Refusal::Name)
+                        } else if let Some(size) = size {
+                            here.file(&at, size).map(Some)
+                        } else {
+                            here.empty(&at).map(|()| None)
+                        };
+                        match next {
+                            Ok(None) => {}
+                            Ok(Some(mut part)) => {
+                                part.dated(modified);
+                                // Later ones cannot have begun: their bytes are on the way already.
+                                if std::mem::take(&mut first) {
+                                    let (offset, sha256) = part.resume_point();
+                                    word(&channel, &Word::From { offset, sha256 }).await?;
+                                }
+                                incoming = Some(part);
+                            }
+                            Err(refusal) => {
+                                refuse(why(&refusal)).await;
+                                return Err(Stop::Ended(why(&refusal)));
+                            }
+                        }
+                    }
+                    Word::Whole if incoming.is_none() => {
+                        let (here, name, items) = collecting.take().ok_or("no folder")?;
+                        if here.done as u64 != items {
+                            return Err(Stop::Again);
+                        }
+                        match here.finish(&name) {
+                            Ok(name) => {
+                                events.send(Event::Kept { name: name.clone() }).await?;
+                                let done = Word::Done { name: name.clone() };
+                                let _ = last_word(&channel, &done).await;
+                                return Ok(Event::Done { name });
+                            }
+                            Err(refusal) => {
+                                refuse(why(&refusal)).await;
+                                return Err(Stop::Ended(why(&refusal)));
+                            }
+                        }
+                    }
                     Word::Fresh => {
                         incoming.as_mut().ok_or("no file")?.start_over()?;
                     }
                     Word::End { sha256 } => {
-                        match incoming.take().ok_or("no file")?.finish(&sha256) {
-                            Ok(name) => {
+                        let part = incoming.take().ok_or("no file")?;
+                        let size = part.written();
+                        match (part.finish(&sha256), &mut collecting) {
+                            (Ok(_), Some((here, _, _))) => {
+                                if here.count(size).is_err() {
+                                    refuse("disk").await;
+                                    return Err(Stop::Ended("disk"));
+                                }
+                            }
+                            (Ok(name), None) => {
                                 events.send(Event::Kept { name: name.clone() }).await?;
-                                let _ = last_word(&channel, &Word::Done { name: name.clone() }).await;
+                                let _ =
+                                    last_word(&channel, &Word::Done { name: name.clone() }).await;
                                 return Ok(Event::Done { name });
                             }
-                            Err(_) => {
+                            (Err(_), _) => {
                                 refuse("damaged").await;
                                 return Err(Stop::Ended("damaged"));
                             }
@@ -675,7 +1000,8 @@ async fn receive(
                     refuse("disk").await;
                     return Err(Stop::Ended("disk"));
                 }
-                progress.at(part.written());
+                let before = collecting.as_ref().map_or(0, |(here, _, _)| here.bytes);
+                progress.at(before + part.written());
             }
             DataChannelEvent::OnClose | DataChannelEvent::OnError => return Err(Stop::Again),
             _ => {}
@@ -833,6 +1159,91 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_whole_folder_arrives_at_once_and_carries_on_where_it_was() {
+        let (from, to) = (folder(), folder());
+        let trip = from.join("Trip");
+        std::fs::create_dir_all(trip.join("day 1/raw")).unwrap();
+        std::fs::create_dir_all(trip.join("empty")).unwrap();
+        std::fs::create_dir_all(to.join("Trip")).unwrap();
+        let bytes = |n: usize| (0..n).map(|at| (at / 5 % 249) as u8).collect::<Vec<u8>>();
+        let files = [
+            ("day 1/a.jpg", 700_000),
+            ("day 1/raw/b.dat", 0),
+            ("day 1/raw/c.dat", 2_000_000),
+            ("z.txt", 12),
+        ];
+        let then = std::time::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        for (name, size) in files {
+            std::fs::write(trip.join(name), bytes(size)).unwrap();
+            let file = std::fs::File::options().write(true).open(trip.join(name));
+            file.unwrap().set_modified(then).unwrap();
+        }
+        let arrived = |name: &str| {
+            for (file, size) in files {
+                let here = to.join(name).join(file);
+                assert_eq!(std::fs::read(&here).unwrap(), bytes(size), "{file}");
+                let date = std::fs::metadata(&here).unwrap().modified().unwrap();
+                assert_eq!(date, then, "{file}");
+            }
+            assert!(to.join(name).join("empty").is_dir());
+        };
+        let both = || {
+            (
+                order(LINK, 1, 2, true, &trip),
+                order(LINK, 2, 1, false, &to),
+            )
+        };
+        let (one, two) = both();
+        let (sent, got) = meet(one, two).await;
+        let done = |name: &str| Event::Done { name: name.into() };
+        assert_eq!(last(&sent), &done("Trip (1)"));
+        assert_eq!(last(&got), &done("Trip (1)"));
+        arrived("Trip (1)");
+
+        // Two items are there and half of the big file: only the rest comes.
+        let size = 2_700_012;
+        let mut kept = Collecting::open(&to, LINK, size).unwrap();
+        let at = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        for (names, count) in [
+            (at(&["day 1", "a.jpg"]), 700_000),
+            (at(&["day 1", "raw", "b.dat"]), 0),
+        ] {
+            let mut file = kept.file(&names, count as u64).unwrap();
+            file.dated(Some(1_500_000_000_000));
+            for chunk in bytes(count).chunks(16 * 1024) {
+                file.write(chunk).unwrap();
+            }
+            let sum = file.resume_point().1;
+            file.finish(&sum).unwrap();
+            kept.count(count as u64).unwrap();
+        }
+        let mut half = kept
+            .file(&at(&["day 1", "raw", "c.dat"]), 2_000_000)
+            .unwrap();
+        for chunk in bytes(1_000_000).chunks(16 * 1024) {
+            half.write(chunk).unwrap();
+        }
+        drop((half, kept));
+        assert_eq!(names(&to).len(), 3);
+        let (one, two) = both();
+        let (sent, _) = meet(one, two).await;
+        assert_eq!(last(&sent), &done("Trip (2)"));
+        arrived("Trip (2)");
+        assert_eq!(names(&to), ["Trip", "Trip (1)", "Trip (2)"]);
+
+        // Stopped, or another folder than when it began: nothing stays.
+        drop(Collecting::open(&to, LINK, size).unwrap());
+        let mut changed = order(LINK, 2, 1, false, &to);
+        changed.mark = Some("4-1".into());
+        let (sent, got) = meet(order(LINK, 1, 2, true, &trip), changed).await;
+        let over = Event::Ended { reason: "changed" };
+        assert_eq!((last(&sent), last(&got)), (&over, &over));
+        assert_eq!(names(&to).len(), 3);
+        let _ = std::fs::remove_dir_all(from);
+        let _ = std::fs::remove_dir_all(to);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn only_the_computer_in_the_order_gets_or_gives_a_file() {
         let (from, to) = (folder(), folder());
         std::fs::write(from.join("plan.txt"), b"secret").unwrap();
@@ -902,7 +1313,7 @@ mod tests {
         let bytes: Vec<u8> = (0..4_000_000u32).map(|n| (n / 7 % 253) as u8).collect();
         std::fs::write(&source, &bytes).unwrap();
         let keep = |bytes: &[u8]| {
-            let mut part = Incoming::of_copy(&to, "film.bin", 4_000_000, LINK).unwrap();
+            let mut part = Incoming::of_copy(&to, &to, "film.bin", 4_000_000, LINK).unwrap();
             for chunk in bytes.chunks(16 * 1024) {
                 part.write(chunk).unwrap();
             }

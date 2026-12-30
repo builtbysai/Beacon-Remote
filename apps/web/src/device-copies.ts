@@ -151,12 +151,13 @@ const ENDED: Record<string, string> = {
   stopped: "Stopped",
   late: "Not finished within a day",
   off: "Copies were turned off",
-  changed: "The file changed",
-  source: "The file could not be read",
+  changed: "It changed meanwhile",
+  source: "Something in it could not be read",
+  many: "Too many files in one folder",
   full: "Not enough room",
   disk: "Could not be saved",
   name: "The name is not allowed there",
-  size: "Too large",
+  size: "A file is over 2 GB",
   damaged: "Did not arrive intact",
   stranger: "Another computer answered",
   removed: "A computer was removed",
@@ -174,7 +175,7 @@ export function copyLine(
   if (copy.state === "done")
     return copy.sends ? `Copied to ${other}` : `Copied from ${other}`;
   if (copy.state === "copying")
-    return `${copy.size ? Math.floor((copy.sent / copy.size) * 100) : 0}% ${copy.sends ? "to" : "from"} ${other}`;
+    return `${copy.size ? Math.floor((copy.sent / copy.size) * 100) : 0}% ${copy.sends ? "to" : "from"} ${other}${copy.relayed ? " over the relay" : ""}`;
   if (copy.state === "waiting")
     return halves.some((half) => half.link === copy.link)
       ? `Open ${other} once to start`

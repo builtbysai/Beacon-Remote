@@ -43,7 +43,7 @@ pub struct Order {
     /// The other computer, and its key as it said it itself over its own connection to that page.
     pub other: String,
     pub other_key: String,
-    /// The file, or the folder it goes into.
+    /// The file or folder, or the folder it goes into.
     pub path: PathBuf,
 }
 
@@ -75,6 +75,8 @@ pub struct Shown {
     pub name: String,
     pub sent: u64,
     pub size: u64,
+    /// It goes over the relay, because the two cannot reach each other.
+    pub relayed: bool,
 }
 
 struct Entry {
@@ -83,6 +85,7 @@ struct Entry {
     named: Mutex<String>,
     stop: AtomicBool,
     copying: AtomicBool,
+    relayed: AtomicBool,
     sent: AtomicU64,
     size: AtomicU64,
 }
@@ -93,6 +96,7 @@ impl Entry {
             named: Mutex::new(String::new()),
             stop: AtomicBool::new(false),
             copying: AtomicBool::new(false),
+            relayed: AtomicBool::new(false),
             sent: AtomicU64::new(0),
             size: AtomicU64::new(0),
         })
@@ -222,7 +226,7 @@ fn check(order: &Order, machine: &str) -> Result<(), &'static str> {
     }
     let meta = fs::metadata(&order.path).map_err(|_| "source")?;
     match (order.sends, meta.is_file(), meta.is_dir()) {
-        (true, true, _) | (false, _, true) => Ok(()),
+        (true, true, _) | (_, _, true) => Ok(()),
         _ => Err("source"),
     }
 }
@@ -346,6 +350,7 @@ pub fn list() -> Vec<Shown> {
                 sends: saved.order.sends,
                 sent: entry.sent.load(Ordering::Relaxed),
                 size: entry.size.load(Ordering::Relaxed),
+                relayed: copying && entry.relayed.load(Ordering::Relaxed),
             }
         })
         .collect()
@@ -369,6 +374,7 @@ enum Said {
     Mark { mark: String },
     Named { name: String, size: u64 },
     Progress { sent: u64, size: u64 },
+    Way { relayed: bool },
     Kept { name: String },
     Done { name: String },
     Ended { reason: String },
@@ -830,6 +836,10 @@ impl Here {
                 entry.copying.store(true, Ordering::Release);
                 None
             }
+            Said::Way { relayed } => {
+                entry.relayed.store(relayed, Ordering::Relaxed);
+                None
+            }
             Said::Kept { name } => {
                 self.arrived(entry, name);
                 None
@@ -878,7 +888,8 @@ mod tests {
             Err("order")
         );
         assert_eq!(with(&|order| order.path = "x.txt".into()), Err("order"));
-        assert_eq!(with(&|order| order.path = folder.clone()), Err("source"));
+        // A whole folder may be sent, too.
+        assert_eq!(with(&|order| order.path = folder.clone()), Ok(()));
         assert_eq!(with(&|order| order.sends = false), Err("source"));
         assert_eq!(
             with(&|order| order.path = folder.join("not-there-at-all")),

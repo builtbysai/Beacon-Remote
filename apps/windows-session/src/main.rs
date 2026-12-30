@@ -37,6 +37,8 @@ mod absent;
 #[path = "linux/clipboard.rs"]
 mod clipboard;
 #[cfg(any(windows, target_os = "linux"))]
+mod copy_folder;
+#[cfg(any(windows, target_os = "linux"))]
 mod device_copy;
 #[cfg(windows)]
 mod drive_transport;

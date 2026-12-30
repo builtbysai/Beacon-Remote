@@ -32,6 +32,8 @@ export type DeviceCopy = {
   name: string;
   sent: number;
   size: number;
+  /** It goes over the relay: the two computers cannot reach each other. */
+  relayed?: boolean;
 };
 
 export type DriveReply =
