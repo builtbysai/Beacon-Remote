@@ -20,6 +20,12 @@ Status: built December 29, 2026, under the owner's go-ahead for the five opportu
 - **Never offered:** Windows' own desktop, which would offer to shut down; Beacon Remote; a folder for temporary files that somebody moved elsewhere, which may
   hold anything.
 
+## Tested
+
+Virtual PC, December 29, from the website in a real browser: a drive at 7 of 80 GB free was off the list after its bin was emptied; nine-day-old temporary files went and those of today stayed; a
+program that took the whole processor closed and the processor was off the list. With such a program at ordinary rank the PC could not be reached at all, so the
+Windows app and its services now run ahead of ordinary programs, as the sign-in worker did already.
+
 ## Not done
 
 - Starting a stopped service or setting a name server needs an administrator: that stays with Windows' own prompt on the computer.
