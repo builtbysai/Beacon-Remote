@@ -221,10 +221,10 @@ impl Grant {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct IceServer {
-    urls: Vec<String>,
-    username: Option<String>,
-    credential: Option<String>,
+pub(crate) struct IceServer {
+    pub(crate) urls: Vec<String>,
+    pub(crate) username: Option<String>,
+    pub(crate) credential: Option<String>,
 }
 fn view_capability() -> String {
     "desktop:view".into()
@@ -250,7 +250,11 @@ fn valid_turn_username(username: &str, id: &str, now_secs: u64) -> bool {
 fn validate_ice(grant: &Grant) -> Result<(), Error> {
     validate_ice_servers(&grant.id, &grant.ice_transport_policy, &grant.ice_servers)
 }
-fn validate_ice_servers(id: &str, policy: &str, servers: &[IceServer]) -> Result<(), Error> {
+pub(crate) fn validate_ice_servers(
+    id: &str,
+    policy: &str,
+    servers: &[IceServer],
+) -> Result<(), Error> {
     if !matches!(policy, "all" | "relay") || servers.len() > 2 {
         return Err("Invalid ICE policy or servers".into());
     }
@@ -396,7 +400,7 @@ impl Drop for StopOnDrop {
         self.0.store(false, Ordering::Release);
     }
 }
-fn now_millis() -> Result<u64, Error> {
+pub(crate) fn now_millis() -> Result<u64, Error> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)?
         .as_millis()

@@ -36,6 +36,8 @@ mod absent;
 #[cfg(target_os = "linux")]
 #[path = "linux/clipboard.rs"]
 mod clipboard;
+#[cfg(any(windows, target_os = "linux"))]
+mod device_copy;
 #[cfg(windows)]
 mod drive_transport;
 #[cfg(any(windows, target_os = "linux", test))]
@@ -155,6 +157,9 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if command == "media-host" {
             return media::run_host();
         }
+        if command == "copy" {
+            return device_copy::run();
+        }
         if command == "feature-relay" {
             return relay_host::run();
         }
@@ -172,6 +177,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let _discard_kept = DiscardKept;
         match std::env::args().nth(1).as_deref() {
             Some("displays") => capture::list_displays(),
+            Some("copy") => {
+                rustix::process::set_parent_process_death_signal(Some(
+                    rustix::process::Signal::KILL,
+                ))?;
+                device_copy::run()
+            }
             Some("media-host") => {
                 // Ends with the window that shows it, however that ends (on Windows a job object does this).
                 rustix::process::set_parent_process_death_signal(Some(

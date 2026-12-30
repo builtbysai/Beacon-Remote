@@ -211,6 +211,11 @@ pub fn discard_parked() {
     }
 }
 
+/// Deletes what a copy between two computers left in `folder`, by the copy's number.
+pub fn discard_copy(folder: &Path, copy: &str) {
+    let _ = fs::remove_file(part_of(&folder.join(copy)));
+}
+
 /// Deletes the interrupted copy of one file, when the viewer would rather start it again.
 pub fn discard_matching(folder: &Path, proposed: &str, size: u64) {
     let Some(name) = safe_name(proposed) else {
@@ -346,6 +351,75 @@ impl Incoming {
                 None
             }
         }
+    }
+
+    /// The file of a copy between two computers (ADR 0119). Its part stays when this program ends, under a name made from
+    /// the copy's own number, so that the next attempt carries on. `discard` removes it.
+    pub fn of_copy(folder: &Path, proposed: &str, size: u64, copy: &str) -> Result<Self, Refusal> {
+        if size > MAX_FILE {
+            return Err(Refusal::TooLarge);
+        }
+        let name = safe_name(proposed).ok_or(Refusal::Name)?;
+        if is_partial(&name) {
+            return Err(Refusal::Name);
+        }
+        let part = part_of(&folder.join(copy));
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&part)
+            .map_err(|_| Refusal::Disk)?;
+        let (mut written, mut hasher) = (0u64, Sha256::new());
+        let mut buffer = vec![0u8; 256 * 1024];
+        loop {
+            let count = io::Read::read(&mut file, &mut buffer).map_err(|_| Refusal::Disk)?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+            written += count as u64;
+        }
+        let mut incoming = Self {
+            part,
+            target: unique_path(folder, &name),
+            file: Some(file),
+            expected: size,
+            written,
+            hasher,
+            done: false,
+            parked: true,
+            key: (folder.to_path_buf(), name, size),
+        };
+        if written > size {
+            incoming.start_over().map_err(|_| Refusal::Disk)?;
+        }
+        // What is missing must fit.
+        if free_space(folder).is_some_and(|free| free < size - incoming.written) {
+            incoming.discard();
+            return Err(Refusal::Full);
+        }
+        Ok(incoming)
+    }
+
+    /// Forgets what is here and begins again, in the same part.
+    pub fn start_over(&mut self) -> io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("closed"))?;
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        self.hasher = Sha256::new();
+        self.written = 0;
+        Ok(())
+    }
+
+    /// Removes the part of a copy that will not go on.
+    pub fn discard(mut self) {
+        self.parked = false;
     }
 
     /// How much is already here and the SHA-256 of exactly those bytes, for the viewer to check against its own copy.
