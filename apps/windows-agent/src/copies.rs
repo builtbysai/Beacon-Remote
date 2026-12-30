@@ -786,7 +786,8 @@ impl Here {
             match self.visit(order, &mut talk, if copying { 0 } else { 300 }) {
                 Visit::Met(met) => {
                     // The other side began again: whatever this program knows of it is worth nothing.
-                    if met.visit != talk.of && !copying {
+                    // Nobody there tells nothing while a copy is going: the server may have started again.
+                    if met.visit != talk.of && (met.visit.is_some() || !copying) {
                         return Ok(Went::Again);
                     }
                     if met.visit == talk.of && !met.messages.is_empty() {

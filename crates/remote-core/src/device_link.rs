@@ -92,6 +92,23 @@ impl Link<'_> {
         };
         identity::verify(&session_key, &statement, &proof.statement.signature, now_ms)
     }
+
+    /// Whether a proof that `check` refused still comes from the device the order names: an answer to an earlier attempt,
+    /// say, that arrived late. It opens nothing; it only tells a stranger from a misunderstanding.
+    pub fn is_the_other(&self, proof: &WireProof, now_ms: u64) -> bool {
+        let delegation = Delegation {
+            session_id: self.id.to_owned(),
+            session_key: proof.delegation.session_key.clone(),
+            expires_at_ms: proof.delegation.expires_at_ms,
+        };
+        identity::verify_delegation(
+            self.other_key,
+            &delegation,
+            &proof.delegation.signature,
+            now_ms,
+        )
+        .is_ok()
+    }
 }
 
 #[cfg(test)]

@@ -395,8 +395,9 @@ async fn connect(
                         }
                         Greeting::Offer { sdp, proof } if !order.sends && peer.is_none() => {
                             let theirs = early.pop().ok_or("No greeting")?;
-                            if link.check(&proof, &sdp, &nonce, now_millis()?).is_err() {
-                                break 'meeting Err(Stop::Ended("stranger"));
+                            let now = now_millis()?;
+                            if link.check(&proof, &sdp, &nonce, now).is_err() {
+                                break 'meeting Err(refused(&link, &proof, now));
                             }
                             let made = make(std::mem::take(&mut servers)).await?;
                             made.set_remote_description(RTCSessionDescription::offer(sdp)?).await?;
@@ -410,8 +411,9 @@ async fn connect(
                             agreed = true;
                         }
                         Greeting::Answer { sdp, proof } if order.sends && !agreed => {
-                            if link.check(&proof, &sdp, &nonce, now_millis()?).is_err() {
-                                break 'meeting Err(Stop::Ended("stranger"));
+                            let now = now_millis()?;
+                            if link.check(&proof, &sdp, &nonce, now).is_err() {
+                                break 'meeting Err(refused(&link, &proof, now));
                             }
                             peer.as_ref().ok_or("Too early")?
                                 .set_remote_description(RTCSessionDescription::answer(sdp)?).await?;
@@ -450,6 +452,15 @@ async fn connect(
         let _ = tokio::time::timeout(Duration::from_secs(2), peer.close()).await;
     }
     result
+}
+
+/// The right computer may still be answering an earlier attempt, after one of the two began again.
+fn refused(link: &Link<'_>, proof: &identity::WireProof, now: u64) -> Stop {
+    if link.is_the_other(proof, now) {
+        Stop::Again
+    } else {
+        Stop::Ended("stranger")
+    }
 }
 
 async fn open_source(order: &Order, events: &mpsc::Sender<Event>) -> Result<Outgoing, Stop> {
@@ -840,6 +851,46 @@ mod tests {
         .await;
         assert_eq!(last(&got), &STRANGER);
         assert!(names(&to).is_empty());
+        let _ = std::fs::remove_dir_all(from);
+        let _ = std::fs::remove_dir_all(to);
+    }
+
+    /// One of the two was closed and opened again: what the other still says was meant for the attempt before.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_late_word_from_the_right_computer_ends_only_this_attempt() {
+        let (from, to) = (folder(), folder());
+        std::fs::write(from.join("plan.txt"), b"plan").unwrap();
+        for (sender, end) in [(1, Event::Again), (3, STRANGER)] {
+            let (tell, hears) = mpsc::channel(8);
+            let (says, mut from_sender) = mpsc::channel(64);
+            let source = order(LINK, sender, 2, true, &from.join("plan.txt"));
+            let sending = tokio::spawn(attempt(source, hears, says));
+            let hear = |messages| Heard {
+                messages,
+                ice_servers: vec![],
+                stop: false,
+            };
+            let hello = serde_json::to_string(&Greeting::Hello {
+                nonce: URL_SAFE_NO_PAD.encode([9; 16]),
+            });
+            tell.send(hear(vec![hello.unwrap()])).await.unwrap();
+            let mut late = Vec::new();
+            while late.len() < 2 {
+                if let Event::Say { text } = from_sender.recv().await.unwrap() {
+                    late.push(text);
+                }
+            }
+            sending.abort();
+            let (tell, hears) = mpsc::channel(8);
+            let (says, mut said) = mpsc::channel(64);
+            tell.send(hear(late)).await.unwrap();
+            attempt(order(LINK, 2, 1, false, &to), hears, says).await;
+            let mut last = None;
+            while let Some(event) = said.recv().await {
+                last = Some(event);
+            }
+            assert_eq!(last, Some(end));
+        }
         let _ = std::fs::remove_dir_all(from);
         let _ = std::fs::remove_dir_all(to);
     }
