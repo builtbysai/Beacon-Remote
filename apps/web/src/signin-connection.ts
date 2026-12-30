@@ -145,7 +145,7 @@ export class SignInConnection {
   private answered = false;
   private candidates: RTCIceCandidateInit[] = [];
   private channel?: RTCDataChannel;
-  private readonly features = new Set<string>();
+  private readonly features = new Map<string, RTCDataChannel>();
   private disposeInput?: () => void;
   private track?: MediaStreamTrack;
   /** ADR 0071: this page decodes the received frames itself (no jitter buffer) while this is set. */
@@ -590,20 +590,26 @@ export class SignInConnection {
           return;
         }
         // ADR 0068 stage 2: once the console connection is on the owner's desktop, the worker opens the feature
-        // channels (each label once, ordered and reliable) after its input channel. Anything else still ends it.
+        // channels (one of each label, ordered and reliable) after its input channel. Anything else still ends it.
+        // A label comes again when the app there was closed and opened: the new channel takes the old one's place.
         if (
           FEATURE_LABELS.has(channel.label) &&
           this.live() &&
           this.channel &&
           this.callbacks.feature &&
-          !this.features.has(channel.label) &&
           channel.ordered &&
           channel.maxPacketLifeTime === null &&
           channel.maxRetransmits === null &&
           channel.protocol === ""
         ) {
           const first = this.features.size === 0;
-          this.features.add(channel.label);
+          const old = this.features.get(channel.label);
+          if (old && old.readyState !== "closed") {
+            // Its end is still on the way: said now, and not a second time when it arrives.
+            old.dispatchEvent(new Event("close"));
+            old.onclose = null;
+          }
+          this.features.set(channel.label, channel);
           this.callbacks.feature(channel);
           // The feature channels prove the server runs this lease as one continuous connection, so it now accepts
           // permission requests; ask for the tools on offer.

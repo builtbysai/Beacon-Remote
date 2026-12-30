@@ -856,7 +856,8 @@ fn frames(
     let mut on_card = None;
     // The latest picture's own size (the encoded size follows it on the owner's desktop).
     let mut source = capture.frame_size();
-    // Whether the last picture stayed on the graphics card: only there it can be made smaller without harm.
+    // Whether the graphics card converted the last picture (also when it is read back for the encoder): only there it
+    // can be made smaller without harm.
     let mut card = false;
     let mut index = 0u64;
     // Only once in a connection: a new encoder begins `index` again.
@@ -1023,7 +1024,7 @@ fn frames(
             // A monitor switch (or every monitor at once) changes the picture's size: at the screen's own resolution
             // the encoder follows it. The fresh encoder starts with a keyframe.
             // (A picture converted on the card has the encoder's size already.)
-            card = frame.texture.is_some();
+            card = frame.nv12;
             if !frame.nv12 {
                 source = Some((frame.image.width, frame.image.height));
             }
@@ -1575,6 +1576,9 @@ impl<P: PeerConnection> Lanes for PeerLanes<'_, P> {
     }
 }
 
+/// How long after the owner's program ended the worker looks for it again, and how long when it was not there.
+const RELAY_ENDED: Duration = Duration::from_secs(2);
+const RELAY_ABSENT: Duration = Duration::from_secs(20);
 type RelayConnect =
     tokio::task::JoinHandle<Result<tokio::net::windows::named_pipe::NamedPipeClient, HostError>>;
 /// ADR 0068 stage 2: the feature relay to the owner's session program, once continuing on their desktop, and the lanes
@@ -1583,6 +1587,8 @@ type RelayConnect =
 struct Features {
     connect: Option<RelayConnect>,
     started: bool,
+    /// When to look for the owner's program again, after it ended or was not there (it was closed and opened again).
+    again: Option<Instant>,
     /// Permission steps to the relay, and its options and decisions back to signaling.
     steps: Option<mpsc::Sender<serde_json::Value>>,
     replies: Option<mpsc::Receiver<Command>>,
@@ -1601,6 +1607,10 @@ impl Features {
         lanes: &dyn Lanes,
     ) -> Result<Vec<Command>, HostError> {
         use crate::signin_relay::LateLane;
+        if self.again.is_some_and(|at| Instant::now() >= at) {
+            self.again = None;
+            self.started = false;
+        }
         // Once the worker knows who is connected (an attached worker follows the desktop before that), so the relay
         // starts with the controller's name and is not refused, and once the viewer is connected and has the input
         // channel (an attached worker is on the desktop from the start, so these can come first).
@@ -1676,7 +1686,8 @@ impl Features {
                     });
                 }
                 Ok(Err(error)) => {
-                    crate::signin_worker::trace(&format!("relay unavailable: {error}"))
+                    crate::signin_worker::trace(&format!("relay unavailable: {error}"));
+                    self.again = Some(Instant::now() + RELAY_ABSENT);
                 }
                 Err(_) => crate::signin_worker::trace("relay unavailable"),
             }
@@ -1690,6 +1701,7 @@ impl Features {
                     Err(mpsc::error::TryRecvError::Disconnected) => {
                         self.replies = None;
                         self.steps = None;
+                        self.again = Some(Instant::now() + RELAY_ENDED);
                         break;
                     }
                 }

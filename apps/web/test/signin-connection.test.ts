@@ -358,6 +358,46 @@ test("wrong lease, widened capabilities, duplicate readiness and unrelated chann
   }
 });
 
+test("tools come back in the same session after the app there was closed and opened again", async () => {
+  const f = fixture();
+  const taken: unknown[] = [];
+  const connection = await SignInConnection.start(
+    f.machine,
+    {
+      ...f.callbacks,
+      feature: (channel) => taken.push(channel),
+      permission: () => {},
+    },
+    new AbortController().signal,
+    f.ports,
+  );
+  await pair(f);
+  f.peer.state("connected");
+  f.peer.ondatachannel?.({ channel: inputChannel() });
+  const tool = () => {
+    let ends = 0;
+    const channel = Object.assign(new EventTarget(), {
+      ...inputChannel("beacon-files-v1"),
+      readyState: "closing",
+      onclose: () => {},
+      ends: () => ends,
+    });
+    channel.addEventListener("close", () => ends++);
+    return channel;
+  };
+  const [first, second] = [tool(), tool()];
+  f.peer.ondatachannel?.({ channel: first });
+  f.peer.ondatachannel?.({ channel: second });
+  await flush();
+  // The first one's users heard it end before the second took its place, and the session went on.
+  assert.deepEqual(taken, [first, second]);
+  assert.equal(first.ends(), 1);
+  assert.equal(first.onclose, null);
+  assert.equal(second.ends(), 0);
+  assert.deepEqual(f.ended, []);
+  connection.stop();
+});
+
 test("permission steps need the feature channels first, then pass both ways", async () => {
   // Before the connection carries the feature tools, a permission message ends it.
   const early = fixture();
