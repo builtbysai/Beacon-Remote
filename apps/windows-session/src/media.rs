@@ -5,6 +5,7 @@ use crate::share::Joined;
 use beacon_remote_session::feedback::{is_keyframe_request, Feedback, Path as ViewerPath};
 use beacon_remote_session::home;
 use beacon_remote_session::local_name::{hidden_name, look_up, MAX_LOOKUPS};
+use beacon_remote_session::road;
 use futures_util::{SinkExt, StreamExt};
 use rtc::{
     ice::mdns::MulticastDnsMode,
@@ -319,6 +320,11 @@ pub(crate) fn validate_ice_servers(
         return Err("Relay-only policy requires TURN".into());
     }
     Ok(())
+}
+/// A viewer's candidate with this computer's own order of cable, Wi-Fi and VPN.
+fn by_road(mut candidate: RTCIceCandidateInit) -> RTCIceCandidateInit {
+    candidate.candidate = road::ranked(&candidate.candidate).0;
+    candidate
 }
 struct Handler {
     candidates: mpsc::Sender<RTCIceCandidateInit>,
@@ -2576,7 +2582,7 @@ async fn media_cycle(
                 }
                 Some(candidate)=found_names.recv()=>{
                     if home_only && !home::allows(&candidate.candidate) {continue;}
-                    if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
+                    if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(candidate))).await??;}
                     else if remote_candidates.len()<16 {remote_candidates.push(candidate);}
                 }
                 message=socket.next()=>{
@@ -2594,26 +2600,29 @@ async fn media_cycle(
                             let sdp=if home_only {home::answer(sdp)} else {sdp.into()};
                             timeout(Duration::from_secs(2),pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await??;
                             answered=true;
-                            for candidate in remote_candidates.drain(..) {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
+                            for candidate in remote_candidates.drain(..) {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(candidate))).await??;}
                         }
                         Some("candidate")=>{
                             if body["generation"].as_u64().unwrap_or(0) != generation {continue;}
                             let candidate=body["candidate"].as_str().filter(|s|s.len()<=2048).ok_or("Invalid candidate")?;
                             if !candidate.is_empty(){
                                 let candidate=RTCIceCandidateInit{candidate:candidate.into(),sdp_mid:body["sdpMid"].as_str().map(String::from),sdp_mline_index:body["sdpMLineIndex"].as_u64().map(|v|v as u16),..Default::default()};
-                                if hidden_name(&candidate.candidate).is_some() {
+                                let hidden=hidden_name(&candidate.candidate).is_some();
+                                if hidden || (lookups<MAX_LOOKUPS && road::tunnel(&candidate.candidate)) {
                                     if lookups<MAX_LOOKUPS {
                                         lookups+=1;
                                         let names=names.clone();
                                         tokio::spawn(async move {
-                                            if let Some(found)=look_up(&candidate.candidate).await {
+                                            let found=if hidden {look_up(&candidate.candidate).await} else {Some(candidate.candidate.clone())};
+                                            if let Some(found)=found {
+                                                road::turn(&found).await;
                                                 let _=names.send(RTCIceCandidateInit{candidate:found,..candidate}).await;
                                             }
                                         });
                                     }
                                 }
                                 else if home_only && !home::allows(&candidate.candidate) {}
-                                else if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
+                                else if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(candidate))).await??;}
                                 else {if remote_candidates.len()>=16 {return Err("Too many early candidates".into());} remote_candidates.push(candidate);}
                             }
                         }

@@ -134,12 +134,16 @@ try {
     // LAB_GOOGLE, the path of the OAuth client's file, saves to a real Google Drive (ADR 0099). The client needs this
     // origin's /api/drive/callback among its redirect addresses.
     ...(process.env.LAB_GOOGLE ? googleClient(process.env.LAB_GOOGLE) : {}),
-    // LAB_TURN_URL and LAB_TURN_SECRET send every connection through a relay (ADR 0079); LAB_RELAY_BPS is its total.
+    // LAB_TURN_URL (several with commas) and LAB_TURN_SECRET send every connection through a relay (ADR 0079);
+    // LAB_RELAY_BPS is its total. LAB_ICE=all lets devices that reach each other connect directly, as the real server does.
     ...(process.env.LAB_TURN_URL
       ? {
-          TURN_URLS: [process.env.LAB_TURN_URL],
+          TURN_URLS: process.env.LAB_TURN_URL.split(","),
           TURN_SECRET: process.env.LAB_TURN_SECRET,
-          ICE_TRANSPORT_POLICY: "relay" as const,
+          ICE_TRANSPORT_POLICY:
+            process.env.LAB_ICE === "all"
+              ? ("all" as const)
+              : ("relay" as const),
           RELAY_PICTURE_BPS: Number(process.env.LAB_RELAY_BPS ?? 64_000_000),
         }
       : {}),

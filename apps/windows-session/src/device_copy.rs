@@ -15,6 +15,7 @@ use beacon_remote_core::{
     device_link::{Link, Side},
     peer_identity::{self as identity, Delegation, WireProof},
 };
+use beacon_remote_session::road;
 use bytes::BytesMut;
 use rtc::{
     ice::mdns::MulticastDnsMode,
@@ -455,8 +456,18 @@ async fn connect(
                                 .set_remote_description(RTCSessionDescription::answer(sdp)?).await?;
                             agreed = true;
                         }
-                        Greeting::Ice { candidate } if agreed => {
-                            if let Some(peer) = &peer { peer.add_ice_candidate(candidate).await?; }
+                        Greeting::Ice { mut candidate } if agreed => {
+                            let Some(peer) = peer.clone() else { continue };
+                            if road::tunnel(&candidate.candidate) {
+                                tokio::spawn(async move {
+                                    road::turn(&candidate.candidate).await;
+                                    candidate.candidate = road::ranked(&candidate.candidate).0;
+                                    let _ = peer.add_ice_candidate(candidate).await;
+                                });
+                            } else {
+                                candidate.candidate = road::ranked(&candidate.candidate).0;
+                                peer.add_ice_candidate(candidate).await?;
+                            }
                         }
                         _ => break 'meeting Err(Stop::Again),
                     }

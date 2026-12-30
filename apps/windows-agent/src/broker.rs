@@ -6,8 +6,8 @@ use crate::{
     broker_link::{cost, queue, read_frames, writer, Outgoing, Window},
     broker_wire::{Direction, Frame, Start, LANE_WINDOW, MAX_LANES, VIDEO_WINDOW},
     signin_media::{
-        configured_peer, hidden_name, home, local_candidate, reveal, video_track, AbortOnDrop,
-        MAX_LOOKUPS, SSRC,
+        by_road, configured_peer, hidden_name, home, local_candidate, reveal, tunnel, video_track,
+        AbortOnDrop, MAX_LOOKUPS, SSRC,
     },
     signin_relay::{lane_channel, own_channel, owner_permission},
     signin_signaling::{Binding, Candidate, Command, Credential, Event, Gate, SignInSignaling},
@@ -521,7 +521,7 @@ async fn connected(
                     continue;
                 }
                 if answered {
-                    step(pc.add_ice_candidate(candidate)).await?;
+                    step(pc.add_ice_candidate(by_road(candidate))).await?;
                 } else if early.len() < 16 {
                     early.push(candidate);
                 }
@@ -546,7 +546,7 @@ async fn connected(
                             step(pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await?;
                             answered = true;
                             for candidate in early.drain(..) {
-                                step(pc.add_ice_candidate(candidate)).await?;
+                                step(pc.add_ice_candidate(by_road(candidate))).await?;
                             }
                         }
                         Event::Candidate(candidate) => {
@@ -559,15 +559,19 @@ async fn connected(
                                 sdp_mline_index: candidate.sdp_m_line_index,
                                 ..Default::default()
                             };
-                            if lookups < MAX_LOOKUPS && hidden_name(&candidate.candidate).is_some() {
+                            if lookups < MAX_LOOKUPS
+                                && (hidden_name(&candidate.candidate).is_some()
+                                    || tunnel(&candidate.candidate))
+                            {
                                 lookups += 1;
-                                tokio::spawn(reveal(candidate.clone(), reveals.clone()));
+                                tokio::spawn(reveal(candidate, reveals.clone()));
+                                continue;
                             }
                             if home_only && !home::allows(&candidate.candidate) {
                                 continue;
                             }
                             if answered {
-                                step(pc.add_ice_candidate(candidate)).await?;
+                                step(pc.add_ice_candidate(by_road(candidate))).await?;
                             } else if early.len() < 16 {
                                 early.push(candidate);
                             } else {

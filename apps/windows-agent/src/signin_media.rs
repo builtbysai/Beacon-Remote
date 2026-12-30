@@ -389,6 +389,7 @@ const SEND_BUFFER: usize = 1024 * 1024;
 pub(crate) use beacon_remote_session::home;
 use beacon_remote_session::local_name::look_up;
 pub(crate) use beacon_remote_session::local_name::{hidden_name, MAX_LOOKUPS};
+pub(crate) use beacon_remote_session::road::tunnel;
 /// How long before an unused connection ends the viewer is asked whether someone is still there.
 const IDLE_WARNING: Duration = Duration::from_secs(60);
 /// The way to the viewer of the connection that is open. The video loop runs on a thread of its own.
@@ -488,18 +489,33 @@ pub(crate) fn local_candidate(
     }
     Ok(Some(candidate))
 }
-/// Sends `candidate` with the address behind its hidden name, once Windows has found it.
+/// A viewer's candidate with this computer's own order of cable, Wi-Fi and VPN.
+pub(crate) fn by_road(mut candidate: RTCIceCandidateInit) -> RTCIceCandidateInit {
+    let (ranked, road) = beacon_remote_session::road::ranked(&candidate.candidate);
+    if let Some(road) = road {
+        crate::signin_worker::trace(&format!(
+            "ice: the viewer has an address by {}",
+            road.name()
+        ));
+    }
+    candidate.candidate = ranked;
+    candidate
+}
+/// Sends `candidate` with the address behind its hidden name, once Windows has found it; one through a VPN a little later.
 pub(crate) async fn reveal(
     mut candidate: RTCIceCandidateInit,
     found: mpsc::Sender<RTCIceCandidateInit>,
 ) {
-    if let Some(address) = look_up(&candidate.candidate).await {
+    if hidden_name(&candidate.candidate).is_some() {
+        let Some(address) = look_up(&candidate.candidate).await else {
+            crate::signin_worker::trace("viewer's local name: not on this network");
+            return;
+        };
         crate::signin_worker::trace("viewer's local name: found on this network");
         candidate.candidate = address;
-        let _ = found.send(candidate).await;
-    } else {
-        crate::signin_worker::trace("viewer's local name: not on this network");
     }
+    beacon_remote_session::road::turn(&candidate.candidate).await;
+    let _ = found.send(candidate).await;
 }
 #[async_trait::async_trait]
 impl PeerConnectionEventHandler for Handler {
@@ -1749,18 +1765,19 @@ async fn peer(
                             let sdp=if home_only {home::answer(&sdp)} else {sdp};
                             checked(&scope,false,pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await?;
                             answered=true;
-                            for candidate in remote.drain(..){checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
+                            for candidate in remote.drain(..){checked(&scope,false,pc.add_ice_candidate(by_road(candidate))).await?;}
                         },
                         Event::Candidate(candidate)=>{
                             if candidate.candidate.is_empty(){continue;}
                             if relays.len()<16 {relays.extend(relay_address(&candidate.candidate));}
                             let candidate=RTCIceCandidateInit{candidate:candidate.candidate,sdp_mid:candidate.sdp_mid,sdp_mline_index:candidate.sdp_m_line_index,..Default::default()};
-                            if lookups<MAX_LOOKUPS && hidden_name(&candidate.candidate).is_some() {
+                            if lookups<MAX_LOOKUPS && (hidden_name(&candidate.candidate).is_some() || tunnel(&candidate.candidate)) {
                                 lookups+=1;
-                                tokio::spawn(reveal(candidate.clone(),reveals.clone()));
+                                tokio::spawn(reveal(candidate,reveals.clone()));
+                                continue;
                             }
                             if home_only && !home::allows(&candidate.candidate) {continue;}
-                            if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
+                            if answered {checked(&scope,false,pc.add_ice_candidate(by_road(candidate))).await?;}
                             else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                         },
                         // Only a prompt for what the relay offered can arrive; without a relay it expires unanswered.
@@ -1777,7 +1794,7 @@ async fn peer(
                 },
                 Some(candidate)=revealed_candidates.recv()=>{
                     if home_only && !home::allows(&candidate.candidate) {continue;}
-                    if answered {checked(&scope,false,pc.add_ice_candidate(candidate)).await?;}
+                    if answered {checked(&scope,false,pc.add_ice_candidate(by_road(candidate))).await?;}
                     else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
                 },
                 candidate=candidate_receiver.recv()=>{
