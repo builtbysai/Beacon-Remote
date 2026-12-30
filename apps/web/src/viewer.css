@@ -1501,7 +1501,20 @@
 .live-view .files-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+.live-view .files-choose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 0;
+  color: var(--v-text);
+  font-size: 0.875rem;
+}
+.live-view .files-choose input {
+  margin: 0;
 }
 .live-view .files-panel form {
   display: grid;
@@ -1927,4 +1940,46 @@
 }
 .live-view.phone.keys-open .viewer-rail {
   display: none;
+}
+
+/* ---- A display in a window of its own (ADR 0122) ----------------------------------------------------------------- */
+body.display-window {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100vh;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  background: #000;
+  color: #f5f3ee;
+}
+.display-window > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 8px 0 14px;
+  background: #171719;
+  font-size: 0.875rem;
+}
+.display-window > header button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #2b2b30;
+  color: inherit;
+  font: inherit;
+}
+html:fullscreen > .display-window > header {
+  display: none;
+}
+.display-window > main {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.display-window video:focus {
+  outline: none;
 }

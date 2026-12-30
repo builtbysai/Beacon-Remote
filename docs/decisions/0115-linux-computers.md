@@ -11,6 +11,9 @@ Status: accepted. The owner ordered it on December 29, 2026 (free items only). I
   computer tells the server that it runs Linux, so the website does not offer what it cannot do.
 - A session has the screen, mouse and keyboard, Copy text, and with their own check mark files and recording. Sharing shows a window with
   Pause and Stop, and a notification with Stop. If the window program dies, sharing ends with it.
+- **A shared folder is chosen for each session.** The question for it has "Choose a folder" in place of Allow. It can only be read. A name that is not there leaves the
+  question open, and the chooser closes with its question. The chooser is always the app's own window, never one of the desktop's: the remote person's clicks
+  are refused only on Beacon's own windows.
 - A locked desktop, or another person's desktop in front, ends the session and refuses new requests without asking.
 - On Wayland the app says that it needs an X11 or Xorg desktop and does nothing else.
 - The picture is H.264 from OpenH264, compiled from its source. No hardware encoder yet.

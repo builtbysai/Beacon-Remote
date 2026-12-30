@@ -125,9 +125,9 @@ struct Tools(u8);
 /// What this kind of computer has at all.
 #[cfg(windows)]
 const SUPPORTED: Tools = Tools::ALL;
-/// Files, and the viewer recording what it sees (ADR 0115).
+/// Files, a folder the person chooses, and the viewer recording what it sees (ADR 0115).
 #[cfg(not(windows))]
-const SUPPORTED: Tools = Tools(1 | 16);
+const SUPPORTED: Tools = Tools(1 | 2 | 16);
 
 impl Tools {
     const ALL: Self = Self(u8::MAX);
@@ -2902,7 +2902,7 @@ a=fingerprint:sha-256 {}
         let none = grant_with(json!({})).tools();
         for name in everything.iter().map(|scope| scope.wire()).chain(["audio"]) {
             // On Linux only what is built there, whoever asks.
-            let there = cfg!(windows) || ["files", "recording"].contains(&name);
+            let there = cfg!(windows) || ["files", "recording", "drive"].contains(&name);
             assert_eq!(none.may(name), there, "{name}");
         }
         // A limit keeps what it names. A name this version does not know allows nothing.

@@ -1,9 +1,10 @@
 use beacon_remote_agent::{
-    forget_identity, is_paired, newer_version_page, open_in_browser, pair, pair_in_browser,
+    copies, forget_identity, is_paired, local_access, newer_version_page, open_in_browser, pair,
+    pair_in_browser,
     pair_link::pairing_link,
     paired_address, paired_server,
     session_hub::{self, View},
-    HostStatus,
+    set_copies, HostStatus,
 };
 use beacon_remote_session::ui_protocol::{Prompt, PromptKind, SessionState, ToHelper};
 use gtk4::{self as gtk, gio, glib, prelude::*};
@@ -71,6 +72,8 @@ enum Page {
     Resting {
         line: String,
         problem: bool,
+        /// Copies to and from the owner's other computers that go on now.
+        copying: usize,
     },
     Question {
         prompt: Prompt,
@@ -87,6 +90,8 @@ struct App {
     /// The page shown while there is neither a question nor a session.
     rest: RefCell<Page>,
     clock: RefCell<Option<gtk::Label>>,
+    /// The folder chooser of the question on screen. It goes when the question does.
+    chooser: RefCell<Option<gtk::FileChooserNative>>,
     running: RefCell<Option<Arc<AtomicBool>>>,
     pairing: RefCell<Option<Arc<AtomicBool>>>,
     alive: Cell<Instant>,
@@ -167,6 +172,7 @@ impl App {
                 problem: String::new(),
             }),
             clock: RefCell::default(),
+            chooser: RefCell::default(),
             running: RefCell::default(),
             pairing: RefCell::default(),
             alive: Cell::new(Instant::now()),
@@ -219,6 +225,7 @@ impl App {
         self.rest(Page::Resting {
             line: line.into(),
             problem,
+            copying: 0,
         });
     }
 
@@ -372,7 +379,11 @@ impl App {
         }
         if view.people.is_empty() {
             self.leaving.set(false);
-            return self.rest.borrow().clone();
+            let mut page = self.rest.borrow().clone();
+            if let Page::Resting { copying, .. } = &mut page {
+                *copying = copies::going();
+            }
+            return page;
         }
         Page::Sharing {
             people: view
@@ -407,6 +418,9 @@ impl App {
     fn show(self: &Rc<Self>, page: Page) {
         let before = self.page.replace(Some(page.clone()));
         *self.clock.borrow_mut() = None;
+        if let Some(chooser) = self.chooser.take() {
+            chooser.destroy();
+        }
         let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
         for side in [
             gtk::Widget::set_margin_top,
@@ -444,7 +458,8 @@ impl App {
             Page::Resting {
                 line: said,
                 problem,
-            } => self.home(&content, said, *problem),
+                copying,
+            } => self.home(&content, said, *problem, *copying),
             Page::Question { prompt } => self.question(&content, prompt),
             Page::Sharing { people } => self.sharing(&content, people),
         }
@@ -529,7 +544,7 @@ impl App {
         }));
     }
 
-    fn home(self: &Rc<Self>, content: &gtk::Box, said: &str, problem: bool) {
+    fn home(self: &Rc<Self>, content: &gtk::Box, said: &str, problem: bool, copying: usize) {
         content.append(&line(said, if problem { "wrong" } else { "title" }));
         if self.pairing.borrow().is_some() {
             return;
@@ -560,6 +575,23 @@ impl App {
         start.set_active(autostart().is_some_and(|file| file.exists()));
         start.connect_toggled(|start| set_autostart(start.is_active()));
         content.append(&start);
+        let between = gtk::CheckButton::with_label("Copies between my devices");
+        between.set_active(local_access().copies);
+        between.connect_toggled(|between| {
+            let on = between.is_active();
+            if on != local_access().copies && set_copies(on).is_err() {
+                between.set_active(!on);
+            }
+        });
+        content.append(&between);
+        if copying > 0 {
+            let text = if copying == 1 {
+                "Stop the copy".to_owned()
+            } else {
+                format!("Stop {copying} copies")
+            };
+            content.append(&button(&text, "stop", copies::stop_all));
+        }
         let app = self.clone();
         let running = self.running.borrow().is_some();
         content.append(&button(
@@ -636,10 +668,37 @@ impl App {
             session_hub::answer(id, false, false, false, false, false)
         });
         let asked_control = prompt.control;
+        let app = self.clone();
+        let folder = prompt.folder;
         let allow = button(
-            if first { "Allow" } else { "Allow once" },
+            if first {
+                "Allow"
+            } else if folder {
+                "Choose a folder"
+            } else {
+                "Allow once"
+            },
             "main",
             move || {
+                if folder {
+                    // One at a time: pressed again, the same question gets a new chooser.
+                    let chooser = choose(
+                        &app.window,
+                        "Show them this folder",
+                        "Allow once",
+                        true,
+                        move |path| {
+                            // A mistyped name, or the whole disk, is never shown: the question stays.
+                            if path.is_dir() && path.parent().is_some() {
+                                session_hub::allow_folder(id, path);
+                            }
+                        },
+                    );
+                    if let Some(before) = app.chooser.replace(Some(chooser)) {
+                        before.destroy();
+                    }
+                    return;
+                }
                 session_hub::answer(
                     id,
                     true,
@@ -716,7 +775,13 @@ impl App {
         ));
         if people.iter().any(|one| one.files) {
             let window = self.window.clone();
-            row.append(&button("Send a file", "", move || choose_file(&window)));
+            row.append(&button("Send a file", "", move || {
+                choose(&window, "Send a file", "Send", false, |path| {
+                    session_hub::send(&ToHelper::SendFile {
+                        path: path.to_string_lossy().into_owned(),
+                    })
+                });
+            }));
         }
         content.append(&row);
         if !extras.is_empty() {
@@ -731,26 +796,36 @@ impl App {
 }
 
 #[allow(deprecated)] // Its successor needs GTK 4.10, which Debian 12 and Raspberry Pi OS do not have.
-fn choose_file(window: &gtk::ApplicationWindow) {
+fn choose(
+    window: &gtk::ApplicationWindow,
+    title: &str,
+    yes: &str,
+    folder: bool,
+    chosen: impl Fn(PathBuf) + 'static,
+) -> gtk::FileChooserNative {
     let chooser = gtk::FileChooserNative::new(
-        Some("Send a file"),
+        Some(title),
         Some(window),
-        gtk::FileChooserAction::Open,
-        Some("Send"),
+        if folder {
+            gtk::FileChooserAction::SelectFolder
+        } else {
+            gtk::FileChooserAction::Open
+        },
+        Some(yes),
         None,
     );
+    // GTK keeps no hold of it itself.
     let kept = RefCell::new(Some(chooser.clone()));
     chooser.connect_response(move |chooser, answer| {
         if answer == gtk::ResponseType::Accept {
             if let Some(path) = chooser.file().and_then(|file| file.path()) {
-                session_hub::send(&ToHelper::SendFile {
-                    path: path.to_string_lossy().into_owned(),
-                });
+                chosen(path);
             }
         }
         kept.take();
     });
     chooser.show();
+    chooser
 }
 
 fn name_box(content: &gtk::Box) -> gtk::Entry {
@@ -808,6 +883,12 @@ fn extras(people: &[SessionState]) -> Vec<&'static str> {
     }
     if people.iter().any(|one| one.recording) {
         words.push("recording");
+    }
+    if people
+        .iter()
+        .any(|one| one.more.iter().any(|more| more == "shared folder"))
+    {
+        words.push("shared folder");
     }
     words
 }

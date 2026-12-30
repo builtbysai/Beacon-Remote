@@ -6,6 +6,8 @@ import {
   deliver,
   learn,
   order,
+  place,
+  toPlace,
   waitingHalves,
 } from "../src/device-copies.js";
 import { type DeviceCopy, DriveClient } from "../src/drive-client.js";
@@ -116,4 +118,29 @@ test("a computer with copies off is no longer offered", () => {
   learn(a.state(), "Desk");
   learn({ ...a.state(), on: false }, "Desk");
   assert.deepEqual(copyComputers(), []);
+});
+
+test("a copy whose folder is chosen there waits for the choice, also after a refusal", async () => {
+  const [a, b] = [computer("a"), computer("b")];
+  learn(a.state(), "Desk");
+  learn(b.state(), "Laptop");
+  const to = copyComputers().find((one) => one.id === "b")!;
+  await order(a.client, a.state(), to, ["docs", "plan.txt"], true);
+  await deliver(b.client, b.state());
+  assert.equal(b.got.length, 0);
+  assert.deepEqual(
+    toPlace("b").map((half) => half.choose),
+    ["plan.txt"],
+  );
+  assert.deepEqual(toPlace("a"), []);
+  assert.equal(
+    copyLine(a.state().copies[0]!, copyComputers(), waitingHalves()),
+    "Open Files on Laptop and choose a folder",
+  );
+  const no = computer("b", "read-only");
+  await assert.rejects(place(no.client, no.state(), ["trip"]));
+  assert.equal(toPlace("b").length, 1);
+  await place(b.client, b.state(), ["trip"]);
+  assert.deepEqual(b.got[0]!.path, ["trip"]);
+  assert.deepEqual(waitingHalves(), []);
 });

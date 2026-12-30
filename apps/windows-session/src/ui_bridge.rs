@@ -91,6 +91,7 @@ struct Answer {
     files: bool,
     recording: bool,
     audio: bool,
+    folder: Option<std::path::PathBuf>,
 }
 struct Pending {
     id: u32,
@@ -261,6 +262,7 @@ impl Link {
                 files,
                 recording,
                 audio,
+                folder,
             } => {
                 if let Ok(mut pending) = self.pending.lock() {
                     // Only the one pending prompt, and only its first answer, counts.
@@ -274,6 +276,7 @@ impl Link {
                             files,
                             recording,
                             audio,
+                            folder,
                         });
                         self.changed.notify_all();
                     }
@@ -655,6 +658,7 @@ impl Asker {
             control: request.control,
             unlimited: request.unlimited,
             withheld: request.withheld.clone(),
+            folder: false,
             detail: if request.remember {
                 "After this, this browser connects without asking.".into()
             } else {
@@ -699,10 +703,20 @@ pub fn request_live_permission(
         control: false,
         unlimited: false,
         withheld: Vec::new(),
+        folder: cfg!(target_os = "linux") && scope == LivePermission::Drive,
         detail: scope.detail().to_owned(),
         deadline_ms: 0,
     };
-    Ok(link.ask(prompt, &pending, deadline).is_some())
+    let Some(answer) = link.ask(prompt, &pending, deadline) else {
+        return Ok(false);
+    };
+    #[cfg(target_os = "linux")]
+    if scope == LivePermission::Drive {
+        crate::folder_picker::chosen(answer.folder);
+    }
+    #[cfg(not(target_os = "linux"))]
+    drop(answer.folder);
+    Ok(true)
 }
 
 /// For the hidden-desktop guard test in `capture`: a request made while the input desktop is not the one being
@@ -736,6 +750,7 @@ pub(crate) fn declines_on_a_desktop_that_gets_no_input() -> bool {
         control: false,
         unlimited: false,
         withheld: Vec::new(),
+        folder: false,
         detail: String::new(),
         deadline_ms: 0,
     };
@@ -790,6 +805,7 @@ mod tests {
             control: true,
             unlimited: false,
             withheld: Vec::new(),
+            folder: false,
             detail: String::new(),
             deadline_ms: 0,
         }
@@ -823,6 +839,7 @@ mod tests {
             files: true,
             recording: false,
             audio: false,
+            folder: None,
         })
     }
 

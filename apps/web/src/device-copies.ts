@@ -24,6 +24,8 @@ type Half = {
   from: string;
   fromKey: string;
   until: number;
+  /** Its folder is chosen there, by hand: until then it is not handed over. */
+  choose?: string;
 };
 type Copies = Extract<DriveReply, { type: "copies" }>;
 
@@ -91,7 +93,9 @@ export async function deliver(
 ): Promise<Copies> {
   let last = said;
   if (!said.on) return last;
-  for (const half of waitingHalves().filter((one) => one.to === said.machine)) {
+  for (const half of waitingHalves().filter(
+    (one) => one.to === said.machine && one.choose === undefined,
+  )) {
     if (!said.copies.some((copy) => copy.link === half.link))
       try {
         last = await ask(client, {
@@ -115,12 +119,40 @@ export async function deliver(
   return last;
 }
 
+/** Those that wait for a folder on this computer. */
+export const toPlace = (machine: string) =>
+  waitingHalves().filter(
+    (half) => half.to === machine && half.choose !== undefined,
+  );
+
+/** Lets them arrive in this folder of the shared one, or where every sent file goes. A refusal leaves them waiting. */
+export async function place(
+  client: DriveClient,
+  said: Copies,
+  path?: string[],
+): Promise<Copies> {
+  let last = said;
+  for (const half of toPlace(said.machine)) {
+    last = await ask(client, {
+      op: "copy",
+      link: half.link,
+      sends: false,
+      other: half.from,
+      otherKey: half.fromKey,
+      ...(path ? { path } : {}),
+    });
+    dropHalf(half.link);
+  }
+  return last;
+}
+
 /** Orders one copy: this computer gets its half now, the other one's waits in this browser. */
 export async function order(
   client: DriveClient,
   here: Copies,
   to: CopyComputer,
   path: string[],
+  choose = false,
 ): Promise<Copies> {
   const link = crypto.randomUUID();
   // The other half first: were it lost, this computer would wait a day for nobody.
@@ -130,6 +162,7 @@ export async function order(
     from: here.machine,
     fromKey: here.key,
     until: Date.now() + LASTS_MS,
+    ...(choose ? { choose: path[path.length - 1] ?? "" } : {}),
   };
   if (!write(HALVES, [...waitingHalves(), half]))
     throw new Error("This browser cannot keep the order.");
@@ -168,7 +201,7 @@ const ENDED: Record<string, string> = {
 export function copyLine(
   copy: DeviceCopy,
   computers: readonly Pick<CopyComputer, "id" | "name">[],
-  halves: readonly { link: string }[],
+  halves: readonly Pick<Half, "link" | "choose">[],
 ): string {
   const other =
     computers.find((one) => one.id === copy.other)?.name ??
@@ -177,10 +210,13 @@ export function copyLine(
     return copy.sends ? `Copied to ${other}` : `Copied from ${other}`;
   if (copy.state === "copying")
     return `${copy.size ? Math.floor((copy.sent / copy.size) * 100) : 0}% ${copy.sends ? "to" : "from"} ${other}${copy.relayed ? " over the relay" : ""}`;
-  if (copy.state === "waiting")
-    return halves.some((half) => half.link === copy.link)
+  if (copy.state === "waiting") {
+    const half = halves.find((one) => one.link === copy.link);
+    if (!half) return `Waiting for ${other}`;
+    return half.choose === undefined
       ? `Open ${other} once to start`
-      : `Waiting for ${other}`;
+      : `Open Files on ${other} and choose a folder`;
+  }
   return ENDED[copy.state] ?? "Stopped";
 }
 
@@ -256,10 +292,15 @@ export function useDeviceCopies(
     said: ready ? said : null,
     names,
     error,
-    async copy(to: CopyComputer, paths: string[][]) {
+    async copy(to: CopyComputer, paths: string[][], choose: boolean) {
       const current = client.current();
       if (!current || !said) return;
-      for (const path of paths) setSaid(await order(current, said, to, path));
+      for (const path of paths)
+        setSaid(await order(current, said, to, path, choose));
+    },
+    async place(path?: string[]) {
+      const current = client.current();
+      if (current && said) setSaid(await place(current, said, path));
     },
     async stop(link: string) {
       dropHalf(link);

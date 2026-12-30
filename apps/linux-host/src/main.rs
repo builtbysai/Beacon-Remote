@@ -10,6 +10,11 @@ fn main() -> gtk4::glib::ExitCode {
     if let Some(folder) = beacon_remote_core::failures::user_folder() {
         beacon_remote_core::failures::watch("app", folder);
     }
+    // Some desktops hand the folder chooser to a program of their own. The person connected could press its buttons:
+    // only this program's windows are closed to them.
+    for name in ["GTK_USE_PORTAL", "GDK_DEBUG"] {
+        std::env::remove_var(name);
+    }
     window::run()
 }
 

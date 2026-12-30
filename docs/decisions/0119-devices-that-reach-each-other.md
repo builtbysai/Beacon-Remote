@@ -91,12 +91,13 @@ activity: time and device, nothing else.
 3. By hand: 1 GB with a cut and a restart of either side, a full disk, the same name, Cancel, a removed computer, a removed browser, the page closed.
 4. G1 only after the review: pass, call, TLS, then the viewer in the apps.
 
-## As built (U2, Windows)
+## As built (U2, Windows and Linux)
 
 - **One connection at a time is enough.** The page asks each computer it opens for its key and keeps it in that browser. The owner orders the copy at the
   computer that has the file. The other computer's half waits in the browser, for a day at most, until that computer is opened: in a second window
   at once, on a phone the next time. So nobody has to keep two connections open.
-- **Where it arrives.** In Downloads › Beacon Remote, where every sent file goes. Choosing another folder is open.
+- **Where it arrives.** In Downloads › Beacon Remote, where every sent file goes. With "Choose the folder there" the other half
+  waits until Files is open on that computer and a folder is chosen; the computer takes only a folder this browser may change.
 - **Who may order.** Only the owner's own account. Sending needs the shared folder; receiving needs file access.
 - **A browser that is removed on the site** stops being able to order at once. A copy it had already ordered goes on, for a day at most: the computer
   isn't told of the removal. "Stop copies", switching copies off, and switching off "without asking" at the computer end it at once.
@@ -104,7 +105,11 @@ activity: time and device, nothing else.
 - **A whole folder** collects in a hidden folder and appears under its name when all of it is there. A cut or a restart goes on at the file it was at. Links are left
   out; the most is 100,000 files, 32 levels deep, 2 GB for one file. Dates are kept.
 - **The end is told** on the bell and, where alerts are on, on the phone. The page says when a copy goes over the relay.
-- Not yet: Linux, Android, another target folder.
+- **A folder chosen there**, December 30, two computers on the virtual PC: 3 MB into a folder of a shared folder that may be changed, the same bytes. With a folder that is only
+  read, the page offers Downloads › Beacon Remote alone.
+- **Linux**, December 30: the same code, allowed with "Copies between my devices" in the app's window, which also has the Stop. What can be sent is the folder chosen for that
+  session (0115). Nothing on Linux may be changed from afar, so files always arrive in Downloads › Beacon Remote.
+- Not yet: Android.
 
 ## Questions for the review
 

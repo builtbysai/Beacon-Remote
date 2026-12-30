@@ -26,6 +26,7 @@ import {
   copyComputers,
   copyLine,
   type DeviceCopies,
+  toPlace,
   waitingHalves,
 } from "./device-copies.js";
 import type { FileSender } from "./file-transfer.js";
@@ -354,6 +355,8 @@ export function FileManager({
   const [target, setTarget] = useState("");
   const to = targets.find((one) => one.id === target) ?? targets[0];
   const halves = waitingHalves();
+  const [choose, setChoose] = useState(false);
+  const arriving = copies.said ? toPlace(copies.said.machine) : [];
   const [canTell, setCanTell] = useState(canAskToTell);
   const again = jobs.some((job) => job.status === "failed");
   const running = jobs.some(
@@ -588,6 +591,7 @@ export function FileManager({
                             await copies.copy(
                               to,
                               [...chosen].map((file) => [...path, file]),
+                              choose,
                             );
                             setChosen(new Set());
                           })
@@ -595,6 +599,14 @@ export function FileManager({
                       >
                         Copy to {to.name}
                       </button>
+                      <label className="files-choose">
+                        <input
+                          type="checkbox"
+                          checked={choose}
+                          onChange={(event) => setChoose(event.target.checked)}
+                        />
+                        Choose the folder there
+                      </label>
                     </div>
                   ) : (
                     <p>
@@ -721,6 +733,43 @@ export function FileManager({
         )}
       </div>
       {copies.error && <p role="alert">{copies.error}</p>}
+      {arriving.length > 0 && (
+        <div className="files-jobs" role="group" aria-label="Choose a folder">
+          <h3>
+            {arriving.length === 1
+              ? arriving[0]!.choose || "A file"
+              : `${arriving.length} files or folders`}{" "}
+            from{" "}
+            {computers.find((one) => one.id === arriving[0]!.from)?.name ??
+              "another computer"}
+          </h3>
+          <div className="files-actions">
+            {mayChange && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void attempt(() => copies.place(path))}
+              >
+                Put in {path[path.length - 1] ?? "the shared folder"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => void attempt(() => copies.place())}
+            >
+              Put in Downloads › Beacon Remote
+            </button>
+          </div>
+          {!mayChange && (
+            <p>
+              Another folder needs a shared folder that may be changed, open
+              above.
+            </p>
+          )}
+        </div>
+      )}
       {copies.said && copies.said.copies.length > 0 && (
         <div className="files-jobs">
           <h3>Between computers</h3>

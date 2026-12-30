@@ -562,6 +562,11 @@ export function attachRemoteInput(
     forget();
     send({ type: "release_all" });
   };
+  // With the next picture. A page that lies behind a window of its own displays draws none.
+  const soon = () => {
+    if (typeof document !== "undefined" && document.hidden) flush();
+    else if (!frame) frame = requestAnimationFrame(flush);
+  };
   const move = (event: PointerEvent) => {
     if (!display) return false;
     lastMouse = { x: event.clientX, y: event.clientY };
@@ -577,7 +582,7 @@ export function attachRemoteInput(
       const clamp = (value: number) => Math.max(-4096, Math.min(4096, value));
       pending.dx = clamp(Number(pending.dx) + dx);
       pending.dy = clamp(Number(pending.dy) + dy);
-      if (!frame) frame = requestAnimationFrame(flush);
+      soon();
       return true;
     }
     const point = physicalPoint(
@@ -591,7 +596,7 @@ export function attachRemoteInput(
     );
     if (!point) return false;
     pending = { type: "move_pointer", displayId: display.id, ...point };
-    if (!frame) frame = requestAnimationFrame(flush);
+    soon();
     return true;
   };
   let touchPad: TouchPad | null = null;
@@ -606,7 +611,7 @@ export function attachRemoteInput(
           y: action.y,
         };
         showTouchPointer(action);
-        if (!frame) frame = requestAnimationFrame(flush);
+        soon();
       } else {
         flush();
         send(action);
@@ -763,7 +768,8 @@ export function attachRemoteInput(
       return;
     event.preventDefault();
     element.focus();
-    element.setPointerCapture(event.pointerId);
+    // A press handed on from a display's own window is held there.
+    if (event.isTrusted) element.setPointerCapture(event.pointerId);
     flush();
     if (
       send({ type: "button", button: buttons[event.button], down: true }) !==

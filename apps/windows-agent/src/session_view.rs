@@ -827,6 +827,7 @@ mod preview {
             control: kind == PromptKind::First,
             unlimited: false,
             withheld: Vec::new(),
+            folder: false,
             detail: "Allow mouse and keyboard for this connection".into(),
             deadline_ms: 120_000,
         }
