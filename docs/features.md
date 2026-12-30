@@ -21,19 +21,20 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 ## Connecting
 
-| Feature                                                    | State                                   | Code                                                            | Tests                                     | Still open                                                  |
-| ---------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------- |
-| Lock screen, password and desktop on one connection (0068) | Device: lab laptop, Nov 30–Dec 1        | `agent/signin_media.rs`, `web/SignInView.tsx`                   | `signin-continuity`, browser `signin.mjs` | Current release                                             |
-| Administrator prompts and Switch user in the view          | Device: lab laptop, Nov 30              | `agent/signin_worker.rs`, `signin_attention.rs`                 | in `signin_worker.rs`                     | Current release                                             |
-| Attended sharing with Allow, Pause and Stop (0013, 0059)   | Device: lab laptop Nov 26, Pixel Nov 19 | `session/ui_bridge.rs`, `android/ConsentActivity.kt`            | `sessions`, `ConsentRequestDeliveryTest`  | Current release                                             |
-| Direct connection, else the relay (0007, 0079)             | Device: phone on mobile data, October   | `backend/relay.ts`, `web/connection-route.ts`                   | `relay`, `connection-route`               | Lossy networks; change of network in the middle             |
-| Reconnect after a drop or an app restart (0015, 0086)      | Virtual                                 | `backend/sessions.ts`, `web/reconnect.ts`                       | `viewer-reconnect`, `session-restart`     | Real Wi-Fi to mobile                                        |
-| Take over your own abandoned session                       | Automated                               | `backend/sessions.ts` (`replaced`)                              | `sessions`                                | Wi-Fi to mobile, sleep and a browser crash on real devices  |
-| Wake a computer through another device (0042)              | Automated                               | `backend/device-removal.ts`, `android/WakeNeighbour.kt`         | `wake-on-lan`, `WakeNeighbourTest`        | Needs a real computer with a network cable                  |
-| Wake a sleeping phone by push (0091)                       | Virtual                                 | `backend/push.ts`, `android/Push.kt`                            | `push`                                    | A real phone asleep for an hour                             |
-| Restart and reconnect (0043, 0083)                         | Virtual                                 | `backend/device-removal.ts`, `web/restart-reconnect.ts`         | `remote-restart`, `restart-reconnect`     | A real cold boot                                            |
-| Temporary support without installing (0038, 0040, 0106)    | Automated                               | `apps/windows-setup/src/support.rs`, `backend/support-links.ts` | `support-links`, `support-workflow`       | A run with a second person's computer                       |
-| Several people, one driver (0076)                          | Virtual                                 | `agent/signin_viewers.rs`, `backend/session-people.ts`          | `session-people`                          | One capture and encode per person: about 60 % CPU for three |
+| Feature                                                    | State                                   | Code                                                            | Tests                                     | Still open                                                 |
+| ---------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------- |
+| Lock screen, password and desktop on one connection (0068) | Device: lab laptop, Nov 30–Dec 1        | `agent/signin_media.rs`, `web/SignInView.tsx`                   | `signin-continuity`, browser `signin.mjs` | Current release                                            |
+| Administrator prompts and Switch user in the view          | Device: lab laptop, Nov 30              | `agent/signin_worker.rs`, `signin_attention.rs`                 | in `signin_worker.rs`                     | Current release                                            |
+| Attended sharing with Allow, Pause and Stop (0013, 0059)   | Device: lab laptop Nov 26, Pixel Nov 19 | `session/ui_bridge.rs`, `android/ConsentActivity.kt`            | `sessions`, `ConsentRequestDeliveryTest`  | Current release                                            |
+| Direct connection, else the relay (0007, 0079)             | Device: phone on mobile data, October   | `backend/relay.ts`, `web/connection-route.ts`                   | `relay`, `connection-route`               | Lossy networks; change of network in the middle            |
+| Reconnect after a drop or an app restart (0015, 0086)      | Virtual                                 | `backend/sessions.ts`, `web/reconnect.ts`                       | `viewer-reconnect`, `session-restart`     | Real Wi-Fi to mobile                                       |
+| Take over your own abandoned session                       | Automated                               | `backend/sessions.ts` (`replaced`)                              | `sessions`                                | Wi-Fi to mobile, sleep and a browser crash on real devices |
+| Wake a computer through another device (0042)              | Automated                               | `backend/device-removal.ts`, `android/WakeNeighbour.kt`         | `wake-on-lan`, `WakeNeighbourTest`        | Needs a real computer with a network cable                 |
+| Wake a sleeping phone by push (0091)                       | Virtual                                 | `backend/push.ts`, `android/Push.kt`                            | `push`                                    | A real phone asleep for an hour                            |
+| Restart and reconnect (0043, 0083)                         | Virtual                                 | `backend/device-removal.ts`, `web/restart-reconnect.ts`         | `remote-restart`, `restart-reconnect`     | A real cold boot                                           |
+| Temporary support without installing (0038, 0040, 0106)    | Automated                               | `apps/windows-setup/src/support.rs`, `backend/support-links.ts` | `support-links`, `support-workflow`       | A run with a second person's computer                      |
+| Several people, one driver (0076)                          | Virtual                                 | `agent/signin_viewers.rs`, `backend/session-people.ts`          | `session-people`                          | Real people                                                |
+| One encoded picture for all who watch (0116)               | Virtual, Windows and Linux              | `session/share.rs`, `session/adapt.rs`                          | `share`, `adapt` (in the crate)           | A real PC with a graphics card                             |
 
 ## Picture and input
 
@@ -65,6 +66,8 @@ the code in Rust, and in each app's `test` folder otherwise.
 | Camera of this device over there (0073)                        | Virtual                                 | `apps/windows-camera`, `web/camera-sender.ts`             | `camera-sender`                         | A real camera in a real call                                |
 | Recording, kept only by the viewer (0033)                      | Virtual                                 | `web/playback.ts`                                         | `playback`                              |                                                             |
 | Terminal as the signed-in owner (0080)                         | Virtual                                 | `session/terminal_transport.rs`, `web/terminal-client.ts` | `terminal-client`                       | Runs beside a picture, so it needs a line that carries both |
+| Check: what is wrong with a Windows computer (0118)            | Virtual                                 | `session/check.rs`, `web/check-client.ts`                 | `check-client`                          | Real drives, printers, Wi-Fi; no repair yet                 |
+| Why a computer is gone, seven days (0117)                      | Virtual                                 | `backend/timeline.ts`, `web/timeline.ts`                  | `timeline`                              | Sleep and a pulled plug on a real PC                        |
 | SSH to another device from the terminal (0113)                 | Virtual                                 | `web/SshForm.tsx`, `web/ssh-targets.ts`                   | `ssh-targets`                           | A login on a real device                                    |
 | VNC to another device, in the page (0114)                      | Virtual                                 | `web/VncPanel.tsx`, `web/page-port.ts`                    | `page-port`                             | A real VNC server; a phone                                  |
 | Tunnel to a port (0082)                                        | Virtual                                 | `agent/tunnel_client.rs`, `session/port_transport.rs`     | `port-tunnels`                          |                                                             |
@@ -112,12 +115,11 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 - Local-only access when the internet or the server is down.
 - A virtual display for a computer without a monitor.
-- Monitors in windows of their own; game controllers; pointing and drawing on the picture for support.
+- Monitors in windows of their own; game controllers.
 - H.265, AV1, 4:4:4 colour, 120 Hz, HDR.
-- One capture and encode shared by several viewers.
 - A native viewer; iPhone or iPad as anything but a browser; macOS computers; Linux on Wayland, on ARM or without asking (0066, 0115).
 - Microphone of this device over there, USB, smart cards, serial ports: these need signed drivers.
-- RDP, VNC and SSH through a gateway; Intel AMT.
+- RDP in the page; Intel AMT.
 
 ## Compared with others
 

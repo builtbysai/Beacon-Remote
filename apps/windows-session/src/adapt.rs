@@ -123,6 +123,11 @@ impl FrameTiming {
 
 const GOOD_BEFORE_UPGRADE: Duration = Duration::from_secs(12);
 const HOLD_AFTER_CHANGE: Duration = Duration::from_secs(4);
+/// The first pictures of a new quality say little about what it costs.
+const COST_SETTLES: Duration = Duration::from_secs(2);
+/// A better picture that this computer could not carry for this long was too much for it.
+const TOO_MUCH: Duration = Duration::from_secs(20);
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
@@ -137,6 +142,9 @@ pub struct Controller {
     changed: Instant,
     good_since: Option<Instant>,
     bad: u32,
+    /// When it last went up, and how long the line must be good before it does so again.
+    went_up: Option<Instant>,
+    wait: Duration,
 }
 
 impl Controller {
@@ -146,7 +154,23 @@ impl Controller {
             changed: now,
             good_since: None,
             bad: 0,
+            went_up: None,
+            wait: GOOD_BEFORE_UPGRADE,
         }
+    }
+
+    /// Down because this computer cannot do more. Soon after going up that was one step too many, so the next try waits
+    /// twice as long.
+    fn too_much(&mut self, tier: usize, now: Instant) -> Option<Tier> {
+        let at_once = self
+            .went_up
+            .is_some_and(|at| now.duration_since(at) < TOO_MUCH);
+        self.wait = if at_once {
+            (self.wait * 2).min(LONGEST_WAIT)
+        } else {
+            GOOD_BEFORE_UPGRADE
+        };
+        self.move_to(tier, now)
     }
 
     #[cfg(test)]
@@ -158,11 +182,38 @@ impl Controller {
         if tier == self.tier {
             return None;
         }
+        self.went_up = (tier < self.tier).then_some(now);
         self.tier = tier;
         self.changed = now;
         self.good_since = None;
         self.bad = 0;
         Some(TIERS[tier])
+    }
+
+    /// Takes over a quality chosen elsewhere: by the viewer whose picture this one shares.
+    pub fn follow(&mut self, tier: usize, now: Instant) {
+        if tier >= TIERS.len() {
+            return;
+        }
+        if tier > self.tier {
+            self.too_much(tier, now);
+        } else {
+            self.move_to(tier, now);
+        }
+    }
+
+    /// Whether the line has been good for a while, so that a better picture may be tried together with others.
+    pub fn is_clear(&self, now: Instant) -> bool {
+        self.good_since
+            .is_some_and(|since| now.duration_since(since) >= HOLD_AFTER_CHANGE)
+    }
+
+    /// Whether one that takes another viewer's picture may go for a better one by itself: this computer then encodes both,
+    /// so it waits until the other one could long have done so, and until there is room for both.
+    pub fn may_leave_for_better(&self, busy: f64, now: Instant) -> bool {
+        self.good_since
+            .is_some_and(|since| now.duration_since(since) >= 3 * self.wait)
+            && self.may_upgrade_beside(busy)
     }
 
     /// Network feedback. Returns the new tier when it changes.
@@ -188,7 +239,7 @@ impl Controller {
             && now.duration_since(self.changed) >= HOLD_AFTER_CHANGE
             && self
                 .good_since
-                .is_some_and(|since| now.duration_since(since) >= GOOD_BEFORE_UPGRADE)
+                .is_some_and(|since| now.duration_since(since) >= self.wait)
         {
             return self.move_to(self.tier - 1, now);
         }
@@ -211,23 +262,33 @@ impl Controller {
     /// encoding. Above this the computer, not the network, is the limit, so quality steps down
     /// and the controller does not climb back into a tier it cannot sustain.
     pub fn observe_cost(&mut self, busy: f64, now: Instant) -> Option<Tier> {
-        if busy > 0.85 && self.tier + 1 < TIERS.len() {
-            return self.move_to(self.tier + 1, now);
+        if busy > 0.85
+            && self.tier + 1 < TIERS.len()
+            && now.duration_since(self.changed) >= COST_SETTLES
+        {
+            return self.too_much(self.tier + 1, now);
         }
         None
     }
 
     /// True when moving up would put the encoder over budget at the higher tier's frame rate.
     pub fn may_upgrade_for_cost(&self, busy: f64) -> bool {
+        self.upgraded_cost(busy).is_some_and(|cost| cost < 0.7)
+    }
+    fn may_upgrade_beside(&self, busy: f64) -> bool {
+        self.upgraded_cost(busy)
+            .is_some_and(|cost| cost + busy < 0.7)
+    }
+    fn upgraded_cost(&self, busy: f64) -> Option<f64> {
         if self.tier == 0 {
-            return false;
+            return None;
         }
         let up = TIERS[self.tier - 1];
         let now = TIERS[self.tier];
         // Cost scales roughly with pixels and frame rate.
         let scale = (f64::from(up.width) * f64::from(up.height) * f64::from(up.fps))
             / (f64::from(now.width) * f64::from(now.height) * f64::from(now.fps));
-        busy * scale < 0.7
+        Some(busy * scale)
     }
 }
 
@@ -381,10 +442,72 @@ mod tests {
         let t0 = Instant::now();
         let mut controller = Controller::new(t0);
         assert_eq!(controller.observe_cost(0.5, t0), None);
-        assert_eq!(controller.observe_cost(0.95, t0), Some(TIERS[2]));
+        assert_eq!(
+            controller.observe_cost(0.95, at(t0, 1)),
+            None,
+            "settles first"
+        );
+        assert_eq!(controller.observe_cost(0.95, at(t0, 2)), Some(TIERS[2]));
         // 1280x720@20 busy 0.6 would be 0.6 * 1.5 = 0.9 of a frame at 720p30.
         assert!(!controller.may_upgrade_for_cost(0.6));
         assert!(controller.may_upgrade_for_cost(0.3));
+    }
+
+    #[test]
+    fn a_step_too_many_is_tried_again_ever_later() {
+        let start = Instant::now();
+        let mut controller = Controller::new(start);
+        let mut now = 0;
+        for wait in [12, 24, 48, 96, 120, 120] {
+            controller.observe(GOOD, at(start, now), true);
+            assert_eq!(
+                controller.observe(GOOD, at(start, now + wait - 1), true),
+                None
+            );
+            now += wait;
+            assert_eq!(
+                controller.observe(GOOD, at(start, now), true),
+                Some(TIERS[0])
+            );
+            // The first moments at a new quality do not count.
+            assert_eq!(controller.observe_cost(0.95, at(start, now + 1)), None);
+            now += 3;
+            assert_eq!(
+                controller.observe_cost(0.95, at(start, now)),
+                Some(TIERS[1])
+            );
+            assert_eq!(controller.observe_cost(0.95, at(start, now + 1)), None);
+        }
+        // Went well for a while: a new load is a new matter.
+        controller.observe(GOOD, at(start, now), true);
+        now += 120;
+        assert!(controller.observe(GOOD, at(start, now), true).is_some());
+        now += 60;
+        assert!(controller.observe_cost(0.95, at(start, now)).is_some());
+        controller.observe(GOOD, at(start, now), true);
+        assert!(controller
+            .observe(GOOD, at(start, now + 12), true)
+            .is_some());
+    }
+
+    #[test]
+    fn who_shares_a_picture_follows_and_leaves_it_only_with_room_for_both() {
+        let start = Instant::now();
+        let mut controller = Controller::new(start);
+        assert!(!controller.is_clear(at(start, 60)), "nothing known yet");
+        controller.observe(GOOD, at(start, 1), false);
+        assert!(!controller.is_clear(at(start, 4)));
+        assert!(controller.is_clear(at(start, 5)));
+        assert!(!controller.may_leave_for_better(0.1, at(start, 30)));
+        assert!(controller.may_leave_for_better(0.1, at(start, 37)));
+        // 0.25 alone could go up (0.56), but not beside the picture it leaves.
+        assert!(controller.may_upgrade_for_cost(0.25));
+        assert!(!controller.may_leave_for_better(0.25, at(start, 37)));
+        controller.follow(3, at(start, 38));
+        assert_eq!(controller.tier(), TIERS[3]);
+        assert!(!controller.is_clear(at(start, 60)), "starts over");
+        controller.follow(TIERS.len(), at(start, 39));
+        assert_eq!(controller.tier(), TIERS[3]);
     }
 
     #[test]

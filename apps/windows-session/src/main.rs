@@ -68,6 +68,8 @@ mod print_transport;
 #[cfg(windows)]
 mod relay_host;
 mod renewal;
+#[cfg(any(windows, target_os = "linux"))]
+mod share;
 #[cfg(target_os = "linux")]
 use absent::{
     audio, clipboard_transport, drive_transport, folder_picker, print_transport, ui_tree_transport,
