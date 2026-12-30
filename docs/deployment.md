@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                                 | Version                                                                             | Since                        |
 | ------------------------------------ | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server                   | `b155db4378b3f59ae930d8b2f8e2ce14d0e04ff4`                                          | December 29, 2026, 22:14 UTC |
-| Windows, Android and Linux downloads | `b155db43`                                                                          | December 29, 2026, 22:17 UTC |
+| Website and server                   | `1790976d700f5cbd1690f207076e1b13aacf9d59`                                          | December 30, 2026, 02:24 UTC |
+| Windows, Android and Linux downloads | `1790976d`                                                                          | December 30, 2026, 02:33 UTC |
 | Relay                                | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -42,6 +42,19 @@ old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the time
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 30, 02:24 UTC** (website, Windows, Android and Linux together, one commit): `1790976d700f5cbd1690f207076e1b13aacf9d59`: why a computer is gone ([396](https://github.com/builtbysai/Beacon-Remote/pull/396), 0117), Check
+([397](https://github.com/builtbysai/Beacon-Remote/pull/397), 0118), one encoded picture for several viewers ([398](https://github.com/builtbysai/Beacon-Remote/pull/398), 0116), and the repair of the outage below ([399](https://github.com/builtbysai/Beacon-Remote/pull/399)). On the owner's word. Five checks
+green. With the signed files: three viewers together at 19 frames a second and Check on the virtual PC, a connection with control on the virtual Linux desktop.
+Android's code is that of the last release; it was built, not tried again. Migration 060, about 22 seconds down, `/ready` and `/health` 200, no backend errors,
+eleven health checks passed. Eight files byte-identical as served. Back: images `rollback-b155db43`, manifest `manifest.json.b155db43`.
+
+**Outage, December 30, 00:15 to 02:06 UTC.** The site did not answer, or hardly. PostgreSQL guessed the cost of the phone prompts question far too high and
+compiled 249 functions for it at every run; the question itself takes half a millisecond. A compilation cannot be stopped and needs much memory: several at once
+filled the database's 512 MB and held all eight connections. The health check mailed the owner at 00:20; nobody working on Beacon looked at that alarm. A release at
+01:57 stopped the backend, and its migration then waited for the same questions, so the site was fully down until the old version was started again at 02:06. Repaired:
+no compilation, a question ends after 30 seconds, a migration waits 10 seconds at most, and the check `database-stuck`. The database's load went from about 35 % to
+under 1 %. No data was lost.
 
 **December 29, 22:14 UTC** (website, Windows, Android and Linux together, one commit): `b155db4378b3f59ae930d8b2f8e2ce14d0e04ff4`: an approval lasts until the
 session ends, also when the viewer ([389](https://github.com/builtbysai/Beacon-Remote/pull/389)), the phone ([390](https://github.com/builtbysai/Beacon-Remote/pull/390)) or the computer ([392](https://github.com/builtbysai/Beacon-Remote/pull/392)) loses its network; a removed phone pairs again ([391](https://github.com/builtbysai/Beacon-Remote/pull/391)); a crash of the

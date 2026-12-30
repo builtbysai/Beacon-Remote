@@ -115,7 +115,7 @@ The clearest difference to other products. They extend health, files, alerts and
 ## The five opportunities, in detail
 
 Asked for by the owner on December 29, checked against the code and the decisions that day. They are the rows G1, U1, U2, U4 and U6 above, not a second list. **The
-owner gave the go-ahead for all five on December 29, after the release.** The first steps of U1 and U6 are built; G1's design still goes to the security review before any code. All are free: no service, subscription or hardware to buy.
+owner gave the go-ahead for all five on December 29, after the release.** The first steps of U1 and U6 are live; G1's design still goes to the security review before any code. All are free: no service, subscription or hardware to buy.
 
 **Order:** U1, U6 (reading only), then one design for G1 and U2 together, U2, U4, G1. The first two are small and use what is there. G1 and U2 need the same new
 part, a Beacon app that opens a connection itself; U4 gains most once transfers no longer depend on a page.
