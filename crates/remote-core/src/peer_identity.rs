@@ -6,7 +6,7 @@
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// A statement is good for one minute at most, so a captured one is of no later use.
@@ -18,6 +18,9 @@ pub const CLOCK_SKEW_MS: u64 = 120_000;
 pub enum Role {
     Host,
     Viewer,
+    /// The device that sends over a link between two devices (ADR 0119), and the one that receives.
+    LinkFrom,
+    LinkTo,
 }
 
 impl Role {
@@ -25,6 +28,8 @@ impl Role {
         match self {
             Self::Host => "host",
             Self::Viewer => "viewer",
+            Self::LinkFrom => "link-from",
+            Self::LinkTo => "link-to",
         }
     }
 }
@@ -190,6 +195,15 @@ pub fn public_key_text(key: &SigningKey) -> String {
     URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes())
 }
 
+/// The key behind such a text.
+pub fn public_key(text: &str) -> Result<[u8; 32], Problem> {
+    URL_SAFE_NO_PAD
+        .decode(text)
+        .ok()
+        .and_then(|raw| raw.try_into().ok())
+        .ok_or(Problem::Malformed)
+}
+
 /// The DTLS fingerprint in an SDP, normalised; `None` if there is none or the media sections disagree.
 pub fn sdp_fingerprint(sdp: &str) -> Option<String> {
     let mut found: Option<String> = None;
@@ -321,15 +335,15 @@ pub fn secret_from_text(text: &str) -> Option<SigningKey> {
 }
 
 /// What a host sends beside an offer (the `peer` field), all public values, in the wire shape the viewer reads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WireProof {
     pub delegation: WireDelegation,
     pub statement: WireStatement,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WireDelegation {
     pub session_id: String,
     pub session_key: String,
@@ -337,8 +351,8 @@ pub struct WireDelegation {
     pub signature: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WireStatement {
     pub nonce: String,
     pub expires_at_ms: u64,
@@ -359,12 +373,36 @@ pub fn host_proof(
     nonce: [u8; 16],
     now_ms: u64,
 ) -> Option<WireProof> {
+    proof(
+        session_key,
+        delegation,
+        delegation_signature,
+        Role::Host,
+        generation,
+        sdp,
+        URL_SAFE_NO_PAD.encode(nonce),
+        now_ms,
+    )
+}
+
+/// The same for either side of a link between two devices (ADR 0119). Here the other side chose the nonce.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn proof(
+    session_key: &SigningKey,
+    delegation: &Delegation,
+    delegation_signature: &str,
+    role: Role,
+    generation: u64,
+    sdp: &str,
+    nonce: String,
+    now_ms: u64,
+) -> Option<WireProof> {
     let statement = Statement {
         session_id: delegation.session_id.clone(),
         generation,
-        role: Role::Host,
+        role,
         fingerprint: sdp_fingerprint(sdp)?,
-        nonce: URL_SAFE_NO_PAD.encode(nonce),
+        nonce,
         expires_at_ms: now_ms.checked_add(STATEMENT_LIFETIME_MS)?,
     };
     let signature = sign(session_key, &statement).ok()?;
