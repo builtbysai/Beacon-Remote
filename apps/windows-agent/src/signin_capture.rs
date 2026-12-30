@@ -37,16 +37,43 @@ pub(crate) type PointerUpdate = Option<(signin_pixels::CursorImage, Vec<u8>)>;
 static CURSOR_UPDATE: std::sync::Mutex<Option<PointerUpdate>> = std::sync::Mutex::new(None);
 /// What was last published (visible, shape generation, local), so a change is sent once.
 static CURSOR_PUBLISHED: std::sync::Mutex<Option<(bool, u64, bool)>> = std::sync::Mutex::new(None);
+/// The monitor whose pointer the viewer drew last, or 0. The same screen opened again starts from that: otherwise its
+/// first picture would be one for the processor, and a size only the graphics card can make would be given up for it.
+static VIEWER_DRAWS_ON: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 /// The largest pointer PNG sent: with its message around it, it stays under the connection's 4096-byte limit.
 const POINTER_PNG_MAX: usize = 2600;
 /// How long one monitor's capture waits for Windows' next frame before the video loop takes another turn (to check
 /// authority, send a still screen again, or switch monitors).
 pub(crate) const FRAME_WAIT_MS: u32 = 8;
-/// The size at which the encoder takes the picture as NV12 straight from the graphics card (width << 32 | height), or
-/// 0. Set by the video loop only while it encodes at the screen's own size (ADR 0071).
+/// The encoder takes a picture of the size `from` as NV12 straight from the graphics card, `to` large: the four numbers
+/// (each under 65536), or 0. Set by the video loop on the owner's desktop (ADR 0071, ADR 0125).
 static WANT_NV12: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) fn want_nv12(size: Option<(u32, u32)>) {
-    let packed = size.map_or(0, |(w, h)| (u64::from(w) << 32) | u64::from(h));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Wanted {
+    pub from: (u32, u32),
+    pub to: (u32, u32),
+}
+impl Wanted {
+    fn pack(self) -> u64 {
+        [self.from.0, self.from.1, self.to.0, self.to.1]
+            .into_iter()
+            .try_fold(0u64, |all, side| {
+                u16::try_from(side)
+                    .ok()
+                    .map(|side| all << 16 | u64::from(side))
+            })
+            .unwrap_or(0)
+    }
+    fn unpack(packed: u64) -> Option<Self> {
+        let side = |at: u32| u32::from((packed >> (48 - 16 * at)) as u16);
+        (packed != 0).then(|| Self {
+            from: (side(0), side(1)),
+            to: (side(2), side(3)),
+        })
+    }
+}
+pub(crate) fn want_nv12(wanted: Option<Wanted>) {
+    let packed = wanted.map_or(0, Wanted::pack);
     WANT_NV12.store(packed, std::sync::atomic::Ordering::Release);
 }
 /// The graphics device whose encoder takes the picture without it leaving the card (its address, only compared), or 0.
@@ -114,9 +141,8 @@ fn card_of(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext
     CARD.set(Some((luid, device.clone(), context.clone())));
     Ok((device, context))
 }
-fn wanted_nv12() -> Option<(u32, u32)> {
-    let packed = WANT_NV12.load(std::sync::atomic::Ordering::Acquire);
-    (packed != 0).then_some(((packed >> 32) as u32, packed as u32))
+pub(crate) fn wanted_nv12() -> Option<Wanted> {
+    Wanted::unpack(WANT_NV12.load(std::sync::atomic::Ordering::Acquire))
 }
 /// Whether the current capture waits for frames itself (one monitor), so the video loop need not sleep between tries.
 pub(crate) fn waits_for_frames() -> bool {
@@ -124,6 +150,7 @@ pub(crate) fn waits_for_frames() -> bool {
 }
 pub(crate) fn set_local_cursor(on: bool) {
     LOCAL_CURSOR.store(on, std::sync::atomic::Ordering::Release);
+    VIEWER_DRAWS_ON.store(0, std::sync::atomic::Ordering::Release);
     if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
         *published = None;
     }
@@ -768,6 +795,8 @@ impl SignInCapture {
             raw_height,
             raw_width.checked_mul(4).ok_or("Invalid sign-in width")?,
         )?;
+        let viewer_cursor =
+            VIEWER_DRAWS_ON.load(std::sync::atomic::Ordering::Acquire) == desc.Monitor.0 as isize;
         Ok(Device {
             device,
             context,
@@ -778,7 +807,7 @@ impl SignInCapture {
             raw_width,
             raw_height,
             cursor: Cursor::default(),
-            viewer_cursor: false,
+            viewer_cursor,
             staging: None,
             pending: None,
             converter: None,
@@ -1006,7 +1035,8 @@ impl SignInCapture {
                                 smaller = signin_pixels::halve(&smaller);
                             }
                         });
-                    drawn_by_viewer = image.is_some();
+                    // A hidden pointer (Windows hides it while somebody types) needs no drawing at all.
+                    drawn_by_viewer = local && (image.is_some() || !key.0);
                     if local {
                         crate::signin_worker::trace(&format!(
                             "pointer: {}",
@@ -1029,6 +1059,14 @@ impl SignInCapture {
                     }
                     *published = Some(key);
                     inner.viewer_cursor = drawn_by_viewer;
+                    VIEWER_DRAWS_ON.store(
+                        if drawn_by_viewer {
+                            inner.desc.Monitor.0 as isize
+                        } else {
+                            0
+                        },
+                        std::sync::atomic::Ordering::Release,
+                    );
                 } else {
                     drawn_by_viewer = inner.viewer_cursor;
                 }
@@ -1083,7 +1121,7 @@ fn grab(
     inner: &mut Device,
     scope: &SignInScope,
     wait_ms: u32,
-    nv12: Option<(u32, u32)>,
+    nv12: Option<Wanted>,
 ) -> Result<Option<Grabbed>, HostError> {
     let current = unsafe { inner.output.GetDesc()? };
     if !same_output(&inner.desc, &current) {
@@ -1142,23 +1180,24 @@ fn grab(
             desc.Height,
             desc.Width.checked_mul(4).ok_or("Invalid sign-in width")?,
         )?;
-        // ADR 0071: an upright monitor at the encoder's size is converted on the graphics card and only NV12 is read.
-        if let Some(size) = nv12.filter(|size| {
+        // ADR 0071: an upright monitor is converted on the graphics card, to the encoder's size, and only NV12 is read.
+        if let Some(wanted) = nv12.filter(|wanted| {
             !inner.gpu_failed
                 && matches!(inner.rotation, Rotation::Identity)
-                && *size == (desc.Width, desc.Height)
+                && wanted.from == (desc.Width, desc.Height)
         }) {
+            let size = wanted.to;
             if inner
                 .converter
                 .as_ref()
-                .is_none_or(|c| (c.width, c.height) != size)
+                .is_none_or(|c| (c.from, c.to) != (wanted.from, wanted.to))
             {
                 inner.converter = None;
                 match crate::signin_gpu::Converter::new(
                     &inner.device,
                     &inner.context,
-                    size.0,
-                    size.1,
+                    wanted.from,
+                    wanted.to,
                 ) {
                     Ok(converter) => {
                         crate::signin_worker::trace(&format!(
@@ -1262,9 +1301,11 @@ fn grab(
     }
     let source = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), length) };
     // Without a card that converts: straight from the mapped picture when nothing else needs it (the rows are packed).
-    let direct = nv12.filter(|size| {
+    // Never smaller than the screen: the processor would drop whole lines of small text.
+    let direct = nv12.filter(|wanted| {
         matches!(inner.rotation, Rotation::Identity)
-            && *size == (width, height)
+            && wanted.from == (width, height)
+            && wanted.to == wanted.from
             && mapped.RowPitch == width * 4
     });
     let pixels = if direct.is_some() {

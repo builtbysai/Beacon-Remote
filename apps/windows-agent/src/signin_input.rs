@@ -1149,6 +1149,11 @@ enum AttentionInput {
     LessData {
         on: bool,
     },
+    /// ADR 0125: the space the viewer has for the picture, in its own pixels.
+    PictureSpace {
+        width: u16,
+        height: u16,
+    },
     /// Roadmap M7: the owner's application windows, to pick one.
     ListWindows {},
     /// Show one window (its id from the list), or the whole monitor again with `select_monitor`.
@@ -1168,6 +1173,7 @@ impl SignInEvent {
                         | AttentionInput::FastFrames {}
                         | AttentionInput::Picture { .. }
                         | AttentionInput::LessData { .. }
+                        | AttentionInput::PictureSpace { .. }
                 )
         )
     }
@@ -1398,6 +1404,14 @@ impl SignInInput {
                 SignInEvent::Attention(AttentionInput::LessData { on }) => {
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_media::want_less_data(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::PictureSpace { width, height }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::picture_space(Some((
+                        u32::from(*width),
+                        u32::from(*height),
+                    )));
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::ListWindows {}) => {

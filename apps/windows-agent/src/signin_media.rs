@@ -128,7 +128,10 @@ fn publish_size(size: (u32, u32)) {
 }
 /// The size to encode a `source`-sized picture at: Full HD (letterboxed) unless `native`, else the source's own size
 /// shrunk to fit `NATIVE_MAX`, never enlarged, even on both sides.
-fn encode_size(source: Option<(u32, u32)>, native: bool) -> (u32, u32) {
+///
+/// `shown` is the space the viewer has for the picture, in its own pixels (ADR 0125): a picture that would be shrunk
+/// there is made that small here. Hardly smaller is not worth the softer text of shrinking.
+fn encode_size(source: Option<(u32, u32)>, native: bool, shown: Option<(u32, u32)>) -> (u32, u32) {
     let Some((width, height)) = source.filter(|&(w, h)| native && w >= 2 && h >= 2) else {
         return (WIDTH, HEIGHT);
     };
@@ -143,10 +146,38 @@ fn encode_size(source: Option<(u32, u32)>, native: bool) -> (u32, u32) {
     let fit = |value: u32| ((u64::from(value) * num / den) as u32) & !1;
     let size = (fit(width), fit(height));
     if size.0 < 2 || size.1 < 2 {
-        (WIDTH, HEIGHT)
-    } else {
-        size
+        return (WIDTH, HEIGHT);
     }
+    let Some(shown) = shown else {
+        return size;
+    };
+    // The smaller of the two scales is the one the viewer shows the whole picture at.
+    let (num, den) =
+        if u64::from(shown.0) * u64::from(size.1) <= u64::from(shown.1) * u64::from(size.0) {
+            (u64::from(shown.0), u64::from(size.0))
+        } else {
+            (u64::from(shown.1), u64::from(size.1))
+        };
+    let longest = u64::from(size.0.max(size.1));
+    if num * 20 >= den * 17 || longest * num < u64::from(SMALLEST_SIDE) * den {
+        return size;
+    }
+    let fit = |value: u32| (((u64::from(value) * num / den) as u32) & !1).max(2);
+    (fit(size.0), fit(size.1))
+}
+/// A picture shown smaller than this on its longer side (a thumbnail, a page still being laid out) decides nothing.
+const SMALLEST_SIDE: u32 = 480;
+/// The space the viewer has for the picture (width << 32 | height), or 0 while it has not said so.
+static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Whether the graphics card converted the last picture of this connection, for when the capture starts again.
+static CONVERTED: AtomicBool = AtomicBool::new(false);
+pub(crate) fn picture_space(space: Option<(u32, u32)>) {
+    let packed = space.map_or(0, |(w, h)| (u64::from(w) << 32) | u64::from(h));
+    SHOWN.store(packed, Ordering::Release);
+}
+fn shown() -> Option<(u32, u32)> {
+    let packed = SHOWN.load(Ordering::Acquire);
+    (packed != 0).then_some(((packed >> 32) as u32, packed as u32))
 }
 /// The tier's bitrate for an encoded size: in proportion to its pixels against Full HD, within 1 and 16 Mbit/s.
 fn bitrate_for(bitrate: u32, size: (u32, u32)) -> u32 {
@@ -323,7 +354,7 @@ fn display_message(
         "encodedWidth": width, "encodedHeight": height,
         "cursorComposited": true, "localCursor": !(owner_desktop && all),
         "touch": true, "pen": true, "relativeMouse": true, "latencyPing": true, "fastFrames": true,
-        "sound": true, "terminal": true, "ports": true, "check": true, "lessData": true, "shareFolder": true, "shareFolderWrite": true,
+        "sound": true, "terminal": true, "ports": true, "check": true, "lessData": true, "pictureSpace": true, "shareFolder": true, "shareFolderWrite": true,
         "appWindows": true, "appWindow": crate::signin_window::shown(),
     });
     if owner_desktop {
@@ -737,7 +768,11 @@ fn video(
         // sooner); a connection that is already on the owner's desktop starts smooth rather than reopening at once.
         let desktop = on_owner_desktop(&scope);
         let (fps, bitrate, _) = tier(desktop);
-        let mut size = encode_size(capture.frame_size(), desktop);
+        let mut size = encode_size(
+            capture.frame_size(),
+            desktop,
+            shown().filter(|_| CONVERTED.load(Ordering::Acquire)),
+        );
         let mut retired_encoder = None;
         let opened = match ready.take() {
             Some((encoder, at)) if size == (WIDTH, HEIGHT) && at == fps => Ok(encoder),
@@ -827,6 +862,9 @@ fn frames(
     let mut on_card = None;
     // The latest picture's own size (the encoded size follows it on the owner's desktop).
     let mut source = capture.frame_size();
+    // Whether the graphics card converted the last picture (also when it is read back for the encoder): only there it
+    // can be made smaller without harm.
+    let mut card = CONVERTED.load(Ordering::Acquire);
     let mut index = 0u64;
     // Only once in a connection: a new encoder begins `index` again.
     let mut first = true;
@@ -899,7 +937,7 @@ fn frames(
         };
         if wanted != smooth {
             let (fps, bitrate, _) = tier(wanted);
-            let next = encode_size(source, wanted);
+            let next = encode_size(source, wanted, None);
             if let Ok(fresh) = open_encoder(next, fps, bitrate_for(bitrate, next)) {
                 if !wanted || fresh.is_hardware() {
                     replace_encoder(encoder, retired_encoder, fresh);
@@ -916,6 +954,17 @@ fn frames(
                     ));
                 }
             }
+        }
+        // The viewer has less room, or more, than the picture was made for.
+        let next = encode_size(source, smooth, shown().filter(|_| card));
+        if smooth && next != size {
+            let (fps, bitrate, _) = tier(smooth);
+            let fresh = open_encoder(next, fps, bitrate_for(bitrate, next))?;
+            replace_encoder(encoder, retired_encoder, fresh);
+            resize(&mut nv12, &mut size, next);
+            capture.refresh()?;
+            index = 0;
+            crate::signin_worker::trace(&format!("video: now {}x{}", next.0, next.1));
         }
         // The line is full: what is on its way arrives sooner if nothing more follows.
         if path().is_some_and(|path| path.is_behind(Instant::now())) {
@@ -944,8 +993,12 @@ fn frames(
             continue;
         }
         backed_up = None;
-        // At the screen's own size the graphics card can hand over NV12 directly (ADR 0071).
-        crate::signin_capture::want_nv12((source == Some(size)).then_some(size));
+        // The graphics card can hand over NV12 directly, at the encoder's size (ADR 0071).
+        crate::signin_capture::want_nv12(
+            source
+                .filter(|&source| source == size || smooth)
+                .map(|from| crate::signin_capture::Wanted { from, to: size }),
+        );
         crate::signin_capture::want_on_card(encoder.device());
         let captured = match capture.next_frame() {
             Ok(captured) => captured,
@@ -976,8 +1029,13 @@ fn frames(
         if let Some(mut frame) = captured {
             // A monitor switch (or every monitor at once) changes the picture's size: at the screen's own resolution
             // the encoder follows it. The fresh encoder starts with a keyframe.
-            source = Some((frame.image.width, frame.image.height));
-            let next = encode_size(source, smooth);
+            // (A picture converted on the card has the encoder's size already.)
+            card = frame.nv12;
+            CONVERTED.store(card, Ordering::Release);
+            if !frame.nv12 {
+                source = Some((frame.image.width, frame.image.height));
+            }
+            let next = encode_size(source, smooth, shown().filter(|_| card));
             if next != size {
                 let (fps, bitrate, _) = tier(smooth);
                 let fresh = open_encoder(next, fps, bitrate_for(bitrate, next))?;
@@ -985,6 +1043,11 @@ fn frames(
                 resize(&mut nv12, &mut size, next);
                 index = 0;
                 crate::signin_worker::trace(&format!("video: now {}x{}", next.0, next.1));
+                if frame.nv12 {
+                    // Converted at the size before: a still screen sends no other by itself.
+                    capture.refresh()?;
+                    continue;
+                }
             }
             if index == 0 {
                 crate::signin_worker::trace("video: first frame captured");
@@ -1525,6 +1588,9 @@ impl<P: PeerConnection> Lanes for PeerLanes<'_, P> {
     }
 }
 
+/// How long after the owner's program ended the worker looks for it again, and how long when it was not there.
+const RELAY_ENDED: Duration = Duration::from_secs(2);
+const RELAY_ABSENT: Duration = Duration::from_secs(20);
 type RelayConnect =
     tokio::task::JoinHandle<Result<tokio::net::windows::named_pipe::NamedPipeClient, HostError>>;
 /// ADR 0068 stage 2: the feature relay to the owner's session program, once continuing on their desktop, and the lanes
@@ -1533,6 +1599,8 @@ type RelayConnect =
 struct Features {
     connect: Option<RelayConnect>,
     started: bool,
+    /// When to look for the owner's program again, after it ended or was not there (it was closed and opened again).
+    again: Option<Instant>,
     /// Permission steps to the relay, and its options and decisions back to signaling.
     steps: Option<mpsc::Sender<serde_json::Value>>,
     replies: Option<mpsc::Receiver<Command>>,
@@ -1551,6 +1619,10 @@ impl Features {
         lanes: &dyn Lanes,
     ) -> Result<Vec<Command>, HostError> {
         use crate::signin_relay::LateLane;
+        if self.again.is_some_and(|at| Instant::now() >= at) {
+            self.again = None;
+            self.started = false;
+        }
         // Once the worker knows who is connected (an attached worker follows the desktop before that), so the relay
         // starts with the controller's name and is not refused, and once the viewer is connected and has the input
         // channel (an attached worker is on the desktop from the start, so these can come first).
@@ -1626,7 +1698,8 @@ impl Features {
                     });
                 }
                 Ok(Err(error)) => {
-                    crate::signin_worker::trace(&format!("relay unavailable: {error}"))
+                    crate::signin_worker::trace(&format!("relay unavailable: {error}"));
+                    self.again = Some(Instant::now() + RELAY_ABSENT);
                 }
                 Err(_) => crate::signin_worker::trace("relay unavailable"),
             }
@@ -1640,6 +1713,7 @@ impl Features {
                     Err(mpsc::error::TryRecvError::Disconnected) => {
                         self.replies = None;
                         self.steps = None;
+                        self.again = Some(Instant::now() + RELAY_ENDED);
                         break;
                     }
                 }
@@ -1713,6 +1787,8 @@ async fn peer(
             RELAY_RATE.store(0,Ordering::Release);
             // Every viewer says for itself whether it wants less.
             want_less_data(false);
+            picture_space(None);
+            CONVERTED.store(false,Ordering::Release);
             let mut relays=Vec::<(String,u16)>::new();
             let mut route=None::<bool>;
             let mut relay_rate=None::<RelayRate>;
@@ -2195,13 +2271,13 @@ mod tests {
     #[test]
     fn the_owners_desktop_is_encoded_at_its_own_resolution_and_the_sign_in_screen_at_full_hd() {
         // The sign-in screen (not native): Full HD, letterboxed, whatever the screen.
-        assert_eq!(encode_size(Some((2736, 1824)), false), (1920, 1080));
-        assert_eq!(encode_size(None, true), (1920, 1080));
+        assert_eq!(encode_size(Some((2736, 1824)), false, None), (1920, 1080));
+        assert_eq!(encode_size(None, true, None), (1920, 1080));
         // The owner's desktop: its own size, even.
-        assert_eq!(encode_size(Some((2736, 1824)), true), (2736, 1824));
-        assert_eq!(encode_size(Some((1366, 767)), true), (1366, 766));
+        assert_eq!(encode_size(Some((2736, 1824)), true, None), (2736, 1824));
+        assert_eq!(encode_size(Some((1366, 767)), true, None), (1366, 766));
         // Larger than 4K (every monitor at once, a 5K screen): shrunk to fit, keeping its shape.
-        let (width, height) = encode_size(Some((5120, 2880)), true);
+        let (width, height) = encode_size(Some((5120, 2880)), true, None);
         assert!(width <= 3840 && height <= 2160 && width % 2 == 0 && height % 2 == 0);
         assert!((width as f64 / height as f64 - 5120.0 / 2880.0).abs() < 0.01);
         // Bitrate follows the pixels within bounds.
@@ -2209,6 +2285,31 @@ mod tests {
         assert!(bitrate_for(8_000_000, (2736, 1824)) > 8_000_000);
         assert_eq!(bitrate_for(8_000_000, (3840, 2160)), 16_000_000);
         assert_eq!(bitrate_for(3_000_000, (640, 360)), 1_000_000);
+    }
+    #[test]
+    fn the_picture_is_no_larger_than_the_viewer_can_show() {
+        let laptop = |shown| encode_size(Some((2736, 1824)), true, Some(shown));
+        // A window 1348 wide and 780 high: the height decides.
+        assert_eq!(laptop((1348, 780)), (1170, 780));
+        assert_eq!(laptop((1000, 2000)), (1000, 666));
+        // Full screen on a larger or nearly as large one, and zoomed in: the screen's own size.
+        for shown in [(3840, 2160), (2736, 1824), (2560, 1600), (9000, 6000)] {
+            assert_eq!(laptop(shown), (2736, 1824), "{shown:?}");
+        }
+        // A thumbnail decides nothing, and the sign-in screen keeps its one size.
+        assert_eq!(laptop((160, 100)), (2736, 1824));
+        assert_eq!(
+            encode_size(Some((2736, 1824)), false, Some((1000, 700))),
+            (1920, 1080)
+        );
+        let wanted = crate::signin_capture::Wanted {
+            from: (5120, 2880),
+            to: (1170, 780),
+        };
+        crate::signin_capture::want_nv12(Some(wanted));
+        assert_eq!(crate::signin_capture::wanted_nv12(), Some(wanted));
+        crate::signin_capture::want_nv12(None);
+        assert_eq!(crate::signin_capture::wanted_nv12(), None);
     }
     #[test]
     fn a_still_screen_repeats_the_last_image_at_the_frame_rate_but_never_before_the_first() {

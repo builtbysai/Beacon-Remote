@@ -1355,8 +1355,8 @@ export function SignInView({
             if (channel.readyState === "open") client.hello();
             return;
           }
-          if (channel.label === "beacon-files-v1" && !files.current)
-            files.current = new FileSender(
+          if (channel.label === "beacon-files-v1" && !files.current) {
+            const sender = new FileSender(
               channel,
               (value) => {
                 if (!disposed) setTransfer(value);
@@ -1371,6 +1371,12 @@ export function SignInView({
               },
               { downloads: downloads.current },
             );
+            files.current = sender;
+            // The app there was closed and opened again: its next channel takes this one's place.
+            channel.addEventListener("close", () => {
+              if (files.current === sender) files.current = null;
+            });
+          }
         },
         input: (channel, scope) => {
           const element = video.current;

@@ -39,6 +39,15 @@ export const signinAttentionInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("picture"), on: z.boolean() }).strict(),
   // ADR 0110: less data for the picture, or as much as it needs (only when the display message has `lessData`).
   z.object({ type: z.literal("less_data"), on: z.boolean() }).strict(),
+  // ADR 0125: the space this page has for the picture, in screen pixels (only when the display message has
+  // `pictureSpace`).
+  z
+    .object({
+      type: z.literal("picture_space"),
+      width: z.number().int().min(1).max(16_384),
+      height: z.number().int().min(1).max(16_384),
+    })
+    .strict(),
   // Roadmap M4: share a folder of this device as a drive on the computer (only when the display message has
   // `shareFolder`).
   z.object({ type: z.literal("share_folder"), on: z.boolean() }).strict(),
@@ -470,6 +479,8 @@ export const signinDisplay = z
     check: z.literal(true).optional(),
     // This computer holds the picture to less data on request (`less_data`, ADR 0110).
     lessData: z.literal(true).optional(),
+    // This computer makes the picture no larger than the viewer can show it (`picture_space`, ADR 0125).
+    pictureSpace: z.literal(true).optional(),
     // This computer shows a folder the viewer shares as a drive (`share_folder`, ADR 0072).
     shareFolder: z.literal(true).optional(),
     // This computer can show the viewer's camera as its own (`camera`), on the `beacon-camera-v1` channel (ADR 0073).

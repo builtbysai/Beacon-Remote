@@ -153,6 +153,8 @@ struct State {
     version_line: HWND,
     summary: [HWND; 3],
     tray: bool,
+    /// Started out of sight before Windows had a taskbar for the icon; until then nothing is shown.
+    before_taskbar: Option<std::time::Instant>,
     tray_status: String,
     incoming_seen: u64,
     taskbar_created: u32,
@@ -331,6 +333,9 @@ unsafe fn tray_data(window: HWND, status: &str) -> NOTIFYICONDATAW {
     }
     data
 }
+/// How long a start out of sight waits for the taskbar.
+const TASKBAR_COMES: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// One Windows notification from the tray icon. Quiet time (Focus Assist) is respected; the consent window is
 /// the real request, so a suppressed notification loses nothing.
 unsafe fn tray_notice(window: HWND, title: &str, text: &str) {
@@ -1763,6 +1768,17 @@ impl State {
         self.track_hover(window);
         if self.closing && self.worker.is_none() && self.unattended_job.is_none() {
             DestroyWindow(window);
+        } else if !self.tray
+            && self
+                .before_taskbar
+                .is_some_and(|since| since.elapsed() > TASKBAR_COMES)
+        {
+            // No taskbar at all: a program out of sight without an icon could not be reached.
+            self.before_taskbar = None;
+            self.tray = Shell_NotifyIconW(NIM_ADD, &tray_data(window, "Beacon Remote host")) != 0;
+            if !self.tray {
+                restore(window);
+            }
         } else if self.tray {
             let copying = match beacon_remote_agent::copies::going() {
                 0 => String::new(),
@@ -2682,6 +2698,7 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             version_line: null_mut(),
             summary: [null_mut(); 3],
             tray: false,
+            before_taskbar: None,
             tray_status: String::new(),
             incoming_seen: beacon_remote_agent::incoming::mark(),
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
@@ -3350,7 +3367,9 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
         // Opened by hand on a paired computer: the host goes online at once, with the window showing
         // its status, so there is no Start button to find. Go offline still stops it, and every
         // connection still needs local approval.
-        if background && state.paired && state.tray {
+        // The sign-in service can start it before the taskbar is there. The icon then follows with the taskbar.
+        if background && state.paired {
+            state.before_taskbar = (!state.tray).then(std::time::Instant::now);
             ShowWindow(window, SW_HIDE);
             state.start();
         } else {
