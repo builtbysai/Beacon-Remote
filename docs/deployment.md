@@ -18,27 +18,36 @@ The owner decides when. Website, server, Windows, Android and Linux go out toget
 1. Merge with all five checks green. Build the signed apps from the merged content (`Beacon-Android.ps1 -Action Build`,
    `Build-DevelopmentHost.ps1 -SignInMedia -RequireSigning`) and the Linux package (`scripts/build-linux.sh`, in the image of
    `scripts/linux-builder.Dockerfile`), and try them on the virtual PC, the emulator and a Linux desktop.
-2. Check that nobody is connected, no sign-in lease is open and no pairing code waits.
-3. Run `beacon-remote-backup.service`. Unpack the exact commit in `/opt/beacon-remote/releases/<sha>`, write
+2. Run `beacon-remote-backup.service`. Unpack the exact commit in `/opt/beacon-remote/releases/<sha>`, write
    `SOURCE_REVISION` and `compose.release-images.json`, and build the backend, web and backup images.
-4. Look for database questions that have run for minutes (`database-stuck` in the health checks): they block `migrate`. Tag the
-   running images `rollback-<sha>`. Stop the backend, run `migrate`, then `verify`, then start backend and web. About 22 seconds
-   down. Two backends at once are not supported. `migrate` gives up after 10 seconds of waiting; then the old version starts again.
-   Run the steps on the server itself, apart from the connection to it, so a lost connection cannot leave the site stopped.
-5. `/ready` and `/health` answer 200, no errors in the backend's log, all health checks pass. Then move the `current` link and
-   write `DEPLOYED_RELEASE`.
+3. On the server, apart from the connection to it, run the release's `infrastructure/oracle/beacon-remote-release.sh <sha>`. The
+   site keeps answering. It stops by itself, with the old version running, when somebody is connected or pairing, a database
+   question is stuck, or a step fails:
+   - tags the running images `rollback-<sha>`;
+   - runs `migrate` (only what the database has not had, table `applied_migrations`) and `verify` beside the running server;
+   - starts the new website beside the old one, then stops the old one;
+   - starts the new backend beside the old one. It stands by, since only one may serve the database, and takes over the moment the
+     old one stops. The website holds requests meanwhile;
+   - asks `/ready` ten times a second and prints how many were not answered and the longest wait;
+   - moves the `current` link and writes `DEPLOYED_RELEASE`.
+4. A connection to a computer goes through the backend and ends when it stops: that is why nobody may be connected. `--anyway`
+   goes on regardless, only on the owner's word.
+5. `/ready` and `/health` answer 200, no errors in the backend's log, all health checks pass.
 6. Publish the downloads last: files first, `manifest.sig`, then `manifest.json`. Keep the old manifest as
    `manifest.json.<app>`. Compare every file as served with the built one.
 7. Add a record below and update **Live now**.
 
-**Going back:** start the previous release's images with its own Compose files. Migrations only add, so the older backend
-runs on the newer schema. Put the old manifest and its signature back for the downloads. Never use `compose down` and never
+**Migrations** only add, because the old server runs beside them. What takes something away goes out one release after the code that
+stops using it. A migration that cannot do without a stop says so in a line `-- needs the server stopped: why`; a test holds
+the others to it. Such a release stops the backend first, and the owner hears of it beforehand.
+
+**Going back:** start the previous release's images with its own Compose files. The older backend runs on the newer schema. Put the old manifest and its signature back for the downloads. Never use `compose down` and never
 delete a volume.
 
 Every Compose command names, in this order: the release's `infrastructure/oracle/compose.yaml`,
 `/etc/beacon-remote/production-media.override.yaml`, `/etc/beacon-remote/runtime-data-services-image.override.yaml` and the
 release's `compose.release-images.json`. Without the media override, connections turn off silently. Without the image map, an
-old image starts. `/usr/local/sbin/beacon-remote-compose` does this for the timers. Give each command `</dev/null` when it runs
+old image starts. The number at the end of a container's name changes with each release: find it by its service. `/usr/local/sbin/beacon-remote-compose` does this for the timers. Give each command `</dev/null` when it runs
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
@@ -135,7 +144,7 @@ which View owns, faces the internet; it reaches the website over the shared `bea
 `edge.caddy` from its products folder. Check and reload Caddy gracefully, then check both products. No database or plain HTTP
 port is public.
 
-- The backend takes a lock on its database at start; a second one stops. It needs one direct PostgreSQL connection beside its
+- The backend takes a lock on its database at start; a second one stands by until the first stops. It needs one direct PostgreSQL connection beside its
   pool of eight, not one through transaction pooling. At start it ends every open session and records why.
 - The application's database role is no superuser and cannot create roles or databases.
 - `WEB_ORIGIN` must match the address exactly.

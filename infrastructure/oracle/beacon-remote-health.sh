@@ -65,12 +65,20 @@ backup_ok() {
   exited=$(systemctl show beacon-remote-backup.service -p ExecMainExitTimestamp --value)
   [ "$result" = "success" ] && [ -n "$exited" ] && [ $(($(date +%s) - $(date -d "$exited" +%s))) -lt $((BACKUP_HOURS * 3600)) ]
 }
+# A release starts the new one beside the old one, so the number at the end of the name changes.
+service_ok() {
+  local name
+  for name in $(docker ps --format '{{.Names}}' --filter label=com.docker.compose.project=beacon-remote --filter "label=com.docker.compose.service=$1" --filter label=com.docker.compose.oneoff=False); do
+    container_ok "$name" && return
+  done
+  return 1
+}
 relay_limit_ok() { tc qdisc show dev br-remote-turn 2>/dev/null | grep -q " tbf "; }
 relay_ok() { ! docker logs --since 6m beacon-remote-turn-coturn-1 2>&1 | grep -qi "quota reached"; }
 
 check site "The site is not answering ready on https://$SITE/ready" curl -fsS -m 10 --resolve "$SITE:443:127.0.0.1" "https://$SITE/ready"
-check backend "The backend container is not running and healthy" container_ok beacon-remote-backend-1
-check web "The web container is not running" container_ok beacon-remote-web-1
+check backend "The backend container is not running and healthy" service_ok backend
+check web "The web container is not running" service_ok web
 check database "The database container is not running and healthy" container_ok beacon-remote-postgres-1
 check database-stuck "A database question has run for over five minutes" queries_ok
 check relay-container "The relay (coturn) container is not running" container_ok beacon-remote-turn-coturn-1

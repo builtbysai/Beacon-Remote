@@ -39,7 +39,9 @@ BEGIN
   -- silently widen this operation as the schema evolves.
   SELECT array_agg(c.relname ORDER BY c.relname) INTO present
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='public' AND c.relkind IN ('r','p','m','f');
+    WHERE n.nspname='public' AND c.relkind IN ('r','p','m','f')
+      -- What the schema has had, not anybody's data: it stays.
+      AND c.relname<>'applied_migrations';
   IF present IS NULL OR NOT present <@ known
     OR NOT ARRAY['accounts','machines','browser_sessions','enrollments',
       'audit_events','heartbeat_nonces','account_invitations']::text[] <@ present THEN

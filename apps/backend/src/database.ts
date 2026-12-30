@@ -10,8 +10,8 @@ import { Pool } from "pg";
 const settings = {
   /** Requests: nothing here takes more than moments, so a stuck question gives its connection back. */
   server: "-c jit=off -c statement_timeout=30s",
-  /** Migrations may take long, but may not wait long: the site is down meanwhile. */
-  migration: "-c jit=off -c lock_timeout=10s",
+  /** The old server keeps answering meanwhile, and everything queues behind a migration that waits for a table. */
+  migration: "-c jit=off -c lock_timeout=3s",
 };
 
 export function openDatabase(url: string, use: keyof typeof settings) {

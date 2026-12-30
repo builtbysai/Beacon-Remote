@@ -10,6 +10,10 @@
 	@api path /api/* /health /ready
 	handle @api {
 		reverse_proxy backend:3010 {
+			# During a release two backends share this name and only one listens. A request that reaches neither waits
+			# here for the new one instead of failing; it was not sent yet, so trying again is safe.
+			lb_try_duration 20s
+			lb_try_interval 50ms
 			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
 		}
 	}

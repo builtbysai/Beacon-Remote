@@ -6,6 +6,8 @@ const ownershipKey = [0x42454143, 0x52454d4f];
 export async function acquireBackendOwnership(
   connectionString: string,
   onLost: () => void,
+  /** Another backend serves this database: this one stands by until that one stops. */
+  onStandby: () => void = () => undefined,
 ) {
   const client = new Client({
     connectionString,
@@ -28,8 +30,11 @@ export async function acquireBackendOwnership(
       "SELECT pg_try_advisory_lock($1, $2) AS acquired",
       ownershipKey,
     );
-    if (!result.rows[0]?.acquired)
-      throw new Error("Another Beacon Remote backend owns this database");
+    if (!result.rows[0]?.acquired) {
+      onStandby();
+      // Answers at the moment the other backend's connection ends, so a release has next to no gap.
+      await client.query("SELECT pg_advisory_lock($1, $2)", ownershipKey);
+    }
     held = true;
   } catch (error) {
     closing = true;
