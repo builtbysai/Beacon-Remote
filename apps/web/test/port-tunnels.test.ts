@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PortTunnels, type Tunnel } from "../src/port-tunnels.js";
+import { pageAt, PortTunnels, type Tunnel } from "../src/port-tunnels.js";
 
 class Socket {
   static made: Socket[] = [];
@@ -99,4 +99,11 @@ test("a tunnel meets the app, fills in the target and survives a new channel", (
   tunnels.closeAll();
   assert.deepEqual(list, []);
   assert.ok(Socket.made.every((socket) => socket.readyState !== 1));
+});
+
+test("a page is offered once the tunnel is open, and not for Remote Desktop", () => {
+  assert.equal(pageAt({ port: 80, local: null }), null);
+  assert.equal(pageAt({ port: 80, local: 40080 }), "http://127.0.0.1:40080/");
+  assert.equal(pageAt({ port: 443, local: 40443 }), "https://127.0.0.1:40443/");
+  assert.equal(pageAt({ port: 3389, local: 40001 }), null);
 });

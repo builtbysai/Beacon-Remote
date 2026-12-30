@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { ViewerPanel } from "./ViewerPanels.js";
-import { validTarget, type Tunnel } from "./port-tunnels.js";
+import { pageAt, validTarget, type Tunnel } from "./port-tunnels.js";
 
 function status(tunnel: Tunnel, ready: boolean) {
   const target = `${tunnel.host}:${tunnel.port}`;
   if (tunnel.state === "opening")
     return "Opening Beacon Remote. Allow it if your browser asks.";
   if (tunnel.state === "slow")
-    return "No answer yet. Beacon Remote must be installed on this PC too.";
+    return "No answer yet. Beacon Remote must be installed on this device too.";
   if (tunnel.state === "ended")
-    return "Closed. Beacon Remote on this PC did not answer.";
+    return "Closed. Beacon Remote on this device did not answer.";
   if (!ready) return "Waiting for the computer.";
   if (tunnel.problem === "refused")
     return `The computer could not reach ${target}.`;
@@ -38,16 +38,16 @@ export function TunnelPanel({
   const [host, setHost] = useState("localhost");
   const [port, setPort] = useState("");
   const [copied, setCopied] = useState("");
-  const windows = /Windows NT/.test(navigator.userAgent);
+  const able = /Windows NT|Android/.test(navigator.userAgent);
   const valid = validTarget(host.trim(), Number(port));
   return (
     <ViewerPanel title="Tunnels" onClose={onHide}>
       <div className="tunnel-panel">
-        {windows ? (
+        {able ? (
           <>
             <p>
               Reach a port on the computer’s network. While it’s open, anyone
-              using this PC can use it.
+              using this device can use it.
             </p>
             <form
               onSubmit={(event) => {
@@ -85,12 +85,13 @@ export function TunnelPanel({
             </form>
           </>
         ) : (
-          <p>Tunnels need Beacon Remote on this device, on Windows.</p>
+          <p>Tunnels need Beacon Remote on this device: Windows or Android.</p>
         )}
         {tunnels.length > 0 && (
           <ul>
             {tunnels.map((tunnel) => {
               const local = tunnel.local ? `127.0.0.1:${tunnel.local}` : "";
+              const page = pageAt(tunnel);
               return (
                 <li key={tunnel.slot}>
                   <div>
@@ -98,6 +99,11 @@ export function TunnelPanel({
                     {tunnel.port}
                     <span role="status">{status(tunnel, ready)}</span>
                   </div>
+                  {page && (
+                    <a href={page} target="_blank" rel="noopener noreferrer">
+                      Open page
+                    </a>
+                  )}
                   {local && (
                     <button
                       type="button"

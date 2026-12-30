@@ -70,7 +70,11 @@ export function CheckPanel({
         </button>
       </header>
       <div className="check-findings">
-        {result && <p role="status">{result}</p>}
+        {result && (
+          <p role="status" className="check-result">
+            {result}
+          </p>
+        )}
         {done && (
           <>
             <ul>
@@ -78,16 +82,20 @@ export function CheckPanel({
                 <li key={title}>
                   <strong>{title}</strong>
                   <span>{help}</span>
-                  {fixes?.map((fix) => (
-                    <button
-                      type="button"
-                      className="secondary"
-                      key={fix.fix}
-                      onClick={() => setAsking(fix)}
-                    >
-                      {fix.label}
-                    </button>
-                  ))}
+                  {fixes?.length ? (
+                    <div>
+                      {fixes.map((fix) => (
+                        <button
+                          type="button"
+                          className="secondary"
+                          key={fix.fix}
+                          onClick={() => setAsking(fix)}
+                        >
+                          {fix.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ul>

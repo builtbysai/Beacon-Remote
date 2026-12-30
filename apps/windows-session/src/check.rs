@@ -13,6 +13,8 @@ use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
 /// One area gets this long; what did not answer by then is said to be unchecked.
 const PATIENCE: Duration = Duration::from_secs(12);
 const GB: u64 = 1 << 30;
+/// Less than this is not worth a button.
+const WORTH: u64 = 100 << 20;
 
 type Found = Result<Vec<Value>, std::io::Error>;
 type Area = (&'static str, fn() -> Found);
@@ -143,10 +145,11 @@ fn drives() -> Found {
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
         let (recycled, temporary) = (recycled(&root), on_it(Some(std::env::temp_dir())));
         let mut fixes = Vec::new();
-        if recycled > 0 {
+        // Only where it makes a difference.
+        if recycled >= WORTH {
             fixes.push("recycle");
         }
-        if temporary > 0 && crate::check_fix::temporary().is_some() {
+        if temporary >= WORTH && crate::check_fix::clearable(until) >= WORTH {
             fixes.push("temporary");
         }
         found.push(json!({

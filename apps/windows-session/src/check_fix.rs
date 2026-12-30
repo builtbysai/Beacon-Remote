@@ -17,6 +17,9 @@ use windows_sys::Win32::{
     },
 };
 
+/// A temporary file neither made nor changed for this long goes.
+const UNTOUCHED: Duration = Duration::from_secs(24 * 60 * 60);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fix {
     /// Empties the recycle bin of one drive.
@@ -68,8 +71,8 @@ pub fn apply(fix: &Fix) -> Value {
         }
         Fix::Temporary => {
             let freed = temporary().map_or(0, |folder| {
-                let old = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
-                clear(&folder, old, Instant::now() + Duration::from_secs(60))
+                let old = SystemTime::now() - UNTOUCHED;
+                clear(&folder, old, Instant::now() + Duration::from_secs(60), true)
             });
             json!({"type": "fixed", "fix": "temporary", "freed": freed})
         }
@@ -98,8 +101,16 @@ pub fn temporary() -> Option<PathBuf> {
     (own.canonicalize().ok()? == used).then_some(used)
 }
 
-/// Deletes what is older than `old` and not in use, and folders that are empty then. Links are left alone.
-fn clear(folder: &Path, old: SystemTime, until: Instant) -> u64 {
+/// How much of it is old enough to go.
+pub fn clearable(until: Instant) -> u64 {
+    temporary().map_or(0, |folder| {
+        clear(&folder, SystemTime::now() - UNTOUCHED, until, false)
+    })
+}
+
+/// Counts what is older than `old`. With `delete` it also goes, unless it is in use, and so do folders that are empty
+/// then. Links are left alone.
+fn clear(folder: &Path, old: SystemTime, until: Instant, delete: bool) -> u64 {
     let mut freed = 0;
     let Ok(entries) = std::fs::read_dir(folder) else {
         return 0;
@@ -116,12 +127,12 @@ fn clear(folder: &Path, old: SystemTime, until: Instant) -> u64 {
         if is_reparse(&about) {
             continue;
         } else if about.is_dir() {
-            freed += clear(&entry.path(), old, until);
-            if before {
+            freed += clear(&entry.path(), old, until, delete);
+            if before && delete {
                 // Only an empty one goes.
                 let _ = std::fs::remove_dir(entry.path());
             }
-        } else if before && std::fs::remove_file(entry.path()).is_ok() {
+        } else if before && (!delete || std::fs::remove_file(entry.path()).is_ok()) {
             freed += about.len();
         }
     }
@@ -198,7 +209,7 @@ mod tests {
         std::fs::write(folder.join("sub/a"), "12345").unwrap();
         let until = Instant::now() + Duration::from_secs(5);
         let day = Duration::from_secs(24 * 60 * 60);
-        assert_eq!(clear(&folder, SystemTime::now() - day, until), 0);
+        assert_eq!(clear(&folder, SystemTime::now() - day, until, true), 0);
         assert!(folder.join("sub/a").is_file());
         // Changed long ago, but put here only now: somebody may just have unpacked it.
         std::fs::File::options()
@@ -207,8 +218,10 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - day * 30)
             .unwrap();
-        assert_eq!(clear(&folder, SystemTime::now() - day, until), 0);
-        assert_eq!(clear(&folder, SystemTime::now() + day, until), 5);
+        assert_eq!(clear(&folder, SystemTime::now() - day, until, true), 0);
+        assert_eq!(clear(&folder, SystemTime::now() + day, until, false), 5);
+        assert!(folder.join("sub/a").is_file(), "only counted");
+        assert_eq!(clear(&folder, SystemTime::now() + day, until, true), 5);
         assert!(!folder.join("sub").exists() && folder.is_dir());
         std::fs::remove_dir_all(folder).unwrap();
     }

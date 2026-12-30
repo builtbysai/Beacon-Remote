@@ -73,6 +73,8 @@ fn main() {
     #[cfg(windows)]
     beacon_remote_agent::failures::watch();
     #[cfg(windows)]
+    beacon_remote_session::go_ahead();
+    #[cfg(windows)]
     if maintenance(&std::env::args().collect::<Vec<_>>()) {
         return;
     }

@@ -68,6 +68,29 @@
             </intent-filter>
         </activity>
 
+        <!-- A page of Beacon Remote asks for a port on this phone (ADR 0082). It shows nothing; the browser stays in front. -->
+        <activity
+            android:name=".TunnelActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="beaconremote" android:host="tunnel" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".TunnelService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Holds a port on this device open for the web page the owner opened it from, until that page closes" />
+        </service>
+
         <activity
             android:name=".ConsentActivity"
             android:exported="false"

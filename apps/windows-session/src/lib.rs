@@ -48,3 +48,14 @@ pub const OWNER_WINDOW: &str = "BEACON_OWNER_WINDOW";
 #[path = "linux/capture.rs"]
 pub mod capture;
 pub mod ui_tree;
+
+/// Puts this program ahead of ordinary ones, as the sign-in worker is: a computer that another program keeps fully busy is
+/// the one somebody wants to reach. What this program starts runs as usual again. It also undoes a low rank that came from
+/// whatever started it, such as a scheduled task.
+#[cfg(windows)]
+pub fn go_ahead() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS,
+    };
+    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) };
+}

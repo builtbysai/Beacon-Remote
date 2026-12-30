@@ -96,6 +96,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         beacon_remote_core::failures::watch("sharing", folder);
     }
     #[cfg(windows)]
+    beacon_remote_session::go_ahead();
+    #[cfg(windows)]
     components::hold()?;
     // The owner's one-time folder choice for drive mapping runs on its own and exits.
     #[cfg(windows)]

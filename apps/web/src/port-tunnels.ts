@@ -35,6 +35,16 @@ export function validTarget(host: string, port: number) {
   );
 }
 
+/** Ports that never hold a web page: file sharing, mail, SSH, databases, Remote Desktop, VNC. */
+const NO_PAGE = new Set([
+  21, 22, 23, 25, 139, 445, 1433, 3306, 3389, 5432, 5900, 6379,
+]);
+/** Where this browser opens the tunnel's web page; null if it is not open or not a page. */
+export function pageAt({ port, local }: Pick<Tunnel, "port" | "local">) {
+  if (!local || NO_PAGE.has(port)) return null;
+  return `${port === 443 || port === 8443 ? "https" : "http"}://127.0.0.1:${local}/`;
+}
+
 type Running = Tunnel & {
   socket: WebSocket | null;
   timers: Set<ReturnType<typeof setTimeout>>;
