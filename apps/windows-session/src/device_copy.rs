@@ -932,7 +932,7 @@ async fn receive(
                         let next = if here.done as u64 >= *items {
                             Err(Refusal::Name)
                         } else if let Some(size) = size {
-                            here.file(&at, size).map(Some)
+                            here.file(&at, size, first).map(Some)
                         } else {
                             here.empty(&at).map(|()| None)
                         };

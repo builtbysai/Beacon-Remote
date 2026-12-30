@@ -174,9 +174,18 @@ impl Collecting {
         Ok(path)
     }
 
-    pub fn file(&self, at: &[String], size: u64) -> Result<Incoming, Refusal> {
+    /// `first`: the first one of this attempt. The app may have ended right after that file was complete and before it
+    /// was counted; it comes again then, and must not be there twice.
+    pub fn file(&self, at: &[String], size: u64, first: bool) -> Result<Incoming, Refusal> {
         let (name, folders) = at.split_last().ok_or(Refusal::Name)?;
-        Incoming::of_copy(&self.here, &self.within(folders)?, name, size, "file")
+        let folder = self.within(folders)?;
+        if first {
+            let there = folder.join(safe_name(name).ok_or(Refusal::Name)?);
+            if fs::symlink_metadata(&there).is_ok_and(|meta| meta.is_file() && meta.len() == size) {
+                fs::remove_file(there).map_err(|_| Refusal::Disk)?;
+            }
+        }
+        Incoming::of_copy(&self.here, &folder, name, size, "file")
     }
 
     pub fn empty(&mut self, at: &[String]) -> Result<(), Refusal> {
@@ -264,19 +273,23 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         for bad in [at(&[]), at(&["..", "a"]), at(&["a", ".."]), at(&["", "a"])] {
-            assert!(collecting.file(&bad, 1).is_err(), "{bad:?}");
+            assert!(collecting.file(&bad, 1, true).is_err(), "{bad:?}");
             assert!(collecting.empty(&bad).is_err(), "{bad:?}");
         }
         // Written as a path, it is only a name.
-        let mut file = collecting
-            .file(&at(&["C:\\x", "..\\..\\evil.txt"]), 1)
-            .unwrap();
-        file.write(b"1").unwrap();
-        let sum = file.resume_point().1;
-        assert_eq!(file.finish(&sum).unwrap(), "evil.txt");
+        // The second time after an end between the file and its count.
+        for first in [false, true] {
+            let mut file = collecting
+                .file(&at(&["C:\\x", "..\\..\\evil.txt"]), 1, first)
+                .unwrap();
+            file.write(b"1").unwrap();
+            let sum = file.resume_point().1;
+            assert_eq!(file.finish(&sum).unwrap(), "evil.txt");
+        }
         collecting.count(1).unwrap();
         assert_eq!(collecting.finish("..\\Trip").unwrap(), "Trip");
         assert!(folder.join("Trip/x/evil.txt").is_file());
+        assert_eq!(fs::read_dir(folder.join("Trip/x")).unwrap().count(), 1);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
