@@ -153,8 +153,7 @@ fn when_free(limit: Duration, mut change: impl FnMut() -> io::Result<()>) -> io:
 /// What this user may still write in `folder`, or None if the system does not say.
 #[cfg(windows)]
 pub(crate) fn free_space(folder: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide = wide_path(folder);
     let mut free = 0u64;
     unsafe {
         windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
@@ -174,13 +173,35 @@ pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     disk.f_bavail.checked_mul(disk.f_frsize)
 }
 
+/// A path the way Windows' own calls take it, NUL-terminated. Over 260 characters they need the long form, which the
+/// standard library uses by itself.
+#[cfg(windows)]
+pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.len() >= 240 {
+        let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let text: Vec<u16> = whole.as_os_str().encode_wide().collect();
+        let starts = |with: &str| text.starts_with(&with.encode_utf16().collect::<Vec<_>>());
+        wide = if starts(r"\\?\") || starts(r"\\.\") {
+            text
+        } else if starts(r"\\") {
+            r"\\?\UNC"
+                .encode_utf16()
+                .chain(text[1..].iter().copied())
+                .collect()
+        } else {
+            r"\\?\".encode_utf16().chain(text).collect()
+        };
+    }
+    wide.push(0);
+    wide
+}
+
 /// Renames without ever replacing a file that is already there (`fs::rename` would).
 #[cfg(windows)]
 pub(crate) fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide =
-        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
-    let (from, to) = (wide(from), wide(to));
+    let (from, to) = (wide_path(from), wide_path(to));
     unsafe {
         windows::Win32::Storage::FileSystem::MoveFileExW(
             windows::core::PCWSTR(from.as_ptr()),

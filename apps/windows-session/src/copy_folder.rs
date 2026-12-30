@@ -263,7 +263,9 @@ mod tests {
 
     #[test]
     fn names_from_the_other_side_stay_inside() {
-        let folder = std::env::temp_dir().join(format!("beacon-in-{}", uuid::Uuid::new_v4()));
+        let own = std::env::temp_dir().join(format!("beacon-in-{}", uuid::Uuid::new_v4()));
+        // A shared folder that is itself deep: with the names in it, more than the 260 characters Windows takes plainly.
+        let folder = own.join("a folder with a long name ".repeat(5).trim_end());
         fs::create_dir_all(&folder).unwrap();
         let mut collecting = Collecting::open(&folder, "x", 1).unwrap();
         let at = |names: &[&str]| {
@@ -291,6 +293,6 @@ mod tests {
         assert!(folder.join("Trip/x/evil.txt").is_file());
         assert_eq!(fs::read_dir(folder.join("Trip/x")).unwrap().count(), 1);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
-        fs::remove_dir_all(folder).unwrap();
+        fs::remove_dir_all(own).unwrap();
     }
 }
