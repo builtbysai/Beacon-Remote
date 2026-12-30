@@ -156,6 +156,9 @@ Different setups: do not compare the numbers with each other.
 - **December 29, virtual PC with a software encoder, three viewers, `34415197` before and `bd936195` after:** still screen 217 %
   of a core and 5.5 Mbit/s before, 54 to 90 % and 0.6 to 1.1 Mbit/s after (the owner alone: 27 %). Moving window 240 % before,
   223 to 259 % after: unchanged.
+- **December 29, virtual PC, three viewers and one shared picture (0116), against the live `b155db43`:** moving window 26 to 29 pictures a second at
+  720p to 1080p for all three, 10 to 17 at 360p to 720p before; each further viewer 4 to 6 % of a core. Pause, prompt, a withdrawn right, a killed
+  encoder and Stop: [0116](decisions/0116-one-picture-for-several-viewers.md).
 - **December 29, the same, 1 Mbit/s with 5 % loss and 100 ms more, moving window, `34415197` before and `a5114839` after:** the
   owner's first 12 s went from 0.3 pictures a second with a round trip of 22 s to 20 with 0.22 s; a helper's from 2 with 11 s to
   7 with 0.27 s. A good line and one of 10 Mbit/s: 22 to 23 a second, as before. The loss is the browser's own simulation.
