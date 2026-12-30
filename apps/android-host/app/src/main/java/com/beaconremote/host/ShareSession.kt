@@ -385,7 +385,8 @@ class ShareSession(
             val encodeMs = (sample[2] - previous[2]) * 1000 / frames
             val packets = sample[3] - previous[3]
             val sendMs = if (packets > 0) (sample[4] - previous[4]) * 1000 / packets else Double.NaN
-            Log.d("BeaconPerformance", "video fps=$fps encodeMs=$encodeMs packetQueueMs=$sendMs")
+            val room = report.statsMap.values.mapNotNull { it.members["availableOutgoingBitrate"] as? Number }.maxOfOrNull { it.toLong() / 1000 }
+            Log.d("BeaconPerformance", "video fps=$fps encodeMs=$encodeMs packetQueueMs=$sendMs roomKbps=$room targetKbps=${number("targetBitrate") / 1000} keyFrames=${number("keyFramesEncoded")} plis=${number("pliCount")} resentKb=${number("retransmittedBytesSent") / 1000}")
         } }
     }
 
