@@ -1,6 +1,6 @@
 # Beacon Remote roadmap
 
-Updated December 29, 2026, from the owner's product brief and competitive roadmap of that day. This is the one current plan. What exists and how
+Updated December 30, 2026, from the owner's product brief and competitive roadmap of that day. This is the one current plan. What exists and how
 far it is proven is in [features](features.md); how to test is in [testing](testing.md); what is live is in
 [deployment](deployment.md).
 
@@ -21,7 +21,7 @@ virtual PC, the emulator or the virtual Linux desktop only. _Real_: proven on a 
 
 ## Now: prove the release
 
-Everything merged up to 393 is live since December 29 ([deployment](deployment.md)); sessions that survive a lost network on either side came last. Saving to Google Drive is on since the owner's first real save that evening. Off: administrator prompts for another
+Everything merged up to 405 is live since December 30 ([deployment](deployment.md)); copies that arrive on a phone, and a window for each monitor, came last. Saving to Google Drive is on since the owner's first real save that evening. Off: administrator prompts for another
 person (0097) and the separate network process (0069) until an independent security review. Crash reports (354) are off until a person switches them on.
 
 No release since December 1 has been proven on a real device. That is the largest gap, larger than any missing feature.

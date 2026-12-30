@@ -118,7 +118,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 - Local-only access when the internet or the server is down.
 - A virtual display for a computer without a monitor.
-- Monitors in windows of their own; game controllers.
+- Game controllers.
 - H.265, AV1, 4:4:4 colour, 120 Hz, HDR.
 - A native viewer; iPhone or iPad as anything but a browser; macOS computers; Linux on Wayland, on ARM or without asking (0066, 0115).
 - Microphone of this device over there, USB, smart cards, serial ports: these need signed drivers.
