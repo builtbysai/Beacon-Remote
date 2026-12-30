@@ -21,9 +21,11 @@ The owner decides when. Website, server, Windows, Android and Linux go out toget
 2. Check that nobody is connected, no sign-in lease is open and no pairing code waits.
 3. Run `beacon-remote-backup.service`. Unpack the exact commit in `/opt/beacon-remote/releases/<sha>`, write
    `SOURCE_REVISION` and `compose.release-images.json`, and build the backend, web and backup images.
-4. Tag the running images `rollback-<sha>`. Stop the backend, run `migrate`, then `verify`, then start backend and web.
-   About 22 seconds down. Two backends at once are not supported.
-5. `/ready` and `/health` answer 200, no errors in the backend's log, ten health checks pass. Then move the `current` link and
+4. Look for database questions that have run for minutes (`database-stuck` in the health checks): they block `migrate`. Tag the
+   running images `rollback-<sha>`. Stop the backend, run `migrate`, then `verify`, then start backend and web. About 22 seconds
+   down. Two backends at once are not supported. `migrate` gives up after 10 seconds of waiting; then the old version starts again.
+   Run the steps on the server itself, apart from the connection to it, so a lost connection cannot leave the site stopped.
+5. `/ready` and `/health` answer 200, no errors in the backend's log, all health checks pass. Then move the `current` link and
    write `DEPLOYED_RELEASE`.
 6. Publish the downloads last: files first, `manifest.sig`, then `manifest.json`. Keep the old manifest as
    `manifest.json.<app>`. Compare every file as served with the built one.

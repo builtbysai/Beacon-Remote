@@ -1,8 +1,8 @@
-import { Pool } from "pg";
+import { openDatabase } from "../src/database.js";
 import { applyMigrations } from "../src/migrations.js";
 
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL required");
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const pool = openDatabase(process.env.DATABASE_URL, "migration");
 const client = await pool.connect();
 try {
   await client.query("BEGIN");
