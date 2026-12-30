@@ -1214,7 +1214,7 @@ mod tests {
             (at(&["day 1", "a.jpg"]), 700_000),
             (at(&["day 1", "raw", "b.dat"]), 0),
         ] {
-            let mut file = kept.file(&names, count as u64).unwrap();
+            let mut file = kept.file(&names, count as u64, false).unwrap();
             file.dated(Some(1_500_000_000_000));
             for chunk in bytes(count).chunks(16 * 1024) {
                 file.write(chunk).unwrap();
@@ -1224,7 +1224,7 @@ mod tests {
             kept.count(count as u64).unwrap();
         }
         let mut half = kept
-            .file(&at(&["day 1", "raw", "c.dat"]), 2_000_000)
+            .file(&at(&["day 1", "raw", "c.dat"]), 2_000_000, false)
             .unwrap();
         for chunk in bytes(1_000_000).chunks(16 * 1024) {
             half.write(chunk).unwrap();
