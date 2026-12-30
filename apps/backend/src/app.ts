@@ -459,7 +459,7 @@ export async function createApp(
     sessionRequests.wake,
     sessionRequests.endMachineSessions,
   );
-  registerDeviceLinks(app, pool, config, signedByMachine);
+  registerDeviceLinks(app, pool, config, signedByMachine, tell);
   registerDeviceRemoval(
     app,
     pool,

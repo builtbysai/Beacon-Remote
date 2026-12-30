@@ -5,9 +5,12 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import {
+  deviceLinkEnd,
+  deviceLinkEndMessage,
   deviceLinkMessage,
   deviceLinkVisit,
 } from "../../../packages/protocol/src/index.js";
+import type { Tell } from "./account-notices.js";
 import type { Config } from "./config.js";
 import { machinePolling } from "./machine-polling.js";
 import { relayCredentials, relayExpiry, stunServers } from "./relay.js";
@@ -33,6 +36,7 @@ export function registerDeviceLinks(
     message: string,
     signature: string,
   ) => Promise<boolean>,
+  tell: Tell,
 ) {
   const meetings = new Map<string, Meeting>();
   const forget = setInterval(() => {
@@ -77,6 +81,41 @@ export function registerDeviceLinks(
     );
     return [...stunServers(config), { urls, username, credential }];
   };
+
+  app.post("/api/agent/link/end", machinePolling, async (request, reply) => {
+    const parsed = deviceLinkEnd.safeParse(request.body);
+    if (!parsed.success)
+      return reply.code(400).send({ error: "Invalid request" });
+    const body = parsed.data;
+    if (
+      Math.abs(Date.now() - body.timestamp) > 30_000 ||
+      !(await signedByMachine(
+        body.machineId,
+        deviceLinkEndMessage(body),
+        body.signature,
+      ))
+    )
+      return reply.code(401).send({ error: "Request rejected" });
+    const first = await pool.query(
+      "INSERT INTO heartbeat_nonces(machine_id,nonce) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING nonce",
+      [body.machineId, body.nonce],
+    );
+    if (!first.rowCount)
+      return reply.code(409).send({ error: "Request rejected" });
+    // The other one may be the very computer that was removed.
+    const names = (
+      await pool.query<{ account: string; mine: string; theirs: string }>(
+        `SELECT a.account_id AS account,a.name AS mine,b.name AS theirs FROM machines a
+         JOIN machines b ON b.account_id=a.account_id AND b.id=$2 WHERE a.id=$1 AND a.id<>b.id`,
+        [body.machineId, body.other],
+      )
+    ).rows[0];
+    if (!names) return reply.code(404).send({ error: "Not available" });
+    await tell(names.account, body.done ? "copy-finished" : "copy-stopped", [
+      `${names.mine}, with ${names.theirs}`,
+    ]);
+    return { ok: true };
+  });
 
   app.post(
     "/api/agent/link",

@@ -38,6 +38,24 @@ export const deviceLinkVisit = z
   .strict();
 export type DeviceLinkVisit = z.infer<typeof deviceLinkVisit>;
 
+/** How a copy ended, for the bell and the phone. No name of a file: the owner's page has that. */
+export const deviceLinkEnd = z
+  .object({
+    version: z.literal(1),
+    machineId: z.uuid(),
+    timestamp: z.number().int().positive(),
+    nonce: z.uuid(),
+    link: z.uuid(),
+    other: z.uuid(),
+    done: z.boolean(),
+    signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/),
+  })
+  .strict();
+export const deviceLinkEndMessage = (
+  b: Omit<z.infer<typeof deviceLinkEnd>, "signature" | "version">,
+) =>
+  `beacon-remote:device-link-end:v1\n${b.machineId}\n${b.timestamp}\n${b.nonce}\n${b.link}\n${b.other}\n${b.done ? "done" : "stopped"}`;
+
 /** What the computer signs. `digest` is the hex SHA-256 of the messages, one on each line. */
 export function deviceLinkMessage(
   b: Omit<DeviceLinkVisit, "signature" | "version" | "waitMillis">,

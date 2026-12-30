@@ -11,6 +11,7 @@ import { Pool } from "pg";
 import { createApp } from "../src/app.js";
 import { applyMigrations } from "../src/migrations.js";
 import {
+  deviceLinkEndMessage,
   deviceLinkMessage,
   type DeviceLinkVisit,
 } from "../../../packages/protocol/src/index.js";
@@ -97,7 +98,31 @@ test(
         });
         return { status: response.statusCode, ...response.json() };
       };
-      return { id, visit };
+      const end = async (link: string, other: string, nonce: string) => {
+        const body = {
+          machineId: id,
+          timestamp: Date.now(),
+          nonce,
+          link,
+          other,
+          done: true,
+        };
+        const response = await app.inject({
+          method: "POST",
+          url: "/api/agent/link/end",
+          payload: {
+            version: 1,
+            ...body,
+            signature: sign(
+              null,
+              Buffer.from(deviceLinkEndMessage(body)),
+              keys.privateKey,
+            ).toString("base64"),
+          },
+        });
+        return response.statusCode;
+      };
+      return { id, visit, end };
     };
     try {
       const owner = await person();
@@ -150,6 +175,22 @@ test(
       const nonce = randomUUID();
       assert.equal((await desk.visit(link, laptop.id, { nonce })).status, 200);
       assert.equal((await desk.visit(link, laptop.id, { nonce })).status, 409);
+
+      // The end of a copy is on the owner's list once, and nobody else can write there.
+      const told = async () =>
+        (
+          await pool.query<{ kind: string; detail: string[] }>(
+            "SELECT kind,detail FROM account_notices WHERE account_id=$1 ORDER BY created_at",
+            [owner],
+          )
+        ).rows;
+      const nonceOnce = randomUUID();
+      assert.equal(await desk.end(link, laptop.id, nonceOnce), 200);
+      assert.equal(await desk.end(link, laptop.id, nonceOnce), 409);
+      assert.equal(await strange.end(link, desk.id, randomUUID()), 404);
+      assert.deepEqual(await told(), [
+        { kind: "copy-finished", detail: ["Desk, with Desk"] },
+      ]);
 
       // Removed while the other waits: the wait ends with a refusal.
       const last = laptop.visit(link, desk.id, {

@@ -479,6 +479,9 @@ impl Here {
                     let sends = saved.order.sends;
                     drop(saved);
                     self.keep();
+                    if news {
+                        self.tell_end(&entry.saved().order, None);
+                    }
                     if sends {
                         return;
                     }
@@ -513,6 +516,36 @@ impl Here {
     fn over(&self, entry: &Entry, reason: &str) {
         lock(&entry.saved).ended = Some(reason.chars().take(16).collect());
         self.keep();
+        self.tell_end(&entry.saved().order, Some(reason));
+    }
+
+    /// The bell and the phone hear how it ended, from one of the two computers: the one that has the file now, or the
+    /// sender when only that one knows why. Nothing depends on it, so a server that is away is not asked again.
+    fn tell_end(&self, order: &Order, ended: Option<&str>) {
+        let sender_knows = matches!(ended, Some("changed" | "source"));
+        if matches!(ended, Some("stopped" | "off")) || order.sends != sender_knows {
+            return;
+        }
+        let Ok(url) = self.server.join("/api/agent/link/end") else {
+            return;
+        };
+        let (nonce, timestamp) = (uuid::Uuid::new_v4().to_string(), now_ms());
+        let message = format!(
+            "beacon-remote:device-link-end:v1\n{}\n{timestamp}\n{nonce}\n{}\n{}\n{}",
+            self.machine,
+            order.link,
+            order.other,
+            if ended.is_none() { "done" } else { "stopped" }
+        );
+        let _ = self
+            .http
+            .post(url)
+            .json(&json!({
+                "version": 1, "machineId": self.machine, "timestamp": timestamp, "nonce": nonce,
+                "link": order.link, "other": order.other, "done": ended.is_none(),
+                "signature": STANDARD.encode(self.key.sign(message.as_bytes()).to_bytes()),
+            }))
+            .send();
     }
 
     fn visit(&self, order: &Order, talk: &mut Talk, wait: u64) -> Visit {
