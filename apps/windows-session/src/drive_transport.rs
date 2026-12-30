@@ -62,7 +62,7 @@ pub fn answer(message: &[u8], flags: &AtomicU8, grant: Option<&Grant>, now: Inst
     }
 }
 
-use crate::files_transport::DRIVE_BIT;
+use crate::files_transport::{DRIVE_BIT, FILES_BIT};
 
 /// A question about copies straight to another computer (ADR 0119), or why it is refused. `None`: another command.
 /// Only the owner's own connection may ask, and only for what lies in the folder it may see.
@@ -82,9 +82,10 @@ fn copy_ask(
         return None;
     }
     let ask = || {
-        if !owner || flags.load(Ordering::Acquire) & DRIVE_BIT == 0 {
+        if !owner {
             return Err("not-permitted");
         }
+        let allowed = flags.load(Ordering::Acquire);
         let text = |name: &str| value[name].as_str().map(str::to_owned).ok_or("invalid");
         match op {
             "copies" => Ok(CopyAsk::List),
@@ -95,8 +96,16 @@ fn copy_ask(
                 let sends = value["sends"].as_bool().ok_or("invalid")?;
                 let path = match value.get("path") {
                     // Where every file sent to this computer arrives.
-                    None if !sends => crate::files::received_folder().ok_or("no-folder")?,
+                    None if !sends => {
+                        if allowed & FILES_BIT == 0 {
+                            return Err("files-first");
+                        }
+                        let folder = crate::files::received_folder().ok_or("no-folder")?;
+                        std::fs::create_dir_all(&folder).map_err(|_| "no-folder")?;
+                        folder
+                    }
                     None => return Err("invalid"),
+                    Some(_) if allowed & DRIVE_BIT == 0 => return Err("not-permitted"),
                     Some(path) => {
                         let path = drive_wire::segments(path).ok_or("unsafe-path")?;
                         grant
@@ -247,6 +256,10 @@ mod tests {
         ));
         assert_eq!(ask(&good, &on, false), Some(Err("not-permitted")));
         assert_eq!(ask(&good, &off, true), Some(Err("not-permitted")));
+        // Into the folder every sent file goes to: only while files are allowed.
+        let receive = r#"{"op":"copy","link":"l","sends":false,"other":"o","otherKey":"k"}"#;
+        assert_eq!(ask(receive, &on, true), Some(Err("files-first")));
+        assert_eq!(ask(receive, &off, false), Some(Err("not-permitted")));
         assert_eq!(
             ask(&copy(true, json!(["..", "x"])), &on, true),
             Some(Err("unsafe-path"))

@@ -83,6 +83,9 @@ pub struct Grant {
     // Added by the local agent: this computer's own setting lets this account send files without asking.
     #[serde(default)]
     local_files: bool,
+    // Added by the local agent: this account's own session, not a helper's. It may order copies (ADR 0119).
+    #[serde(default)]
+    local_own: bool,
     // Added by the local agent for this account's own trusted sessions: the helper is the owner.
     #[serde(default)]
     local_recording: bool,
@@ -770,6 +773,7 @@ async fn stream(
         audio_allowed: audio_allowed && desktop,
         extras,
         tools: by_policy && grant.local_files,
+        own: grant.local_own,
         epoch: Instant::now(),
         lease: Arc::new(AtomicU64::new(0)),
         ice: Arc::new(std::sync::Mutex::new(grant.ice_servers.clone())),
@@ -861,6 +865,8 @@ struct MediaAuthorization {
     // The owner's one-time setup: their own trusted account gets files, clipboard, the shared folder and printing
     // without a prompt per connection (`preset_tools`).
     tools: bool,
+    /// The owner's own account.
+    own: bool,
 }
 
 /// The owner's one-time setup ("Files and tools without asking", for their own account in trusted mode): files, the
@@ -1819,7 +1825,7 @@ async fn media_cycle(
             input_authority(false),
             extras.clone(),
             drive_slot.clone(),
-            authorization.tools,
+            authorization.own,
         ))
     } else {
         None
@@ -3290,6 +3296,7 @@ a=fingerprint:sha-256 {}
                 audio_allowed: false,
                 extras: Arc::default(),
                 tools: false,
+                own: false,
                 epoch: Instant::now(),
                 lease: Arc::new(AtomicU64::new(0)),
                 ice: Arc::new(std::sync::Mutex::new(grant().ice_servers)),
@@ -3613,6 +3620,7 @@ a=fingerprint:sha-256 {}
                 audio_allowed: false,
                 extras: Arc::default(),
                 tools: false,
+                own: false,
                 epoch: Instant::now()
                     - Duration::from_millis(if mode == "lease" { MAX_AGE_MS + 1 } else { 10 }),
                 lease: Arc::new(AtomicU64::new(1)),

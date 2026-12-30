@@ -53,6 +53,7 @@ const refusalText: Record<string, string> = {
   "read-only": "The shared folder is read-only for this connection.",
   expired: "Shared folder access has expired. Ask again.",
   "unsafe-path": "That name is not allowed in the shared folder.",
+  "files-first": "Allow files there to receive the copy.",
   "copies-off": "Turn on “Copies between my devices” in that computer’s app.",
   "copies-full": "That computer has 32 copies waiting already.",
   source: "That file cannot be read.",

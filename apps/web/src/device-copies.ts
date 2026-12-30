@@ -101,11 +101,10 @@ export async function deliver(
           otherKey: half.fromKey,
         });
       } catch (failure) {
-        // Full: there may be room later. A lost connection: again on the next one.
+        // Full, or files not allowed yet: maybe later. A lost connection: again on the next one.
         if (
           failure instanceof DriveRefused &&
-          failure.reason !== "copies-full" &&
-          failure.reason !== "no-answer"
+          !["copies-full", "files-first", "no-answer"].includes(failure.reason)
         )
           dropHalf(half.link);
         throw failure;
