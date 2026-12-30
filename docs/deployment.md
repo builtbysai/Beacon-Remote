@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                                 | Version                                                                             | Since                        |
 | ------------------------------------ | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server                   | `ef08439d804e91132da4c069dd93670a1fca11ef`                                          | December 30, 2026, 15:08 UTC |
-| Windows, Android and Linux downloads | `ef08439d`                                                                          | December 30, 2026, 15:08 UTC |
+| Website and server                   | `5df3c71fd92c49a308cbf55c1cdfecd3b1087b9c`                                          | December 30, 2026, 17:05 UTC |
+| Windows, Android and Linux downloads | `5df3c71f`                                                                          | December 30, 2026, 17:06 UTC |
 | Relay                                | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -51,6 +51,12 @@ old image starts. The number at the end of a container's name changes with each 
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 30, 17:05 UTC** (website, Windows, Android and Linux together, one commit): `5df3c71fd92c49a308cbf55c1cdfecd3b1087b9c`: a window for each monitor (0122), copies into a chosen folder, copies and a shared folder on Linux
+([404](https://github.com/builtbysai/Beacon-Remote/pull/404)), copies that arrive on Android ([405](https://github.com/builtbysai/Beacon-Remote/pull/405), 0119). On the owner's word. Five checks green. With the released files: the desktop of the
+virtual PC in the page, and a file of 42 MB and a folder of 402 files from it to the virtual Linux desktop, equal SHA-256. The signed Android app was installed and opened; its copies were tried with
+the development build of the same code. No migration. The site was asked 59 times during the switch, all answered, the longest wait 0.37 s; no backend errors, eleven health checks passed. Eight files
+byte-identical as served. Not run: any physical device. Back: images `rollback-ef08439d`, manifest `manifest.json.ef08439d`.
 
 **December 30, 15:08 UTC** (website, Windows, Android and Linux together, one commit): `ef08439d804e91132da4c069dd93670a1fca11ef`: devices that reach each other, the design ([400](https://github.com/builtbysai/Beacon-Remote/pull/400), 0119), releases
 without a stop and the support email ([401](https://github.com/builtbysai/Beacon-Remote/pull/401)), copies between computers ([402](https://github.com/builtbysai/Beacon-Remote/pull/402)), Check fixes and tunnel pages on Android ([403](https://github.com/builtbysai/Beacon-Remote/pull/403), 0121). On the owner's word.
