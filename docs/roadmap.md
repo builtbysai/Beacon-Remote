@@ -21,11 +21,11 @@ virtual PC, the emulator or the virtual Linux desktop only. _Real_: proven on a 
 
 ## Now: prove the release
 
-Everything merged up to 405 is live since December 30 ([deployment](deployment.md)); copies that arrive on a phone, and a window for each monitor, came last. Saving to Google Drive is on since the owner's first real save that evening. Off: administrator prompts for another
+Everything merged up to 409 is live since December 30 ([deployment](deployment.md)); a picture no larger than it is shown, and the repairs from the lab laptop and a tablet, came last. Saving to Google Drive is on since the owner's first real save that evening. Off: administrator prompts for another
 person (0097) and the separate network process (0069) until an independent security review. Crash reports (354) are off until a person switches them on.
 
 Since December 30 a second real Windows computer, the lab laptop, runs the live release and the builds after it ([results](testing.md#latest-results)). It found six faults no
-virtual computer had shown; they are repaired and wait for the next release. A real tablet as a host passed its first round the same day. Phones on mobile data and waking by push, several monitors, NVIDIA and AMD cards, a pen and a real home router are still unproven. That stays the largest gap.
+virtual computer had shown; they are repaired and live. A real tablet as a host passed its first round the same day. Phones on mobile data and waking by push, several monitors, NVIDIA and AMD cards, a pen and a real home router are still unproven. That stays the largest gap.
 
 ## What the owner does
 
