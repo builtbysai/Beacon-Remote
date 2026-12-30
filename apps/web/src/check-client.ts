@@ -4,11 +4,20 @@ import { when } from "./when.js";
 // The check for what is wrong (ADR 0118), on the `beacon-check-v1` channel: the page says `run`, the computer answers
 // with findings, not logs. What each means is written here.
 type Raw = Record<string, unknown>;
-export type Finding = { title: string; help: string };
+/** What the computer offers to put right (ADR 0121), and what is asked before it does. */
+export type Fix = {
+  fix: string;
+  name: string;
+  label: string;
+  question: string;
+  warning: string;
+};
+export type Finding = { title: string; help: string; fixes?: Fix[] };
 export type CheckState =
   | "opening"
   | "waiting"
   | "working"
+  | "fixing"
   | "closed"
   | { findings: Finding[]; unread: string[] };
 
@@ -154,8 +163,67 @@ export function explain(raw: Raw): Finding | null {
   }
 }
 
+/** The fixes of a finding this page knows; the computer names them, the words are here. */
+export function fixesOf(raw: Raw): Fix[] {
+  const name = text(raw.name);
+  const fixes = Array.isArray(raw.fixes) ? (raw.fixes as unknown[]) : [];
+  return fixes.flatMap((fix): Fix[] => {
+    switch (fix) {
+      case "recycle":
+        return [
+          {
+            fix,
+            name,
+            label: "Empty the recycle bin",
+            question: `Empty the recycle bin of drive ${name}?`,
+            warning: `${size(count(raw.recycled))} is deleted for good.`,
+          },
+        ];
+      case "temporary":
+        return [
+          {
+            fix,
+            name,
+            label: "Delete temporary files",
+            question: "Delete temporary files?",
+            warning:
+              "Those not used for a day. Files that are open stay. This cannot be undone.",
+          },
+        ];
+      case "close":
+        return [
+          {
+            fix,
+            name,
+            label: `Close ${name}`,
+            question: `Ask ${name} to close?`,
+            warning:
+              "All its windows. It may ask there to save first; nothing is forced.",
+          },
+        ];
+      default:
+        return [];
+    }
+  });
+}
+
+/** What came of a fix. */
+export function fixed(raw: Raw): string {
+  if (raw.fix === "close")
+    return count(raw.left)
+      ? "It is still open. It may be asking to save."
+      : "Closed.";
+  if (raw.fix === "recycle" || raw.fix === "temporary")
+    return count(raw.freed)
+      ? `${size(count(raw.freed))} freed.`
+      : "Nothing could be deleted.";
+  return "That did not work.";
+}
+
 export class CheckClient {
   state: (state: CheckState) => void = () => {};
+  /** What came of the last fix. */
+  result: (text: string) => void = () => {};
   private closed = false;
 
   constructor(private readonly channel: RTCDataChannel) {
@@ -166,15 +234,20 @@ export class CheckClient {
       } catch {
         return;
       }
-      if (body.type === "waiting" || body.type === "working")
+      if (
+        body.type === "waiting" ||
+        body.type === "working" ||
+        body.type === "fixing"
+      )
         this.state(body.type);
+      else if (body.type === "fixed") this.result(fixed(body as Raw));
       else if (body.type === "findings" && Array.isArray(body.findings))
         this.state({
-          findings: (body.findings as Raw[])
-            .slice(0, 40)
-            .flatMap((raw) =>
-              raw && typeof raw === "object" ? (explain(raw) ?? []) : [],
-            ),
+          findings: (body.findings as Raw[]).slice(0, 40).flatMap((raw) => {
+            const finding =
+              raw && typeof raw === "object" ? explain(raw) : null;
+            return finding ? { ...finding, fixes: fixesOf(raw) } : [];
+          }),
           unread: Array.isArray(body.unread)
             ? body.unread.filter((area) => typeof area === "string")
             : [],
@@ -190,6 +263,10 @@ export class CheckClient {
   run() {
     if (this.channel.readyState === "open")
       this.channel.send(JSON.stringify({ type: "run" }));
+  }
+  fix({ fix, name }: Fix) {
+    if (this.channel.readyState === "open")
+      this.channel.send(JSON.stringify({ type: "fix", fix, name }));
   }
   close() {
     this.closed = true;

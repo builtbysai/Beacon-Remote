@@ -1,5 +1,5 @@
 //! What is wrong with this computer (ADR 0118): drives, services, crashes, load, the network next to it, the printer and
-//! pending restarts. It only reads what Windows tells any program of the signed-in person, changes nothing and gives back
+//! pending restarts. It only reads what Windows tells any program of the signed-in person, changes nothing itself (see `check_fix`) and gives back
 //! findings, not logs: the page puts them into words. A name of a program, service or printer is in one only where the
 //! finding is about it.
 use serde_json::{json, Value};
@@ -13,6 +13,8 @@ use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
 /// One area gets this long; what did not answer by then is said to be unchecked.
 const PATIENCE: Duration = Duration::from_secs(12);
 const GB: u64 = 1 << 30;
+/// Less than this is not worth a button.
+const WORTH: u64 = 100 << 20;
 
 type Found = Result<Vec<Value>, std::io::Error>;
 type Area = (&'static str, fn() -> Found);
@@ -98,7 +100,7 @@ fn folder_size(folder: &Path, until: Instant) -> u64 {
     size
 }
 
-fn recycled(root: &[u16]) -> u64 {
+pub fn recycled(root: &[u16]) -> u64 {
     use windows_sys::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
     let mut about: SHQUERYRBINFO = unsafe { std::mem::zeroed() };
     about.cbSize = size_of::<SHQUERYRBINFO>() as u32;
@@ -141,11 +143,20 @@ fn drives() -> Found {
                 .map_or(0, |folder| folder_size(&folder, until))
         };
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        let (recycled, temporary) = (recycled(&root), on_it(Some(std::env::temp_dir())));
+        let mut fixes = Vec::new();
+        // Only where it makes a difference.
+        if recycled >= WORTH {
+            fixes.push("recycle");
+        }
+        if temporary >= WORTH && crate::check_fix::clearable(until) >= WORTH {
+            fixes.push("temporary");
+        }
         found.push(json!({
             "code": "drive", "name": format!("{letter}:"), "free": free, "total": total,
-            "recycled": recycled(&root),
+            "recycled": recycled,
             "downloads": on_it(home.map(|home| home.join("Downloads"))),
-            "temporary": on_it(Some(std::env::temp_dir())),
+            "temporary": temporary, "fixes": fixes,
         }));
     }
     Ok(found)
@@ -395,8 +406,8 @@ fn crashes() -> Found {
 
 // ---- Processor and memory -------------------------------------------------------------------------------------------
 
-struct Program {
-    name: String,
+pub struct Program {
+    pub name: String,
     time: u64,
     memory: u64,
 }
@@ -406,7 +417,7 @@ fn ticks(time: FILETIME) -> u64 {
 }
 
 /// The running programs this person may ask about, by process.
-fn programs() -> Result<HashMap<u32, Program>, std::io::Error> {
+pub fn programs() -> Result<HashMap<u32, Program>, std::io::Error> {
     use windows_sys::Win32::{
         Foundation::INVALID_HANDLE_VALUE,
         System::{
@@ -474,6 +485,11 @@ fn most(shares: impl Iterator<Item = (String, u64)>, in_use: u64) -> Option<Stri
         .map(|(name, _)| name)
 }
 
+fn closing(name: Option<&str>, running: &HashMap<u32, Program>) -> Vec<&'static str> {
+    name.filter(|name| crate::check_fix::closable(name, running))
+        .map_or(Vec::new(), |_| vec!["close"])
+}
+
 fn load() -> Found {
     use windows_sys::Win32::System::{
         SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
@@ -500,8 +516,9 @@ fn load() -> Found {
             let then = before.get(id).filter(|then| then.name == now.name)?;
             Some((now.name.clone(), now.time.saturating_sub(then.time)))
         });
+        let name = most(shares, busy);
         found.push(
-            json!({"code": "processor", "percent": busy * 100 / all, "name": most(shares, busy)}),
+            json!({"code": "processor", "percent": busy * 100 / all, "fixes": closing(name.as_deref(), &after), "name": name}),
         );
     }
     let mut memory = MEMORYSTATUSEX {
@@ -514,8 +531,9 @@ fn load() -> Found {
     if memory.dwMemoryLoad >= 90 {
         let shares = after.values().map(|now| (now.name.clone(), now.memory));
         let in_use = memory.ullTotalPhys - memory.ullAvailPhys;
+        let name = most(shares, in_use);
         found.push(
-            json!({"code": "memory", "percent": memory.dwMemoryLoad, "name": most(shares, in_use)}),
+            json!({"code": "memory", "percent": memory.dwMemoryLoad, "fixes": closing(name.as_deref(), &after), "name": name}),
         );
     }
     Ok(found)

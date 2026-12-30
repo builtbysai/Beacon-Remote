@@ -20,8 +20,8 @@ export type Tunnel = {
   port: number;
   /** The port on this PC, once it is open. */
   local: number | null;
-  /** "slow": the app has not answered for a while. "ended": it never did, or it stopped. */
-  state: "opening" | "slow" | "open" | "ended";
+  /** "slow": the app has not answered for a while. "ended": it never did. "closed": it answered, then stopped. */
+  state: "opening" | "slow" | "open" | "ended" | "closed";
   problem: "" | "refused" | "locked" | "too-many";
 };
 
@@ -33,6 +33,30 @@ export function validTarget(host: string, port: number) {
     port >= 1 &&
     port <= 65535
   );
+}
+
+/** Ports that never hold a web page: file sharing, mail, SSH, databases, Remote Desktop, VNC. */
+const NO_PAGE = new Set([
+  21, 22, 23, 25, 139, 445, 1433, 3306, 3389, 5432, 5900, 6379,
+]);
+/** The program at this end of a tunnel is Beacon Remote for Windows or Android. */
+export const canTunnel = (agent = navigator.userAgent) =>
+  /Windows NT|Android/.test(agent);
+export const isAndroid = (agent = navigator.userAgent) => /Android/.test(agent);
+
+/**
+ * What "Open page" opens; null if the tunnel is not open or not a page. On Android the app shows it over this page: Chrome
+ * freezes a tab one minute after another one covers it, and the tunnel with it.
+ */
+export function pageAt(
+  { port, local }: Pick<Tunnel, "port" | "local">,
+  agent = navigator.userAgent,
+) {
+  if (!local || NO_PAGE.has(port)) return null;
+  const secure = port === 443 || port === 8443;
+  return isAndroid(agent)
+    ? `beaconremote://tunnel?page=${local}&secure=${secure ? 1 : 0}`
+    : `${secure ? "https" : "http"}://127.0.0.1:${local}/`;
 }
 
 type Running = Tunnel & {
@@ -200,7 +224,7 @@ export class PortTunnels {
       if (tunnel.socket !== socket) return;
       if (met || Date.now() > until) {
         this.stop(tunnel);
-        this.set(tunnel, { state: "ended", local: null });
+        this.set(tunnel, { state: met ? "closed" : "ended", local: null });
       } else
         this.after(tunnel, 300, () =>
           this.meet(tunnel, ports, secret, turn + 1, until),

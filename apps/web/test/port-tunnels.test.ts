@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PortTunnels, type Tunnel } from "../src/port-tunnels.js";
+import {
+  canTunnel,
+  pageAt as pageOf,
+  PortTunnels,
+  type Tunnel,
+} from "../src/port-tunnels.js";
 
 class Socket {
   static made: Socket[] = [];
@@ -99,4 +104,46 @@ test("a tunnel meets the app, fills in the target and survives a new channel", (
   tunnels.closeAll();
   assert.deepEqual(list, []);
   assert.ok(Socket.made.every((socket) => socket.readyState !== 1));
+});
+
+test("a page is offered once the tunnel is open, and not for Remote Desktop", () => {
+  const pageAt = (tunnel: Parameters<typeof pageOf>[0]) =>
+    pageOf(tunnel, "Windows NT 10.0");
+  const onPhone = (tunnel: Parameters<typeof pageOf>[0]) =>
+    pageOf(tunnel, "Linux; Android 16");
+  assert.equal(
+    onPhone({ port: 443, local: 40443 }),
+    "beaconremote://tunnel?page=40443&secure=1",
+  );
+  assert.equal(
+    onPhone({ port: 80, local: 40080 }),
+    "beaconremote://tunnel?page=40080&secure=0",
+  );
+  assert.equal(pageAt({ port: 80, local: null }), null);
+  assert.equal(pageAt({ port: 80, local: 40080 }), "http://127.0.0.1:40080/");
+  assert.equal(pageAt({ port: 443, local: 40443 }), "https://127.0.0.1:40443/");
+  assert.equal(pageAt({ port: 3389, local: 40001 }), null);
+});
+
+test("tunnels are offered where the app can open the port", () => {
+  assert.ok(canTunnel("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"));
+  assert.ok(canTunnel("Mozilla/5.0 (Linux; Android 16; Pixel 9)"));
+  assert.ok(!canTunnel("Mozilla/5.0 (X11; Linux x86_64)"));
+  assert.ok(!canTunnel("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0)"));
+});
+
+test("a tunnel that the device closed is not one that never answered", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const before = globalThis.WebSocket;
+  globalThis.WebSocket = Socket as unknown as typeof WebSocket;
+  t.after(() => (globalThis.WebSocket = before));
+  Socket.made = [];
+  const ports = new PortTunnels(() => {});
+  let shown: Tunnel[] = [];
+  ports.changed = (tunnels) => (shown = tunnels);
+  ports.open("localhost", 80);
+  Socket.made[0]!.onopen?.();
+  Socket.made[0]!.onclose?.();
+  assert.equal(shown[0]!.state, "closed");
+  ports.closeAll();
 });

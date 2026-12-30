@@ -116,12 +116,22 @@
   background: var(--v-raise);
   overflow-wrap: anywhere;
 }
+.check-findings li > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
 .check-findings li > span,
 .check-findings p {
   color: var(--v-muted);
 }
 .check-findings p {
   margin: 16px 0 0;
+}
+.check-findings .check-result {
+  margin: 0 0 12px;
+  color: var(--v-text);
 }
 /* ADR 0113: which device to open with SSH. */
 .ssh-form {
@@ -218,11 +228,18 @@
 }
 .tunnel-panel li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+.tunnel-panel li > a {
+  padding: 8px 8px 8px 0;
+  color: var(--v-text);
+  font-size: 14px;
+  white-space: nowrap;
+}
 .tunnel-panel li > div {
-  flex: 1;
+  flex: 1 1 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -247,7 +264,7 @@
   font-size: 14px;
 }
 .tunnel-panel label:first-child {
-  flex: 1 1 140px;
+  flex: 1 1 100px;
 }
 .live-view .tunnel-panel input {
   width: 100%;

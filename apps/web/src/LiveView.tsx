@@ -45,7 +45,7 @@ import { rememberView, forgetView } from "./resume-view.js";
 import { inputLossRecovers } from "./input-loss.js";
 import { peerLifetime } from "./peer-lifetime.js";
 import { recoverTransport } from "./recover-transport.js";
-import { networkNudge, reconnectUntil } from "./reconnect.js";
+import { networkNudge, notBack, reconnectUntil } from "./reconnect.js";
 import { PointingClient, pointWith } from "./pointing.js";
 import { attachRemoteInput } from "./remote-input.js";
 import { nextDisplay } from "./monitor-choice.js";
@@ -1079,8 +1079,8 @@ export function LiveView({
         ice.current = { id: grant.id, servers: resumed.iceServers };
         replaced = true;
         setTransportAttempt((value) => value + 1);
-      } catch {
-        if (!finished) finish("Could not reconnect. Request viewing again.");
+      } catch (error) {
+        if (!finished) finish(notBack(error));
       }
     }
     stop.current = () => finish("Stopped.");

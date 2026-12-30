@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../src/api.js";
-import { backoffDelay, reconnectUntil } from "../src/reconnect.js";
+import { backoffDelay, notBack, reconnectUntil } from "../src/reconnect.js";
 
 const instant = async () => {};
 
@@ -113,4 +113,10 @@ test("a nudge (network back) ends the backoff wait at once", async () => {
   assert.equal(result, "resumed");
   assert.equal(calls, 2);
   assert.equal(released, 1);
+});
+
+test("a session stopped at the computer meanwhile is ended, not a failed return", () => {
+  assert.equal(notBack(new ApiError(403)), "Session ended.");
+  assert.equal(notBack(new ApiError(401)), "Please sign in.");
+  assert.match(notBack(new Error("Reconnect window ended")), /^Could not/);
 });
