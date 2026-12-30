@@ -807,7 +807,23 @@ export function attachRemoteInput(
       return;
     }
     const scan = scans[event.code] ?? extended[event.code];
-    if (!scan || event.isComposing) return;
+    if (event.isComposing) return;
+    // A character without a key: the Windows touch keyboard, its emoji and text expanders send those.
+    if (
+      !event.code &&
+      Array.from(event.key).length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.type !== "keydown") return;
+      flush();
+      // At once, so that it stays in order with the keys around it.
+      for (const step of pasteSteps(event.key).steps) send(step);
+      return;
+    }
+    if (!scan) return;
     event.preventDefault();
     event.stopPropagation();
     flush();
