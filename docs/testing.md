@@ -90,6 +90,13 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 30, a real Samsung tablet (Android 13, 1200 by 2000) as the host, on Wi-Fi beside a PC, debug build of `51d9f341` and the page from the lab:** the first real Android
+  device. Pairing, permissions, Approve once with control and files, picture 1152 by 1920 direct, 11 to 40 ms round trip, a tap played in 29 ms, turned sideways and back, screen off
+  and woken by a tap on the page. 60 MB with the Wi-Fi off for 12 s at 63 %: back by itself about 7 s after the Wi-Fi was on, carried on at 64 %, equal checksum. Speed 1 to 1.8 MB/s;
+  plain TCP to the same tablet gave 2.0. **Found:** the accessibility step ended on a general Samsung page without a word where to go on, the app said "phone" on a tablet, and a press on
+  Beacon's own screens did nothing without a word (all three repaired). In the first minute pictures waited up to 780 ms before they were sent, later 0 to 62 ms: open.
+  **Not shown:** waking by push over Wi-Fi (the lab's line went through the USB cable, which Android's deep sleep leaves alone), files from the tablet, copied text, unlocking,
+  mobile data, Connect without asking.
 - **December 30, lab laptop (Windows 11 Home, Intel graphics, 2736 by 1824 at 200 %) with the released `5df3c71f`:** a folder of 400 files and 319 MB to the virtual PC
   through the relay, every checksum equal, about 6.5 MB/s. 1 GB back with the network cut for 45 s in the middle: it waited, went on by itself about 25 s after the
   network was back, equal checksum. Clipboard text both ways exact, with ü, ß, ✓ and Japanese. Sound arrives, also with the laptop muted. Check named two things, both true in Windows. The

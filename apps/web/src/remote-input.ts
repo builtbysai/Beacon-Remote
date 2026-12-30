@@ -1625,6 +1625,15 @@ export function attachRemoteInput(
           reply !== null &&
           typeof reply === "object" &&
           "type" in reply &&
+          reply.type === "own_screen"
+        ) {
+          onNotice("Beacon's own screens answer only to a hand on the device.");
+          return;
+        }
+        if (
+          reply !== null &&
+          typeof reply === "object" &&
+          "type" in reply &&
           reply.type === "lock"
         ) {
           const locked = (reply as { locked?: unknown }).locked;

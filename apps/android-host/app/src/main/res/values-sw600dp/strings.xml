@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_description">Lets the person connected see, touch and type on this tablet. With Connect without asking on, your account can also unlock it without a prompt. Pause and Stop stay in the notification. Turn this off to stop remote control.</string>
+</resources>

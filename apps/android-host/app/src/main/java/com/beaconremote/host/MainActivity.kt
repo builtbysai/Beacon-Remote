@@ -420,7 +420,7 @@ class MainActivity : Activity() {
 
     private fun renderPairing() {
         root.addView(Character(this, Character.Tone.BLUE, Character.Mood.WAVE), LinearLayout.LayoutParams(dp(84), dp(88)).apply { topMargin = dp(12); bottomMargin = dp(4) })
-        root.addView(HostUi.headline(this, "Pair this phone."))
+        root.addView(HostUi.headline(this, "Pair this ${HostUi.thing(this)}."))
         root.addView(HostUi.text(this, "On the website, choose Add a device. Scan its QR code or paste the code.", 15f, false, true).apply { setPadding(0, dp(4), 0, dp(14)) })
         root.addView(HostUi.button(this, "Scan the QR code", true).apply { tag = "pair-scan"; setOnClickListener { scanPairingQr() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -469,7 +469,7 @@ class MainActivity : Activity() {
         // One choice up front, so setup is the same few taps whether or not this phone should be reachable unattended.
         val (autoRow, autoSwitch) = HostUi.switchRow(
             this, "Connect without asking",
-            UNATTENDED_SUMMARY + " It turns on once setup is done. You can change it later.",
+            unattendedSummary + " It turns on once setup is done. You can change it later.",
             "pair-unattended", true,
         )
         root.addView(autoRow.apply { setPadding(0, dp(14), 0, 0) })
@@ -517,7 +517,7 @@ class MainActivity : Activity() {
         code.setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_DONE) { pair.performClick(); true } else false }
         root.addView(pair, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) })
         root.addView(message)
-        root.addView(HostUi.link(this, "Show a code on this phone instead").apply {
+        root.addView(HostUi.link(this, "Show a code on this ${HostUi.thing(this)} instead").apply {
             tag = "pair-show-code"
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPadding(0, dp(18), 0, 0)
@@ -596,7 +596,7 @@ class MainActivity : Activity() {
         root.addView(overviewRow("Connect without asking", accessSummary()) { selectPage("access") }.also { (it.layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(16) })
         root.addView(overviewRow("Clipboard", clipboardName(identity.clipboardMode)) { selectPage("privacy") })
         root.addView(overviewRow("Copy text", "From a screenshot or photo") { startActivity(Intent(this, ReadTextActivity::class.java)) })
-        root.addView(overviewRow("Phone setup", if (left == 0) "Ready: all ${steps.size} steps done" else "${steps.size - left} of ${steps.size} done · ${stepsLeft(left)}") { selectPage("access") })
+        root.addView(overviewRow("Setup", if (left == 0) "Ready: all ${steps.size} steps done" else "${steps.size - left} of ${steps.size} done · ${stepsLeft(left)}") { selectPage("access") })
     }
 
     private fun stepsLeft(count: Int) = if (count == 1) "1 step left" else "$count steps left"
@@ -647,7 +647,7 @@ class MainActivity : Activity() {
             paused -> "The viewer sees no updates."
             sharing && !HostState.watched -> "Nobody sees your screen now."
             sharing -> if (HostState.controlling) "The viewer can see, touch and type." else "The viewer can see your screen."
-            removed -> "Pair this phone again to use it."
+            removed -> "Pair this ${HostUi.thing(this)} again to use it."
             offline -> "Not accepting connections."
             unattended -> "Your account connects without asking. Anyone else needs your approval."
             else -> "You approve each request here."
@@ -776,11 +776,11 @@ class MainActivity : Activity() {
     }
 
     private fun renderAccess() {
-        subhead("Access.", "Who can reach this phone")
+        subhead("Access.", "Who can reach this ${HostUi.thing(this)}")
         root.addView(HostUi.divider(this))
         val (accessRow, accessSwitch) = HostUi.switchRow(
             this, "Connect without asking",
-            UNATTENDED_SUMMARY,
+            unattendedSummary,
             "access-toggle", identity.unattended,
         )
         accessSwitch.setOnClickListener {
@@ -803,7 +803,7 @@ class MainActivity : Activity() {
         val steps = setupSteps()
         val left = steps.count { !it.done }
         val title = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(18), 0, dp(4)) }
-        title.addView(TextView(this).apply { text = "Phone setup"; textSize = 18f; typeface = HostUi.bold(context); setTextColor(color(R.color.beacon_text)); ViewCompat.setAccessibilityHeading(this, true) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        title.addView(TextView(this).apply { text = "Setup"; textSize = 18f; typeface = HostUi.bold(context); setTextColor(color(R.color.beacon_text)); ViewCompat.setAccessibilityHeading(this, true) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         title.addView(TextView(this).apply {
             text = if (left == 0) "All ${steps.size} done" else "${steps.size - left} of ${steps.size} done"
             textSize = 14f
@@ -906,7 +906,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             tag = "phone-sound"
             setPadding(0, dp(14), 0, dp(16))
-            addView(HostUi.text(this@MainActivity, "Phone sound", 18f, true).apply { setPadding(0, 0, 0, dp(4)) })
+            addView(HostUi.text(this@MainActivity, "Sound", 18f, true).apply { setPadding(0, 0, 0, dp(4)) })
             addView(HostUi.text(this@MainActivity, phoneSoundWords(), 14f, false, true).apply { setPadding(0, 0, dp(24), 0) })
             if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 addView(HostUi.link(this@MainActivity, "Allow sound").apply {
@@ -933,7 +933,7 @@ class MainActivity : Activity() {
         root.addView(micRow)
         root.addView(HostUi.divider(this))
         val (talkRow, talkSwitch) = HostUi.switchRow(
-            this, "Talk through this phone",
+            this, "Talk through this ${HostUi.thing(this)}",
             "Trusted viewers can talk through the speaker while it’s unlocked.",
             "talk-toggle", identity.talkIn,
         )
@@ -947,7 +947,7 @@ class MainActivity : Activity() {
             val on = CrashReports.enabled(this)
             val (crashRow, crashSwitch) = HostUi.switchRow(
                 this, "Crash reports",
-                "If the app fails, tell Google where in the code, with the phone’s model. Never your screen, files or names.",
+                "If the app fails, tell Google where in the code, with the ${HostUi.thing(this)}’s model. Never your screen, files or names.",
                 "crash-toggle", on,
             )
             crashSwitch.setOnClickListener { CrashReports.set(this, !on); render() }
@@ -978,7 +978,7 @@ class MainActivity : Activity() {
         Build.VERSION.SDK_INT < 29 -> "Needs Android 10 or later."
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
             "Needs Android’s audio permission. Some apps block it."
-        else -> "What the phone plays, not the microphone. Some apps block it." +
+        else -> "What this ${HostUi.thing(this)} plays, not the microphone. Some apps block it." +
             if (identity.unattended && !StandingScreen.active) " Without asking, it is sent only while smooth video is on." else ""
     }
 
@@ -1029,7 +1029,7 @@ class MainActivity : Activity() {
     private fun confirmRemove() {
         HostUi.sheet(this) { panel, close ->
             panel.addView(Character(this, Character.toneFor(identity.machineId), Character.Mood.LOCKED), LinearLayout.LayoutParams(dp(64), dp(66)).apply { bottomMargin = dp(6) })
-            panel.addView(HostUi.headline(this, "Remove this phone?", 28f))
+            panel.addView(HostUi.headline(this, "Remove this ${HostUi.thing(this)}?", 28f))
             panel.addView(HostUi.text(this, "It stops sharing and leaves your device list.", 15f, false, true).apply { setPadding(0, dp(8), 0, dp(18)) })
             val buttons = LinearLayout(this)
             buttons.addView(HostUi.button(this, "Cancel").apply { setOnClickListener { close() } }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
@@ -1095,6 +1095,8 @@ class MainActivity : Activity() {
 
     private class SetupStep(val title: String, val button: String, val done: Boolean, val why: String, val hint: String? = null, val action: () -> Unit)
 
+    private val unattendedSummary get() = "Your account can see, control and unlock this ${HostUi.thing(this)} without asking. Pause and Stop stay on screen."
+
     /** The few things this phone needs, in the order that works. Each one is a single action. */
     private fun setupSteps(): List<SetupStep> {
         val list = ArrayList<SetupStep>()
@@ -1106,7 +1108,9 @@ class MainActivity : Activity() {
             list += SetupStep(
                 "Beacon accessibility enabled", "Turn on accessibility", ControlService.enabled(this) && ControlService.instance != null,
                 "Lets a connected viewer touch and type.",
-                hint = "Restricted? Open App info, tap ⋮, then Allow restricted settings.",
+                // Samsung opens its general page, and only Android itself may open the one of this app.
+                hint = (if (Build.MANUFACTURER.equals("samsung", true)) "Tap Installed apps, then Beacon Remote control.\n" else "") +
+                    "Restricted? Open App info, tap ⋮, then Allow restricted settings.",
             ) { openAccessibilityPage() }
         }
         val power = getSystemService(android.os.PowerManager::class.java)
@@ -1284,7 +1288,6 @@ class MainActivity : Activity() {
         private val pairing = AtomicBoolean(false)
         private const val REQUEST_FAST = 21
         /** The one combined unattended setting, said the same way on pairing and on Access (review R14). */
-        private const val UNATTENDED_SUMMARY = "Your account can see, control and unlock this phone without asking. Pause and Stop stay on screen."
         @Volatile private var pairingNotice: String? = null
         /** The server this phone was removed from: pairing it again starts there. */
         @Volatile private var pairServer: String? = null

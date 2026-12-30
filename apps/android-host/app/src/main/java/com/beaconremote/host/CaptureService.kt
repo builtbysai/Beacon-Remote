@@ -176,7 +176,7 @@ class CaptureService : Service() {
 
     private class PromptWords(val title: String, val text: String, val allow: String)
     private fun promptWords(scope: LivePermission) = when (scope) {
-        LivePermission.CONTROL -> PromptWords("Let them control this phone?", "Touch and type, until they disconnect.", "Allow control")
+        LivePermission.CONTROL -> PromptWords("Let them control this ${HostUi.thing(this)}?", "Touch and type, until they disconnect.", "Allow control")
         LivePermission.RECORDING -> PromptWords("Let them record the screen?", "The video is saved on their device.", "Allow recording")
         LivePermission.FILES -> PromptWords("Let them send files?", "They go to Downloads/Beacon Remote.", "Allow files")
         LivePermission.UI_TREE -> PromptWords("Let them read screen text?", "Buttons and labels, never what you type.", "Allow reading")

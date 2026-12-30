@@ -107,7 +107,7 @@ class TunnelService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_beacon)
             .setContentTitle(if (ports.isEmpty()) "Opening a tunnel" else "Tunnel open")
-            .setContentText(if (ports.isEmpty()) "Waiting for the page." else ports.joinToString(prefix = "On this phone: ") { "127.0.0.1:$it" })
+            .setContentText(if (ports.isEmpty()) "Waiting for the page." else ports.joinToString(prefix = "On this ${HostUi.thing(this)}: ") { "127.0.0.1:$it" })
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(0, "Close", close)
