@@ -37,6 +37,9 @@ pub(crate) type PointerUpdate = Option<(signin_pixels::CursorImage, Vec<u8>)>;
 static CURSOR_UPDATE: std::sync::Mutex<Option<PointerUpdate>> = std::sync::Mutex::new(None);
 /// What was last published (visible, shape generation, local), so a change is sent once.
 static CURSOR_PUBLISHED: std::sync::Mutex<Option<(bool, u64, bool)>> = std::sync::Mutex::new(None);
+/// The monitor whose pointer the viewer drew last, or 0. The same screen opened again starts from that: otherwise its
+/// first picture would be one for the processor, and a size only the graphics card can make would be given up for it.
+static VIEWER_DRAWS_ON: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 /// The largest pointer PNG sent: with its message around it, it stays under the connection's 4096-byte limit.
 const POINTER_PNG_MAX: usize = 2600;
 /// How long one monitor's capture waits for Windows' next frame before the video loop takes another turn (to check
@@ -147,6 +150,7 @@ pub(crate) fn waits_for_frames() -> bool {
 }
 pub(crate) fn set_local_cursor(on: bool) {
     LOCAL_CURSOR.store(on, std::sync::atomic::Ordering::Release);
+    VIEWER_DRAWS_ON.store(0, std::sync::atomic::Ordering::Release);
     if let Ok(mut published) = CURSOR_PUBLISHED.lock() {
         *published = None;
     }
@@ -791,6 +795,8 @@ impl SignInCapture {
             raw_height,
             raw_width.checked_mul(4).ok_or("Invalid sign-in width")?,
         )?;
+        let viewer_cursor =
+            VIEWER_DRAWS_ON.load(std::sync::atomic::Ordering::Acquire) == desc.Monitor.0 as isize;
         Ok(Device {
             device,
             context,
@@ -801,7 +807,7 @@ impl SignInCapture {
             raw_width,
             raw_height,
             cursor: Cursor::default(),
-            viewer_cursor: false,
+            viewer_cursor,
             staging: None,
             pending: None,
             converter: None,
@@ -817,19 +823,7 @@ impl SignInCapture {
     /// Opens the screen again so the next picture is a whole one, even if nothing on it changes (the encoder was
     /// replaced at another size and has nothing to start from).
     pub fn refresh(&mut self) -> Result<(), HostError> {
-        let before = self
-            .inner
-            .as_ref()
-            .map(|inner| (inner.desc.Monitor.0 as isize, inner.viewer_cursor));
-        self.open_current().inspect_err(|_| self.scope.stop())?;
-        // The same screen, so the pointer is drawn where it was before. Without this the first picture would be one
-        // for the processor, and a size only the graphics card can make would be given up for it.
-        if let (Some(inner), Some((monitor, viewer_cursor))) = (self.inner.as_mut(), before) {
-            if inner.desc.Monitor.0 as isize == monitor {
-                inner.viewer_cursor = viewer_cursor;
-            }
-        }
-        Ok(())
+        self.open_current().inspect_err(|_| self.scope.stop())
     }
     /// Lets go of the screen while nobody looks at the picture. Any other end of a capture ends the connection too.
     pub(crate) fn rest(mut self) {
@@ -1064,6 +1058,14 @@ impl SignInCapture {
                     }
                     *published = Some(key);
                     inner.viewer_cursor = drawn_by_viewer;
+                    VIEWER_DRAWS_ON.store(
+                        if drawn_by_viewer {
+                            inner.desc.Monitor.0 as isize
+                        } else {
+                            0
+                        },
+                        std::sync::atomic::Ordering::Release,
+                    );
                 } else {
                     drawn_by_viewer = inner.viewer_cursor;
                 }

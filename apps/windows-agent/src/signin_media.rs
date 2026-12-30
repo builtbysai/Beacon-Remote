@@ -169,6 +169,8 @@ fn encode_size(source: Option<(u32, u32)>, native: bool, shown: Option<(u32, u32
 const SMALLEST_SIDE: u32 = 480;
 /// The space the viewer has for the picture (width << 32 | height), or 0 while it has not said so.
 static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Whether the graphics card converted the last picture of this connection, for when the capture starts again.
+static CONVERTED: AtomicBool = AtomicBool::new(false);
 pub(crate) fn picture_space(space: Option<(u32, u32)>) {
     let packed = space.map_or(0, |(w, h)| (u64::from(w) << 32) | u64::from(h));
     SHOWN.store(packed, Ordering::Release);
@@ -766,7 +768,11 @@ fn video(
         // sooner); a connection that is already on the owner's desktop starts smooth rather than reopening at once.
         let desktop = on_owner_desktop(&scope);
         let (fps, bitrate, _) = tier(desktop);
-        let mut size = encode_size(capture.frame_size(), desktop, None);
+        let mut size = encode_size(
+            capture.frame_size(),
+            desktop,
+            shown().filter(|_| CONVERTED.load(Ordering::Acquire)),
+        );
         let mut retired_encoder = None;
         let opened = match ready.take() {
             Some((encoder, at)) if size == (WIDTH, HEIGHT) && at == fps => Ok(encoder),
@@ -858,7 +864,7 @@ fn frames(
     let mut source = capture.frame_size();
     // Whether the graphics card converted the last picture (also when it is read back for the encoder): only there it
     // can be made smaller without harm.
-    let mut card = false;
+    let mut card = CONVERTED.load(Ordering::Acquire);
     let mut index = 0u64;
     // Only once in a connection: a new encoder begins `index` again.
     let mut first = true;
@@ -1025,6 +1031,7 @@ fn frames(
             // the encoder follows it. The fresh encoder starts with a keyframe.
             // (A picture converted on the card has the encoder's size already.)
             card = frame.nv12;
+            CONVERTED.store(card, Ordering::Release);
             if !frame.nv12 {
                 source = Some((frame.image.width, frame.image.height));
             }
@@ -1781,6 +1788,7 @@ async fn peer(
             // Every viewer says for itself whether it wants less.
             want_less_data(false);
             picture_space(None);
+            CONVERTED.store(false,Ordering::Release);
             let mut relays=Vec::<(String,u16)>::new();
             let mut route=None::<bool>;
             let mut relay_rate=None::<RelayRate>;
