@@ -37,6 +37,8 @@ const NETWORK_AWAY_MS = 8_000;
 type Callbacks = {
   /** The key the server lists for this computer; the offer is checked against it and the remembered one (ADR 0061). */
   identityKey: string | undefined;
+  /** Runs before the place is asked for: another device of this person gives it up first (ADR 0120). */
+  makeRoom?: () => Promise<void>;
   /** What the check said. Anything but a verified computer also ends the connection with "identity". */
   identity: (verdict: IdentityVerdict) => void;
   status: (message: string) => void;
@@ -194,6 +196,7 @@ export class SignInConnection {
     ports = defaults(),
   ): Promise<SignInConnection> {
     const current: { connection?: SignInConnection } = {};
+    await callbacks.makeRoom?.();
     const lease = await ports.reserve(
       machine,
       (reason) => current.connection?.end(reason, "lease"),
@@ -214,6 +217,9 @@ export class SignInConnection {
       lease.stop();
       throw new Error("Could not open Windows sign-in");
     }
+  }
+  get leaseId() {
+    return this.lease.grant.id;
   }
   private live() {
     return !this.ended && this.lease.live();

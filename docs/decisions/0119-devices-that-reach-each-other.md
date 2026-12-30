@@ -1,6 +1,6 @@
 # 0119: Devices that reach each other
 
-Status: proposed December 29, 2026. Not built. One design for U2 (a file straight from one computer to another) and G1 (at home without the
+Status: proposed December 29, 2026. U2 is built for Windows and in test (see "As built"); G1 is not built. One design for U2 (a file straight from one computer to another) and G1 (at home without the
 internet), because both need the same new part. U2 may be built from it. G1 goes to an independent security review before any code.
 
 ## Problem
@@ -90,6 +90,21 @@ activity: time and device, nothing else.
 2. U2 on Windows: order, setting, one file; then folders, then Linux and Android.
 3. By hand: 1 GB with a cut and a restart of either side, a full disk, the same name, Cancel, a removed computer, a removed browser, the page closed.
 4. G1 only after the review: pass, call, TLS, then the viewer in the apps.
+
+## As built (U2, Windows)
+
+- **One connection at a time is enough.** The page asks each computer it opens for its key and keeps it in that browser. The owner orders the copy at the
+  computer that has the file. The other computer's half waits in the browser, for a day at most, until that computer is opened: in a second window
+  at once, on a phone the next time. So nobody has to keep two connections open.
+- **Where it arrives.** In Downloads › Beacon Remote, where every sent file goes. Choosing another folder is open.
+- **Who may order.** Only the owner's own account. Sending needs the shared folder; receiving needs file access.
+- **A browser that is removed on the site** stops being able to order at once. A copy it had already ordered goes on, for a day at most: the computer
+  isn't told of the removal. "Stop copies", switching copies off, and switching off "without asking" at the computer end it at once.
+- **After Stop at one side** while the other isn't reachable, the other one waits until it is told or its day is over.
+- **A whole folder** collects in a hidden folder and appears under its name when all of it is there. A cut or a restart goes on at the file it was at. Links are left
+  out; the most is 100,000 files, 32 levels deep, 2 GB for one file. Dates are kept.
+- **The end is told** on the bell and, where alerts are on, on the phone. The page says when a copy goes over the relay.
+- Not yet: Linux, Android, another target folder.
 
 ## Questions for the review
 

@@ -17,6 +17,8 @@ const CATEGORIES: Partial<Record<NoticeKind, Category>> = {
   "computer-offline": "devices",
   "computer-online": "devices",
   "drive-low": "devices",
+  "copy-finished": "devices",
+  "copy-stopped": "devices",
   "helper-connected": "people",
   "helper-removed": "people",
 };

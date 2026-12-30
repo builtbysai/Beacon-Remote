@@ -57,6 +57,7 @@ pub mod drive_transport {
         _: Authority,
         _: Arc<AtomicU8>,
         _: GrantSlot,
+        _: bool,
     ) -> JoinHandle<()> {
         refuse(channel)
     }

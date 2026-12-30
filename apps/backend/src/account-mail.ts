@@ -166,6 +166,18 @@ export const NOTICES = {
     note: "Free up some space on it.",
     silent: true,
   },
+  "copy-finished": {
+    title: "Copy finished.",
+    subject: "A copy between your devices finished",
+    note: "The file is in Downloads › Beacon Remote.",
+    silent: true,
+  },
+  "copy-stopped": {
+    title: "Copy stopped.",
+    subject: "A copy between your devices stopped",
+    note: "Files on either device says why.",
+    silent: true,
+  },
 } as const satisfies Record<
   string,
   {

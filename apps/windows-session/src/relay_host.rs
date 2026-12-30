@@ -186,6 +186,7 @@ where
             authority(),
             extras.clone(),
             drive_slot.clone(),
+            true, // The owner's own connection.
         ),
         crate::print_transport::start(
             lanes[LANE_PRINT].clone(),

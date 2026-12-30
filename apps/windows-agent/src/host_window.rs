@@ -92,6 +92,8 @@ const ONLINE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 const TRAY_QUIT: usize = 203;
 const TRAY_LOCK_ON_END: usize = 204;
 const TRAY_HOME_ONLY: usize = 205;
+const TRAY_COPIES: usize = 206;
+const TRAY_STOP_COPIES: usize = 207;
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 // Static text controls, identified so each can take its colour from the design.
 const H_HEADING: i32 = 301;
@@ -689,6 +691,7 @@ impl State {
             files: choice > 0 && self.access.files,
             lock_on_end: self.access.lock_on_end,
             home_only: self.access.home_only,
+            copies: self.access.copies,
         };
         text(self.status, "Updating trusted access…");
         let handle = thread::spawn(move || {
@@ -1761,7 +1764,12 @@ impl State {
         if self.closing && self.worker.is_none() && self.unattended_job.is_none() {
             DestroyWindow(window);
         } else if self.tray {
-            let status = format!("Beacon Remote · {}", read(self.status));
+            let copying = match beacon_remote_agent::copies::going() {
+                0 => String::new(),
+                1 => " · Copying 1 file".to_owned(),
+                many => format!(" · Copying {many} files"),
+            };
+            let status = format!("Beacon Remote · {}{copying}", read(self.status));
             if self.tray_status != status {
                 Shell_NotifyIconW(NIM_MODIFY, &tray_data(window, &status));
                 self.tray_status = status;
@@ -2272,6 +2280,13 @@ unsafe extern "system" fn procedure(
                         (*state).access = beacon_remote_agent::local_access();
                     }
                 }
+                TRAY_COPIES => {
+                    let on = !beacon_remote_agent::local_access().copies;
+                    if beacon_remote_agent::set_copies(on).is_ok() {
+                        (*state).access = beacon_remote_agent::local_access();
+                    }
+                }
+                TRAY_STOP_COPIES => beacon_remote_agent::copies::stop_all(),
                 TRAY_HOME_ONLY
                     if (*state).unattended_job.is_none()
                         && (*state).access_job.is_none()
@@ -2357,6 +2372,30 @@ unsafe extern "system" fn procedure(
                             TRAY_HOME_ONLY,
                             wide("Connections from this network only").as_ptr(),
                         );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING
+                                | if (*state).access.copies {
+                                    MF_CHECKED
+                                } else {
+                                    0
+                                },
+                            TRAY_COPIES,
+                            wide("Copies between my devices").as_ptr(),
+                        );
+                        let going = beacon_remote_agent::copies::going();
+                        if going > 0 {
+                            AppendMenuW(
+                                menu,
+                                MF_STRING,
+                                TRAY_STOP_COPIES,
+                                wide(&match going {
+                                    1 => "Stop 1 copy".to_owned(),
+                                    many => format!("Stop {many} copies"),
+                                })
+                                .as_ptr(),
+                            );
+                        }
                     }
                     if (*state).paired {
                         let available = (*state).unattended_job.is_none()

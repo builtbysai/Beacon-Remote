@@ -26,7 +26,11 @@ import {
 } from "./peer-trust.js";
 import { useCoversPage } from "./covers-page.js";
 import { api, ApiError } from "./api.js";
-import { type Machine, signinAuthorityState } from "@beacon-remote/protocol";
+import {
+  type Machine,
+  signinAuthorityState,
+  type ViewerPlace,
+} from "@beacon-remote/protocol";
 import {
   handoffDesktop,
   cancelSignInHandoff,
@@ -73,6 +77,7 @@ import {
   type PermissionRequestView,
 } from "./permission-requests.js";
 import { PrintClient, PrintRefused } from "./print-client.js";
+import { useDeviceCopies } from "./device-copies.js";
 import { DriveClient } from "./drive-client.js";
 import type { CheckClient } from "./check-client.js";
 import { CheckPanel } from "./CheckPanel.js";
@@ -112,6 +117,7 @@ export function SignInView({
   onDesktop,
   onSignedIn,
   startWith,
+  goOn,
   minimized = false,
   onMinimize,
   onState,
@@ -132,6 +138,8 @@ export function SignInView({
   onSignedIn?: () => void;
   /** Open a terminal (ADR 0080) or the files (ADR 0104) instead of the picture once Windows is signed in. */
   startWith?: "terminal" | "files" | "check";
+  /** ADR 0120: ends the connection another device of this person has, and opens the same tool and display. */
+  goOn?: ViewerPlace;
   /** Out of sight while the person does something else; the connection goes on. */
   minimized?: boolean;
   onMinimize?: () => void;
@@ -154,6 +162,9 @@ export function SignInView({
   // Why the computer said it is ending the connection, if it did.
   const endedReason = useRef<string | null>(null);
   const [removed, setRemoved] = useState(false);
+  // Open on another device now: this page comes back only when the person asks.
+  const goingOn = useRef(goOn !== undefined);
+  const [movedAway, setMovedAway] = useState(false);
   // It ended because nothing got through, not because somebody ended it.
   const [unreached, setUnreached] = useState(false);
   /** Whether this page ever had a picture: an end before that is a failed start, not a loss. */
@@ -338,7 +349,15 @@ export function SignInView({
   const [driveReady, setDriveReady] = useState(false);
   // Everything copied, both ways, one file at a time. It waits while the connection is away and then carries on.
   const { queue, jobs } = useFileQueue();
-  const [filesOpen, setFilesOpen] = useState(startWith === "files");
+  const [filesOpen, setFilesOpen] = useState(
+    startWith === "files" || goOn?.tool === "picture-files",
+  );
+  const copies = useDeviceCopies(
+    () => drive.current,
+    driveReady,
+    name,
+    filesOpen,
+  );
   // ADR 0104: only the files, and no picture until the person asks for the desktop.
   const [filesAlone, setFilesAlone] = useState(startWith === "files");
   const sendDropped = (data: DataTransfer) => {
@@ -990,6 +1009,15 @@ export function SignInView({
         .catch(() => null);
       if (!current || !state?.success) return;
       oneConnection.current = state.data.continuity === true;
+      if (state.data.elsewhere && !goingOn.current) {
+        connection.current?.stop();
+        setInput(false);
+        setPicture(false);
+        setEnded(true);
+        setMovedAway(true);
+        setStatus("Open on another device now.");
+        return;
+      }
       if (state.data.state !== "other-user") return;
       endedReason.current = "another-user";
       connection.current?.stop();
@@ -1135,6 +1163,12 @@ export function SignInView({
           setStatus("Access to this computer was removed.");
           return;
         }
+        if (now?.success && now.data.elsewhere) {
+          setEnded(true);
+          setMovedAway(true);
+          setStatus("Open on another device now.");
+          return;
+        }
         if (now?.success && now.data.ownerFirst) {
           setEnded(true);
           setStatus("The owner connected.");
@@ -1152,6 +1186,14 @@ export function SignInView({
     void SignInConnection.start(
       machineId,
       {
+        makeRoom: async () => {
+          if (!goingOn.current) return;
+          await api(`machines/${machineId}/signin-go-on`, {}, abort.signal);
+          const either = AbortSignal.any([signal, abort.signal]);
+          if (!(await wakeSignIn(machineId, either, 25_000, 25_000)))
+            throw new Error("The computer did not answer");
+          goingOn.current = false;
+        },
         identityKey: listedKey.current,
         pictureBehind: () => beginsBehind.current,
         identity: (verdict) => {
@@ -1259,9 +1301,10 @@ export function SignInView({
                 pushedImage: (png) => {
                   lastPushed.current = `image:${png.size}`;
                   if (navigator.clipboard)
-                    void writeLocalClipboard({ text: "", image: png }).catch(
-                      () => {},
-                    );
+                    void writeLocalClipboard({
+                      text: "",
+                      image: png,
+                    }).catch(() => {});
                 },
                 pushed: (text, _truncated, html) => {
                   // Remember it, so coming back to the page does not send the same text straight back.
@@ -1508,6 +1551,12 @@ export function SignInView({
     setEnded(false);
     setUnreached(false);
     setStatus("Connecting…");
+    if (movedAway) {
+      setMovedAway(false);
+      goingOn.current = true;
+      setAttempt((value) => value + 1);
+      return;
+    }
     // The computer lets go of a connection that ended: get it ready first, as the first Connect does.
     void wakeSignIn(machineId, signal, 25_000, 8000).then((ready) => {
       if (signal.aborted) return;
@@ -1520,6 +1569,27 @@ export function SignInView({
       setStatus("The computer did not answer. Try again in a moment.");
     });
   };
+  // ADR 0120: the names of the open tool and display, for this person's other devices.
+  const tool = checkInFront
+    ? "check"
+    : terminalInFront
+      ? "terminal"
+      : filesInFront
+        ? "files"
+        : filesOpen
+          ? "picture-files"
+          : "picture";
+  const display = monitors.all ? "all" : monitors.index;
+  useEffect(() => {
+    const lease = connection.current?.leaseId;
+    if (!shown || ended || !lease) return;
+    const timer = setTimeout(() => {
+      void api(`signin/leases/${lease}/place`, { tool, display }).catch(
+        () => {},
+      );
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [shown, ended, attempt, tool, display]);
   const said = useBrief(status, shown);
   // What is wrong with the line, looked at all along; said once for each trouble, and kept under Details.
   const lessDataFix = lessDataOffered && !lessData;
@@ -2191,7 +2261,7 @@ export function SignInView({
                 identity?.state !== "changed" &&
                 !signal.aborted && (
                   <button type="button" onClick={again}>
-                    Connect again
+                    {movedAway ? "Go on here" : "Connect again"}
                   </button>
                 )}
             </div>
@@ -2280,6 +2350,7 @@ export function SignInView({
             }
             queue={queue}
             jobs={jobs}
+            copies={copies}
             onClose={() => setFilesOpen(false)}
           />
         )}

@@ -5,7 +5,7 @@
 //! finished file is marked as coming from the internet so Windows warns before it is run.
 #[path = "partial_name.rs"]
 mod partial_name;
-use partial_name::is_partial;
+pub(crate) use partial_name::is_partial;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -76,7 +76,7 @@ pub fn safe_name(proposed: &str) -> Option<String> {
 }
 
 /// The partial file that goes with a final name.
-fn part_of(target: &Path) -> PathBuf {
+pub(crate) fn part_of(target: &Path) -> PathBuf {
     let digest = Sha256::digest(target.file_name().unwrap_or_default().as_encoded_bytes());
     target.with_file_name(format!("BeaconRemote-part-{}.beaconpart", hex(&digest)))
 }
@@ -111,6 +111,8 @@ pub struct Incoming {
     done: bool,
     // Kept for a reconnecting viewer instead of being deleted (see `park`).
     parked: bool,
+    // When it was last changed at the sender, if that is to be kept.
+    modified: Option<u64>,
     // What identifies it for a later offer of the same file: where, the safe name, the announced size.
     key: (PathBuf, String, u64),
 }
@@ -150,9 +152,8 @@ fn when_free(limit: Duration, mut change: impl FnMut() -> io::Result<()>) -> io:
 
 /// What this user may still write in `folder`, or None if the system does not say.
 #[cfg(windows)]
-fn free_space(folder: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
+    let wide = wide_path(folder);
     let mut free = 0u64;
     unsafe {
         windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
@@ -167,18 +168,40 @@ fn free_space(folder: &Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn free_space(folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     let disk = rustix::fs::statvfs(folder).ok()?;
     disk.f_bavail.checked_mul(disk.f_frsize)
 }
 
+/// A path the way Windows' own calls take it, NUL-terminated. Over 260 characters they need the long form, which the
+/// standard library uses by itself.
+#[cfg(windows)]
+pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.len() >= 240 {
+        let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let text: Vec<u16> = whole.as_os_str().encode_wide().collect();
+        let starts = |with: &str| text.starts_with(&with.encode_utf16().collect::<Vec<_>>());
+        wide = if starts(r"\\?\") || starts(r"\\.\") {
+            text
+        } else if starts(r"\\") {
+            r"\\?\UNC"
+                .encode_utf16()
+                .chain(text[1..].iter().copied())
+                .collect()
+        } else {
+            r"\\?\".encode_utf16().chain(text).collect()
+        };
+    }
+    wide.push(0);
+    wide
+}
+
 /// Renames without ever replacing a file that is already there (`fs::rename` would).
 #[cfg(windows)]
-fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide =
-        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
-    let (from, to) = (wide(from), wide(to));
+pub(crate) fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide_path(from), wide_path(to));
     unsafe {
         windows::Win32::Storage::FileSystem::MoveFileExW(
             windows::core::PCWSTR(from.as_ptr()),
@@ -190,7 +213,7 @@ fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{renameat_with, RenameFlags, CWD};
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
         // Some disks (FAT, network folders) cannot do it in one step; a second name for the file cannot replace one.
@@ -209,6 +232,12 @@ pub fn discard_parked() {
             let _ = fs::remove_file(entry.part);
         }
     }
+}
+
+/// Deletes what a copy between two computers left in `folder`, by the copy's number.
+pub fn discard_copy(folder: &Path, copy: &str) {
+    let _ = fs::remove_file(part_of(&folder.join(copy)));
+    crate::copy_folder::discard(folder, copy);
 }
 
 /// Deletes the interrupted copy of one file, when the viewer would rather start it again.
@@ -255,14 +284,22 @@ pub fn sweep_stale(folder: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let old = entry
-            .metadata()
+        let metadata = entry.metadata();
+        let folder = metadata.as_ref().is_ok_and(|metadata| {
+            metadata.is_dir() && !beacon_remote_session::drive_map::is_reparse(metadata)
+        });
+        let old = metadata
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| modified.elapsed().ok())
             .is_some_and(|age| age > std::time::Duration::from_secs(24 * 3600));
         if old && entry.file_name().to_str().is_some_and(is_partial) {
-            let _ = fs::remove_file(path);
+            // A folder that was on its way from another computer.
+            let _ = if folder {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            };
         }
     }
 }
@@ -298,6 +335,7 @@ impl Incoming {
             hasher: Sha256::new(),
             done: false,
             parked: false,
+            modified: None,
             key: (folder.to_path_buf(), name, size),
         })
     }
@@ -336,6 +374,7 @@ impl Incoming {
                 hasher,
                 done: false,
                 parked: false,
+                modified: None,
                 key: key.clone(),
             })
         };
@@ -346,6 +385,88 @@ impl Incoming {
                 None
             }
         }
+    }
+
+    /// The file of a copy between two computers (ADR 0119). Its part stays when this program ends, under a name made from
+    /// the copy's own number, so that the next attempt carries on. `discard` removes it. The part lies in `parts`, the
+    /// whole file goes to `folder`, on the same disk.
+    pub fn of_copy(
+        parts: &Path,
+        folder: &Path,
+        proposed: &str,
+        size: u64,
+        copy: &str,
+    ) -> Result<Self, Refusal> {
+        if size > MAX_FILE {
+            return Err(Refusal::TooLarge);
+        }
+        let name = safe_name(proposed).ok_or(Refusal::Name)?;
+        if is_partial(&name) {
+            return Err(Refusal::Name);
+        }
+        let part = part_of(&parts.join(copy));
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&part)
+            .map_err(|_| Refusal::Disk)?;
+        let (mut written, mut hasher) = (0u64, Sha256::new());
+        let mut buffer = vec![0u8; 256 * 1024];
+        loop {
+            let count = io::Read::read(&mut file, &mut buffer).map_err(|_| Refusal::Disk)?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+            written += count as u64;
+        }
+        let mut incoming = Self {
+            part,
+            target: unique_path(folder, &name),
+            file: Some(file),
+            expected: size,
+            written,
+            hasher,
+            done: false,
+            parked: true,
+            modified: None,
+            key: (folder.to_path_buf(), name, size),
+        };
+        if written > size {
+            incoming.start_over().map_err(|_| Refusal::Disk)?;
+        }
+        // What is missing must fit.
+        if free_space(folder).is_some_and(|free| free < size - incoming.written) {
+            incoming.discard();
+            return Err(Refusal::Full);
+        }
+        Ok(incoming)
+    }
+
+    /// The file keeps the date it had at the sender.
+    pub fn dated(&mut self, modified: Option<u64>) {
+        self.modified = modified;
+    }
+
+    /// Forgets what is here and begins again, in the same part.
+    pub fn start_over(&mut self) -> io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("closed"))?;
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        self.hasher = Sha256::new();
+        self.written = 0;
+        Ok(())
+    }
+
+    /// Removes the part of a copy that will not go on.
+    pub fn discard(mut self) {
+        self.parked = false;
     }
 
     /// How much is already here and the SHA-256 of exactly those bytes, for the viewer to check against its own copy.
@@ -434,6 +555,15 @@ impl Incoming {
         })?;
         self.done = true;
         beacon_remote_session::drive_exec::mark_from_internet(&self.target);
+        if let Some(modified) = self.modified {
+            // Nice to have: a file with today's date is still the file.
+            let _ = OpenOptions::new()
+                .write(true)
+                .open(&self.target)
+                .and_then(|file| {
+                    file.set_modified(std::time::UNIX_EPOCH + Duration::from_millis(modified))
+                });
+        }
         note_received(&self.target);
         Ok(self.final_name())
     }

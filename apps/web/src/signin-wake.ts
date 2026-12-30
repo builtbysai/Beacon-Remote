@@ -61,7 +61,9 @@ export async function wakeSignIn(
       if (
         !state.data.enabled ||
         state.data.state === "other-user" ||
-        state.data.ownerFirst
+        state.data.ownerFirst ||
+        // Open on another of the person's devices (ADR 0120): only their own word changes that.
+        state.data.elsewhere
       )
         return false;
       if (

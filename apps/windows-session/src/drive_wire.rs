@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 /// Largest command message accepted. Writes carry their data in base64, so this allows a full 1 MiB transfer.
 pub const MAX_MESSAGE: usize = 2 * MAX_TRANSFER + 4096;
 
-fn segments(value: &Value) -> Option<Vec<String>> {
+pub fn segments(value: &Value) -> Option<Vec<String>> {
     let items = value.as_array()?;
     if items.len() > 32 {
         return None;
@@ -126,7 +126,7 @@ fn entry_json(entry: &Entry) -> Value {
     json!({"name": entry.name, "isDir": entry.is_dir, "size": entry.size})
 }
 
-fn refusal_name(refusal: Refusal) -> &'static str {
+pub fn refusal_name(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::UnsafePath => "unsafe-path",
         Refusal::TooDeep => "too-deep",

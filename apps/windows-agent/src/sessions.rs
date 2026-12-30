@@ -277,6 +277,7 @@ impl Helpers {
             let files_here =
                 grant["viaRelationship"].as_bool() != Some(true) && local.trusted && local.files;
             object.remove("viaRelationship");
+            object.insert("localOwn".into(), Value::Bool(own));
             object.insert("localTrusted".into(), Value::Bool(trusted_here));
             object.insert("localHomeOnly".into(), Value::Bool(crate::home_only()));
             object.insert("localFiles".into(), Value::Bool(trusted_here && files_here));

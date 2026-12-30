@@ -554,6 +554,20 @@ export type SignInContext = Pick<
   SignInReady,
   "leaseId" | "instanceId" | "consoleSessionId"
 >;
+/**
+ * ADR 0120: where the owner is on a computer, so that another of their devices opens the same. Only the name of a tool
+ * and of a display: nothing typed, copied, opened or shown.
+ */
+export const viewerPlace = z
+  .object({
+    tool: z.enum(["picture", "picture-files", "files", "terminal", "check"]),
+    display: z
+      .union([z.literal("all"), z.number().int().min(0).max(63)])
+      .optional(),
+  })
+  .strict();
+export type ViewerPlace = z.infer<typeof viewerPlace>;
+
 export const signinAuthorityState = z
   .object({
     enabled: z.boolean(),
@@ -567,5 +581,7 @@ export const signinAuthorityState = z
     continuity: z.boolean().optional(),
     // ADR 0097: for a person the owner allowed; they wait while the owner is connected.
     ownerFirst: z.boolean().optional(),
+    // ADR 0120: open on another device of the same account, or just gone on there.
+    elsewhere: z.object({ place: viewerPlace.optional() }).strict().optional(),
   })
   .strict();

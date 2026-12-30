@@ -44,6 +44,7 @@ import {
   registerErrorReports,
   serverFailure,
 } from "./error-reports.js";
+import { registerDeviceLinks } from "./device-links.js";
 import { registerDeviceRemoval } from "./device-removal.js";
 import { createRemovalSigner, registerRemovalKey } from "./removal-order.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
@@ -458,6 +459,7 @@ export async function createApp(
     sessionRequests.wake,
     sessionRequests.endMachineSessions,
   );
+  registerDeviceLinks(app, pool, config, signedByMachine, tell);
   registerDeviceRemoval(
     app,
     pool,

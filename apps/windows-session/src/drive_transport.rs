@@ -7,6 +7,7 @@ use crate::channel::Channel;
 use crate::drive_exec::{self, execute};
 use crate::drive_map::{Grant, Rights};
 use crate::drive_wire;
+use beacon_remote_session::ui_protocol::CopyAsk;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -61,16 +62,80 @@ pub fn answer(message: &[u8], flags: &AtomicU8, grant: Option<&Grant>, now: Inst
     }
 }
 
-use crate::files_transport::DRIVE_BIT;
+use crate::files_transport::{DRIVE_BIT, FILES_BIT};
+
+/// A question about copies straight to another computer (ADR 0119), or why it is refused. `None`: another command.
+/// Only the owner's own connection may ask, and only for what lies in the folder it may see.
+fn copy_ask(
+    message: &[u8],
+    flags: &AtomicU8,
+    grant: Option<&Grant>,
+    owner: bool,
+    now: Instant,
+) -> Option<Result<CopyAsk, &'static str>> {
+    if message.len() > 16 * 1024 {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(message).ok()?;
+    let op = value["op"].as_str()?;
+    if !matches!(op, "copies" | "copy" | "copy-stop") {
+        return None;
+    }
+    let ask = || {
+        if !owner {
+            return Err("not-permitted");
+        }
+        let allowed = flags.load(Ordering::Acquire);
+        let text = |name: &str| value[name].as_str().map(str::to_owned).ok_or("invalid");
+        match op {
+            "copies" => Ok(CopyAsk::List),
+            "copy-stop" => Ok(CopyAsk::Stop {
+                link: text("link")?,
+            }),
+            _ => {
+                let sends = value["sends"].as_bool().ok_or("invalid")?;
+                let path = match value.get("path") {
+                    // Where every file sent to this computer arrives.
+                    None if !sends => {
+                        if allowed & FILES_BIT == 0 {
+                            return Err("files-first");
+                        }
+                        let folder = crate::files::received_folder().ok_or("no-folder")?;
+                        std::fs::create_dir_all(&folder).map_err(|_| "no-folder")?;
+                        folder
+                    }
+                    None => return Err("invalid"),
+                    Some(_) if allowed & DRIVE_BIT == 0 => return Err("not-permitted"),
+                    Some(path) => {
+                        let path = drive_wire::segments(path).ok_or("unsafe-path")?;
+                        grant
+                            .ok_or("no-folder")?
+                            .resolve(&path, !sends, now)
+                            .map_err(drive_wire::refusal_name)?
+                    }
+                };
+                Ok(CopyAsk::Take {
+                    link: text("link")?,
+                    sends,
+                    other: text("other")?,
+                    other_key: text("otherKey")?,
+                    path,
+                })
+            }
+        }
+    };
+    Some(ask())
+}
 
 pub fn start(
     channel: Arc<dyn Channel>,
     authority: crate::input_transport::Authority,
     flags: Arc<AtomicU8>,
     slot: GrantSlot,
+    owner: bool,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let result = run(channel.clone(), &authority, &flags, &slot).await;
+        let result = run(channel.clone(), &authority, &flags, &slot, owner).await;
         let _ = tokio::time::timeout(Duration::from_millis(500), channel.close()).await;
         if result.is_err() {
             println!("Drive channel stopped: invalid message or expired authority.");
@@ -83,6 +148,7 @@ async fn run(
     authority: &crate::input_transport::Authority,
     flags: &AtomicU8,
     slot: &GrantSlot,
+    owner: bool,
 ) -> Result<(), ()> {
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     // The channel is created before the connection is up, so authority is only judged once it has opened;
@@ -109,7 +175,14 @@ async fn run(
                     // Locked: nothing is permitted until the owner's desktop is back.
                     let none = AtomicU8::new(0);
                     let flags = if authority.live() { flags } else { &none };
-                    let reply = answer(&message.data[..], flags, grant.as_ref(), Instant::now());
+                    let now = Instant::now();
+                    let reply = match copy_ask(&message.data[..], flags, grant.as_ref(), owner, now) {
+                        None => answer(&message.data[..], flags, grant.as_ref(), now),
+                        Some(Err(reason)) => json!({"type": "refused", "reason": reason}),
+                        Some(Ok(ask)) => crate::ui_bridge::copies(ask)
+                            .await
+                            .unwrap_or_else(|| json!({"type": "refused", "reason": "no-answer"})),
+                    };
                     let text = reply.to_string();
                     let mut sending = std::pin::pin!(channel.send_text(&text));
                     let since = Instant::now();
@@ -157,6 +230,46 @@ mod tests {
         assert_eq!(reply["type"], "refused");
         assert!(!root.join("new").exists());
         assert!(grant_for_chosen_folder(root.join("missing"), now).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_the_owner_orders_a_copy_and_only_within_the_folder() {
+        let root = std::env::temp_dir().join(format!("beacon-drive-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        let now = Instant::now();
+        let grant = grant_for_chosen_folder(root.clone(), now).unwrap();
+        let (on, off) = (AtomicU8::new(DRIVE_BIT), AtomicU8::new(0));
+        let copy = |sends: bool, path: Value| {
+            json!({"op": "copy", "link": "l", "sends": sends, "other": "o", "otherKey": "k", "path": path})
+                .to_string()
+        };
+        let ask = |text: &str, flags: &AtomicU8, owner| {
+            copy_ask(text.as_bytes(), flags, Some(&grant), owner, now)
+        };
+        let good = copy(true, json!(["a.txt"]));
+        assert!(matches!(
+            ask(&good, &on, true),
+            Some(Ok(CopyAsk::Take { sends: true, path, .. })) if path.ends_with("a.txt")
+        ));
+        assert_eq!(ask(&good, &on, false), Some(Err("not-permitted")));
+        assert_eq!(ask(&good, &off, true), Some(Err("not-permitted")));
+        // Into the folder every sent file goes to: only while files are allowed.
+        let receive = r#"{"op":"copy","link":"l","sends":false,"other":"o","otherKey":"k"}"#;
+        assert_eq!(ask(receive, &on, true), Some(Err("files-first")));
+        assert_eq!(ask(receive, &off, false), Some(Err("not-permitted")));
+        assert_eq!(
+            ask(&copy(true, json!(["..", "x"])), &on, true),
+            Some(Err("unsafe-path"))
+        );
+        // The folder may only be read: nothing may be put into it.
+        assert_eq!(
+            ask(&copy(false, json!([])), &on, true),
+            Some(Err("read-only"))
+        );
+        assert_eq!(ask(r#"{"op":"list","path":[]}"#, &on, true), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

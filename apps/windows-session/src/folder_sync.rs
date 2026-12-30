@@ -45,12 +45,7 @@ fn list(folder: &Path) -> Vec<Found> {
 }
 
 fn find(pattern: &Path) -> Vec<Found> {
-    let pattern: Vec<u16> = pattern
-        .as_os_str()
-        .to_string_lossy()
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    let pattern = crate::files::wide_path(pattern);
     let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
     let find = unsafe { FindFirstFileW(pattern.as_ptr(), &mut data) };
     if find.is_null() || find as isize == -1 {

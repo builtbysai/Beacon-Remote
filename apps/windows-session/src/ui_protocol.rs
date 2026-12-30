@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The longest line either side will read.
-pub const MAX_LINE: usize = 4096;
+pub const MAX_LINE: usize = 32 * 1024;
 /// The helper stops if the host has not said `alive` for this long.
 pub const LEASE_SECONDS: u64 = 5;
 
@@ -74,6 +74,24 @@ pub struct SessionState {
     pub remaining_ms: Option<u64>,
 }
 
+/// What the owner's page asks about copies straight to another computer (ADR 0119). Only the app holds the orders.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum CopyAsk {
+    /// This computer's key, whether copies are on, and the copies it knows.
+    List,
+    Take {
+        link: String,
+        sends: bool,
+        other: String,
+        other_key: String,
+        path: std::path::PathBuf,
+    },
+    Stop {
+        link: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
 pub enum ToHost {
@@ -86,6 +104,11 @@ pub enum ToHost {
     /// ADR 0112: the browser that was just allowed here proved its key.
     Known {
         control: bool,
+    },
+    /// Answered with `ToHelper::Copies` and the same number.
+    Copies {
+        id: u32,
+        ask: CopyAsk,
     },
     Ended,
 }
@@ -118,6 +141,10 @@ pub enum ToHelper {
     /// A file the person picked in the host, to offer to the viewer.
     SendFile {
         path: String,
+    },
+    Copies {
+        id: u32,
+        answer: serde_json::Value,
     },
     /// The host window is alive. Sent from its UI thread every second.
     Alive,
@@ -154,7 +181,7 @@ pub fn parse_to_host(line: &str) -> Result<ToHost, Refused> {
             state.session = clean(&state.session, 16);
             state.note = clean(&state.note, 160);
         }
-        ToHost::Withdraw { .. } | ToHost::Known { .. } | ToHost::Ended => {}
+        ToHost::Withdraw { .. } | ToHost::Known { .. } | ToHost::Copies { .. } | ToHost::Ended => {}
     }
     Ok(message)
 }

@@ -2,7 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { turnPage } from "./page-turn.js";
 import { createRoot } from "react-dom/client";
 import type { Machine } from "@beacon-remote/protocol";
-import { ALL_DISPLAYS, signinAuthorityState } from "@beacon-remote/protocol";
+import {
+  ALL_DISPLAYS,
+  signinAuthorityState,
+  type ViewerPlace,
+} from "@beacon-remote/protocol";
 import {
   opensWithAllDisplays,
   saveViewPreferences,
@@ -130,6 +134,7 @@ function App() {
     name: string;
     abort: AbortController;
     startWith?: "terminal" | "files" | "check";
+    goOn?: ViewerPlace;
     /** Somebody else's computer (ADR 0097), which is not in this account's list. */
     identityKey?: string;
     restart?: { active: boolean; abort: AbortController };
@@ -666,6 +671,7 @@ function App() {
     machine: Machine,
     endedDesktop?: string,
     startWith?: "terminal" | "files" | "check",
+    goOn?: ViewerPlace,
   ) {
     if (
       machine.revokedAt ||
@@ -686,6 +692,7 @@ function App() {
       name: machine.name,
       abort: new AbortController(),
       startWith,
+      goOn,
     };
     signInContext.current = context;
     setSignInView(context);
@@ -747,6 +754,41 @@ function App() {
     from: string;
     agreed: boolean;
   } | null>(null);
+  // ADR 0120: open on another of this person's devices; one press ends it there and goes on here.
+  const [elsewhere, setElsewhere] = useState<{
+    machine: Machine;
+    startWith: "terminal" | "files" | "check" | undefined;
+    place: ViewerPlace;
+  } | null>(null);
+  async function goOnHere() {
+    if (!elsewhere) return;
+    const { machine, startWith } = elsewhere;
+    setElsewhere(null);
+    // Where it is now; the question may have stood for a while.
+    const now = await api<unknown>(
+      `machines/${machine.id}/signin-authority`,
+      undefined,
+      AbortSignal.timeout(3000),
+    )
+      .then((raw) => signinAuthorityState.safeParse(raw))
+      .catch(() => null);
+    const place = now?.data?.elsewhere?.place ?? elsewhere.place;
+    if (place.display !== undefined)
+      saveViewPreferences(
+        machine.id,
+        place.display === "all"
+          ? { displays: "all" }
+          : { displays: "one", display: place.display },
+      );
+    const tool = place.tool;
+    openSignIn(
+      machine,
+      undefined,
+      startWith ??
+        (tool === "picture" || tool === "picture-files" ? undefined : tool),
+      place,
+    );
+  }
   function endOpen() {
     connecting.current?.abort();
     closeSignIn();
@@ -836,6 +878,14 @@ function App() {
         setError(
           `Someone else is signed in on ${machine.name}. Try again once they sign out or lock it.`,
         );
+        return;
+      }
+      if (state?.success && state.data.elsewhere) {
+        setElsewhere({
+          machine,
+          startWith,
+          place: state.data.elsewhere.place ?? { tool: "picture" },
+        });
         return;
       }
       const signedIn = state?.success && state.data.state === "signed-in";
@@ -2210,6 +2260,21 @@ function App() {
           </button>
         </Dialog>
       )}
+      {elsewhere && (
+        <Dialog
+          title={`Go on with ${elsewhere.machine.name} here?`}
+          titleId="go-on-title"
+          onClose={() => setElsewhere(null)}
+        >
+          <p>
+            It is open on another device and ends there. A terminal starts
+            again.
+          </p>
+          <button type="button" onClick={() => void goOnHere()}>
+            Go on here
+          </button>
+        </Dialog>
+      )}
       {!view && switching && (
         <section
           className="live-view switching-view"
@@ -2306,6 +2371,7 @@ function App() {
             machine={machines?.find((item) => item.id === signInView.machineId)}
             signal={signInView.abort.signal}
             startWith={signInView.startWith}
+            goOn={signInView.goOn}
             minimized={minimized}
             onState={setViewerState}
             onMinimize={() => {
