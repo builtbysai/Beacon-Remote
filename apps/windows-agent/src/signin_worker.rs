@@ -1832,6 +1832,7 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
     let mut locally_disabled = false;
     let mut cleanup_confirmed = true;
     let mut draining = None;
+    let owner = signin_endpoint::owner_of(machine)?;
     // ADR 0068: who is connected (from the last authorization), and the notice on the owner's desktop once continuing.
     let mut controller_name = String::new();
     let mut controller_is_person = false;
@@ -1870,6 +1871,12 @@ fn run_worker(arguments: &[String]) -> Result<(), HostError> {
             return Ok(());
         }
         let message = channel.receive(wait)?;
+        // "Go offline" in the app is Stop here too, so the viewer hears the same (ADR 0126).
+        if crate::offline::chosen_by(&owner) {
+            indicator
+                .stop_signal()
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         // Disable can arrive while waiting for a Probe/Authorization or during
         // the UI's controller acknowledgement. It must not look like a crash.
         locally_disabled |= observe_disable(&indicator, &scope, &mut media, &mut cleanup_confirmed);

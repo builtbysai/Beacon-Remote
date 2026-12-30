@@ -174,6 +174,9 @@ fn read_binding(machine: &str) -> Result<PublicBinding, HostError> {
     valid_owner(&binding.owner_sid)?;
     Ok(binding)
 }
+pub(crate) fn owner_of(machine: &str) -> Result<String, HostError> {
+    Ok(read_binding(machine)?.owner_sid.clone())
+}
 pub(crate) fn worker_server(machine: &str) -> Result<reqwest::Url, HostError> {
     validate_server(&read_binding(machine)?.server)
 }
@@ -2058,6 +2061,8 @@ fn run_service() -> Result<(), HostError> {
         let mut host_watch = crate::host_start::Watch::default();
         // ADR 0068: the backend lets a worker follow its console onto the owner's desktop.
         let mut continuity = false;
+        // Since when the owner has chosen "Go offline" (ADR 0126).
+        let mut offline_since: Option<Instant> = None;
         while !cancel.load(Ordering::Acquire) {
             if revoke.pending()? {
                 // A locally disabled worker may keep its Retry window while
@@ -2100,6 +2105,45 @@ fn run_service() -> Result<(), HostError> {
                 }
                 crate::pause(&cancel, Duration::from_millis(500));
                 continue;
+            }
+            // "Go offline" in the owner's app: the worker ends as with Stop, and nothing here answers the server until
+            // "Go online" or until the owner signs out. Only a removal is still asked for, as when switched off.
+            if crate::offline::chosen_by(&identity.owner_sid) {
+                let since = *offline_since.get_or_insert_with(|| {
+                    diag(machine, "the owner went offline");
+                    Instant::now()
+                });
+                WAKE_LISTEN.store(0, Ordering::Release);
+                WAKE_HEARD.store(0, Ordering::Release);
+                pending_handoff = None;
+                acknowledged = false;
+                if let Some(active) = worker.as_mut() {
+                    // Its last seconds: the viewer is told why it ends.
+                    let ended = active.probe().is_err();
+                    if active.disable_requested() {
+                        revoke.request();
+                        continue;
+                    }
+                    if ended || since.elapsed() >= Duration::from_secs(2) {
+                        worker.take();
+                    }
+                }
+                if worker.is_none() && Instant::now() >= next_removal {
+                    next_removal = Instant::now() + Duration::from_secs(60);
+                    if removal_ordered(&http, &server, machine, &key, &instance, server_key.get()) {
+                        signin_files::create(&ordered, &[], signin_files::PRIVATE_FILE)?;
+                        remove();
+                        return Ok(());
+                    }
+                }
+                crate::pause(&cancel, Duration::from_millis(250));
+                continue;
+            }
+            if offline_since.take().is_some() {
+                diag(machine, "the owner went online again");
+                worker.take();
+                next_heartbeat = Instant::now();
+                next_launch = Instant::now();
             }
             // A desktop handoff waiting for signing in to finish.
             offer_handoff(
