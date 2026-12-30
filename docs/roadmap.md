@@ -258,4 +258,3 @@ money; an AI on top of the troubleshooting rules; more for small teams; separate
   [deployment.md](deployment.md).
 - When a feature is proven or changes, change its row in [features.md](features.md). There is no second list.
 - Never type the owner's PIN or password, and never act in their Windows session.
-- `ws` is pinned to 8.23.0 in `pnpm-workspace.yaml`: 8.23.1 failed four backend WebSocket tests.
