@@ -95,6 +95,13 @@ Different setups: do not compare the numbers with each other.
   network was back, equal checksum. Clipboard text both ways exact, with ü, ß, ✓ and Japanese. Sound arrives, also with the laptop muted. Check named two things, both true in Windows. The
   terminal runs as the signed-in person. Ctrl+Alt+Delete, lock, password to desktop in 3.1 s; an administrator prompt was visible and refused with No. Update
   without questions: 22 s.
+- **December 30, the same laptop, `fde9dcb9`, 1 to 3 ms round trip:** a browser that names all its addresses took the cable 20 of 20 times, an ordinary one 12 of 12.
+  Connect to picture 2.8 s median (nine each; the PC beside it was building). Keystroke to picture at the full 2736 by 1824: 115 ms median, 143 to 152 ms p95 (two runs of 60). Of that 36 ms until the
+  laptop has drawn, 27 ms to convert and encode, the rest line and browser. A moving picture of noise: 18 to 20 a second with 56 % of one core; still screen 28 %.
+- **December 30, the same laptop, privacy, camera, health:** the cover fills the screen, keeps out of the viewer's picture, leaves Stop on top and is gone when the session ends. That its keyboard is
+  blocked was not tried by a person. The browser's test camera arrived in a recording on the laptop after 0.2 s, about 19 pictures a second of 20. Memory and free space agree with Windows.
+- **December 30, the same laptop asleep (modern standby):** Sleep on its page put it to sleep in 2 s and warned that nothing at home can wake it. It stayed online, and Connect
+  failed: [0124](decisions/0124-a-sleeping-laptop-answers.md).
 - **December 30, the same laptop, failures found:** 3 of 5 connections failed while the viewer's PC was busy, because the server closed a connection with more than 16
   addresses waiting. A browser that names all its addresses went through a private network 10 of 10 times beside a cable
   ([0123](decisions/0123-cable-before-wifi-before-a-vpn.md)). Characters that come without a key (€, é, emoji from the Windows touch keyboard) were dropped by the page. All
