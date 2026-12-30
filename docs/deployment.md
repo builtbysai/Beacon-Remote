@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                                 | Version                                                                             | Since                        |
 | ------------------------------------ | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server                   | `5df3c71fd92c49a308cbf55c1cdfecd3b1087b9c`                                          | December 30, 2026, 17:05 UTC |
-| Windows, Android and Linux downloads | `5df3c71f`                                                                          | December 30, 2026, 17:06 UTC |
+| Website and server                   | `c315dec596106b87fd7c161f8085bc7e895022ea`                                          | December 30, 2026, 22:18 UTC |
+| Windows, Android and Linux downloads | `c315dec5`                                                                          | December 30, 2026, 22:18 UTC |
 | Relay                                | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -51,6 +51,13 @@ old image starts. The number at the end of a container's name changes with each 
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 30, 22:18 UTC** (website, Windows, Android and Linux together, one commit): `c315dec596106b87fd7c161f8085bc7e895022ea`: what the lab laptop showed
+([407](https://github.com/builtbysai/Beacon-Remote/pull/407), 0123, 0124), what a real tablet showed ([408](https://github.com/builtbysai/Beacon-Remote/pull/408)), and a picture no larger than it is
+shown ([409](https://github.com/builtbysai/Beacon-Remote/pull/409), 0125). Five checks green. With the released files: on the lab laptop keystroke to picture 62 ms median (113 before),
+the right size after three changes of the window and a new terminal; the desktop of the virtual PC and of the virtual Linux computer in the page; the signed Android app installed and opened on a real
+tablet, the rest of it tried there with the development build of 408. No migration. The site was asked 61 times during the switch, all answered, the longest wait 0.34 s; no backend errors, the health
+checks passed. Eight files byte-identical as served. Not run: a phone on mobile data, waking by push, the owner's PC. Back: images `rollback-5df3c71f`, manifest `manifest.json.5df3c71f`.
 
 **December 30, 17:05 UTC** (website, Windows, Android and Linux together, one commit): `5df3c71fd92c49a308cbf55c1cdfecd3b1087b9c`: a window for each monitor (0122), copies into a chosen folder, copies and a shared folder on Linux
 ([404](https://github.com/builtbysai/Beacon-Remote/pull/404)), copies that arrive on Android ([405](https://github.com/builtbysai/Beacon-Remote/pull/405), 0119). On the owner's word. Five checks green. With the released files: the desktop of the
