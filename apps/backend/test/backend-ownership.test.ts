@@ -19,7 +19,7 @@ async function unusedPort() {
 }
 
 test(
-  "duplicate backend preserves live grants; lost ownership stops the owner before replacement recovery",
+  "a second backend stands by without touching live grants and takes over when the first stops",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 30000 },
   async () => {
     const url = process.env.TEST_DATABASE_URL!;
@@ -62,7 +62,7 @@ test(
         let lost = false;
         child.stderr!.on("data", (data: Buffer) => {
           const message = data.toString();
-          contention ||= message.includes("Another Beacon Remote backend owns");
+          contention ||= message.includes("standing by");
           lost ||= message.includes("Backend database ownership lost");
         });
         const exited = new Promise<number | null>((resolve, reject) => {
@@ -104,7 +104,11 @@ test(
         return {
           ready,
           waitForExit,
-          contention: () => contention,
+          async standby() {
+            const deadline = Date.now() + 8000;
+            while (!contention && Date.now() < deadline) await delay(50);
+            assert.ok(contention, "fixture backend does not stand by");
+          },
           lost: () => lost,
         };
       }
@@ -126,9 +130,10 @@ test(
         [session, account, machine],
       );
       // Use a different listening port: exclusivity must be database-scoped.
-      const duplicate = start(await unusedPort());
-      assert.equal(await duplicate.waitForExit(), 1);
-      assert.ok(duplicate.contention());
+      const port = await unusedPort();
+      const second = start(port);
+      await second.standby();
+      await assert.rejects(fetch(`http://127.0.0.1:${port}/ready`));
       assert.equal(
         (
           await pool.query("SELECT status FROM view_sessions WHERE id=$1", [
@@ -144,7 +149,7 @@ test(
       await first.ready();
 
       const owners = await admin.query<{ pid: number }>(
-        "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND application_name='beacon-remote-owner'",
+        "SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE datname=current_database() AND application_name='beacon-remote-owner' AND locktype='advisory' AND granted",
       );
       assert.equal(owners.rowCount, 1);
       assert.equal(
@@ -157,8 +162,7 @@ test(
       );
       assert.equal(await first.waitForExit(), 1);
       assert.ok(first.lost());
-      const replacement = start(await unusedPort());
-      await replacement.ready();
+      await second.ready();
       assert.equal(
         (
           await pool.query("SELECT status FROM view_sessions WHERE id=$1", [

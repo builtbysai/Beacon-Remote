@@ -6,12 +6,21 @@ import { openDatabase } from "./database.js";
 import { recordError, serverFailure } from "./error-reports.js";
 
 const config = parseConfig(process.env);
-const ownership = await acquireBackendOwnership(config.DATABASE_URL, () => {
-  // Do not serve or wait for database-dependent cleanup after losing ownership.
-  // Socket EOF stops peers; the replacement performs persisted-grant recovery.
-  console.error("Backend database ownership lost; stopping");
-  process.exit(1);
-});
+// Standing by there is nothing to close.
+const leave = () => process.exit(0);
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+  process.once(signal, leave);
+const ownership = await acquireBackendOwnership(
+  config.DATABASE_URL,
+  () => {
+    // Do not serve or wait for database-dependent cleanup after losing ownership.
+    // Socket EOF stops peers; the replacement performs persisted-grant recovery.
+    console.error("Backend database ownership lost; stopping");
+    process.exit(1);
+  },
+  () => console.error("Another backend is running; standing by"),
+);
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.off(signal, leave);
 const pool = openDatabase(config.DATABASE_URL, "server");
 // A failure nothing caught: keep it, then stop as before (the container starts again).
 for (const event of ["uncaughtException", "unhandledRejection"] as const)

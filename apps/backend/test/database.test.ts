@@ -19,7 +19,7 @@ test(
     assert.equal(await setting("server", "jit"), "off");
     assert.equal(await setting("server", "statement_timeout"), "30s");
     assert.equal(await setting("migration", "jit"), "off");
-    assert.equal(await setting("migration", "lock_timeout"), "10s");
+    assert.equal(await setting("migration", "lock_timeout"), "3s");
     assert.equal(await setting("migration", "statement_timeout"), "0");
   },
 );
