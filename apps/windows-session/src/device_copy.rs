@@ -15,7 +15,7 @@ use beacon_remote_core::{
     device_link::{Link, Side},
     peer_identity::{self as identity, Delegation, WireProof},
 };
-use beacon_remote_session::road;
+use beacon_remote_session::road::Roads;
 use bytes::BytesMut;
 use rtc::{
     ice::mdns::MulticastDnsMode,
@@ -185,6 +185,7 @@ enum Word {
 }
 
 struct Handler {
+    roads: Roads,
     candidates: mpsc::Sender<RTCIceCandidateInit>,
     channels: mpsc::Sender<Arc<dyn DataChannel>>,
     lost: mpsc::Sender<()>,
@@ -196,6 +197,7 @@ impl PeerConnectionEventHandler for Handler {
             if !candidate.candidate.is_empty() {
                 candidate.sdp_mid = None;
                 candidate.sdp_mline_index = Some(0);
+                candidate.candidate = self.roads.offered(&candidate.candidate);
                 let _ = self.candidates.try_send(candidate);
             }
         }
@@ -326,6 +328,7 @@ async fn connect(
     )
     .await?;
 
+    let roads = Roads::here();
     let (candidates, mut own) = mpsc::channel(64);
     let (channels, mut opened) = mpsc::channel(1);
     let (lost_now, mut lost) = mpsc::channel(1);
@@ -338,6 +341,7 @@ async fn connect(
     let until = tokio::time::Instant::now() + MEETING;
     let make = |servers: Vec<IceServer>| {
         let handler = Handler {
+            roads: roads.clone(),
             candidates: candidates.clone(),
             channels: channels.clone(),
             lost: lost_now.clone(),
@@ -458,14 +462,15 @@ async fn connect(
                         }
                         Greeting::Ice { mut candidate } if agreed => {
                             let Some(peer) = peer.clone() else { continue };
-                            if road::tunnel(&candidate.candidate) {
+                            if roads.waits(&candidate.candidate) {
+                                candidate.candidate = roads.theirs(&candidate.candidate).0;
+                                let roads = roads.clone();
                                 tokio::spawn(async move {
-                                    road::turn(&candidate.candidate).await;
-                                    candidate.candidate = road::ranked(&candidate.candidate).0;
+                                    roads.turn().await;
                                     let _ = peer.add_ice_candidate(candidate).await;
                                 });
                             } else {
-                                candidate.candidate = road::ranked(&candidate.candidate).0;
+                                candidate.candidate = roads.theirs(&candidate.candidate).0;
                                 peer.add_ice_candidate(candidate).await?;
                             }
                         }

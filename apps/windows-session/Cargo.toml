@@ -43,4 +43,5 @@ x11rb = { version = "0.14", features = ["damage", "randr", "shm", "xfixes", "xte
 embed-resource = "3"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 ed25519-dalek = "3"
