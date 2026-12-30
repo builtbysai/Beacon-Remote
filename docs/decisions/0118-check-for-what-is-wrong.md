@@ -25,6 +25,12 @@ Status: accepted December 29, 2026. First step of U6 in the [roadmap](../roadmap
 | Printer  | The default one is offline, paused, jammed, empty or reports an error                                                                                        |
 | Restart  | Updates wait for one, or thirty days without one                                                                                                             |
 
+## Tested
+
+Virtual PC, December 29, with the website in a real browser: a drive filled to 5 GB, the print service stopped, a program that crashed three times and a
+name server that does not exist were all found in 6 seconds, and the first, second and fourth were gone after the repair. Before that it named one thing, rightly: this
+program's own eight crashes of that week, fixed the same day. Real drives, printers, Wi-Fi and a busy real computer are still to be seen.
+
 ## Not done
 
 - **Fixing with a button.** The next step: a short fixed list, each asked for on the spot. What needs an administrator stays with Windows' own prompt.

@@ -1,4 +1,5 @@
 import { size } from "./Health.js";
+import { when } from "./when.js";
 
 // The check for what is wrong (ADR 0118), on the `beacon-check-v1` channel: the page says `run`, the computer answers
 // with findings, not logs. What each means is written here.
@@ -89,7 +90,11 @@ export function explain(raw: Raw): Finding | null {
     case "crash":
       return {
         title: `${name} stopped working ${times(raw.times)} this week`,
-        help: "Update or reinstall it.",
+        help: `${
+          Number.isNaN(Date.parse(text(raw.last)))
+            ? ""
+            : `Last ${when(text(raw.last))}. `
+        }Update or reinstall it.`,
       };
     case "stopped":
       return {

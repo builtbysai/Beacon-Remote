@@ -279,6 +279,13 @@ fn first_value(event: &str) -> Option<String> {
     Some(name(&value)).filter(|value| !value.is_empty())
 }
 
+/// When an event was, as Windows writes it (UTC).
+fn moment(event: &str) -> Option<String> {
+    let at = &event[event.find("SystemTime=")? + "SystemTime=".len() + 1..];
+    let at = &at[..at.find(['\'', '"'])?];
+    (at.len() <= 40).then(|| at.to_owned())
+}
+
 /// The newest events of the last seven days that fit, as XML; at most 500.
 fn events(log: &str, which: &str) -> Result<Vec<String>, std::io::Error> {
     use windows_sys::Win32::System::EventLog::{
@@ -337,16 +344,23 @@ fn events(log: &str, which: &str) -> Result<Vec<String>, std::io::Error> {
     Ok(found)
 }
 
-fn often(names: impl Iterator<Item = String>) -> Vec<(String, usize)> {
-    let mut counts: HashMap<String, (String, usize)> = HashMap::new();
-    for name in names {
-        counts.entry(name.to_lowercase()).or_insert((name, 0)).1 += 1;
+/// The programs that stopped working often: name, how often, and when last. The newest event comes first.
+fn often(events: &[String]) -> Vec<(String, usize, Option<String>)> {
+    let mut counts: HashMap<String, (String, usize, Option<String>)> = HashMap::new();
+    for event in events {
+        let Some(name) = first_value(event) else {
+            continue;
+        };
+        counts
+            .entry(name.to_lowercase())
+            .or_insert_with(|| (name, 0, moment(event)))
+            .1 += 1;
     }
     let mut often: Vec<_> = counts
         .into_values()
-        .filter(|(_, times)| *times >= CRASHES)
+        .filter(|(_, times, _)| *times >= CRASHES)
         .collect();
-    often.sort_by(|(one, a), (other, b)| b.cmp(a).then_with(|| one.cmp(other)));
+    often.sort_by(|one, other| other.1.cmp(&one.1).then_with(|| one.0.cmp(&other.0)));
     often.truncate(3);
     often
 }
@@ -356,9 +370,9 @@ fn crashes() -> Found {
         "Application",
         "Provider[@Name='Application Error'] and EventID=1000 or Provider[@Name='Application Hang'] and EventID=1002",
     )?;
-    let mut found: Vec<Value> = often(programs.iter().filter_map(|event| first_value(event)))
+    let mut found: Vec<Value> = often(&programs)
         .into_iter()
-        .map(|(name, times)| json!({"code": "crash", "name": name, "times": times}))
+        .map(|(name, times, last)| json!({"code": "crash", "name": name, "times": times, "last": last}))
         .collect();
     // Windows notes at the next start that it was not shut down: a blue screen, a held power button or no power.
     let stops = events(
@@ -790,13 +804,16 @@ mod tests {
     #[test]
     fn a_program_counts_from_its_third_crash() {
         let event = |name: &str| {
-            format!("<Event><EventData><Data Name='AppName'>{name}</Data><Data>1.0</Data></EventData></Event>")
+            format!("<Event><System><TimeCreated SystemTime='{name}-time'/></System><EventData><Data Name='AppName'>{name}</Data><Data>1.0</Data></EventData></Event>")
         };
         assert_eq!(first_value(&event("a &amp; b.exe")).unwrap(), "a & b.exe");
         assert_eq!(first_value("<Event/>"), None);
         assert_eq!(first_value(&event("")), None);
-        let names = ["Bad.exe", "bad.exe", "once.exe", "BAD.EXE"].map(str::to_owned);
-        assert_eq!(often(names.into_iter()), [("Bad.exe".to_owned(), 3)]);
+        let names = ["Bad.exe", "bad.exe", "once.exe", "BAD.EXE"].map(event);
+        assert_eq!(
+            often(&names),
+            [("Bad.exe".to_owned(), 3, Some("Bad.exe-time".to_owned()))]
+        );
     }
 
     #[test]

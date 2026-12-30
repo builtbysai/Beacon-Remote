@@ -36,6 +36,15 @@ test("every finding says what is wrong and what helps", () => {
   }
   assert.equal(explain({ code: "from a newer version" }), null);
   assert.match(explain({ code: "stopped", times: 1 })!.title, /once/);
+  assert.match(
+    explain({
+      code: "crash",
+      name: "a.exe",
+      times: 3,
+      last: "2026-12-29T22:12:35.4868200Z",
+    })!.help,
+    /^Last .+\. Update/,
+  );
 });
 
 test("a full drive names what is worth emptying, the largest first", () => {
