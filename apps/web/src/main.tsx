@@ -129,7 +129,7 @@ function App() {
     machineId: string;
     name: string;
     abort: AbortController;
-    startWith?: "terminal" | "files";
+    startWith?: "terminal" | "files" | "check";
     /** Somebody else's computer (ADR 0097), which is not in this account's list. */
     identityKey?: string;
     restart?: { active: boolean; abort: AbortController };
@@ -665,7 +665,7 @@ function App() {
   function openSignIn(
     machine: Machine,
     endedDesktop?: string,
-    startWith?: "terminal" | "files",
+    startWith?: "terminal" | "files" | "check",
   ) {
     if (
       machine.revokedAt ||
@@ -743,7 +743,7 @@ function App() {
   // Going from one computer to another: one question, then the open one ends and the other opens.
   const [next, setNext] = useState<{
     machine: Machine;
-    startWith: "terminal" | "files" | undefined;
+    startWith: "terminal" | "files" | "check" | undefined;
     from: string;
     agreed: boolean;
   } | null>(null);
@@ -805,7 +805,7 @@ function App() {
    */
   async function connect(
     machine: Machine,
-    startWith?: "terminal" | "files",
+    startWith?: "terminal" | "files" | "check",
     // The session this one takes over from, which has ended.
     endedDesktop?: string,
   ) {
@@ -904,7 +904,7 @@ function App() {
     }
     if (startWith) {
       setError(
-        `${startWith === "files" ? "Files without the picture need" : "A terminal needs"} unattended access. Turn it on in Beacon Remote on ${machine.name}.`,
+        `${startWith === "files" ? "Files without the picture need" : startWith === "check" ? "A check needs" : "A terminal needs"} unattended access. Turn it on in Beacon Remote on ${machine.name}.`,
       );
       return;
     }

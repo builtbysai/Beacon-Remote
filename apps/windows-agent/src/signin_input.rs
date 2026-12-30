@@ -1137,6 +1137,10 @@ enum AttentionInput {
     Ports {
         on: bool,
     },
+    /// ADR 0118: a check for what is wrong (the worker opens its lane), or its end.
+    Check {
+        on: bool,
+    },
     /// ADR 0080: whether the viewer shows the picture; hidden, nothing is captured.
     Picture {
         on: bool,
@@ -1378,6 +1382,11 @@ impl SignInInput {
                 SignInEvent::Attention(AttentionInput::Ports { on }) => {
                     state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
                     crate::signin_media::want_ports(*on);
+                    Ok(())
+                }
+                SignInEvent::Attention(AttentionInput::Check { on }) => {
+                    state.process(command.sequence, &Input::KeepAlive, signin_scope::tick())?;
+                    crate::signin_media::want_check(*on);
                     Ok(())
                 }
                 SignInEvent::Attention(AttentionInput::Picture { on }) => {

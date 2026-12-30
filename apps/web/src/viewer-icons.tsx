@@ -1,5 +1,6 @@
 // Small line icons for the viewer's toolbar. Each is 24x24, drawn with the current text colour.
 const paths: Record<string, string> = {
+  check: "M3 12h4l2.5-6 4 12 2.5-6h5",
   back: "M15 5l-7 7 7 7",
   home: "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z",
   // Two displays side by side, one upright.

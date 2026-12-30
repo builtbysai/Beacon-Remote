@@ -9,6 +9,10 @@ mod camera_transport;
 mod capture;
 mod channel;
 #[cfg(windows)]
+mod check;
+#[cfg(windows)]
+mod check_transport;
+#[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
 mod clipboard_image;
