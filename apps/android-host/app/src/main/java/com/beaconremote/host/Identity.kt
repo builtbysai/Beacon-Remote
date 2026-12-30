@@ -80,6 +80,11 @@ class Identity(private val context: Context) {
         get() = prefs.getBoolean("talkIn", false)
         set(value) = prefs.edit().putBoolean("talkIn", value).apply()
 
+    /** Files may come straight from the owner's other devices (ADR 0119). Off in a fresh install. */
+    var copies: Boolean
+        get() = prefs.getBoolean("copies", false)
+        set(value) = prefs.edit().putBoolean("copies", value).apply()
+
     /** The pairing and push address the server last accepted (ADR 0091), so it is told only of a change. */
     var pushAddress: String
         get() = prefs.getString("pushAddress", "") ?: ""
@@ -132,6 +137,10 @@ class Identity(private val context: Context) {
         AccessIntents.fence.invalidate { prefs.edit().clear().apply() }
         runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
     }
+
+    /** What others know this phone by. */
+    fun publicKey(): String =
+        PeerProof.url(Ed25519Sign.KeyPair.newKeyPairFromSeed(unseal(prefs.getString("seed", null) ?: error("Not paired"))).publicKey)
 
     /** The raw Ed25519 signature of these exact bytes. */
     fun signBytes(message: ByteArray): ByteArray {

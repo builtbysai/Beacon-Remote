@@ -571,7 +571,7 @@ export function FileManager({
                     <div className="files-actions">
                       {targets.length > 1 && (
                         <select
-                          aria-label="Copy to which computer"
+                          aria-label="Copy to which device"
                           value={to.id}
                           onChange={(event) => setTarget(event.target.value)}
                         >
@@ -610,8 +610,8 @@ export function FileManager({
                     </div>
                   ) : (
                     <p>
-                      To copy to another computer, turn on “Copies between my
-                      devices” in both apps and open the other computer once.
+                      To copy to another device, turn on “Copies between my
+                      devices” in both apps and open the other one once.
                     </p>
                   ))}
                 {folderChosen && !here && (
@@ -762,7 +762,7 @@ export function FileManager({
               Put in Downloads › Beacon Remote
             </button>
           </div>
-          {!mayChange && (
+          {!mayChange && hasDrive && (
             <p>
               Another folder needs a shared folder that may be changed, open
               above.
@@ -772,8 +772,8 @@ export function FileManager({
       )}
       {copies.said && copies.said.copies.length > 0 && (
         <div className="files-jobs">
-          <h3>Between computers</h3>
-          <ul aria-label="Copies between computers">
+          <h3>Between your devices</h3>
+          <ul aria-label="Copies between your devices">
             {copies.said.copies.map((copy) => (
               <li key={copy.link}>
                 <span title={copy.name}>

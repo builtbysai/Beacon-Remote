@@ -75,13 +75,21 @@ object PeerProof {
             sdp: String,
             nonce: ByteArray,
             nowMs: Long,
+        ): Proof? = proof(generation, sdp, url(nonce), nowMs, "host")
+
+        /** For another device (ADR 0119): over the nonce that one chose. */
+        fun proof(
+            generation: Long,
+            sdp: String,
+            nonceText: String,
+            nowMs: Long,
+            role: String,
         ): Proof? {
             val fingerprint = sdpFingerprint(sdp) ?: return null
-            val nonceText = url(nonce)
             val statementEnd = nowMs + STATEMENT_LIFETIME_MS
             val signature =
                 Ed25519Sign(seed).sign(
-                    statementText(sessionId, generation, fingerprint, nonceText, statementEnd)
+                    statementText(sessionId, generation, fingerprint, nonceText, statementEnd, role)
                         .toByteArray(Charsets.UTF_8),
                 )
             return Proof(
@@ -126,6 +134,28 @@ object PeerProof {
         }.isSuccess
     }
 
+    enum class Other { PROVEN, KNOWN, STRANGER }
+
+    /**
+     * Whether the device with this key, from the owner's own order, is behind exactly this connection (ADR 0119).
+     * KNOWN: it is that device, but the proof belongs to something else, such as an earlier attempt.
+     */
+    fun device(key: String, link: String, role: String, nonce: String, sdp: String, proof: Proof, nowMs: Long): Other {
+        fun signed(by: String, text: String, signature: String) = validKey(by) && runCatching {
+            Ed25519Verify(Base64.getUrlDecoder().decode(by)).verify(Base64.getUrlDecoder().decode(signature), text.toByteArray(Charsets.UTF_8))
+        }.isSuccess
+        fun current(until: Long, most: Long) = until in (nowMs - CLOCK_SKEW_MS + 1)..(nowMs + most + CLOCK_SKEW_MS)
+        val delegated = current(proof.delegationExpiresAtMs, MAX_DELEGATION_MS) &&
+            signed(key, delegationText(link, proof.sessionKey, proof.delegationExpiresAtMs), proof.delegationSignature)
+        if (!delegated) return Other.STRANGER
+        val fingerprint = sdpFingerprint(sdp) ?: return Other.KNOWN
+        val stated = current(proof.statementExpiresAtMs, MAX_STATEMENT_MS) && nonce.isNotEmpty() && signed(
+            proof.sessionKey, statementText(link, 0, fingerprint, nonce, proof.statementExpiresAtMs, role), proof.statementSignature,
+        )
+        return if (stated) Other.PROVEN else Other.KNOWN
+    }
+
+    private const val MAX_DELEGATION_MS = 13 * 3_600_000L
     private const val MAX_STATEMENT_MS = 60_000L
     private const val CLOCK_SKEW_MS = 120_000L
 
