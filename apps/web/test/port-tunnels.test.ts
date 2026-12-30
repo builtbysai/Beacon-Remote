@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   canTunnel,
-  pageAt,
+  pageAt as pageOf,
   PortTunnels,
   type Tunnel,
 } from "../src/port-tunnels.js";
@@ -107,6 +107,18 @@ test("a tunnel meets the app, fills in the target and survives a new channel", (
 });
 
 test("a page is offered once the tunnel is open, and not for Remote Desktop", () => {
+  const pageAt = (tunnel: Parameters<typeof pageOf>[0]) =>
+    pageOf(tunnel, "Windows NT 10.0");
+  const onPhone = (tunnel: Parameters<typeof pageOf>[0]) =>
+    pageOf(tunnel, "Linux; Android 16");
+  assert.equal(
+    onPhone({ port: 443, local: 40443 }),
+    "beaconremote://tunnel?page=40443&secure=1",
+  );
+  assert.equal(
+    onPhone({ port: 80, local: 40080 }),
+    "beaconremote://tunnel?page=40080&secure=0",
+  );
   assert.equal(pageAt({ port: 80, local: null }), null);
   assert.equal(pageAt({ port: 80, local: 40080 }), "http://127.0.0.1:40080/");
   assert.equal(pageAt({ port: 443, local: 40443 }), "https://127.0.0.1:40443/");

@@ -42,11 +42,21 @@ const NO_PAGE = new Set([
 /** The program at this end of a tunnel is Beacon Remote for Windows or Android. */
 export const canTunnel = (agent = navigator.userAgent) =>
   /Windows NT|Android/.test(agent);
+export const isAndroid = (agent = navigator.userAgent) => /Android/.test(agent);
 
-/** Where this browser opens the tunnel's web page; null if it is not open or not a page. */
-export function pageAt({ port, local }: Pick<Tunnel, "port" | "local">) {
+/**
+ * What "Open page" opens; null if the tunnel is not open or not a page. On Android the app shows it over this page: Chrome
+ * freezes a tab one minute after another one covers it, and the tunnel with it.
+ */
+export function pageAt(
+  { port, local }: Pick<Tunnel, "port" | "local">,
+  agent = navigator.userAgent,
+) {
   if (!local || NO_PAGE.has(port)) return null;
-  return `${port === 443 || port === 8443 ? "https" : "http"}://127.0.0.1:${local}/`;
+  const secure = port === 443 || port === 8443;
+  return isAndroid(agent)
+    ? `beaconremote://tunnel?page=${local}&secure=${secure ? 1 : 0}`
+    : `${secure ? "https" : "http"}://127.0.0.1:${local}/`;
 }
 
 type Running = Tunnel & {

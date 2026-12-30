@@ -317,15 +317,18 @@ object HostUi {
         // Down to the edge of the screen: the sheet's own colour lies behind the navigation bar.
         dialog.window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
-            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.ime())
             view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, dp(activity, 26) + bars.bottom)
             insets
         }
         dialog.window?.apply {
+            // A sheet with a field rises above the keyboard.
+            @Suppress("DEPRECATION")
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             setBackgroundDrawableResource(android.R.color.transparent)
             setGravity(Gravity.BOTTOM)
             if (android.os.Build.VERSION.SDK_INT >= 30) {
-                attributes = attributes.apply { fitInsetsTypes = android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout() }
+                attributes = attributes.apply { fitInsetsTypes = android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime() }
             }
             // Full width on a phone; the same readable 600 dp column as the screens on a tablet.
             val screenWidth = activity.resources.displayMetrics.widthPixels

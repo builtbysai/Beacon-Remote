@@ -45,6 +45,18 @@ class PortTunnelTest {
         )) assertNull(bad, TunnelLink.parse(bad))
     }
 
+    @Test
+    fun aPageStaysInsideItsTunnel() {
+        val page = TunnelPage.parse("beaconremote://tunnel?page=8099&secure=0")!!
+        assertEquals("http://127.0.0.1:8099/", page.address)
+        assertEquals("https://127.0.0.1:40443/", TunnelPage.parse("beaconremote://tunnel/?page=40443&secure=1")?.address)
+        for (bad in listOf("page=80&secure=0", "page=70000&secure=0", "page=8099", "page=8099&secure=0&more=1", "page=8099&secure=2"))
+            assertNull(bad, TunnelPage.parse("beaconremote://tunnel?$bad"))
+        assertTrue(page.holds("http://127.0.0.1:8099/login?next=/"))
+        for (outside in listOf("http://127.0.0.1:8100/", "http://127.0.0.1/", "http://127.0.0.1:8099@example.com/", "https://example.com/", "file:///data/x", "intent://x"))
+            assertFalse(outside, page.holds(outside))
+    }
+
     /** What the page hears; null is the end. */
     private inner class Page(meet: Int, path: String, origin: String?) : WebSocketListener() {
         val heard = LinkedBlockingQueue<List<Any>>()

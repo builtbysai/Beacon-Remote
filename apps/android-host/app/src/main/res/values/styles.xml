@@ -7,4 +7,8 @@
         <item name="android:textColorPrimary">@color/beacon_text</item>
         <item name="android:textColorSecondary">@color/beacon_muted</item>
     </style>
+    <style name="Theme.BeaconRemote.Over">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

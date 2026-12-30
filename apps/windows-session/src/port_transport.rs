@@ -12,6 +12,7 @@ use tokio::{
 use webrtc::data_channel::DataChannelEvent;
 
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
+const NEXT_ADDRESS: Duration = Duration::from_millis(150);
 
 /// A host's name or address and a port, nothing else.
 fn target(payload: &[u8]) -> Option<(String, u16)> {
@@ -24,6 +25,24 @@ fn target(payload: &[u8]) -> Option<(String, u16)> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_'));
     (plain && port != 0).then(|| (host.to_owned(), port))
+}
+
+/// The first address of this name that answers. Windows needs two seconds to give up on a local port nobody listens on, and
+/// "localhost" is `::1` before it is `127.0.0.1`, so the next address does not wait for the one before it to fail.
+async fn connect(to: (String, u16)) -> Option<TcpStream> {
+    let mut tries = tokio::task::JoinSet::new();
+    for (place, address) in tokio::net::lookup_host(to).await.ok()?.take(8).enumerate() {
+        tries.spawn(async move {
+            tokio::time::sleep(NEXT_ADDRESS * place as u32).await;
+            TcpStream::connect(address).await
+        });
+    }
+    while let Some(tried) = tries.join_next().await {
+        if let Ok(Ok(stream)) = tried {
+            return Some(stream);
+        }
+    }
+    None
 }
 
 pub fn start(
@@ -73,8 +92,8 @@ async fn serve(
                     } else if let Some(to) = target(payload) {
                         let (out, going) = (out.clone(), going.clone());
                         connections.start(id, |carried| async move {
-                            let connected = tokio::time::timeout(CONNECT_WAIT, TcpStream::connect(to)).await;
-                            let Ok(Ok(stream)) = connected else {
+                            let connected = tokio::time::timeout(CONNECT_WAIT, connect(to)).await;
+                            let Ok(Some(stream)) = connected else {
                                 let _ = out.send(frame(id, CLOSE, &[REFUSED])).await;
                                 return;
                             };
@@ -130,6 +149,17 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[tokio::test]
+    async fn localhost_answers_without_waiting_for_its_unused_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let started = std::time::Instant::now();
+        assert!(connect(("localhost".into(), port)).await.is_some());
+        assert!(started.elapsed() < Duration::from_millis(1_500));
+        drop(listener);
+        assert!(connect(("127.0.0.1".into(), port)).await.is_none());
+    }
 
     /// Both ends of a lane, in memory.
     struct Pair {

@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { ViewerPanel } from "./ViewerPanels.js";
-import { canTunnel, pageAt, validTarget, type Tunnel } from "./port-tunnels.js";
+import {
+  canTunnel,
+  isAndroid,
+  pageAt,
+  validTarget,
+  type Tunnel,
+} from "./port-tunnels.js";
 
 function status(tunnel: Tunnel, ready: boolean) {
   const target = `${tunnel.host}:${tunnel.port}`;
@@ -47,8 +53,10 @@ export function TunnelPanel({
         {able ? (
           <>
             <p>
-              Reach a port on the computer’s network. While it’s open, anyone
-              using this device can use it.
+              Reach a port on the computer’s network.{" "}
+              {isAndroid()
+                ? "While this page is in view, any app on this device can use it."
+                : "While it’s open, anyone using this device can use it."}
             </p>
             <form
               onSubmit={(event) => {
@@ -101,7 +109,11 @@ export function TunnelPanel({
                     <span role="status">{status(tunnel, ready)}</span>
                   </div>
                   {page && (
-                    <a href={page} target="_blank" rel="noopener noreferrer">
+                    <a
+                      href={page}
+                      target={isAndroid() ? undefined : "_blank"}
+                      rel="noopener noreferrer"
+                    >
                       Open page
                     </a>
                   )}

@@ -14,7 +14,7 @@ replaces the earlier "no port tunnel" in [0001](0001-native-core-and-isolated-co
 3. **Beacon Remote opens the port on the PC in front.** A web page cannot. The page opens a `beaconremote://tunnel` link; the
    installed app listens on `127.0.0.1` only, never on the network, and passes the bytes to the page through a WebSocket on
    `127.0.0.1`. Without the app (an iPhone, a borrowed PC) the page says that it needs it. **On Android since December 29, 2026** (roadmap U5): the phone app does the
-   same by the same rules (`PortTunnel.kt`). A notification says which ports are open, with Close. Once a tunnel is open, the page offers "Open page" for it.
+   same by the same rules (`PortTunnel.kt`). A notification says which ports are open, with Close. "Open page" is the next section.
 4. **Only the owner's own unattended connection has it,** as for the terminal ([0080](0080-a-terminal-on-the-owners-connection.md)):
    no guest and no support session. The desktop must be signed in and unlocked. While it is locked or sharing is paused,
    nothing new is opened and nothing passes.
@@ -22,6 +22,23 @@ replaces the earlier "no port tunnel" in [0001](0001-native-core-and-isolated-co
    that a tunnel is open. Its log notes that one was opened and closed, never where to or what passed.
 6. **It ends with the connection,** with Stop, with the page, or when it is closed in the page. After a dropped connection the port
    stays open and is used again; the programs' connections through it end.
+
+## "Open page" on Android
+
+Chrome freezes a tab about one minute after another tab or app covers it, and a frozen page carries nothing. (Measured on Chrome 159 in a
+virtual phone; Chrome 133 took five and a half.) So "Open page" does not open a second tab. The app shows the page itself, in a
+window over the browser (`TunnelPageActivity.kt`). To Android the browser under it is still in view, so it keeps running.
+
+- The link names only the local port and HTTP or HTTPS. Any website can make such a link; the app opens the window only for a port
+  that is open at that moment, and nothing of the page goes back to whoever made the link.
+- The window stays inside the tunnel: a link to any other address is not followed. It has no access to files or to the app.
+- It asks for a username and password when the device does. It asks before it opens a page whose certificate cannot be
+  checked, which is usual for routers, and remembers the answer only while the window is open.
+- Every tunnel has the same address, `127.0.0.1`. So cookies and storage are deleted when the window opens and closes; otherwise one device's
+  page would receive another's.
+- It closes with the tunnel.
+
+Limits: no downloads and no uploads in this window. Another app can use the port only while the Beacon page is in view, for example beside it in split screen.
 
 ## What keeps others out of it
 
@@ -46,4 +63,4 @@ ports. The tunnel only lets a program on this side use them.
 
 - UDP. Remote Desktop, web pages, databases and file sharing work over TCP.
 - The other direction: a port on the computer that leads back to this side.
-- A tunnel without a page open.
+- A tunnel without a page open, or on Android with the page out of view for more than about a minute.

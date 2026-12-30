@@ -25,6 +25,11 @@ class TunnelActivity : Activity() {
         if (savedInstanceState == null && link != null && TunnelLink.parse(link) != null) {
             ContextCompat.startForegroundService(this, Intent(this, TunnelService::class.java).putExtra(TunnelService.LINK, link))
         }
+        // Any website can make such a link; it shows no more than the page of a port the person has open.
+        val page = link?.let(TunnelPage::parse)
+        if (savedInstanceState == null && page != null && page.port in TunnelService.open) {
+            startActivity(Intent(this, TunnelPageActivity::class.java).putExtra(TunnelPageActivity.PORT, page.port).putExtra(TunnelPageActivity.SECURE, page.secure))
+        }
         finish()
     }
 }
@@ -43,6 +48,7 @@ class TunnelService : Service() {
         if (intent?.action == CLOSE) {
             tunnels.keys.toList().forEach(PortTunnel::close)
             tunnels.clear()
+            tell()
         } else if (link != null && tunnels.size < MOST) {
             open(link)
         }
@@ -53,6 +59,7 @@ class TunnelService : Service() {
     override fun onDestroy() {
         tunnels.keys.toList().forEach(PortTunnel::close)
         tunnels.clear()
+        tell()
         super.onDestroy()
     }
 
@@ -67,6 +74,7 @@ class TunnelService : Service() {
                 main.post {
                     if (tunnels.containsKey(tunnel)) {
                         tunnels[tunnel] = port
+                        tell()
                         show()
                     }
                 }
@@ -74,10 +82,16 @@ class TunnelService : Service() {
             main.post {
                 if (tunnels.containsKey(tunnel)) {
                     tunnels.remove(tunnel)
+                    tell()
                     if (tunnels.isEmpty()) end() else show()
                 }
             }
         }
+    }
+
+    private fun tell() {
+        open = tunnels.values.filterNotNull().toSet()
+        watchers.toList().forEach { it() }
     }
 
     private fun end() {
@@ -103,6 +117,11 @@ class TunnelService : Service() {
 
     companion object {
         const val LINK = "link"
+
+        /** The open ports, and who wants to know when they change. Only touched on the main thread. */
+        var open: Set<Int> = emptySet()
+            private set
+        val watchers = mutableSetOf<() -> Unit>()
         private const val CLOSE = "com.beaconremote.host.CLOSE_TUNNELS"
         private const val CHANNEL = "tunnels"
         private const val NOTIFICATION = 82

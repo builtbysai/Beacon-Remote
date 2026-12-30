@@ -264,7 +264,7 @@
   font-size: 14px;
 }
 .tunnel-panel label:first-child {
-  flex: 1 1 140px;
+  flex: 1 1 100px;
 }
 .live-view .tunnel-panel input {
   width: 100%;

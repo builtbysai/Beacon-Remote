@@ -43,6 +43,7 @@ measured, and pass or fail. Then change the feature's row in [features.md](featu
 | Files                     | Any two devices              | 1 GB arrives with an equal checksum; a drop in the middle resumes; Cancel leaves nothing behind                                        |
 | Between two computers     | Two computers, two networks  | A folder of 1 GB arrives complete with the page closed; restarting either one halfway carries on; the page says when it uses the relay |
 | Go on elsewhere           | A phone and a PC             | "Go on here" opens the same tool and display; the first page says so and does not come back by itself                                  |
+| Tunnel on a phone         | A phone and a PC             | A router's page opens, signs in and still works after five minutes; it closes with the tunnel and with End                             |
 | Picture stays on the card | A graphics card              | The log says "picture stays on it" through a lock, a prompt and a monitor switch, and it is faster                                     |
 | Encoder                   | NVIDIA, AMD                  | `beacon-remote-session.exe encoder-benchmark` says HARDWARE, and a five-minute session does not stall                                  |
 | Two people                | Two accounts                 | Both see the desktop, one drives; removing one ends only theirs                                                                        |
@@ -192,6 +193,9 @@ Different setups: do not compare the numbers with each other.
   picture 2.3 s. Emulator: back 6.3 s after an app update, 3.8 s after 12 s without network.
 - **December 1, lab laptop, `4144c65`, 45 ms round trip:** 127 ms median, 202 ms p90; the computer's own part 32 ms; password
   to desktop 1.0 s. `perf/latency-path` the same day: after a restart BeaconTest signed in through the viewer.
+- **December 30, a tunnel's page on a phone, virtual phone (Android 16, Chrome 159, test build) to the virtual Windows PC through a relay:** in a second tab the tunnel died after one minute. In
+  the app's own window it answered 18 of 18 times over nine minutes. Password question, unverified certificate, outside link, Back, rotation and dark mode behave; End closes window and port.
+  Each connection to "localhost" took two seconds, because Windows waits that long on the unused IPv6 address; repaired in the PC app, shown by a unit test only. Not run: a real phone, a real router.
 - **November 30, lab laptop, `9261047`:** unlocked Connect to picture 3.1 to 3.2 s, locked 4.7 to 5.2 s; three monitors one at a
   time and together; Switch user never showed the other account; the owner approved an administrator prompt in the view.
 - **November 17 to 19, Pixel 7a:** picture, touch, typing, rotation, Pause, Resume, Stop, lock; 3 MB each way with equal checksums;

@@ -82,6 +82,15 @@
                 <data android:scheme="beaconremote" android:host="tunnel" />
             </intent-filter>
         </activity>
+        <!-- See-through, so that Android keeps the browser under it running, and with it the tunnel. -->
+        <activity
+            android:name=".TunnelPageActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|fontScale|density|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.BeaconRemote.Over" />
         <service
             android:name=".TunnelService"
             android:exported="false"
