@@ -33,6 +33,6 @@ program's own eight crashes of that week, fixed the same day. Real drives, print
 
 ## Not done
 
-- **Fixing with a button.** The next step: a short fixed list, each asked for on the spot. What needs an administrator stays with Windows' own prompt.
+- **Fixing with a button** came next: [0121](0121-fix-what-the-check-found.md).
 - Heat of the processor and the health a drive reports about itself need a driver or an administrator.
 - Linux computers and phones do not offer it.

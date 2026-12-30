@@ -116,6 +116,10 @@
   background: var(--v-raise);
   overflow-wrap: anywhere;
 }
+.check-findings li > button {
+  justify-self: start;
+  margin-top: 6px;
+}
 .check-findings li > span,
 .check-findings p {
   color: var(--v-muted);

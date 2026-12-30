@@ -5,6 +5,7 @@ import {
   CheckClient,
   type CheckState,
   explain,
+  fixesOf,
 } from "../src/check-client.js";
 
 const GB = 1024 ** 3;
@@ -82,4 +83,31 @@ test("the page asks once the channel opens and shows only what it can read", () 
   assert.match(areas(), /^drives, .* and restarts$/);
   channel.onclose!({} as Event);
   assert.equal(states.at(-1), "closed");
+});
+
+test("only a fix the computer offers has a button, and it is asked for by name", () => {
+  const drive = { code: "drive", name: "C:", recycled: 2 * GB };
+  assert.deepEqual(fixesOf(drive), []);
+  const [fix, ...more] = fixesOf({ ...drive, fixes: ["recycle", "format"] });
+  assert.equal(more.length, 0);
+  assert.match(fix!.warning, /^2 GB is deleted for good\.$/);
+  const sent: string[] = [];
+  const channel = {
+    readyState: "open",
+    send: (message: string) => sent.push(message),
+  } as unknown as RTCDataChannel;
+  const client = new CheckClient(channel);
+  const results: string[] = [];
+  client.result = (text) => results.push(text);
+  client.fix(fix!);
+  assert.deepEqual(sent, ['{"type":"fix","fix":"recycle","name":"C:"}']);
+  const say = (data: string) => channel.onmessage!({ data } as MessageEvent);
+  say(`{"type":"fixed","fix":"recycle","freed":${2 * GB}}`);
+  say('{"type":"fixed","fix":"close","left":1}');
+  say('{"type":"fixed"}');
+  assert.deepEqual(results, [
+    "2 GB freed.",
+    "It is still open. It may be asking to save.",
+    "That did not work.",
+  ]);
 });

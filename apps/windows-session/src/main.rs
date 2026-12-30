@@ -11,6 +11,8 @@ mod channel;
 #[cfg(windows)]
 mod check;
 #[cfg(windows)]
+mod check_fix;
+#[cfg(windows)]
 mod check_transport;
 #[cfg(windows)]
 mod clipboard;

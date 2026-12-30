@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { areas, type CheckClient, type CheckState } from "./check-client.js";
+import {
+  areas,
+  type CheckClient,
+  type CheckState,
+  type Fix,
+} from "./check-client.js";
+import { Dialog } from "./Dialog.js";
 
 /** What is wrong with the computer, in words (ADR 0118). Nothing is kept after closing. */
 export function CheckPanel({
@@ -11,11 +17,15 @@ export function CheckPanel({
   onClose: () => void;
 }) {
   const [state, setState] = useState<CheckState>("opening");
+  const [asking, setAsking] = useState<Fix | null>(null);
+  const [result, setResult] = useState("");
   useEffect(() => {
     if (!client) return setState("opening");
     client.state = setState;
+    client.result = setResult;
     return () => {
       client.state = () => {};
+      client.result = () => {};
     };
   }, [client]);
   const done = typeof state === "object" ? state : null;
@@ -35,11 +45,13 @@ export function CheckPanel({
             ? "Waiting until the computer is unlocked"
             : state === "closed"
               ? "The check is closed."
-              : done
-                ? done.findings.length
-                  ? `${done.findings.length} found`
-                  : "Nothing wrong found"
-                : "Looking…"}
+              : state === "fixing"
+                ? "One moment…"
+                : done
+                  ? done.findings.length
+                    ? `${done.findings.length} found`
+                    : "Nothing wrong found"
+                  : "Looking…"}
         </span>
         <button
           type="button"
@@ -47,6 +59,7 @@ export function CheckPanel({
           disabled={!done}
           onClick={() => {
             setState("working");
+            setResult("");
             client?.run();
           }}
         >
@@ -57,13 +70,24 @@ export function CheckPanel({
         </button>
       </header>
       <div className="check-findings">
+        {result && <p role="status">{result}</p>}
         {done && (
           <>
             <ul>
-              {done.findings.map(({ title, help }) => (
+              {done.findings.map(({ title, help, fixes }) => (
                 <li key={title}>
                   <strong>{title}</strong>
                   <span>{help}</span>
+                  {fixes?.map((fix) => (
+                    <button
+                      type="button"
+                      className="secondary"
+                      key={fix.fix}
+                      onClick={() => setAsking(fix)}
+                    >
+                      {fix.label}
+                    </button>
+                  ))}
                 </li>
               ))}
             </ul>
@@ -75,6 +99,25 @@ export function CheckPanel({
           </>
         )}
       </div>
+      {asking && (
+        <Dialog
+          title={asking.question}
+          titleId="check-fix-title"
+          onClose={() => setAsking(null)}
+        >
+          <p>{asking.warning}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setResult("");
+              client?.fix(asking);
+              setAsking(null);
+            }}
+          >
+            {asking.label}
+          </button>
+        </Dialog>
+      )}
     </section>
   );
 }

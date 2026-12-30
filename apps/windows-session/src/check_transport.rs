@@ -1,7 +1,8 @@
 //! The check's lane, `beacon-check-v1` (ADR 0118), on the owner's one connection. The worker opens it only when the viewer
-//! asks. Viewer to computer: `{"type":"run"}`. Computer to viewer: `working`, `waiting` (locked or paused) and `findings`.
-//! What was found is never logged.
-use crate::channel::Channel;
+//! asks. Viewer to computer: `{"type":"run"}`, and `{"type":"fix","fix":…,"name":…}` for something the last answer offered
+//! (ADR 0121). Computer to viewer: `working`, `waiting` (locked or paused), `findings`, `fixing` and `fixed`; after a fix it
+//! looks again. What was found is never logged, what was fixed only by its kind.
+use crate::{channel::Channel, check_fix::Fix};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 use webrtc::data_channel::DataChannelEvent;
@@ -13,34 +14,75 @@ pub fn start(
     // The viewer may close it and ask again on one connection.
     tokio::spawn(async move {
         let serving = || authority.live() && !crate::pause::is_paused();
-        while serve(&lane, serving, || authority.ended(), crate::check::look).await {}
+        let fix = |fix: Fix| async move {
+            let what = tokio::task::spawn_blocking(move || crate::check_fix::apply(&fix));
+            what.await.unwrap_or_else(|_| json!({"type": "fixed"}))
+        };
+        while serve(
+            &lane,
+            serving,
+            || authority.ended(),
+            crate::check::look,
+            fix,
+        )
+        .await
+        {}
     })
 }
 
 /// Serves the lane until it closes. True if it may open again, false once the relay itself has ended.
-async fn serve<L: std::future::Future<Output = Value> + Send + 'static>(
+async fn serve<
+    L: std::future::Future<Output = Value> + Send + 'static,
+    F: std::future::Future<Output = Value> + Send + 'static,
+>(
     lane: &Arc<dyn Channel>,
     serving: impl Fn() -> bool,
     ended: impl Fn() -> bool,
     look_at_it: impl Fn() -> L,
+    fix_it: impl Fn(Fix) -> F,
 ) -> bool {
     let tell = |message: Value| async move { lane.send_text(&message.to_string()).await.is_ok() };
     let (mut wanted, mut told_waiting) = (false, false);
     let mut look: Option<tokio::task::JoinHandle<Value>> = None;
+    let mut fixing: Option<tokio::task::JoinHandle<Value>> = None;
+    // The last answer. Only what it offered can be fixed, once each.
+    let mut last = Value::Null;
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     loop {
         tokio::select! {
             event = lane.poll() => match event {
                 Some(DataChannelEvent::OnMessage(message)) => {
                     // One at a time: asked again while it looks, the answer on its way is the answer.
-                    wanted |= look.is_none() && message.data.len() <= 256
-                        && serde_json::from_slice::<Value>(&message.data)
-                            .is_ok_and(|body| body["type"] == "run");
+                    let body = (message.data.len() <= 512)
+                        .then(|| serde_json::from_slice::<Value>(&message.data).ok())
+                        .flatten()
+                        .unwrap_or_default();
+                    if body["type"] == "run" {
+                        wanted |= look.is_none() && fixing.is_none();
+                    } else if body["type"] == "fix" && look.is_none() && fixing.is_none() && serving() {
+                        if let Some(fix) = crate::check_fix::asked(&body, &last) {
+                            last = Value::Null;
+                            crate::relay_host::note(match fix {
+                                Fix::Recycle(_) => "check: recycle bin emptied",
+                                Fix::Temporary => "check: temporary files cleared",
+                                Fix::Close(_) => "check: a program asked to close",
+                            });
+                            fixing = Some(tokio::spawn(fix_it(fix)));
+                            tell(json!({"type":"fixing"})).await;
+                        }
+                    }
                 }
                 Some(DataChannelEvent::OnClose | DataChannelEvent::OnError) => return true,
                 None => return false,
                 Some(_) => {}
             },
+            fixed = async { fixing.as_mut().expect("checked").await }, if fixing.is_some() => {
+                fixing = None;
+                if let Ok(fixed) = fixed {
+                    tell(fixed).await;
+                }
+                wanted = true;
+            }
             _ = tick.tick(), if wanted => {
                 if ended() {
                     wanted = false;
@@ -59,7 +101,10 @@ async fn serve<L: std::future::Future<Output = Value> + Send + 'static>(
                 look = None;
                 // Locked meanwhile: nothing leaves, and it looks again after unlocking.
                 match found {
-                    Ok(found) if serving() => { tell(found).await; }
+                    Ok(found) if serving() => {
+                        last.clone_from(&found);
+                        tell(found).await;
+                    }
                     _ => wanted = true,
                 }
             }
@@ -125,8 +170,12 @@ mod tests {
                     count.fetch_add(1, Ordering::AcqRel);
                     async {
                         tokio::time::sleep(Duration::from_millis(300)).await;
-                        json!({"type":"findings"})
+                        json!({"type":"findings","findings":[{"name":"C:","fixes":["recycle"]}]})
                     }
+                },
+                |fix| async move {
+                    assert_eq!(fix, Fix::Recycle('C'));
+                    json!({"type":"fixed"})
                 },
             )
             .await
@@ -141,7 +190,8 @@ mod tests {
             .unwrap()
         };
         to.send(DataChannelEvent::OnOpen).unwrap();
-        ask(r#"{"type":"fix"}"#);
+        // Nothing was found yet, so there is nothing to put right.
+        ask(r#"{"type":"fix","fix":"recycle","name":"C:"}"#);
         ask(r#"{"type":"run"}"#);
         assert_eq!(from.recv().await.unwrap(), r#"{"type":"waiting"}"#);
         assert_eq!(looks.load(Ordering::Acquire), 0);
@@ -153,8 +203,17 @@ mod tests {
         assert_eq!(from.recv().await.unwrap(), r#"{"type":"waiting"}"#);
         unlocked.store(true, Ordering::Release);
         assert_eq!(from.recv().await.unwrap(), r#"{"type":"working"}"#);
-        assert_eq!(from.recv().await.unwrap(), r#"{"type":"findings"}"#);
+        assert!(from.recv().await.unwrap().contains("findings"));
         assert_eq!(looks.load(Ordering::Acquire), 2);
+        // Something else than was offered does nothing. What was offered is done, and it looks again.
+        ask(r#"{"type":"fix","fix":"recycle","name":"D:"}"#);
+        ask(r#"{"type":"fix","fix":"recycle","name":"C:"}"#);
+        ask(r#"{"type":"fix","fix":"recycle","name":"C:"}"#);
+        assert_eq!(from.recv().await.unwrap(), r#"{"type":"fixing"}"#);
+        assert_eq!(from.recv().await.unwrap(), r#"{"type":"fixed"}"#);
+        assert_eq!(from.recv().await.unwrap(), r#"{"type":"working"}"#);
+        assert!(from.recv().await.unwrap().contains("findings"));
+        assert_eq!(looks.load(Ordering::Acquire), 3);
         to.send(DataChannelEvent::OnClose).unwrap();
         assert!(served.await.unwrap(), "it may open again");
     }
