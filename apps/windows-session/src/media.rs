@@ -57,6 +57,8 @@ const KEYFRAME_GAP: Duration = Duration::from_millis(500);
 /// How long a full line may hold up a picture shared with other viewers, and how long that viewer then goes alone.
 const SHARED_WAIT: Duration = Duration::from_millis(250);
 const ALONE: Duration = Duration::from_secs(10);
+/// A viewer shares only once its line has had room for this long: joining costs it a whole picture, and so does leaving.
+const FREE_LINE: Duration = Duration::from_secs(3);
 // Peers replaced within one session; matches the server (ADR 0021).
 const MAX_GENERATIONS: u64 = 1024;
 #[derive(Clone, Deserialize)]
@@ -2039,7 +2041,8 @@ async fn media_cycle(
         let mut keyframe_sent = None::<Instant>;
         // Another viewer's process may encode this very picture already, or want ours (ADR 0116).
         let mut shared = Joined::Alone;
-        let mut join_at = Instant::now();
+        let mut join_at = Instant::now() + FREE_LINE;
+        let mut followed = false;
         let mut held_up = None::<Instant>;
         while worker_active.load(Ordering::Acquire)
             && worker_session_active.load(Ordering::Acquire)
@@ -2063,20 +2066,23 @@ async fn media_cycle(
                     encoder.force_keyframe();
                 }
                 shared = Joined::Alone;
-                join_at = Instant::now();
+                join_at = Instant::now() + FREE_LINE;
                 held_up = None;
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
             let wanted = wanted_tier();
+            let wanted_index = worker_quality.load(Ordering::Acquire);
             if wanted != tier {
+                let with_others = followed || worker_for_all.load(Ordering::Acquire);
+                followed = false;
                 match std::mem::replace(&mut shared, Joined::Alone) {
-                    Joined::Offered(offer) if worker_for_all.load(Ordering::Acquire) => {
+                    Joined::Offered(offer) if with_others => {
                         offer.move_to(worker_quality.load(Ordering::Acquire));
                     }
                     _ => {}
                 }
-                join_at = Instant::now();
+                join_at = Instant::now() + if with_others { Duration::ZERO } else { ALONE };
                 // A new encoder starts with a keyframe, so the viewer recovers at once.
                 tier = wanted;
                 (encoder, fps) = open(tier)?;
@@ -2105,6 +2111,7 @@ async fn media_cycle(
                     shared = Joined::Alone;
                     join_at = Instant::now() + ALONE;
                 }
+                join_at = join_at.max(Instant::now() + FREE_LINE);
             } else {
                 held_up = None;
             }
@@ -2189,6 +2196,7 @@ async fn media_cycle(
                                 || worker_line_clear.load(Ordering::Acquire)
                             {
                                 worker_quality.store(next, Ordering::Release);
+                                followed = next != wanted_index;
                             }
                         }
                         encoder.force_keyframe();
