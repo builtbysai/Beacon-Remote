@@ -6,6 +6,8 @@ type Shape = {
   hotX: number;
   hotY: number;
   png: string;
+  /** How wide the computer's own screen is, in its pixels. */
+  desktopWidth?: number;
 };
 // A pointer image is a square with the arrow in its corner, about 60% of its height.
 const SMALLEST = 22;
@@ -38,7 +40,7 @@ export function pointInStage(
   return {
     left: box.left + (box.width - width) / 2 + at.x * width,
     top: box.top + (box.height - height) / 2 + at.y * height,
-    scale: fit,
+    width,
   };
 }
 
@@ -56,7 +58,7 @@ export function TouchPointer({
   const [shown, setShown] = useState(false);
   // In the middle until the first touch: that is where a trackpad slide starts from.
   const at = useRef({ x: 0.5, y: 0.5 });
-  const [scale, setScale] = useState(0);
+  const [width, setWidth] = useState(0);
   useEffect(() => {
     const picture = video.current;
     if (!picture) return;
@@ -75,7 +77,7 @@ export function TouchPointer({
       );
       if (!point) return;
       element.style.transform = `translate(${point.left}px, ${point.top}px)`;
-      setScale(point.scale);
+      setWidth(point.width);
     };
     const moved = (event: Event) => {
       at.current = (event as CustomEvent<{ x: number; y: number }>).detail;
@@ -118,7 +120,10 @@ export function TouchPointer({
       picture.removeEventListener("pointermove", used);
     };
   }, [video]);
-  const size = shape ? pointerScale(shape, scale) : 1;
+  // The picture may be made smaller than the computer's screen (ADR 0125); the pointer is measured on that screen.
+  const size = shape
+    ? pointerScale(shape, shape.desktopWidth ? width / shape.desktopWidth : 1)
+    : 1;
   return (
     <div
       ref={mark}

@@ -1035,7 +1035,8 @@ impl SignInCapture {
                                 smaller = signin_pixels::halve(&smaller);
                             }
                         });
-                    drawn_by_viewer = image.is_some();
+                    // A hidden pointer (Windows hides it while somebody types) needs no drawing at all.
+                    drawn_by_viewer = local && (image.is_some() || !key.0);
                     if local {
                         crate::signin_worker::trace(&format!(
                             "pointer: {}",

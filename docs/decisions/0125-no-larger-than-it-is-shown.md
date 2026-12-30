@@ -1,6 +1,6 @@
 # 0125: The picture is no larger than the viewer shows it
 
-Status: built December 30, 2026; not proven on a real computer.
+Status: built December 30, 2026; measured on the lab laptop the same day: a key and its picture in 60 ms instead of 113. NVIDIA and AMD cards are not proven.
 
 ## Problem
 

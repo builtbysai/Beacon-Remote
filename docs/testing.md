@@ -105,6 +105,11 @@ Different setups: do not compare the numbers with each other.
 - **December 30, the same laptop, `fde9dcb9`, 1 to 3 ms round trip:** a browser that names all its addresses took the cable 20 of 20 times, an ordinary one 12 of 12.
   Connect to picture 2.8 s median (nine each; the PC beside it was building). Keystroke to picture at the full 2736 by 1824: 115 ms median, 143 to 152 ms p95 (two runs of 60). Of that 36 ms until the
   laptop has drawn, 27 ms to convert and encode, the rest line and browser. A moving picture of noise: 18 to 20 a second with 56 % of one core; still screen 28 %.
+- **December 30, the same laptop, the picture no larger than it is shown ([0125](decisions/0125-no-larger-than-it-is-shown.md)), `a1b6c201`:** keystroke to picture 60 ms median, 71 and 73 ms p95
+  (two runs of 60) where the build before gave 112 and 113, 132 and 136 ms minutes earlier. The picture came at 1176 by 784 instead of 2736 by 1824, and small text looks the same.
+- **December 30, the same laptop after a restart:** 40 s after Windows started both services ran. Connect at the sign-in screen, with nobody signed in, took 2.4 s, and the password led to the
+  desktop on the same connection. **Found and repaired:** the app showed its window instead of staying in the tray, because the taskbar was not there yet; and when the app was closed and
+  opened during a session, Files and the terminal did not come back. Now they do, 5 to 20 s after it is open (14 s in the one try).
 - **December 30, the same laptop, privacy, camera, health:** the cover fills the screen, keeps out of the viewer's picture, leaves Stop on top and is gone when the session ends. That its keyboard is
   blocked was not tried by a person. The browser's test camera arrived in a recording on the laptop after 0.2 s, about 19 pictures a second of 20. Memory and free space agree with Windows.
 - **December 30, the same laptop asleep (modern standby):** Sleep on its page put it to sleep in 2 s and warned that nothing at home can wake it. It stayed online, and Connect
