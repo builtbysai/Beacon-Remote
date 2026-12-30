@@ -2078,11 +2078,13 @@ async fn media_cycle(
                 followed = false;
                 match std::mem::replace(&mut shared, Joined::Alone) {
                     Joined::Offered(offer) if with_others => {
-                        offer.move_to(worker_quality.load(Ordering::Acquire));
+                        offer.move_to(wanted_index);
+                        join_at = Instant::now();
                     }
-                    _ => {}
+                    // Whoever followed joins at once already; whoever was alone still waits for its line.
+                    _ if with_others => {}
+                    _ => join_at = Instant::now() + ALONE,
                 }
-                join_at = Instant::now() + if with_others { Duration::ZERO } else { ALONE };
                 // A new encoder starts with a keyframe, so the viewer recovers at once.
                 tier = wanted;
                 (encoder, fps) = open(tier)?;
