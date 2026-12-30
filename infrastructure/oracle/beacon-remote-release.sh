@@ -49,9 +49,9 @@ nobody() {
 nobody
 
 # The old server keeps answering during both. Migrations only add (apps/backend/test/migrations.test.ts).
-out=$(compose run --rm migrate 2>&1) || { echo "$out" | tail -5; stop_here migrate; }
+out=$(compose run --rm --no-deps migrate 2>&1) || { echo "$out" | tail -5; stop_here migrate; }
 echo "migrate: $(echo "$out" | tail -1)"
-out=$(compose run --rm verify 2>&1) || { echo "$out" | tail -5; stop_here verify; }
+out=$(compose run --rm --no-deps verify 2>&1) || { echo "$out" | tail -5; stop_here verify; }
 echo "verify: $(echo "$out" | tail -1)"
 
 # Asks the site ten times a second until the end, the way a visitor would.
@@ -91,9 +91,10 @@ docker logs "$new_backend" 2>&1 | grep -q "standing by" || undo "the new backend
 nobody_now=$(nobody) || { echo "$nobody_now"; undo "the last look at connections"; }
 docker stop -t 20 "$old_backend" >/dev/null
 ok=
-for _ in $(seq 30); do
-  [ "$(curl -s -m 25 -o /dev/null -w '%{http_code}' "$SITE_URL/ready")" = 200 ] && docker ps -q --no-trunc | grep -q "$new_backend" && ok=1 && break
-  sleep 0.5
+limit=$((SECONDS + 20))
+while [ "$SECONDS" -lt "$limit" ]; do
+  [ "$(curl -s -m 3 -o /dev/null -w '%{http_code}' "$SITE_URL/ready")" = 200 ] && ok=1 && break
+  sleep 0.2
 done
 [ -n "$ok" ] || undo ready
 sleep 5
