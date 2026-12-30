@@ -152,6 +152,15 @@ test(
         const left = await now();
         assert.equal(left.online, false, "at once, not after 45 seconds");
         assert.equal(left.bootState, state);
+        // A sleeping laptop stirs now and then, and says between that it still sleeps.
+        await pool.query(
+          "UPDATE machines SET last_seen_at=(SELECT last_seen_at FROM boot_agents WHERE machine_id=$1)+interval '14 seconds' WHERE id=$1",
+          [machine],
+        );
+        assert.equal((await now()).online, false, "it sleeps on");
+        await pool.query("UPDATE machines SET last_seen_at=now() WHERE id=$1", [
+          machine,
+        ]);
         await pool.query(
           "UPDATE machines SET last_seen_at=last_seen_at-interval '3 days' WHERE id=$1",
           [machine],

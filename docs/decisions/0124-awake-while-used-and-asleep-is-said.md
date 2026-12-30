@@ -21,6 +21,7 @@ Nothing told Windows either that the computer was in use from elsewhere. A long 
   screen on (Windows refuses it: error 50), so nobody can reach the desktop until somebody touches the computer. Windows does not announce this sleep to services as it does
   the older one. The availability service therefore looks itself: the screen is off, and the app used no processor time since the last report. It then reports `asleep`
   ([0105](0105-asleep-off-or-lost.md)), and goes back to the ordinary reports within a second of the screen going on. The site offers neither Connect nor Windows sign-in then.
+  Windows lets the programs run for some seconds now and then while the computer sleeps on; up to half a minute of that does not count as awake.
 - **The person at the computer still decides:** Sleep, a closed lid and an empty battery win.
 
 ## Limits

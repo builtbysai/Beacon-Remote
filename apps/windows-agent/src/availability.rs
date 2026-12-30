@@ -769,7 +769,11 @@ struct Standby {
     possible: bool,
     /// The app and the processor time it had used at the last look with the screen off.
     before: Option<Vec<(u32, u64)>>,
+    /// How many more looks may find the app busy before this is not sleep any more; 0 while awake.
+    stirs: u32,
 }
+/// Windows lets the programs run for some seconds now and then while the computer sleeps on.
+const STIRS: u32 = 2;
 /// Told by Windows, at once when asked for and at every change.
 static SCREEN_OFF: AtomicBool = AtomicBool::new(false);
 impl Standby {
@@ -777,6 +781,7 @@ impl Standby {
         Self {
             possible: crate::power::sleeps_connected() && watch_screen(),
             before: None,
+            stirs: 0,
         }
     }
     fn asleep(&mut self) -> bool {
@@ -787,8 +792,14 @@ impl Standby {
     fn look(&mut self, now: Option<Vec<(u32, u64)>>) -> bool {
         // Without the app nothing can be told.
         let still = now.as_ref().is_some_and(|app| !app.is_empty()) && now == self.before;
+        let asleep = now.is_some() && (still || self.stirs > 0);
+        self.stirs = match (asleep, still) {
+            (false, _) => 0,
+            (true, true) => STIRS,
+            (true, false) => self.stirs - 1,
+        };
         self.before = now;
-        still
+        asleep
     }
 }
 fn watch_screen() -> bool {
@@ -1112,6 +1123,7 @@ mod tests {
         let mut standby = Standby {
             possible: true,
             before: None,
+            stirs: 0,
         };
         assert!(!standby.look(None));
         // The screen just went off, and a copy still runs.
@@ -1119,6 +1131,17 @@ mod tests {
         assert!(!standby.look(Some(vec![(7, 130)])));
         assert!(standby.look(Some(vec![(7, 130)])));
         assert!(standby.look(Some(vec![(7, 130)])));
+        // It stirs for some seconds and sleeps on.
+        assert!(standby.look(Some(vec![(7, 140)])));
+        assert!(standby.look(Some(vec![(7, 150)])));
+        assert!(standby.look(Some(vec![(7, 150)])));
+        // It works on with its screen off.
+        assert!(standby.look(Some(vec![(7, 160)])));
+        assert!(standby.look(Some(vec![(7, 170)])));
+        assert!(!standby.look(Some(vec![(7, 180)])));
+        assert!(!standby.look(Some(vec![(7, 190)])));
+        assert!(standby.look(Some(vec![(7, 190)])));
+        assert!(!standby.look(None));
         // The app is not running.
         assert!(!standby.look(Some(Vec::new())));
         assert!(!standby.look(Some(Vec::new())));
