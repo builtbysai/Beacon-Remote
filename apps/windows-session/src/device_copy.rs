@@ -42,6 +42,8 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 const CHANNEL: &str = "beacon-copy-v1";
 /// Nothing at all for this long, and the attempt is over.
 const SILENT: Duration = Duration::from_secs(30);
+/// How long a side waits for the other to hang up after the last word.
+const LAST_WORD: Duration = Duration::from_secs(3);
 /// The other computer comes within this time once it was seen, or the attempt is over.
 const MEETING: Duration = Duration::from_secs(45);
 
@@ -94,9 +96,19 @@ pub enum Event {
     Mark {
         mark: String,
     },
+    /// What the sender calls the file.
+    Named {
+        name: String,
+        size: u64,
+    },
     Progress {
         sent: u64,
         size: u64,
+    },
+    /// The whole file is here, under this name. Said before the sender hears it: whatever happens to the line now, it
+    /// is not copied a second time.
+    Kept {
+        name: String,
     },
     Done {
         name: String,
@@ -338,7 +350,14 @@ async fn connect(
             done = async { copying.as_mut().expect("asked only then").await }, if copying.is_some() => {
                 break 'meeting done.unwrap_or(Err(Stop::Again));
             }
-            _ = lost.recv() => break 'meeting Err(Stop::Again),
+            _ = lost.recv() => break 'meeting match &mut copying {
+                // The other side hangs up when it has heard the last word: this one may be just about to end well.
+                Some(copying) => match tokio::time::timeout(LAST_WORD, copying).await {
+                    Ok(Ok(result)) => result,
+                    _ => Err(Stop::Again),
+                },
+                None => Err(Stop::Again),
+            },
             Some(candidate) = own.recv() => say(events, &Greeting::Ice { candidate }).await?,
             // The receiving side gets the channel the sending side made.
             Some(made) = opened.recv() => {
@@ -450,6 +469,20 @@ async fn open_source(order: &Order, events: &mpsc::Sender<Event>) -> Result<Outg
         None => events.send(Event::Mark { mark }).await?,
     }
     Outgoing::open(&order.path).map_err(|_| Stop::Ended("source"))
+}
+
+/// The last word must arrive before this side goes away: the other side hangs up when it has it.
+async fn last_word(channel: &Arc<dyn Channel>, last: &Word) -> Result<(), Stop> {
+    word(channel, last).await?;
+    let _ = tokio::time::timeout(LAST_WORD, async {
+        while let Some(event) = channel.poll().await {
+            if matches!(event, DataChannelEvent::OnClose | DataChannelEvent::OnError) {
+                break;
+            }
+        }
+    })
+    .await;
+    Ok(())
 }
 
 async fn word(channel: &Arc<dyn Channel>, word: &Word) -> Result<(), Stop> {
@@ -568,8 +601,7 @@ async fn receive(
         let channel = channel.clone();
         async move {
             let reason = reason.to_owned();
-            let _ = word(&channel, &Word::No { reason }).await;
-            let _ = tokio::time::timeout(Duration::from_secs(2), channel.poll()).await;
+            let _ = last_word(&channel, &Word::No { reason }).await;
         }
     };
     loop {
@@ -581,9 +613,7 @@ async fn receive(
                 match serde_json::from_slice::<Word>(&message.data)? {
                     Word::File { name, size } if incoming.is_none() => {
                         if let Some(name) = finished {
-                            word(&channel, &Word::Done { name: name.clone() }).await?;
-                            let _ =
-                                tokio::time::timeout(Duration::from_secs(2), channel.poll()).await;
+                            last_word(&channel, &Word::Done { name: name.clone() }).await?;
                             return Ok(Event::Done { name });
                         }
                         let now = size.to_string();
@@ -603,6 +633,7 @@ async fn receive(
                             mark = Some(now);
                         }
                         progress.size = size;
+                        events.send(Event::Named { name, size }).await?;
                         let (offset, sha256) = part.resume_point();
                         word(&channel, &Word::From { offset, sha256 }).await?;
                         incoming = Some(part);
@@ -613,11 +644,8 @@ async fn receive(
                     Word::End { sha256 } => {
                         match incoming.take().ok_or("no file")?.finish(&sha256) {
                             Ok(name) => {
-                                word(&channel, &Word::Done { name: name.clone() }).await?;
-                                // The word must arrive before this side goes away.
-                                let _ =
-                                    tokio::time::timeout(Duration::from_secs(2), channel.poll())
-                                        .await;
+                                events.send(Event::Kept { name: name.clone() }).await?;
+                                let _ = last_word(&channel, &Word::Done { name: name.clone() }).await;
                                 return Ok(Event::Done { name });
                             }
                             Err(_) => {
@@ -756,12 +784,39 @@ mod tests {
         assert_eq!((last(&sent), last(&got)), (&done, &done));
         assert_eq!(names(&to), ["plan (1).txt", "plan.txt"]);
         assert_eq!(std::fs::read(to.join("plan (1).txt")).unwrap(), bytes);
+        assert!(got.contains(&Event::Named {
+            name: "plan.txt".into(),
+            size: 3_000_000,
+        }));
+        assert!(got.contains(&Event::Kept {
+            name: "plan (1).txt".into(),
+        }));
         // The sender did not hear that it arrived: told again, and nothing is copied twice.
         let mut again = order(LINK, 2, 1, false, &to);
         again.finished = Some("plan (1).txt".into());
         let (sent, _) = meet(order(LINK, 1, 2, true, &from.join("plan.txt")), again).await;
         assert_eq!(last(&sent), &done);
         assert_eq!(names(&to).len(), 2);
+        let _ = std::fs::remove_dir_all(from);
+        let _ = std::fs::remove_dir_all(to);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn both_sides_hear_every_time_that_it_arrived() {
+        let (from, to) = (folder(), folder());
+        for n in 0..12u32 {
+            let name = format!("{n}.bin");
+            std::fs::write(from.join(&name), vec![7; (n * 9_000) as usize]).unwrap();
+            let began = Instant::now();
+            let (sent, got) = meet(
+                order(LINK, 1, 2, true, &from.join(&name)),
+                order(LINK, 2, 1, false, &to),
+            )
+            .await;
+            let done = Event::Done { name };
+            assert_eq!((last(&sent), last(&got)), (&done, &done), "copy {n}");
+            assert!(began.elapsed() < Duration::from_secs(8), "copy {n} waited");
+        }
         let _ = std::fs::remove_dir_all(from);
         let _ = std::fs::remove_dir_all(to);
     }

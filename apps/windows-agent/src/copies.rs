@@ -79,6 +79,8 @@ pub struct Shown {
 
 struct Entry {
     saved: Mutex<Saved>,
+    /// What the sender calls the file, until it is here under its own name.
+    named: Mutex<String>,
     stop: AtomicBool,
     copying: AtomicBool,
     sent: AtomicU64,
@@ -88,6 +90,7 @@ impl Entry {
     fn new(saved: Saved) -> Arc<Self> {
         Arc::new(Self {
             saved: Mutex::new(saved),
+            named: Mutex::new(String::new()),
             stop: AtomicBool::new(false),
             copying: AtomicBool::new(false),
             sent: AtomicU64::new(0),
@@ -333,7 +336,7 @@ pub fn list() -> Vec<Shown> {
                                 .map(|name| name.to_string_lossy().into_owned())
                                 .unwrap_or_default()
                         } else {
-                            String::new()
+                            lock(&entry.named).clone()
                         }
                     }),
                     120,
@@ -364,7 +367,9 @@ enum Went {
 enum Said {
     Say { text: String },
     Mark { mark: String },
+    Named { name: String, size: u64 },
     Progress { sent: u64, size: u64 },
+    Kept { name: String },
     Done { name: String },
     Ended { reason: String },
     Again,
@@ -470,19 +475,8 @@ impl Here {
             let began = Instant::now();
             match self.attempt(entry) {
                 Went::Done(name) => {
-                    let news = saved.finished.is_none();
-                    let mut saved = lock(&entry.saved);
-                    saved.finished = Some(name);
-                    if news {
-                        saved.until = now_ms() + ANSWERS_MS;
-                    }
-                    let sends = saved.order.sends;
-                    drop(saved);
-                    self.keep();
-                    if news {
-                        self.tell_end(&entry.saved().order, None);
-                    }
-                    if sends {
+                    self.arrived(entry, name);
+                    if saved.order.sends {
                         return;
                     }
                 }
@@ -501,6 +495,20 @@ impl Here {
                 }
             }
         }
+    }
+
+    fn arrived(&self, entry: &Entry, name: String) {
+        let order = {
+            let mut saved = lock(&entry.saved);
+            if saved.finished.is_some() {
+                return;
+            }
+            saved.finished = Some(name);
+            saved.until = now_ms() + ANSWERS_MS;
+            saved.order.clone()
+        };
+        self.keep();
+        self.tell_end(&order, None);
     }
 
     fn pause(&self, entry: &Entry, rest: Duration) {
@@ -813,6 +821,16 @@ impl Here {
                 entry.sent.store(sent, Ordering::Relaxed);
                 entry.size.store(size, Ordering::Relaxed);
                 entry.copying.store(true, Ordering::Release);
+                None
+            }
+            Said::Named { name, size } => {
+                *lock(&entry.named) = name;
+                entry.size.store(size, Ordering::Relaxed);
+                entry.copying.store(true, Ordering::Release);
+                None
+            }
+            Said::Kept { name } => {
+                self.arrived(entry, name);
                 None
             }
             Said::Done { name } => Some(Went::Done(name)),
