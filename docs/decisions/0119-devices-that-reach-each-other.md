@@ -101,7 +101,10 @@ activity: time and device, nothing else.
 - **A browser that is removed on the site** stops being able to order at once. A copy it had already ordered goes on, for a day at most: the computer
   isn't told of the removal. "Stop copies", switching copies off, and switching off "without asking" at the computer end it at once.
 - **After Stop at one side** while the other isn't reachable, the other one waits until it is told or its day is over.
-- Not yet: folders, Linux, Android, the notice on the bell and the phone.
+- **A whole folder** collects in a hidden folder and appears under its name when all of it is there. A cut or a restart goes on at the file it was at. Links are left
+  out; the most is 100,000 files, 32 levels deep, 2 GB for one file. Dates are kept.
+- **The end is told** on the bell and, where alerts are on, on the phone. The page says when a copy goes over the relay.
+- Not yet: Linux, Android, another target folder.
 
 ## Questions for the review
 

@@ -233,6 +233,8 @@ export function activityLabel(action: string) {
       return "Sign-in screen access turned off at the computer";
     case "signin.lease.requested":
       return "Connection opened";
+    case "signin.lease.moved":
+      return "Went on with it on another device";
     case "signin.lease.stopped":
       return "Connection closed";
     case "signin.transport.ended":

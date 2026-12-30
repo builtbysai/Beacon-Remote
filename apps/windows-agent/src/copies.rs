@@ -53,6 +53,9 @@ struct Saved {
     until: u64,
     #[serde(default)]
     mark: Option<String>,
+    /// What the sender calls it, until it is here under its own name.
+    #[serde(default)]
+    named: Option<String>,
     #[serde(default)]
     finished: Option<String>,
     #[serde(default)]
@@ -81,8 +84,6 @@ pub struct Shown {
 
 struct Entry {
     saved: Mutex<Saved>,
-    /// What the sender calls the file, until it is here under its own name.
-    named: Mutex<String>,
     stop: AtomicBool,
     copying: AtomicBool,
     relayed: AtomicBool,
@@ -93,7 +94,6 @@ impl Entry {
     fn new(saved: Saved) -> Arc<Self> {
         Arc::new(Self {
             saved: Mutex::new(saved),
-            named: Mutex::new(String::new()),
             stop: AtomicBool::new(false),
             copying: AtomicBool::new(false),
             relayed: AtomicBool::new(false),
@@ -266,6 +266,7 @@ pub fn take(order: Order) -> Result<(), &'static str> {
             return Err("copies-full");
         }
         let entry = Entry::new(Saved {
+            named: None,
             order,
             until: now_ms() + LASTS_MS,
             mark: None,
@@ -340,7 +341,7 @@ pub fn list() -> Vec<Shown> {
                                 .map(|name| name.to_string_lossy().into_owned())
                                 .unwrap_or_default()
                         } else {
-                            lock(&entry.named).clone()
+                            saved.named.clone().unwrap_or_default()
                         }
                     }),
                     120,
@@ -362,8 +363,10 @@ enum Went {
     Done(String),
     Ended(String),
     Again,
-    /// The other computer was not there.
+    /// The other computer was not there, or shows only what this one is through with.
     Alone,
+    /// The other side began again: so does this one, at once.
+    Anew,
 }
 
 /// From the session program, one a line.
@@ -404,14 +407,38 @@ struct Talk {
     heard: usize,
 }
 impl Talk {
-    fn new() -> Self {
+    /// `through`: the other side's visit of the last attempt, and how much of it was heard.
+    fn new(through: Option<(String, usize)>) -> Self {
+        let (of, heard) = through.map_or((None, 0), |(visit, heard)| (Some(visit), heard));
         Self {
             visit: uuid::Uuid::new_v4().to_string(),
             said: Vec::new(),
             delivered: 0,
-            of: None,
-            heard: 0,
+            of,
+            heard,
         }
+    }
+    /// Whether the other side is there with something new. Two that failed would otherwise each answer what the other
+    /// left behind, give up, and never meet.
+    fn meets(&mut self, met: &Met) -> bool {
+        if met.visit.is_some() && met.visit != self.of {
+            return true;
+        }
+        if met.visit.is_none() {
+            // Nobody there: the server holds the next question until somebody is.
+            self.of = None;
+            self.heard = 0;
+        }
+        self.heard += met.messages.len();
+        false
+    }
+    /// The other side began again. Nothing was heard from it before: this side's words still hold for it.
+    fn adopts(&mut self, met: &Met) -> bool {
+        let still_good = self.heard == 0 && met.visit.is_some();
+        if still_good {
+            self.of.clone_from(&met.visit);
+        }
+        still_good
     }
 }
 
@@ -457,6 +484,7 @@ impl Here {
     /// One order, from now until it is over.
     fn follow(&self, entry: &Arc<Entry>) {
         let mut rest = Duration::from_secs(2);
+        let mut talk = Talk::new(None);
         while !self.cancel.load(Ordering::Acquire) {
             let saved = entry.saved();
             if saved.ended.is_some() {
@@ -479,7 +507,12 @@ impl Here {
                 return;
             }
             let began = Instant::now();
-            match self.attempt(entry) {
+            let went = self.attempt(entry, &mut talk);
+            if went != Went::Alone {
+                let through = talk.of.take().map(|visit| (visit, talk.heard));
+                talk = Talk::new(through);
+            }
+            match went {
                 Went::Done(name) => {
                     self.arrived(entry, name);
                     if saved.order.sends {
@@ -490,14 +523,14 @@ impl Here {
                     self.over(entry, &reason);
                     return;
                 }
-                Went::Alone => rest = Duration::from_secs(2),
+                Went::Alone | Went::Anew => rest = Duration::from_secs(2),
                 Went::Again => {
                     // One that ran for a while was going well: it need not wait long.
                     if began.elapsed() > Duration::from_secs(60) {
                         rest = Duration::from_secs(2);
                     }
                     self.pause(entry, rest);
-                    rest = (rest * 2).min(Duration::from_secs(60));
+                    rest = (rest * 2).min(Duration::from_secs(30));
                 }
             }
         }
@@ -621,12 +654,11 @@ impl Here {
         Visit::Met(met)
     }
 
-    fn attempt(&self, entry: &Arc<Entry>) -> Went {
+    fn attempt(&self, entry: &Arc<Entry>, talk: &mut Talk) -> Went {
         let order = entry.saved().order;
-        let mut talk = Talk::new();
         // Waiting costs one held request; the program starts only once the other computer is there.
-        let met = match self.visit(&order, &mut talk, 10_000) {
-            Visit::Met(met) if met.visit.is_some() => met,
+        let met = match self.visit(&order, talk, 10_000) {
+            Visit::Met(met) if talk.meets(&met) => met,
             Visit::Met(_) => return Went::Alone,
             Visit::Gone => return Went::Ended("removed".into()),
             Visit::Failed => return Went::Again,
@@ -720,7 +752,7 @@ impl Here {
         &self,
         entry: &Arc<Entry>,
         order: &Order,
-        mut talk: Talk,
+        talk: &mut Talk,
         met: Met,
     ) -> Result<Went, HostError> {
         let mut program = self.program(&self.first_line(&entry.saved(), false)?)?;
@@ -789,12 +821,19 @@ impl Here {
                 continue;
             }
             let copying = entry.copying.load(Ordering::Acquire);
-            match self.visit(order, &mut talk, if copying { 0 } else { 300 }) {
+            match self.visit(order, talk, if copying { 0 } else { 300 }) {
                 Visit::Met(met) => {
                     // The other side began again: whatever this program knows of it is worth nothing.
                     // Nobody there tells nothing while a copy is going: the server may have started again.
-                    if met.visit != talk.of && (met.visit.is_some() || !copying) {
-                        return Ok(Went::Again);
+                    if met.visit != talk.of
+                        && (met.visit.is_some() || !copying)
+                        && !talk.adopts(&met)
+                    {
+                        return Ok(if met.visit.is_some() {
+                            Went::Anew
+                        } else {
+                            Went::Again
+                        });
                     }
                     if met.visit == talk.of && !met.messages.is_empty() {
                         talk.heard += met.messages.len();
@@ -831,9 +870,12 @@ impl Here {
                 None
             }
             Said::Named { name, size } => {
-                *lock(&entry.named) = name;
                 entry.size.store(size, Ordering::Relaxed);
                 entry.copying.store(true, Ordering::Release);
+                let new = lock(&entry.saved).named.replace(name.clone()) != Some(name);
+                if new {
+                    self.keep();
+                }
                 None
             }
             Said::Way { relayed } => {
@@ -854,6 +896,34 @@ impl Here {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_that_were_cut_off_find_each_other_again() {
+        let met = |visit: Option<&str>, messages: usize| Met {
+            visit: visit.map(Into::into),
+            messages: vec!["m".into(); messages],
+            ice_servers: Vec::new(),
+        };
+        // The first time, whoever is there is new.
+        let mut talk = Talk::new(None);
+        assert!(!talk.meets(&met(None, 0)));
+        assert!(talk.meets(&met(Some("a"), 2)));
+        // After an attempt with "a", what "a" left behind is not worth another one; its next visit is.
+        let mut talk = Talk::new(Some(("a".into(), 1)));
+        assert!(!talk.meets(&met(Some("a"), 2)));
+        assert_eq!(talk.heard, 3);
+        assert!(talk.meets(&met(Some("b"), 0)));
+        assert!(!talk.meets(&met(None, 0)));
+        assert_eq!((talk.of.as_deref(), talk.heard), (None, 0));
+        // It begins again before it said a word: what this side said still reaches it. After that, both begin anew.
+        talk.of = Some("b".into());
+        talk.heard = 0;
+        assert!(talk.adopts(&met(Some("c"), 1)));
+        assert_eq!(talk.of.as_deref(), Some("c"));
+        talk.heard = 1;
+        assert!(!talk.adopts(&met(Some("d"), 1)));
+        assert!(!talk.adopts(&met(None, 0)));
+    }
 
     #[test]
     fn an_order_names_another_computer_its_key_and_something_that_is_there() {

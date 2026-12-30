@@ -9,6 +9,8 @@ import {
   signinBinding,
   signinBindingMessage,
   signinHeartbeat,
+  viewerPlace,
+  type ViewerPlace,
   signinHeartbeatMessage,
   signinLeaseProof,
   signinLeaseProofMessage,
@@ -46,6 +48,8 @@ const attachableEndpoint = `(e.enabled AND e.state='signed-in' AND e.worker_read
 // The owner ($2), or a person they allowed (ADR 0097; $3: this server offers it, $4: the browser's session).
 const mayConnect = `(m.account_id=$2 OR ($3::boolean AND ${personMayAdminister("$2::uuid", "(SELECT viewer_key FROM browser_sessions WHERE token_hash=$4)")}))`;
 // The owner's Connect goes first: for this long after it ended a person's connection, that person cannot come back.
+/** How long a page whose connection went on elsewhere keeps from coming back by itself (ADR 0120). */
+const GO_ON_MS = 60_000;
 const OWNER_FIRST_MS = 30_000;
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
@@ -143,6 +147,16 @@ export function registerSigninAuthority(
     const until = ownerComes.get(machine);
     if (until !== undefined && until <= Date.now()) ownerComes.delete(machine);
     return ownerComes.has(machine);
+  };
+  // ADR 0120: where the owner is on each computer (the names of a tool and a display), and which browser went on with a
+  // connection of another one. Kept in memory: both only matter while a connection lasts.
+  const places = new Map<string, { lease: string; place: ViewerPlace }>();
+  const movedTo = new Map<string, { browser: string; until: number }>();
+  /** Whether another browser of the owner went on here a moment ago: this one does not take it back by itself. */
+  const movedAway = (machine: string, browser: string) => {
+    const moved = movedTo.get(machine);
+    if (moved && moved.until <= Date.now()) movedTo.delete(machine);
+    return movedTo.has(machine) && moved!.browser !== browser;
   };
   const endPersons = async (ids: string[]) => {
     await pool.query(
@@ -481,7 +495,9 @@ export function registerSigninAuthority(
         AND EXISTS (SELECT 1 FROM machine_access p WHERE p.machine_id=m.id AND p.mode='trusted' AND p.allow_control),false) AS "endpointReady",
       COALESCE(${askable},false) AS wakeable,m.account_id=$2 AS mine,
       EXISTS (SELECT 1 FROM signin_leases l WHERE l.machine_id=m.id AND l.account_id=m.account_id AND l.ended_at IS NULL
-        AND l.expires_at>now()) AS "ownerConnected"
+        AND l.expires_at>now()) AS "ownerConnected",
+      (SELECT l.id FROM signin_leases l WHERE l.machine_id=m.id AND l.account_id=$2 AND l.ended_at IS NULL
+        AND l.expires_at>now() AND l.browser_token_hash<>$4 LIMIT 1) AS "otherLease"
       FROM machines m LEFT JOIN signin_endpoints e ON e.machine_id=m.id
       WHERE m.id=$1 AND ${mayConnect} AND m.revoked_at IS NULL AND m.support_link_id IS NULL`,
         [parsed.data.id, account, people, browserOf(request)],
@@ -492,6 +508,11 @@ export function registerSigninAuthority(
       const yields =
         !result.rows[0].mine &&
         (ownerFirst(parsed.data.id) || result.rows[0].ownerConnected);
+      const other = result.rows[0].mine && result.rows[0].otherLease;
+      const kept = places.get(parsed.data.id);
+      const elsewhere =
+        result.rows[0].mine &&
+        (other || movedAway(parsed.data.id, browserOf(request)));
       return {
         enabled: Boolean(result.rows[0].enabled),
         // A worker on the owner's desktop is, for the viewer, a signed-in computer.
@@ -504,6 +525,12 @@ export function registerSigninAuthority(
         wakeable: mediaEnabled && !yields && Boolean(result.rows[0].wakeable),
         ...(continuity ? { continuity: true } : {}),
         ...(yields ? { ownerFirst: true } : {}),
+        ...(elsewhere
+          ? {
+              elsewhere:
+                kept && kept.lease === other ? { place: kept.place } : {},
+            }
+          : {}),
       };
     },
   );
@@ -656,6 +683,66 @@ export function registerSigninAuthority(
     },
   );
 
+  // ADR 0120: the owner goes on with this computer on the browser that asks. Their connection from another browser ends;
+  // this one then connects like any other, with its own approval at the computer.
+  app.post("/api/machines/:id/signin-go-on", async (request, reply) => {
+    if (request.headers.origin !== config.WEB_ORIGIN)
+      return reply.code(403).send({ error: "Origin rejected" });
+    const account = await owner(request);
+    if (!account) return reply.code(401).send({ error: "Sign in required" });
+    const parsed = pathSchema.safeParse(request.params);
+    if (!parsed.success)
+      return reply.code(400).send({ error: "Invalid computer" });
+    const mine = await pool.query(
+      "SELECT 1 FROM machines WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL AND support_link_id IS NULL",
+      [parsed.data.id, account],
+    );
+    if (!mine.rowCount)
+      return reply.code(404).send({ error: "Computer unavailable" });
+    // Before the other one ends, so that it cannot come back in between.
+    movedTo.set(parsed.data.id, {
+      browser: browserOf(request),
+      until: Date.now() + GO_ON_MS,
+    });
+    const ended = await pool.query<{ id: string }>(
+      `WITH ended AS (
+        UPDATE signin_leases SET ended_at=now(),ended_reason='stopped',handoff_expires_at=NULL
+        WHERE machine_id=$1 AND account_id=$2 AND ended_at IS NULL AND browser_token_hash<>$3 RETURNING id),
+       noted AS (
+        INSERT INTO audit_events(account_id,machine_id,action) SELECT $2,$1,'signin.lease.moved' FROM ended)
+       SELECT id FROM ended`,
+      [parsed.data.id, account, browserOf(request)],
+    );
+    await signaling.stopLeases(ended.rows.map((row) => row.id));
+    return { ok: true };
+  });
+
+  app.post(
+    "/api/signin/leases/:id/place",
+    viewerPolling,
+    async (request, reply) => {
+      if (request.headers.origin !== config.WEB_ORIGIN)
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const lease = pathSchema.safeParse(request.params);
+      const place = viewerPlace.safeParse(request.body);
+      if (!lease.success || !place.success)
+        return reply.code(400).send({ error: "Invalid place" });
+      const live = (
+        await pool.query<{ machine_id: string }>(
+          `SELECT s.machine_id FROM signin_leases s JOIN machines m ON m.id=s.machine_id
+           WHERE s.id=$1 AND s.account_id=$2 AND m.account_id=$2 AND s.browser_token_hash=$3
+             AND s.ended_at IS NULL AND s.expires_at>now()`,
+          [lease.data.id, account, browserOf(request)],
+        )
+      ).rows[0];
+      if (!live) return reply.code(404).send({ error: "Connection ended" });
+      places.set(live.machine_id, { lease: lease.data.id, place: place.data });
+      return { ok: true };
+    },
+  );
+
   // This is an authorization reservation for endpoint development, not a media
   // session. The public inventory and viewer must never infer connectability.
   app.post("/api/machines/:id/signin-leases", async (request, reply) => {
@@ -674,6 +761,8 @@ export function registerSigninAuthority(
         .safeParse(request.body ?? {}).success
     )
       return reply.code(400).send({ error: "Invalid sign-in lease" });
+    if (movedAway(parsed.data.id, browserOf(request)))
+      return reply.code(409).send({ error: "Open on another device" });
     // The owner's own earlier desktop connection to this computer (a closed tab still inside its reconnect window, a
     // fallback that never finished) gives way to their new Connect. A live sign-in lease (renewed every few seconds by
     // its viewer) and anyone else's session still block it below.

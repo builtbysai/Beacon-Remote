@@ -566,6 +566,52 @@ test(
           .statusCode,
         404,
       );
+      // ADR 0120: the owner goes on with it on another of their devices, which asks for it by a press.
+      {
+        const second = { origin, cookie: `remote_session=${secondBrowser}` };
+        const foreign = { origin, cookie: `remote_session=${stranger}` };
+        const state = async (auth: typeof headers) =>
+          (
+            await app!.inject({
+              url: `/api/machines/${machine}/signin-authority`,
+              headers: auth,
+            })
+          ).json().elsewhere;
+        const goOn = `/api/machines/${machine}/signin-go-on`;
+        const first = (await requestLease()).json();
+        const place = `/api/signin/leases/${first.id}/place`;
+        const where = { tool: "terminal", display: 1 };
+        for (const [body, auth, code] of [
+          [where, headers, 200],
+          [{ ...where, file: "C:\\x" }, headers, 400],
+          [{ tool: "terminal", display: 1.5 }, headers, 400],
+          // Only the browser that has the connection says where it is.
+          [{ tool: "files" }, second, 404],
+          [{ tool: "files" }, foreign, 404],
+        ] as const)
+          assert.equal((await post(place, body, auth)).statusCode, code);
+        assert.equal(await state(headers), undefined);
+        assert.deepEqual(await state(second), { place: where });
+        assert.equal((await post(goOn, {}, foreign)).statusCode, 404);
+        assert.equal((await post(leasePath, {}, second)).statusCode, 409);
+        assert.equal((await post(goOn, {}, second)).statusCode, 200);
+        assert.equal(
+          (await post(`/api/signin/leases/${first.id}/renew`, {}, headers))
+            .statusCode,
+          404,
+        );
+        // The first page does not take it back by itself, also before the second one is connected.
+        assert.deepEqual(await state(headers), {});
+        assert.equal((await requestLease()).statusCode, 409);
+        assert.equal(await state(second), undefined);
+        await post("/api/signin/heartbeat", beat());
+        const moved = await post(leasePath, {}, second);
+        assert.equal(moved.statusCode, 200);
+        // And back again, by a press there.
+        assert.equal((await post(goOn, {}, headers)).statusCode, 200);
+        assert.equal((await post(leasePath, {}, second)).statusCode, 409);
+        await post("/api/signin/heartbeat", beat());
+      }
       const next = (await requestLease()).json();
       instance = randomUUID();
       await post("/api/signin/heartbeat", beat());
@@ -686,6 +732,7 @@ test(
         (await post("/api/signin/heartbeat", beat())).statusCode,
         401,
       );
+      await post(`/api/machines/${machine}/signin-go-on`, {}, remainingHeaders);
       assert.equal(
         (await post(leasePath, {}, remainingHeaders)).statusCode,
         404,
