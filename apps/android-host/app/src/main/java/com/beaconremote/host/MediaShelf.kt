@@ -9,6 +9,8 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.MediaStore
+import android.system.ErrnoException
+import android.system.OsConstants
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -124,7 +126,7 @@ class MediaShelf(private val context: Context, link: String) : CopyShelf {
 
     private fun room(size: Long) {
         val free = runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull() ?: return
-        if (free < size) throw CopyRefused("full")
+        if (free < size + SPARE) throw CopyRefused("full")
     }
 
     /** The part of an earlier attempt if it is this very file, or a new one. */
@@ -219,7 +221,12 @@ class MediaShelf(private val context: Context, link: String) : CopyShelf {
         override fun soFar() = (digest.clone() as MessageDigest).digest().joinToString("") { "%02x".format(it) }
 
         override fun write(bytes: ByteArray) {
-            out.write(bytes)
+            try {
+                out.write(bytes)
+            } catch (failed: IOException) {
+                // Something else took the room meanwhile.
+                throw if ((failed.cause as? ErrnoException)?.errno == OsConstants.ENOSPC) CopyRefused("full") else failed
+            }
             digest.update(bytes)
             written += bytes.size
         }
@@ -235,6 +242,8 @@ class MediaShelf(private val context: Context, link: String) : CopyShelf {
     }
 
     companion object {
+        /** A phone without any room left does not work well. */
+        private const val SPARE = 200L * 1024 * 1024
         private val BASE = "${Environment.DIRECTORY_DOWNLOADS}/Beacon Remote"
         private fun folder(context: Context) = File(context.filesDir, "copies")
 

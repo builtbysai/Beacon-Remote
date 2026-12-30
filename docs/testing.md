@@ -90,6 +90,11 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 30, copies arriving on Android, virtual phone (Android 16) and virtual PC, only a relay between them, development build:** 42 MB and a folder of 402 files from Windows
+  with equal SHA-256 and names. The page was closed as soon as they ran. Went on by itself where it was after cuts of 5, 12, 15 and 35 s (20 to 46 s until it moved again), after the app was
+  killed and after it was updated. Too large: refused at once. Room that ran out halfway: ended, nothing left over. The same name got a number. Stop in the notification ended both sides
+  and took the half folder away. About 1 to 2 MB/s, with packets lost in the virtual phone's own network card: no measure for a real one. Once two attempts were needed to meet again; the
+  cause was not found, and the app now logs it. Not tried: a real phone, mobile data, a phone that sleeps for hours, 1 GB to the end.
 - **December 30, copies and the shared folder on Linux, virtual X11 desktop and virtual PC, only a relay between them, development build:** 5 MB Linux to Windows and
   42 MB back with equal SHA-256. A folder of 403 files, 1.1 GB, Windows to Linux at about 4 MB/s, with Linux's network silent for 15 s halfway: it went on by itself where it
   was, all contents and dates equal. Stop in the Linux window: ended on both sides, nothing left over. Shared folder: chosen, declined, run out after a minute, a name that is not

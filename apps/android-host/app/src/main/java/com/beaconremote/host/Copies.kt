@@ -176,8 +176,7 @@ class Copies private constructor(private val context: Context, private val ident
             }
             if (reason != null) {
                 if (order.finished == null) {
-                    over(entry, reason)
-                    MediaShelf(context, order.link).discard()
+                    over(entry, reason, MediaShelf(context, order.link))
                 }
                 return
             }
@@ -205,7 +204,9 @@ class Copies private constructor(private val context: Context, private val ident
         thread(name = "copy-end") { tellEnd(entry.order, true) }
     }
 
-    private fun over(entry: Entry, reason: String) {
+    private fun over(entry: Entry, reason: String, shelf: MediaShelf) {
+        // First, or a full phone could not even remember that it is over.
+        shelf.discard()
         change(entry) { it.copy(ended = reason) }
         // The other device tells why it ended when only that one knows, and somebody who stopped it knows.
         if (reason !in setOf("stopped", "off", "changed", "source")) tellEnd(entry.order, false)
@@ -282,8 +283,7 @@ class Copies private constructor(private val context: Context, private val ident
                 notice()
             }
         } catch (_: Gone) {
-            over(entry, "removed")
-            MediaShelf(context, entry.order.link).discard()
+            over(entry, "removed", MediaShelf(context, entry.order.link))
             return Went.ENDED
         }
     }
@@ -356,8 +356,7 @@ class Copies private constructor(private val context: Context, private val ident
             is CopyEnd.Done -> Went.DONE
             is CopyEnd.Ended -> {
                 if (entry.order.finished != null) return Went.AGAIN
-                over(entry, last.reason)
-                shelf.discard()
+                over(entry, last.reason, shelf)
                 Went.ENDED
             }
             CopyEnd.Again -> if (anew) Went.ANEW else Went.AGAIN

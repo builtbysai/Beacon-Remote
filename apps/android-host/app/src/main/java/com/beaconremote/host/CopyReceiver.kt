@@ -104,6 +104,8 @@ class CopyReceiver(
             now.write(bytes)
             progress((if (folder) shelf.folderBytes else 0) + now.written)
             null
+        } catch (refused: CopyRefused) {
+            refuse(refused.reason)
         } catch (_: IOException) {
             refuse("disk")
         }

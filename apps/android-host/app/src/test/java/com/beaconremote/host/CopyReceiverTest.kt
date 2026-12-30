@@ -84,6 +84,7 @@ class CopyReceiverTest {
         ends("damaged") { heard(CopyWord.File("a", 2, null)); bytes("x".toByteArray()); heard(CopyWord.End(hash("x".toByteArray()))) }
         ends("damaged") { heard(CopyWord.File("a", 2, null)); bytes("xyz".toByteArray()) }
         ends("disk") { shelf.full = true; heard(CopyWord.File("a", 2, null)); bytes("xy".toByteArray()) }
+        shelf.full = false
         ends("many") { heard(CopyWord.Folder("a", CopyReceiver.MOST_ITEMS + 1, 1)) }
         ends("size") { heard(CopyWord.Folder("a", 1, 5)); heard(CopyWord.Item(listOf("b"), 6, null)) }
         ends("name") { heard(CopyWord.Folder("a", 0, 5)); heard(CopyWord.Item(listOf("b"), 1, null)) }
