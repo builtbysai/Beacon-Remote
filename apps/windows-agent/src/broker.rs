@@ -7,7 +7,7 @@ use crate::{
     broker_wire::{Direction, Frame, Start, LANE_WINDOW, MAX_LANES, VIDEO_WINDOW},
     signin_media::{
         by_road, configured_peer, hidden_name, home, local_candidate, reveal, tunnel, video_track,
-        AbortOnDrop, MAX_LOOKUPS, SSRC,
+        AbortOnDrop, MAX_LOOKUPS, MAX_WAITING, SSRC,
     },
     signin_relay::{lane_channel, own_channel, owner_permission},
     signin_signaling::{Binding, Candidate, Command, Credential, Event, Gate, SignInSignaling},
@@ -522,7 +522,7 @@ async fn connected(
                 }
                 if answered {
                     step(pc.add_ice_candidate(by_road(candidate))).await?;
-                } else if early.len() < 16 {
+                } else if early.len() < MAX_WAITING {
                     early.push(candidate);
                 }
             }
@@ -572,7 +572,7 @@ async fn connected(
                             }
                             if answered {
                                 step(pc.add_ice_candidate(by_road(candidate))).await?;
-                            } else if early.len() < 16 {
+                            } else if early.len() < MAX_WAITING {
                                 early.push(candidate);
                             } else {
                                 return Err(rejected());

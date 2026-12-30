@@ -389,7 +389,7 @@ const SEND_BUFFER: usize = 1024 * 1024;
 pub(crate) use beacon_remote_session::home;
 use beacon_remote_session::local_name::look_up;
 pub(crate) use beacon_remote_session::local_name::{hidden_name, MAX_LOOKUPS};
-pub(crate) use beacon_remote_session::road::tunnel;
+pub(crate) use beacon_remote_session::road::{tunnel, MAX_WAITING};
 /// How long before an unused connection ends the viewer is asked whether someone is still there.
 const IDLE_WARNING: Duration = Duration::from_secs(60);
 /// The way to the viewer of the connection that is open. The video loop runs on a thread of its own.
@@ -1778,7 +1778,7 @@ async fn peer(
                             }
                             if home_only && !home::allows(&candidate.candidate) {continue;}
                             if answered {checked(&scope,false,pc.add_ice_candidate(by_road(candidate))).await?;}
-                            else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
+                            else {if remote.len()>=MAX_WAITING{return Err(rejected());}remote.push(candidate);}
                         },
                         // Only a prompt for what the relay offered can arrive; without a relay it expires unanswered.
                         Event::Permission(step)=>{
@@ -1795,7 +1795,7 @@ async fn peer(
                 Some(candidate)=revealed_candidates.recv()=>{
                     if home_only && !home::allows(&candidate.candidate) {continue;}
                     if answered {checked(&scope,false,pc.add_ice_candidate(by_road(candidate))).await?;}
-                    else {if remote.len()>=16{return Err(rejected());}remote.push(candidate);}
+                    else {if remote.len()>=MAX_WAITING{return Err(rejected());}remote.push(candidate);}
                 },
                 candidate=candidate_receiver.recv()=>{
                     let candidate=candidate.ok_or_else(rejected)?;

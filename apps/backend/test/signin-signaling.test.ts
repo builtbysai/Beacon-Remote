@@ -552,6 +552,19 @@ test(
       const binary = await freshPair();
       binary.viewer.send(Buffer.from("forbidden binary"));
       await ended(binary.id, binary.host, binary.viewer);
+      // A computer with many network adapters sends all its addresses at once.
+      const many = await freshPair();
+      for (let i = 0; i < 40; i++)
+        many.viewer.send(
+          JSON.stringify({ ...candidate, candidate: `candidate:${i}` }),
+        );
+      for (let i = 0; i < 40; i++)
+        assert.equal(
+          (await next(many.host, "candidate")).candidate,
+          `candidate:${i}`,
+        );
+      many.viewer.close();
+      await ended(many.id, many.host, many.viewer);
       const flooded = await freshPair();
       for (let i = 0; i < 300; i++)
         flooded.viewer.send(JSON.stringify(candidate));

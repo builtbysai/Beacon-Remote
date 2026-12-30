@@ -510,7 +510,8 @@ export function registerSigninSignaling(
           binary ||
           body.length > 65536 ||
           ++live.frames > 256 ||
-          live.pending > 16 ||
+          // A computer with many network adapters sends all its addresses at once, each waiting for the check below.
+          live.pending > 64 ||
           live.pendingBytes > 131072
         ) {
           void finish(live.context.id);

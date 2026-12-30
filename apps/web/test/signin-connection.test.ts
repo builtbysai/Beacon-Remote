@@ -511,13 +511,17 @@ test("a stalled SDP handler cannot accumulate an unbounded signaling queue", asy
     f.ports,
   );
   await pair(f);
-  for (let n = 0; n < 17; n++)
+  const address = (n: number) =>
     f.socket.receive({
       type: "candidate",
       candidate: `candidate:${n}`,
       sdpMid: "0",
       sdpMLineIndex: 0,
     });
+  // As many as a computer with many network adapters sends at once.
+  for (let n = 0; n < 64; n++) address(n);
+  assert.equal(f.socket.closed, 0);
+  address(64);
   assert.equal(f.socket.closed, 1);
   assert.equal(connection.canInput(), false);
   release();

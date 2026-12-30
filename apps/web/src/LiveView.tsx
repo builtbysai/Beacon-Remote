@@ -1703,7 +1703,7 @@ export function LiveView({
               if (
                 typeof message.candidate !== "string" ||
                 message.candidate.length > 2048 ||
-                candidates.length >= 16
+                candidates.length >= 64
               )
                 throw new Error("Invalid candidate");
               const candidate = {

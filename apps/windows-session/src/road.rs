@@ -10,6 +10,9 @@ use std::{
 /// take a moment to look up, get to answer first. With no other way the connection starts this much later.
 const HEAD_START: Duration = Duration::from_millis(300);
 
+/// How many addresses of a viewer may wait for its answer. They come first, and a computer with many adapters has many.
+pub const MAX_WAITING: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Road {
     /// A private network, or the address of one.

@@ -2583,7 +2583,7 @@ async fn media_cycle(
                 Some(candidate)=found_names.recv()=>{
                     if home_only && !home::allows(&candidate.candidate) {continue;}
                     if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(candidate))).await??;}
-                    else if remote_candidates.len()<16 {remote_candidates.push(candidate);}
+                    else if remote_candidates.len()<road::MAX_WAITING {remote_candidates.push(candidate);}
                 }
                 message=socket.next()=>{
                     let text=match message {Some(Ok(Message::Text(text)))=>text,Some(Ok(Message::Ping(_) | Message::Pong(_)))=>continue,other=>{println!("Signaling stopped: the server closed the connection ({}).",match other {None=>"stream ended".to_owned(),Some(Ok(message))=>format!("{message:?}").chars().take(60).collect(),Some(Err(error))=>error.to_string()});break}};
@@ -2623,7 +2623,7 @@ async fn media_cycle(
                                 }
                                 else if home_only && !home::allows(&candidate.candidate) {}
                                 else if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(candidate))).await??;}
-                                else {if remote_candidates.len()>=16 {return Err("Too many early candidates".into());} remote_candidates.push(candidate);}
+                                else {if remote_candidates.len()>=road::MAX_WAITING {return Err("Too many early candidates".into());} remote_candidates.push(candidate);}
                             }
                         }
                         Some("permission-prompt" | "permission-commit" | "permission-dismiss") => {

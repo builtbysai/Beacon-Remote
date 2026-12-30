@@ -29,6 +29,8 @@ import {
 } from "./direct-video.js";
 
 // A slow phone needs seconds for one step of its media engine; ending it early only makes it start over.
+/** Messages or addresses of the computer that may wait: one with many network adapters sends all its addresses at once. */
+const MAX_WAITING = 64;
 const STEP_MS = 10_000;
 const CONNECT_MS = 25_000;
 /** How long a working connection may be without network. The computer waits as long (`signin_media.rs`). */
@@ -258,7 +260,11 @@ export class SignInConnection {
         typeof event.data === "string"
           ? new TextEncoder().encode(event.data).length
           : Infinity;
-      if (size > 65536 || this.pending >= 16 || this.bytes + size > 131072) {
+      if (
+        size > 65536 ||
+        this.pending >= MAX_WAITING ||
+        this.bytes + size > 131072
+      ) {
         this.end("unavailable", "server-size");
         return;
       }
@@ -682,7 +688,7 @@ export class SignInConnection {
       if (this.peer.remoteDescription)
         await this.checked(this.peer.addIceCandidate(candidate));
       else {
-        if (this.candidates.length >= 16) throw new Error();
+        if (this.candidates.length >= MAX_WAITING) throw new Error();
         this.candidates.push(candidate);
       }
     }
