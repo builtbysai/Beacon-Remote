@@ -1938,6 +1938,13 @@ async fn media_cycle(
     let encode_cost = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let worker_quality = quality.clone();
     let worker_cost = encode_cost.clone();
+    // What viewers of one shared picture tell each other (ADR 0116): whether this one takes another's, whether the last change
+    // of quality was not about its own line, and whether its line is good enough to follow the other to a better one.
+    let taking = Arc::new(AtomicBool::new(false));
+    let for_all = Arc::new(AtomicBool::new(false));
+    let line_clear = Arc::new(AtomicBool::new(false));
+    let (worker_taking, worker_for_all, worker_line_clear) =
+        (taking.clone(), for_all.clone(), line_clear.clone());
     let worker_active = active.clone();
     let worker_connected = connected.clone();
     let worker_lease = lease.clone();
@@ -2063,7 +2070,12 @@ async fn media_cycle(
             }
             let wanted = wanted_tier();
             if wanted != tier {
-                shared = Joined::Alone;
+                match std::mem::replace(&mut shared, Joined::Alone) {
+                    Joined::Offered(offer) if worker_for_all.load(Ordering::Acquire) => {
+                        offer.move_to(worker_quality.load(Ordering::Acquire));
+                    }
+                    _ => {}
+                }
                 join_at = Instant::now();
                 // A new encoder starts with a keyframe, so the viewer recovers at once.
                 tier = wanted;
@@ -2123,6 +2135,7 @@ async fn media_cycle(
                 std::thread::sleep(Duration::from_millis(8));
                 continue;
             }
+            worker_taking.store(matches!(shared, Joined::Taken(_)), Ordering::Release);
             if let Joined::Taken(taken) = &shared {
                 if worker_keyframe.load(Ordering::Acquire)
                     && keyframe_sent.is_none_or(|at| at.elapsed() >= KEYFRAME_GAP)
@@ -2161,8 +2174,16 @@ async fn media_cycle(
                         }
                     }
                     // The other viewer left, or changed its quality: at once with somebody else, or by itself.
-                    Err(crate::share::Gone) => {
+                    Err(crate::share::Gone(moved)) => {
                         println!("Video: the shared picture ended.");
+                        if let Some(next) = moved {
+                            // Less because this computer cannot do more: all of them. More: who has the line for it.
+                            if next > worker_quality.load(Ordering::Acquire)
+                                || worker_line_clear.load(Ordering::Acquire)
+                            {
+                                worker_quality.store(next, Ordering::Release);
+                            }
+                        }
                         encoder.force_keyframe();
                         worker_fps.store(fps, Ordering::Release);
                         shared = Joined::Alone;
@@ -2396,7 +2417,17 @@ async fn media_cycle(
                     if !answered || !connected.load(Ordering::Acquire) {continue;}
                     let now=Instant::now();
                     let busy=f64::from(encode_cost.load(Ordering::Acquire))/1000.0;
-                    let mut next=path.take_carried().and_then(|carried| controller.observe_full(carried,now)).or_else(||controller.observe_cost(busy,now));
+                    let taken=taking.load(Ordering::Acquire);
+                    let before=quality.load(Ordering::Acquire);
+                    controller.follow(before,now);
+                    line_clear.store(controller.is_clear(now),Ordering::Release);
+                    let mut for_line=true;
+                    let mut next=path.take_carried().and_then(|carried| controller.observe_full(carried,now));
+                    // Who encodes the shared picture judges for all what this computer can do.
+                    if next.is_none() && !taken {
+                        next=controller.observe_cost(busy,now);
+                        for_line=next.is_none();
+                    }
                     quality_reports+=1;
                     // The library's own numbers change every few seconds only.
                     if next.is_none() && quality_reports.is_multiple_of(4) {
@@ -2406,12 +2437,14 @@ async fn media_cycle(
                                 _=>None,
                             });
                             if let Some(sample)=reported {
-                                next=controller.observe(sample,now,controller.may_upgrade_for_cost(busy));
+                                let up=if taken {controller.may_leave_for_better(busy,now)} else {controller.may_upgrade_for_cost(busy)};
+                                next=controller.observe(sample,now,up);
                             }
                         }
                     }
                     if let Some(tier)=next {
                         let index=crate::adapt::TIERS.iter().position(|candidate| *candidate==tier).unwrap_or(crate::adapt::START);
+                        for_all.store(!for_line || index<before,Ordering::Release);
                         quality.store(index,Ordering::Release);
                         println!("Video quality: {}x{} at {} fps, {} kbit/s.",tier.width,tier.height,tier.fps,tier.bitrate/1000);
                     }

@@ -5,7 +5,8 @@
 //!
 //! The way between them is a pipe on Windows and a socket without a file on Linux. Each side checks that the other is this
 //! very program, run by the same person. Offering side: the frame rate (4 bytes) once, then for each picture its length and
-//! what encoding costs (4 bytes each) and the picture. Taking side: one byte asks for a whole picture. Nothing else.
+//! what encoding costs (4 bytes each) and the picture. A length of 0 ends the offer and says which quality it moves to, so
+//! that all can meet there. Taking side: one byte asks for a whole picture. Nothing else.
 use crate::encoder::EncodedFrame;
 use std::{
     sync::{
@@ -42,11 +43,15 @@ type Takers = Arc<Mutex<Vec<mpsc::Sender<Arc<Picture>>>>>;
 pub struct Offer {
     takers: Takers,
     whole: Arc<AtomicBool>,
+    end: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for Offer {
     fn drop(&mut self) {
-        self.task.abort();
+        // Unless it is still saying where it moves to.
+        if self.end.is_some() {
+            self.task.abort();
+        }
     }
 }
 impl Offer {
@@ -54,11 +59,16 @@ impl Offer {
         let takers = Takers::default();
         let whole = Arc::new(AtomicBool::new(false));
         let (to, wanted) = (takers.clone(), whole.clone());
+        let (end, mut ended) = tokio::sync::oneshot::channel();
         let task = runtime.spawn(async move {
             // Ends with this task, and every link with it.
             let mut links = tokio::task::JoinSet::new();
             loop {
-                let Ok(taker) = door.next().await else {
+                let taker = tokio::select! {
+                    taker = door.next() => taker,
+                    _ = &mut ended => break,
+                };
+                let Ok(taker) = taker else {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                     continue;
                 };
@@ -67,11 +77,32 @@ impl Offer {
                     links.spawn(give(taker, fps, to.clone(), wanted.clone()));
                 }
             }
+            drop(door);
+            let _ = tokio::time::timeout(Duration::from_secs(1), async {
+                while links.join_next().await.is_some() {}
+            })
+            .await;
         });
         Self {
             takers,
             whole,
+            end: Some(end),
             task,
+        }
+    }
+    /// Ends the offer and tells the others the quality it moves to.
+    pub fn move_to(mut self, tier: usize) {
+        if let Ok(mut takers) = self.takers.lock() {
+            let word = Arc::new(Picture {
+                bytes: Vec::new(),
+                cost: tier as u32,
+            });
+            for taker in takers.drain(..) {
+                let _ = taker.try_send(word.clone());
+            }
+        }
+        if let Some(end) = self.end.take() {
+            let _ = end.send(());
         }
     }
     /// Hands a picture to everybody who takes it. Whoever has not kept up is left behind and encodes for itself.
@@ -140,14 +171,14 @@ async fn give<S: AsyncRead + AsyncWrite + Send + 'static>(
     }
 }
 
-/// The offer has ended, or this process did not keep up with it.
-#[derive(Debug)]
-pub struct Gone;
+/// The offer has ended, or this process did not keep up with it. With the quality it moved to, if it said so.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Gone(pub Option<usize>);
 
 /// Another process's pictures.
 pub struct Taken {
     pub fps: u32,
-    pictures: blocking::Receiver<(EncodedFrame, u32)>,
+    pictures: blocking::Receiver<Result<(EncodedFrame, u32), Gone>>,
     ask: mpsc::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -185,7 +216,14 @@ impl Taken {
                 }
                 let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("4"));
                 let length = word(0) as usize;
-                if length == 0 || length > LARGEST {
+                if length == 0 {
+                    let tier = word(4) as usize;
+                    if tier < crate::adapt::TIERS.len() {
+                        let _ = sender.try_send(Err(Gone(Some(tier))));
+                    }
+                    return;
+                }
+                if length > LARGEST {
                     return;
                 }
                 let mut bytes = vec![0; length];
@@ -198,7 +236,7 @@ impl Taken {
                     bytes,
                     timestamp: 0,
                 };
-                if begun && sender.try_send((frame, word(4))).is_err() {
+                if begun && sender.try_send(Ok((frame, word(4)))).is_err() {
                     return;
                 }
             }
@@ -213,9 +251,10 @@ impl Taken {
     /// The next picture and what encoding costs there, the first one always whole. None: nothing new in that time.
     pub fn next(&self, wait: Duration) -> Result<Option<(EncodedFrame, u32)>, Gone> {
         match self.pictures.recv_timeout(wait) {
-            Ok(picture) => Ok(Some(picture)),
+            Ok(Ok(picture)) => Ok(Some(picture)),
+            Ok(Err(gone)) => Err(gone),
             Err(blocking::RecvTimeoutError::Timeout) => Ok(None),
-            Err(blocking::RecvTimeoutError::Disconnected) => Err(Gone),
+            Err(blocking::RecvTimeoutError::Disconnected) => Err(Gone(None)),
         }
     }
     pub fn ask_for_whole(&self) {
@@ -546,6 +585,23 @@ mod tests {
             drop(offer);
             until(|| taken.next(Duration::from_millis(10)).is_err());
             // Its place is free as soon as it has gone.
+            until(|| matches!(join(&runtime, &name, 60), Joined::Offered(_)));
+        });
+    }
+
+    #[test]
+    fn an_offer_that_moves_says_where_after_its_last_picture() {
+        on_a_thread(|runtime| {
+            let name = own_name();
+            let Joined::Offered(offer) = join(&runtime, &name, 60) else {
+                panic!("offers");
+            };
+            let taken = take(&runtime, &name).unwrap();
+            until(|| offer.is_taken());
+            offer.give(&frame(&WHOLE), 1);
+            offer.move_to(3);
+            assert_eq!(taken.next(SOON).unwrap().unwrap().0.bytes, WHOLE);
+            assert_eq!(taken.next(SOON).err(), Some(Gone(Some(3))));
             until(|| matches!(join(&runtime, &name, 60), Joined::Offered(_)));
         });
     }
