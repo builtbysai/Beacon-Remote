@@ -1036,6 +1036,11 @@ fn frames(
                 resize(&mut nv12, &mut size, next);
                 index = 0;
                 crate::signin_worker::trace(&format!("video: now {}x{}", next.0, next.1));
+                if frame.nv12 {
+                    // Converted at the size before: a still screen sends no other by itself.
+                    capture.refresh()?;
+                    continue;
+                }
             }
             if index == 0 {
                 crate::signin_worker::trace("video: first frame captured");

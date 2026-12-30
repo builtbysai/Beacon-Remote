@@ -817,7 +817,19 @@ impl SignInCapture {
     /// Opens the screen again so the next picture is a whole one, even if nothing on it changes (the encoder was
     /// replaced at another size and has nothing to start from).
     pub fn refresh(&mut self) -> Result<(), HostError> {
-        self.open_current().inspect_err(|_| self.scope.stop())
+        let before = self
+            .inner
+            .as_ref()
+            .map(|inner| (inner.desc.Monitor.0 as isize, inner.viewer_cursor));
+        self.open_current().inspect_err(|_| self.scope.stop())?;
+        // The same screen, so the pointer is drawn where it was before. Without this the first picture would be one
+        // for the processor, and a size only the graphics card can make would be given up for it.
+        if let (Some(inner), Some((monitor, viewer_cursor))) = (self.inner.as_mut(), before) {
+            if inner.desc.Monitor.0 as isize == monitor {
+                inner.viewer_cursor = viewer_cursor;
+            }
+        }
+        Ok(())
     }
     /// Lets go of the screen while nobody looks at the picture. Any other end of a capture ends the connection too.
     pub(crate) fn rest(mut self) {
