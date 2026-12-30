@@ -1,9 +1,11 @@
 //! What the check can put right (ADR 0121): a short fixed list, each only for something the last look found and offered,
 //! and only when the person asked for that one. It does what they could do there themselves, as themselves: no
 //! administrator, no command, no path or program that comes from the page.
+use crate::check::Program;
 use beacon_remote_session::drive_map::is_reparse;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -72,7 +74,8 @@ pub fn apply(fix: &Fix) -> Value {
             json!({"type": "fixed", "fix": "temporary", "freed": freed})
         }
         Fix::Close(name) => {
-            let asked = windows(name);
+            let open = || crate::check::programs().map_or(Vec::new(), |all| windows(name, &all));
+            let asked = open();
             for window in &asked {
                 unsafe { PostMessageW(*window as HWND, WM_CLOSE, 0, 0) };
             }
@@ -80,7 +83,7 @@ pub fn apply(fix: &Fix) -> Value {
             let mut left = asked.len();
             while left > 0 && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(200));
-                left = windows(name).len();
+                left = open().len();
             }
             json!({"type": "fixed", "fix": "close", "left": left})
         }
@@ -127,13 +130,15 @@ fn clear(folder: &Path, old: SystemTime, until: Instant) -> u64 {
 
 /// Whether asking it to close is the right thing: it has a window, and it is neither Windows' own desktop, which
 /// would offer to shut down, nor this program.
-pub fn closable(name: &str) -> bool {
+pub fn closable(name: &str, running: &HashMap<u32, Program>) -> bool {
     let lower = name.to_lowercase();
-    lower != "explorer.exe" && !lower.starts_with("beacon-remote") && !windows(name).is_empty()
+    lower != "explorer.exe"
+        && !lower.starts_with("beacon-remote")
+        && !windows(name, running).is_empty()
 }
 
 /// The visible main windows of every process with this name.
-fn windows(name: &str) -> Vec<isize> {
+fn windows(name: &str, running: &HashMap<u32, Program>) -> Vec<isize> {
     unsafe extern "system" fn each(window: HWND, list: LPARAM) -> i32 {
         if IsWindowVisible(window) != 0 && GetWindow(window, GW_OWNER).is_null() {
             (*(list as *mut Vec<isize>)).push(window as isize);
@@ -142,13 +147,10 @@ fn windows(name: &str) -> Vec<isize> {
     }
     let mut all: Vec<isize> = Vec::new();
     unsafe { EnumWindows(Some(each), &mut all as *mut _ as LPARAM) };
-    let Ok(programs) = crate::check::programs() else {
-        return Vec::new();
-    };
     all.retain(|window| {
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(*window as HWND, &mut process) };
-        programs
+        running
             .get(&process)
             .is_some_and(|program| program.name.eq_ignore_ascii_case(name))
     });

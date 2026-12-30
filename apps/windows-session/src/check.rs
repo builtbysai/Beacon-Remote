@@ -482,8 +482,8 @@ fn most(shares: impl Iterator<Item = (String, u64)>, in_use: u64) -> Option<Stri
         .map(|(name, _)| name)
 }
 
-fn closing(name: Option<&str>) -> Vec<&'static str> {
-    name.filter(|name| crate::check_fix::closable(name))
+fn closing(name: Option<&str>, running: &HashMap<u32, Program>) -> Vec<&'static str> {
+    name.filter(|name| crate::check_fix::closable(name, running))
         .map_or(Vec::new(), |_| vec!["close"])
 }
 
@@ -515,7 +515,7 @@ fn load() -> Found {
         });
         let name = most(shares, busy);
         found.push(
-            json!({"code": "processor", "percent": busy * 100 / all, "fixes": closing(name.as_deref()), "name": name}),
+            json!({"code": "processor", "percent": busy * 100 / all, "fixes": closing(name.as_deref(), &after), "name": name}),
         );
     }
     let mut memory = MEMORYSTATUSEX {
@@ -530,7 +530,7 @@ fn load() -> Found {
         let in_use = memory.ullTotalPhys - memory.ullAvailPhys;
         let name = most(shares, in_use);
         found.push(
-            json!({"code": "memory", "percent": memory.dwMemoryLoad, "fixes": closing(name.as_deref()), "name": name}),
+            json!({"code": "memory", "percent": memory.dwMemoryLoad, "fixes": closing(name.as_deref(), &after), "name": name}),
         );
     }
     Ok(found)

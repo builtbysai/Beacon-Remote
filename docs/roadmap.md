@@ -143,7 +143,7 @@ part, a Beacon app that opens a connection itself; U4 gains most once transfers 
   ([0104](decisions/0104-files-and-terminal-without-the-picture.md)), power, and advice about the connection itself (382). The owner can already do everything by
   hand in the terminal ([0080](decisions/0080-a-terminal-on-the-owners-connection.md)).
 - **Built December 29** ([0118](decisions/0118-check-for-what-is-wrong.md)), reading only: drives and what fills them, services, crashes, load, router and name servers, the printer, pending restarts.
-  **Missing:** any fix with a button, and real devices.
+  Three fixes with a button ([0121](decisions/0121-fix-what-the-check-found.md)): recycle bin, temporary files, close a program. **Missing:** real devices.
 - **How:** one "Check" beside Files and Terminal, over the connection that is already approved; the server gets none of it. The computer reads Windows' own
   sources (service list, event log, drive state, address, name lookup, router) and sends findings, not logs: what is wrong, why it matters, what helps. Then a short
   fixed list of actions, each asked for on the spot and written down. What needs an administrator, such as restarting a service, stays with Windows' own prompt

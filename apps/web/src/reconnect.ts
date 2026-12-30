@@ -25,6 +25,14 @@ export function isRefusal(error: unknown): boolean {
   );
 }
 
+/** Why it did not come back: the server answers 403 once the session is over, as after Stop at the computer meanwhile. */
+export function notBack(error: unknown): string {
+  if (error instanceof ApiError && error.status === 403)
+    return "Session ended.";
+  if (error instanceof ApiError && error.status === 401) return error.message;
+  return "Could not reconnect. Request viewing again.";
+}
+
 // The browser's own signals that a retry is worth making now.
 export function networkNudge(wake: () => void): () => void {
   const onVisible = () => {
