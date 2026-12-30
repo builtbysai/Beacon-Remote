@@ -103,6 +103,7 @@ class ShareSession(
     private var control: RemoteControl? = null
     private var files: FileReceiver? = null
     private var uiTree: UiTreeChannel? = null
+    private var copyOrders: CopyOrders? = null
     private var screenWidth = 0
     private var screenHeight = 0
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -451,6 +452,7 @@ class ShareSession(
             "answer" -> {
                 if (!viewer.owns(message.optLong("generation", 0))) return
                 val proven = viewerProven(message)
+                pageProven = proven
                 if (unattended && !proven) return end("That browser is not one you allowed on this phone")
                 if (proven && !unattended && controlAllowed && grant.own && grant.approval == "policy") {
                     Identity(context).let { if (it.unattended) it.rememberBrowser(grant.viewerKey) }
@@ -562,19 +564,7 @@ class ShareSession(
         closePeer()
         val peerFactory = factory ?: return
         val iceList = iceOverride ?: grant.iceServers
-        val servers =
-            (0 until iceList.length()).map { index ->
-                val entry = iceList.getJSONObject(index)
-                // The server sends one URL as a string and several as an array.
-                val urls = entry.optJSONArray("urls")?.let { list -> (0 until list.length()).map { list.getString(it) } }
-                    ?: listOf(entry.getString("urls"))
-                PeerConnection.IceServer.builder(urls)
-                    .also {
-                        if (entry.has("username")) it.setUsername(entry.getString("username"))
-                        if (entry.has("credential")) it.setPassword(entry.getString("credential"))
-                    }
-                    .createIceServer()
-            }
+        val servers = iceServers(iceList)
         val configuration =
             PeerConnection.RTCConfiguration(servers).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -663,6 +653,15 @@ class ShareSession(
                 }
             }
         }
+        // The owner's own page may have files come straight from another of their devices (ADR 0119).
+        if (grant.own && FileReceiver.supported) {
+            connection.createDataChannel("beacon-copies-v1", DataChannel.Init().apply { ordered = true })?.let { channel ->
+                copyOrders?.close()
+                copyOrders = CopyOrders(context, channel, { pageProven && viewer.connected(thisGeneration) && leased() }, {
+                    (filesAllowed || permissions.allowed(thisGeneration, LivePermission.FILES)) && canShare(thisGeneration) && localActionsAllowed()
+                }).also { it.start() }
+            }
+        }
         // Semantic targets (ADR 0064): a channel that answers only once the person on this phone approves it.
         if (onPermissionPrompt != null && ControlService.enabled(context) && ControlService.instance != null) {
             connection.createDataChannel("beacon-ui-tree-v1", DataChannel.Init().apply { ordered = true })?.let { channel ->
@@ -736,6 +735,9 @@ class ShareSession(
 
     // The nonce of the offer that is out: the browser's answer has to name it (ADR 0112).
     private var offerNonce = ""
+
+    /** The page behind this connection holds the key the server named. */
+    @Volatile private var pageProven = false
 
     private fun viewerProven(message: JSONObject): Boolean {
         val proof = message.optJSONObject("peer") ?: return false
@@ -859,6 +861,9 @@ class ShareSession(
         files = null
         uiTree?.close()
         uiTree = null
+        copyOrders?.close()
+        copyOrders = null
+        pageProven = false
         peer?.let {
             runCatching { it.close() }
             runCatching { it.dispose() }

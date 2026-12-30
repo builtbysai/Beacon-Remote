@@ -954,6 +954,22 @@ class MainActivity : Activity() {
             root.addView(crashRow)
             root.addView(HostUi.divider(this))
         }
+        if (FileReceiver.supported) {
+            val going = Copies.going()
+            val (copiesRow, copiesSwitch) = HostUi.switchRow(
+                this, "Copies between my devices",
+                "Files can come straight from your computers, also after the page is closed.",
+                "copies-toggle", identity.copies,
+            )
+            copiesSwitch.setOnClickListener { identity.copies = !identity.copies; render() }
+            if (going > 0) copiesRow.addView(HostUi.link(this, if (going == 1) "Stop the copy" else "Stop $going copies").apply {
+                tag = "copies-stop"
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener { Copies.stopAll(); render() }
+            })
+            root.addView(copiesRow)
+            root.addView(HostUi.divider(this))
+        }
         root.addView(HostUi.text(this, "Received files go to Downloads/Beacon Remote.", 14f, false, true).apply { setPadding(0, dp(14), dp(24), 0) })
     }
 
@@ -1228,7 +1244,7 @@ class MainActivity : Activity() {
     /** Everything on a paired screen that can change by itself. When it changes the screen is drawn again. */
     private fun currentSignature(): String = listOf(
         identity.paired, identity.removed, page, HostState.status, HostState.sharing, HostState.watched, HostState.paused, HostState.controlling, identity.wantsAvailable,
-        identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, StandingScreen.active,
+        identity.unattended, identity.unlockFromViewer, identity.clipboardMode, identity.shareSound, identity.shareMic, identity.talkIn, identity.copies, Copies.going(), StandingScreen.active,
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         if (identity.paired) identity.name else "", notificationsReady(),
         ControlService.enabled(this) && ControlService.instance != null,

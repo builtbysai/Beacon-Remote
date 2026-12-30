@@ -506,9 +506,10 @@ export function LiveView({
   // The shared-folder channel (P1-4): exists once the computer opened it; answers only when drive access is granted.
   const drive = useRef<DriveClient | null>(null);
   const [driveReady, setDriveReady] = useState(false);
+  const [copiesReady, setCopiesReady] = useState(false);
   const copies = useDeviceCopies(
     () => drive.current,
-    driveReady,
+    driveReady || copiesReady,
     name,
     filesOpen,
   );
@@ -1310,8 +1311,10 @@ export function LiveView({
         if (channel.readyState === "open") setPrintReady(true);
         return;
       }
+      // A phone shares no folder, but copies may arrive there (ADR 0119).
+      const copiesOnly = event.channel.label === "beacon-copies-v1";
       if (
-        event.channel.label === "beacon-drive-v1" &&
+        (copiesOnly || event.channel.label === "beacon-drive-v1") &&
         grant.source === "desktop" &&
         !drive.current &&
         event.channel.ordered
@@ -1325,16 +1328,17 @@ export function LiveView({
         });
         drive.current = client;
         channel.onmessage = (message) => client.receive(String(message.data));
+        const setReady = copiesOnly ? setCopiesReady : setDriveReady;
         channel.onopen = () => {
-          setDriveReady(true);
-          queue.current?.resume();
+          setReady(true);
+          if (!copiesOnly) queue.current?.resume();
         };
         channel.onclose = () => {
           client.close();
           drive.current = null;
-          setDriveReady(false);
+          setReady(false);
         };
-        if (channel.readyState === "open") setDriveReady(true);
+        if (channel.readyState === "open") setReady(true);
         return;
       }
       if (
@@ -2263,7 +2267,7 @@ export function LiveView({
                 onClick={() => onSwitchDisplay(upNext)}
               />
             )}
-            {(fileReady || driveReady) && (
+            {(fileReady || driveReady || copiesReady) && (
               <RailButton
                 icon="file"
                 label="Files"

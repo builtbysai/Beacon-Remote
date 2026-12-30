@@ -87,6 +87,11 @@ class AvailabilityService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_COPIES) {
+            Copies.stopAll()
+            if (!running) stopSelf()
+            return if (running) START_STICKY else START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             android.util.Log.w("BeaconHost", "Availability stop requested")
             Identity(this).wantsAvailable = false
@@ -97,6 +102,7 @@ class AvailabilityService : Service() {
             generation++
             worker?.interrupt()
             unwatchNetwork()
+            Copies.leave()
             HostState.status = "Not available"
             thread(name = "push-forget") { Identity(this).let { Push.forget(applicationContext, it, it.accessBinding()) } }
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -139,6 +145,7 @@ class AvailabilityService : Service() {
         watchNetwork()
         val run = ++generation
         val binding = identity.accessBinding()
+        Copies.watch(this, identity, binding)
         worker = thread(name = "presence") { loop(identity, run, binding) }
         return START_STICKY
     }
@@ -274,12 +281,14 @@ class AvailabilityService : Service() {
         generation++
         worker?.interrupt()
         unwatchNetwork()
+        Copies.leave()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     companion object {
         const val ACTION_STOP = "com.beaconremote.host.STOP_AVAILABILITY"
+        const val ACTION_STOP_COPIES = "com.beaconremote.host.STOP_COPIES"
         const val AVAILABLE = "available"
         const val REQUEST = "request"
         /** The "tap to check" notice; 1 is availability and 2 a request. */

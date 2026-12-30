@@ -1,6 +1,6 @@
 # 0119: Devices that reach each other
 
-Status: proposed December 29, 2026. U2 is built for Windows and in test (see "As built"); G1 is not built. One design for U2 (a file straight from one computer to another) and G1 (at home without the
+Status: proposed December 29, 2026. U2 is built for Windows, Linux and receiving on Android, and in test (see "As built"); G1 is not built. One design for U2 (a file straight from one computer to another) and G1 (at home without the
 internet), because both need the same new part. U2 may be built from it. G1 goes to an independent security review before any code.
 
 ## Problem
@@ -91,7 +91,7 @@ activity: time and device, nothing else.
 3. By hand: 1 GB with a cut and a restart of either side, a full disk, the same name, Cancel, a removed computer, a removed browser, the page closed.
 4. G1 only after the review: pass, call, TLS, then the viewer in the apps.
 
-## As built (U2, Windows and Linux)
+## As built (U2, Windows, Linux and Android)
 
 - **One connection at a time is enough.** The page asks each computer it opens for its key and keeps it in that browser. The owner orders the copy at the
   computer that has the file. The other computer's half waits in the browser, for a day at most, until that computer is opened: in a second window
@@ -109,7 +109,12 @@ activity: time and device, nothing else.
   read, the page offers Downloads › Beacon Remote alone.
 - **Linux**, December 30: the same code, allowed with "Copies between my devices" in the app's window, which also has the Stop. What can be sent is the folder chosen for that
   session (0115). Nothing on Linux may be changed from afar, so files always arrive in Downloads › Beacon Remote.
-- Not yet: Android.
+- **Android receives**, December 30, from Android 10 on, with "Copies between my devices" in the app under Privacy, off by default. The same proof, meeting and carrying on, written
+  anew in Kotlin (`Copies.kt`, `CopyAttempt.kt`, `CopyReceiver.kt`, `MediaShelf.kt`). The page orders over a channel of its own, which takes nothing but copies, and only when the
+  page has shown the owner's browser key and files are allowed. It works while the phone is available; a notification shows how far it is, with Stop.
+  Until a copy is whole, Android shows its files to no other app. Android's own rules differ in three things: dates are those of the arrival, empty folders are left out, and a name's
+  leading dots go.
+- Not yet: sending from a phone. A phone shares no folder to choose from; files leave it through the page or the share menu, as before.
 
 ## Questions for the review
 
