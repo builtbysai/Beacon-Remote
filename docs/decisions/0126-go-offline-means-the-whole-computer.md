@@ -23,6 +23,10 @@ nobody could connect.
 
 This is what Android does already ([0091](0091-phone-push.md)): "Go offline" cannot be undone from outside.
 
+## Checked on a real laptop, December 30, 2026
+
+Both ways back, a locked screen, and a restarted and a crashed app: see [testing](../testing.md).
+
 ## Not done
 
 Linux has no service of this kind: its app is all there is. Quitting the app is not "Go offline" and leaves unattended access on.
