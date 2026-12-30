@@ -33,6 +33,9 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
  * Every screen is built from these so they stay in step.
  */
 object HostUi {
+    /** What a person calls this device. Android's own line between the two: 600 dp on the short side. */
+    fun thing(context: Context) = if (context.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"
+
     fun dp(activity: Activity, value: Int) = (value * activity.resources.displayMetrics.density).toInt()
 
     fun color(activity: Activity, id: Int) = activity.getColor(id)

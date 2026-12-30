@@ -44,6 +44,7 @@ class RemoteControl(
     @Volatile private var down = false
     @Volatile private var touch: NativeTouchStream? = null
     private var lastScroll = 0L
+    private var lastOwnScreen = -5_000L
     private var shift = false
     private var capsLock = false
     private var modified = false
@@ -301,7 +302,15 @@ class RemoteControl(
             input.optString("type"), input.optBoolean("down"), input.optString("button"),
             input.optInt("scanCode").takeIf { input.optBoolean("extended") }, input.optBoolean("paste"),
         )
-        if (touches && !mayTouch()) return release()
+        if (touches && !mayTouch()) {
+            // Said, now and then, so that a press that does nothing is not taken for a broken one.
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastOwnScreen > 5_000) {
+                lastOwnScreen = now
+                runCatching { sendJson(JSONObject().put("type", "own_screen")) }
+            }
+            return release()
+        }
         val type = input.optString("type")
         if (touches || type == "nav" || type.startsWith("unlock_")) {
             val dark = awake?.dark == true
