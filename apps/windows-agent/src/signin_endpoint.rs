@@ -1135,6 +1135,10 @@ pub fn finish_unattended() -> Result<(), HostError> {
                 .into(),
         );
     }
+    // Turned off at this computer: it would refuse everybody, whatever the website says.
+    if signin_revoke::blocked(&paths(&user.machine_id)?.0.join("disabled.latch"))? {
+        return Err("Sign-in access is turned off here. Turn it on in Beacon Remote.".into());
+    }
     bind(Some(&binding.public_key))?;
     availability::finish_setup()
 }
