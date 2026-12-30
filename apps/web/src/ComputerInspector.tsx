@@ -624,13 +624,18 @@ export function ComputerInspector({
             {gone || unavailable}
           </p>
         )}
-        {onRequestSignIn && !machine.revokedAt && (
-          <SignInAccess
-            machineId={machine.id}
-            disabled={stale || requesting || busy || sessionActive}
-            onOpen={onRequestSignIn}
-          />
-        )}
+        {/* Asleep or off, its sign-in screen cannot be reached either. */}
+        {onRequestSignIn &&
+          !machine.revokedAt &&
+          (online ||
+            (machine.bootState !== "asleep" &&
+              machine.bootState !== "off")) && (
+            <SignInAccess
+              machineId={machine.id}
+              disabled={stale || requesting || busy || sessionActive}
+              onOpen={onRequestSignIn}
+            />
+          )}
         <div
           className="inspector-tabs slides"
           ref={tabRow}
