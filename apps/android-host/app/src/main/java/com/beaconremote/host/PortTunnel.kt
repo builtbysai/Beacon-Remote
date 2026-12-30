@@ -53,6 +53,7 @@ class PortTunnel(private val link: TunnelLink, private val sites: Set<String>, p
 
     /** Runs until the page goes away, nobody came, or [close]. `opened` gets the port. */
     fun run(opened: (Int) -> Unit) {
+        var accepting: Thread? = null
         try {
             val page = meet() ?: return
             this.page = page
@@ -61,11 +62,13 @@ class PortTunnel(private val link: TunnelLink, private val sites: Set<String>, p
             if (ended) return
             page.text("""{"type":"listening","port":${listener.localPort}}""")
             opened(listener.localPort)
-            thread(name = "tunnel-accept") { accept(listener, page) }
+            accepting = thread(name = "tunnel-accept") { accept(listener, page) }
             while (true) take(page, page.message() ?: return)
         } catch (_: IOException) {
         } finally {
             close()
+            // Until it has noticed, the system still answers on the port.
+            accepting?.join(1_000)
         }
     }
 
