@@ -174,6 +174,27 @@ test("normal mouse-up keeps modifiers held across clicks", (t) => {
   );
 });
 
+test("a character without a key goes as text, in order with the keys around it", (t) => {
+  const f = channelFixture(t);
+  f.sent.length = 0;
+  f.key("keydown", "KeyA", { key: "a" });
+  f.key("keyup", "KeyA", { key: "a" });
+  for (const character of ["é", "🙂"]) {
+    f.key("keydown", "", { key: character });
+    f.key("keyup", "", { key: character });
+  }
+  f.key("keydown", "KeyB", { key: "b" });
+  // Neither names of keys nor shortcuts are text.
+  f.key("keydown", "", { key: "Unidentified" });
+  f.key("keydown", "", { key: "c", ctrlKey: true });
+  assert.deepEqual(
+    f.sent.map(({ input }) =>
+      input.type === "type_text" ? input.text : [input.scanCode, input.down],
+    ),
+    [[0x1e, true], [0x1e, false], "é", "🙂", [0x30, true]],
+  );
+});
+
 test("latency replies cannot be mistaken for display geometry", (t) => {
   const f = channelFixture(t);
   f.message({ type: "latency_pong", id: 999 });

@@ -5,6 +5,7 @@ use crate::share::Joined;
 use beacon_remote_session::feedback::{is_keyframe_request, Feedback, Path as ViewerPath};
 use beacon_remote_session::home;
 use beacon_remote_session::local_name::{hidden_name, look_up, MAX_LOOKUPS};
+use beacon_remote_session::road::{self, Roads};
 use futures_util::{SinkExt, StreamExt};
 use rtc::{
     ice::mdns::MulticastDnsMode,
@@ -320,8 +321,14 @@ pub(crate) fn validate_ice_servers(
     }
     Ok(())
 }
+/// A viewer's candidate with this computer's own order of cable, Wi-Fi and VPN.
+fn by_road(roads: &Roads, mut candidate: RTCIceCandidateInit) -> RTCIceCandidateInit {
+    candidate.candidate = roads.theirs(&candidate.candidate).0;
+    candidate
+}
 struct Handler {
     candidates: mpsc::Sender<RTCIceCandidateInit>,
+    roads: Roads,
     connected: Arc<AtomicBool>,
     active: Arc<AtomicBool>,
     disconnected: Arc<AtomicBool>,
@@ -360,6 +367,7 @@ impl PeerConnectionEventHandler for Handler {
                 // The prototype has one video m-line; the SDK emits an empty mid.
                 candidate.sdp_mid = None;
                 candidate.sdp_mline_index = Some(0);
+                candidate.candidate = self.roads.offered(&candidate.candidate);
                 if self.candidates.try_send(candidate).is_err() {
                     self.active.store(false, Ordering::Release);
                 }
@@ -1613,7 +1621,9 @@ async fn media_cycle(
     let _stop = StopOnDrop(active.clone());
     let disconnected = Arc::new(AtomicBool::new(false));
     let failed = Arc::new(AtomicBool::new(false));
-    let (local_candidates, mut candidate_receiver) = mpsc::channel(16);
+    let (local_candidates, mut candidate_receiver) = mpsc::channel(road::MAX_WAITING);
+    let roads = Roads::here();
+    let _awake = beacon_remote_session::awake::Awake::showing();
     let lease = authorization.lease.clone();
     let epoch = authorization.epoch;
     let mut engine = MediaEngine::default();
@@ -1678,6 +1688,7 @@ async fn media_cycle(
         .with_runtime(Arc::new(TokioRuntime))
         .with_handler(Arc::new(Handler {
             candidates: local_candidates,
+            roads: roads.clone(),
             connected: connected.clone(),
             active: active.clone(),
             disconnected: disconnected.clone(),
@@ -2576,8 +2587,8 @@ async fn media_cycle(
                 }
                 Some(candidate)=found_names.recv()=>{
                     if home_only && !home::allows(&candidate.candidate) {continue;}
-                    if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
-                    else if remote_candidates.len()<16 {remote_candidates.push(candidate);}
+                    if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(&roads,candidate))).await??;}
+                    else if remote_candidates.len()<road::MAX_WAITING {remote_candidates.push(candidate);}
                 }
                 message=socket.next()=>{
                     let text=match message {Some(Ok(Message::Text(text)))=>text,Some(Ok(Message::Ping(_) | Message::Pong(_)))=>continue,other=>{println!("Signaling stopped: the server closed the connection ({}).",match other {None=>"stream ended".to_owned(),Some(Ok(message))=>format!("{message:?}").chars().take(60).collect(),Some(Err(error))=>error.to_string()});break}};
@@ -2594,27 +2605,30 @@ async fn media_cycle(
                             let sdp=if home_only {home::answer(sdp)} else {sdp.into()};
                             timeout(Duration::from_secs(2),pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await??;
                             answered=true;
-                            for candidate in remote_candidates.drain(..) {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
+                            for candidate in remote_candidates.drain(..) {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(&roads,candidate))).await??;}
                         }
                         Some("candidate")=>{
                             if body["generation"].as_u64().unwrap_or(0) != generation {continue;}
                             let candidate=body["candidate"].as_str().filter(|s|s.len()<=2048).ok_or("Invalid candidate")?;
                             if !candidate.is_empty(){
                                 let candidate=RTCIceCandidateInit{candidate:candidate.into(),sdp_mid:body["sdpMid"].as_str().map(String::from),sdp_mline_index:body["sdpMLineIndex"].as_u64().map(|v|v as u16),..Default::default()};
-                                if hidden_name(&candidate.candidate).is_some() {
+                                let hidden=hidden_name(&candidate.candidate).is_some();
+                                if hidden || (roads.waits(&candidate.candidate) && lookups<MAX_LOOKUPS) {
                                     if lookups<MAX_LOOKUPS {
                                         lookups+=1;
-                                        let names=names.clone();
+                                        let (names,roads)=(names.clone(),roads.clone());
                                         tokio::spawn(async move {
-                                            if let Some(found)=look_up(&candidate.candidate).await {
+                                            let found=if hidden {look_up(&candidate.candidate).await} else {Some(candidate.candidate.clone())};
+                                            if let Some(found)=found {
+                                                if roads.waits(&found) {roads.turn().await;}
                                                 let _=names.send(RTCIceCandidateInit{candidate:found,..candidate}).await;
                                             }
                                         });
                                     }
                                 }
                                 else if home_only && !home::allows(&candidate.candidate) {}
-                                else if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(candidate)).await??;}
-                                else {if remote_candidates.len()>=16 {return Err("Too many early candidates".into());} remote_candidates.push(candidate);}
+                                else if answered {timeout(Duration::from_millis(500),pc.add_ice_candidate(by_road(&roads,candidate))).await??;}
+                                else {if remote_candidates.len()>=road::MAX_WAITING {return Err("Too many early candidates".into());} remote_candidates.push(candidate);}
                             }
                         }
                         Some("permission-prompt" | "permission-commit" | "permission-dismiss") => {
@@ -3373,6 +3387,7 @@ a=fingerprint:sha-256 {}
         let (candidates, _) = mpsc::channel(1);
         let handler = Handler {
             candidates,
+            roads: Roads::here(),
             connected: Arc::new(AtomicBool::new(false)),
             active: Arc::new(AtomicBool::new(true)),
             disconnected: Arc::new(AtomicBool::new(false)),

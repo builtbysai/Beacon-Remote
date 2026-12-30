@@ -590,6 +590,28 @@ pub struct SignInCapture {
     resting: bool,
 }
 const MAX_REOPENS: u32 = 5;
+/// How long a computer may take to switch its screen on.
+const WAKING: std::time::Duration = std::time::Duration::from_secs(6);
+/// The pointer one step to the side and back, which wakes a screen as a person's own mouse does. Asking Windows for the
+/// display (`ES_DISPLAY_REQUIRED`) does not wake a laptop in modern standby (seen on the lab laptop, December 30).
+fn nudge() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
+    };
+    let step = |dx| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dwFlags: MOUSEEVENTF_MOVE,
+                ..Default::default()
+            },
+        },
+    };
+    let steps = [step(1), step(-1)];
+    // SAFETY: two whole events and their size.
+    unsafe { SendInput(2, steps.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+}
 impl SignInCapture {
     /// Opens what is shown now: one monitor, or every monitor at once.
     fn open_current(&mut self) -> Result<(), HostError> {
@@ -668,7 +690,20 @@ impl SignInCapture {
             monitor_changes,
             resting: false,
         };
-        capture.open_current()?;
+        let first = capture.open_current();
+        if first.is_err() {
+            // Asleep with its network on, or only its screen is off: there is no picture until the screen is on.
+            nudge();
+            let until = std::time::Instant::now() + WAKING;
+            while let Err(error) = capture.open_current() {
+                capture.scope.authorize()?;
+                if std::time::Instant::now() >= until {
+                    return Err(error);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            crate::signin_worker::trace("video: the screen was off and is on now");
+        }
         Ok(capture)
     }
     /// A continuing worker's capture failed, most likely because Windows switched desktops and another check had

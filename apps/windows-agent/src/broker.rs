@@ -6,8 +6,8 @@ use crate::{
     broker_link::{cost, queue, read_frames, writer, Outgoing, Window},
     broker_wire::{Direction, Frame, Start, LANE_WINDOW, MAX_LANES, VIDEO_WINDOW},
     signin_media::{
-        configured_peer, hidden_name, home, local_candidate, reveal, video_track, AbortOnDrop,
-        MAX_LOOKUPS, SSRC,
+        by_road, configured_peer, hidden_name, home, local_candidate, reveal, video_track,
+        AbortOnDrop, Roads, MAX_LOOKUPS, MAX_WAITING, SSRC,
     },
     signin_relay::{lane_channel, own_channel, owner_permission},
     signin_signaling::{Binding, Candidate, Command, Credential, Event, Gate, SignInSignaling},
@@ -68,7 +68,7 @@ enum Notice {
     /// A lane's channel ended (its number and which opening of it).
     LaneEnded(u8, u64),
 }
-struct Handler(mpsc::Sender<Notice>);
+struct Handler(mpsc::Sender<Notice>, Roads);
 impl Handler {
     /// The loop is bounded and quick; if it cannot keep up with these, the connection is not worth keeping.
     fn say(&self, notice: Notice) {
@@ -83,7 +83,7 @@ impl Handler {
 #[async_trait::async_trait]
 impl PeerConnectionEventHandler for Handler {
     async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
-        match local_candidate(event) {
+        match local_candidate(&self.1, event) {
             Ok(None) => {}
             Ok(Some(candidate)) => self.say(Notice::Candidate(candidate)),
             Err(_) => self.say(Notice::Lost),
@@ -330,13 +330,19 @@ async fn connection(
     }
     let ready = ready.ok_or_else(rejected)?;
     let (notices, mut heard) = mpsc::channel(64);
-    let (codec, builder) = configured_peer(&ready, home_only, Arc::new(Handler(notices.clone())))?;
+    let roads = Roads::here();
+    let (codec, builder) = configured_peer(
+        &ready,
+        home_only,
+        Arc::new(Handler(notices.clone(), roads.clone())),
+    )?;
     let pc: Arc<dyn PeerConnection> = Arc::new(step(builder.build()).await?);
     let result = connected(
         Peer {
             pc: pc.clone(),
             codec: codec.rtp_codec,
             home_only,
+            roads,
         },
         &signaling,
         from_worker,
@@ -354,6 +360,7 @@ struct Peer {
     pc: Arc<dyn PeerConnection>,
     codec: rtc::rtp_transceiver::rtp_sender::RTCRtpCodec,
     home_only: bool,
+    roads: Roads,
 }
 
 async fn connected(
@@ -361,6 +368,7 @@ async fn connected(
         pc,
         codec,
         home_only,
+        roads,
     }: Peer,
     signaling: &SignInSignaling,
     from_worker: &mut mpsc::UnboundedReceiver<Frame>,
@@ -521,8 +529,8 @@ async fn connected(
                     continue;
                 }
                 if answered {
-                    step(pc.add_ice_candidate(candidate)).await?;
-                } else if early.len() < 16 {
+                    step(pc.add_ice_candidate(by_road(&roads, candidate))).await?;
+                } else if early.len() < MAX_WAITING {
                     early.push(candidate);
                 }
             }
@@ -546,7 +554,7 @@ async fn connected(
                             step(pc.set_remote_description(RTCSessionDescription::answer(sdp)?)).await?;
                             answered = true;
                             for candidate in early.drain(..) {
-                                step(pc.add_ice_candidate(candidate)).await?;
+                                step(pc.add_ice_candidate(by_road(&roads, candidate))).await?;
                             }
                         }
                         Event::Candidate(candidate) => {
@@ -559,16 +567,20 @@ async fn connected(
                                 sdp_mline_index: candidate.sdp_m_line_index,
                                 ..Default::default()
                             };
-                            if lookups < MAX_LOOKUPS && hidden_name(&candidate.candidate).is_some() {
+                            if (roads.waits(&candidate.candidate)
+                                || hidden_name(&candidate.candidate).is_some())
+                                && lookups < MAX_LOOKUPS
+                            {
                                 lookups += 1;
-                                tokio::spawn(reveal(candidate.clone(), reveals.clone()));
+                                tokio::spawn(reveal(roads.clone(), candidate, reveals.clone()));
+                                continue;
                             }
                             if home_only && !home::allows(&candidate.candidate) {
                                 continue;
                             }
                             if answered {
-                                step(pc.add_ice_candidate(candidate)).await?;
-                            } else if early.len() < 16 {
+                                step(pc.add_ice_candidate(by_road(&roads, candidate))).await?;
+                            } else if early.len() < MAX_WAITING {
                                 early.push(candidate);
                             } else {
                                 return Err(rejected());
@@ -617,7 +629,7 @@ mod tests {
     #[async_trait::async_trait]
     impl PeerConnectionEventHandler for Viewer {
         async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
-            if let Ok(Some(candidate)) = local_candidate(event) {
+            if let Ok(Some(candidate)) = local_candidate(&Roads::here(), event) {
                 let _ = self.candidates.send(candidate);
             }
         }

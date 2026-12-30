@@ -7,6 +7,13 @@ pub fn can_sleep() -> bool {
     capabilities().is_some_and(|can| can.SystemS1 || can.SystemS2 || can.SystemS3 || can.AoAc)
 }
 
+/// Whether this computer sleeps with its screen off and its network on (modern standby). Windows does not tell services
+/// about that sleep as it does about the older one (seen on the lab laptop, December 30).
+#[cfg(windows)]
+pub fn sleeps_connected() -> bool {
+    capabilities().is_some_and(|can| can.AoAc)
+}
+
 #[cfg(windows)]
 fn capabilities() -> Option<windows_sys::Win32::System::Power::SYSTEM_POWER_CAPABILITIES> {
     let mut can = Default::default();

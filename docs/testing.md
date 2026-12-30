@@ -90,6 +90,27 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 30, lab laptop (Windows 11 Home, Intel graphics, 2736 by 1824 at 200 %) with the released `5df3c71f`:** a folder of 400 files and 319 MB to the virtual PC
+  through the relay, every checksum equal, about 6.5 MB/s. 1 GB back with the network cut for 45 s in the middle: it waited, went on by itself about 25 s after the
+  network was back, equal checksum. Clipboard text both ways exact, with ü, ß, ✓ and Japanese. Sound arrives, also with the laptop muted. Check named two things, both true in Windows. The
+  terminal runs as the signed-in person. Ctrl+Alt+Delete, lock, password to desktop in 3.1 s; an administrator prompt was visible and refused with No. Update
+  without questions: 22 s.
+- **December 30, the same laptop, `fde9dcb9`, 1 to 3 ms round trip:** a browser that names all its addresses took the cable 20 of 20 times, an ordinary one 12 of 12.
+  Connect to picture 2.8 s median (nine each; the PC beside it was building). Keystroke to picture at the full 2736 by 1824: 115 ms median, 143 to 152 ms p95 (two runs of 60). Of that 36 ms until the
+  laptop has drawn, 27 ms to convert and encode, the rest line and browser. A moving picture of noise: 18 to 20 a second with 56 % of one core; still screen 28 %.
+- **December 30, the same laptop, privacy, camera, health:** the cover fills the screen, keeps out of the viewer's picture, leaves Stop on top and is gone when the session ends. That its keyboard is
+  blocked was not tried by a person. The browser's test camera arrived in a recording on the laptop after 0.2 s, about 19 pictures a second of 20. Memory and free space agree with Windows.
+- **December 30, the same laptop asleep (modern standby):** Sleep on its page put it to sleep in 2 s and warned that nothing at home can wake it. It stayed online, and Connect
+  failed: [0124](decisions/0124-awake-while-used-and-asleep-is-said.md). Windows had stopped all programs there 22 s after Sleep, and lets no service switch the screen on, so nothing can
+  connect until a key is pressed. With 605c42e7 the site says "Asleep since …. Press a key on it." 28 s after the laptop slept, instead of "Locked" with a sign-in button that
+  could not work. It stayed so without flicker, and the site knew within a second when the power button was pressed. Then Connect showed the password prompt in 3.7 s.
+- **December 30, the same laptop, failures found:** 3 of 5 connections failed while the viewer's PC was busy, because the server closed a connection with more than 16
+  addresses waiting. A browser that names all its addresses went through a private network 10 of 10 times beside a cable
+  ([0123](decisions/0123-cable-before-wifi-before-a-vpn.md)). Characters that come without a key (€, é, emoji from the Windows touch keyboard) were dropped by the page. All
+  three are repaired after `5df3c71f`.
+- **December 30, the same laptop, one window alone (`4754446c`):** sharp and in the right place at 200 %. 420 keys with alternating capitals, 5 and 35 ms apart, arrived complete and in
+  order in a plain text window. Windows' new Notepad lost letters and capitals from it. It does so without Beacon too, with the same keys
+  from a script on the laptop, though less often.
 - **December 30, copies arriving on Android, virtual phone (Android 16) and virtual PC, only a relay between them, development build:** 42 MB and a folder of 402 files from Windows
   with equal SHA-256 and names. The page was closed as soon as they ran. Went on by itself where it was after cuts of 5, 12, 15 and 35 s (20 to 46 s until it moved again), after the app was
   killed and after it was updated. Too large: refused at once. Room that ran out halfway: ended, nothing left over. The same name got a number. Stop in the notification ended both sides

@@ -762,6 +762,107 @@ fn delete_own_files_first(data: &Path, machine: &str) -> Result<(), HostError> {
     crate::self_removal::delete(&data.join(machine).join("identity.dpapi"))
 }
 
+/// Modern standby (ADR 0124): the screen is off and Windows has stopped the programs of the signed-in person. Beacon's own
+/// app always does a little, so one that did nothing since the last look has been stopped. While something keeps the
+/// computer working with its screen off, the app goes on and this is not sleep.
+struct Standby {
+    possible: bool,
+    /// The app and the processor time it had used at the last look with the screen off.
+    before: Option<Vec<(u32, u64)>>,
+    /// How many more looks may find the app busy before this is not sleep any more; 0 while awake.
+    stirs: u32,
+}
+/// Windows lets the programs run for some seconds now and then while the computer sleeps on.
+const STIRS: u32 = 2;
+/// Told by Windows, at once when asked for and at every change.
+static SCREEN_OFF: AtomicBool = AtomicBool::new(false);
+impl Standby {
+    fn watch() -> Self {
+        Self {
+            possible: crate::power::sleeps_connected() && watch_screen(),
+            before: None,
+            stirs: 0,
+        }
+    }
+    fn asleep(&mut self) -> bool {
+        let off = self.possible && SCREEN_OFF.load(Ordering::Acquire);
+        self.look(off.then(app_cycles))
+    }
+    /// `now`: the app's processor time, or None while the screen is on.
+    fn look(&mut self, now: Option<Vec<(u32, u64)>>) -> bool {
+        // Without the app nothing can be told.
+        let still = now.as_ref().is_some_and(|app| !app.is_empty()) && now == self.before;
+        let asleep = now.is_some() && (still || self.stirs > 0);
+        self.stirs = match (asleep, still) {
+            (false, _) => 0,
+            (true, true) => STIRS,
+            (true, false) => self.stirs - 1,
+        };
+        self.before = now;
+        asleep
+    }
+}
+fn watch_screen() -> bool {
+    use windows_sys::Win32::{
+        System::{
+            Power::{
+                PowerSettingRegisterNotification, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS,
+                POWERBROADCAST_SETTING,
+            },
+            SystemServices::GUID_CONSOLE_DISPLAY_STATE,
+        },
+        UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK,
+    };
+    unsafe extern "system" fn told(
+        _: *const core::ffi::c_void,
+        _: u32,
+        setting: *const core::ffi::c_void,
+    ) -> u32 {
+        // SAFETY: for this setting Windows hands over one number: 0 off, 1 on, 2 dimmed.
+        if let Some(setting) = unsafe { setting.cast::<POWERBROADCAST_SETTING>().as_ref() } {
+            SCREEN_OFF.store(setting.Data[0] == 0, Ordering::Release);
+        }
+        0
+    }
+    let mut wanted = DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+        Callback: Some(told),
+        Context: null_mut(),
+    };
+    let mut handle = null_mut();
+    // SAFETY: Windows copies `wanted`; the registration lasts until this service ends.
+    unsafe {
+        PowerSettingRegisterNotification(
+            &GUID_CONSOLE_DISPLAY_STATE,
+            DEVICE_NOTIFY_CALLBACK,
+            (&raw mut wanted).cast(),
+            &mut handle,
+        ) == 0
+    }
+}
+/// Beacon's app in the session at the screen, and the processor time it has used.
+fn app_cycles() -> Vec<(u32, u64)> {
+    use windows_sys::Win32::System::{
+        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        WindowsProgramming::QueryProcessCycleTime,
+    };
+    let session = unsafe { WTSGetActiveConsoleSessionId() };
+    crate::signin_prompt::processes(session, "beacon-remote-host.exe", |_| true)
+        .into_iter()
+        .map(|id| {
+            let mut cycles = 0;
+            // SAFETY: a handle Windows gave is closed once; `cycles` outlives the call.
+            unsafe {
+                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+                if !process.is_null() {
+                    QueryProcessCycleTime(process, &mut cycles);
+                    CloseHandle(process);
+                }
+            }
+            (id, cycles)
+        })
+        .collect()
+}
+
 fn desktop_state(owner: &str) -> &'static str {
     unsafe {
         let mut sessions = null_mut();
@@ -946,6 +1047,7 @@ fn run_service() -> Result<(), HostError> {
                 }
             }));
         }
+        let mut standby = Standby::watch();
         while !cancel.load(Ordering::Acquire) {
             // "Asleep" stays the last word until the computer has slept, or did not after all.
             if leaving
@@ -955,7 +1057,13 @@ fn run_service() -> Result<(), HostError> {
                 crate::pause(&cancel, Duration::from_millis(500));
                 continue;
             }
-            let (nonce, body) = heartbeat(machine, &key, desktop_state(&identity.owner_sid))?;
+            let asleep = standby.asleep();
+            let state = if asleep {
+                "asleep"
+            } else {
+                desktop_state(&identity.owner_sid)
+            };
+            let (nonce, body) = heartbeat(machine, &key, state)?;
             // A rejected binding may be waiting for first setup to finish. No commands are processed.
             let response = http.post(to.clone()).json(&body).send();
             // Only the server's signed order removes this service, whatever the status says (ADR 0081).
@@ -989,7 +1097,14 @@ fn run_service() -> Result<(), HostError> {
                     .is_ok()
                 });
             }
-            crate::pause(&cancel, Duration::from_secs(15));
+            // Back again is said at once.
+            let next = Instant::now() + Duration::from_secs(15);
+            while Instant::now() < next
+                && !cancel.load(Ordering::Acquire)
+                && (!asleep || SCREEN_OFF.load(Ordering::Acquire))
+            {
+                crate::pause(&cancel, Duration::from_secs(1));
+            }
         }
         Ok(())
     })();
@@ -1003,6 +1118,43 @@ fn run_service() -> Result<(), HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn asleep_is_only_said_when_the_app_stood_still_with_the_screen_off() {
+        let mut standby = Standby {
+            possible: true,
+            before: None,
+            stirs: 0,
+        };
+        assert!(!standby.look(None));
+        // The screen just went off, and a copy still runs.
+        assert!(!standby.look(Some(vec![(7, 100)])));
+        assert!(!standby.look(Some(vec![(7, 130)])));
+        assert!(standby.look(Some(vec![(7, 130)])));
+        assert!(standby.look(Some(vec![(7, 130)])));
+        // It stirs for some seconds and sleeps on.
+        assert!(standby.look(Some(vec![(7, 140)])));
+        assert!(standby.look(Some(vec![(7, 150)])));
+        assert!(standby.look(Some(vec![(7, 150)])));
+        // It works on with its screen off.
+        assert!(standby.look(Some(vec![(7, 160)])));
+        assert!(standby.look(Some(vec![(7, 170)])));
+        assert!(!standby.look(Some(vec![(7, 180)])));
+        assert!(!standby.look(Some(vec![(7, 190)])));
+        assert!(standby.look(Some(vec![(7, 190)])));
+        assert!(!standby.look(None));
+        // The app is not running.
+        assert!(!standby.look(Some(Vec::new())));
+        assert!(!standby.look(Some(Vec::new())));
+        assert!(!standby.look(Some(vec![(7, 130)])));
+        assert!(standby.look(Some(vec![(7, 130)])));
+        // The screen is on: not asleep at once, nor by what was seen before.
+        assert!(!standby.look(None));
+        assert!(!standby.look(Some(vec![(7, 130)])));
+    }
+    #[test]
+    fn windows_tells_the_state_of_the_screen() {
+        assert!(watch_screen());
+    }
     #[test]
     fn protected_directories_are_reusable_but_different_permissions_are_rejected() {
         // Real NTFS security boundary, under a disposable user-owned directory; no SCM or elevation.

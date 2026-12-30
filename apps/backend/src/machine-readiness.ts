@@ -1,8 +1,9 @@
 // It said that it goes to sleep or shuts down, and nothing of it was heard since. Its other programs may have spoken in
-// the same moment.
+// the same moment. A laptop in modern standby says it again every 15 seconds, and its programs may speak in between while
+// it sleeps on (ADR 0124); awake, it says so at once.
 export const goneSql = `EXISTS (
     SELECT 1 FROM boot_agents gone_boot WHERE gone_boot.machine_id=m.id AND gone_boot.state IN ('asleep','off')
-      AND COALESCE(m.last_seen_at<=gone_boot.last_seen_at+interval '5 seconds',true))`;
+      AND COALESCE(m.last_seen_at<=gone_boot.last_seen_at+interval '20 seconds',true))`;
 // Static SQL for a machines row aliased as m. Boot presence can make a recent
 // interactive heartbeat unavailable, but can never make a stale one available.
 // Use the same rule in inventory and session admission, including helper access.
