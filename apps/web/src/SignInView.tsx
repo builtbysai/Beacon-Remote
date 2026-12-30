@@ -1163,6 +1163,12 @@ export function SignInView({
           setStatus("Access to this computer was removed.");
           return;
         }
+        if (now?.success && now.data.elsewhere) {
+          setEnded(true);
+          setMovedAway(true);
+          setStatus("Open on another device now.");
+          return;
+        }
         if (now?.success && now.data.ownerFirst) {
           setEnded(true);
           setStatus("The owner connected.");

@@ -760,10 +760,19 @@ function App() {
     startWith: "terminal" | "files" | "check" | undefined;
     place: ViewerPlace;
   } | null>(null);
-  function goOnHere() {
+  async function goOnHere() {
     if (!elsewhere) return;
-    const { machine, startWith, place } = elsewhere;
+    const { machine, startWith } = elsewhere;
     setElsewhere(null);
+    // Where it is now; the question may have stood for a while.
+    const now = await api<unknown>(
+      `machines/${machine.id}/signin-authority`,
+      undefined,
+      AbortSignal.timeout(3000),
+    )
+      .then((raw) => signinAuthorityState.safeParse(raw))
+      .catch(() => null);
+    const place = now?.data?.elsewhere?.place ?? elsewhere.place;
     if (place.display !== undefined)
       saveViewPreferences(
         machine.id,
@@ -2261,7 +2270,7 @@ function App() {
             It is open on another device and ends there. A terminal starts
             again.
           </p>
-          <button type="button" onClick={goOnHere}>
+          <button type="button" onClick={() => void goOnHere()}>
             Go on here
           </button>
         </Dialog>

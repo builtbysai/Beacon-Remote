@@ -2,6 +2,7 @@
 // computer's own connection. Until the other computer is opened, its half waits in this browser. A computer's key comes
 // from the computer itself, never from the server.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api.js";
 import {
   type DeviceCopy,
   type DriveClient,
@@ -166,7 +167,7 @@ const ENDED: Record<string, string> = {
 /** What the list says about one copy. */
 export function copyLine(
   copy: DeviceCopy,
-  computers: readonly CopyComputer[],
+  computers: readonly Pick<CopyComputer, "id" | "name">[],
   halves: readonly { link: string }[],
 ): string {
   const other =
@@ -232,8 +233,28 @@ export function useDeviceCopies(
       if (timer) clearInterval(timer);
     };
   }, [ready, watched, look]);
+  // A copy ordered in another browser: this one does not know the other computer yet, but the account does.
+  const [names, setNames] = useState<{ id: string; name: string }[]>([]);
+  const unknown = Boolean(
+    said?.copies.some(
+      (copy) => !copyComputers().some((one) => one.id === copy.other),
+    ),
+  );
+  useEffect(() => {
+    if (!unknown || !watched) return;
+    let current = true;
+    api<{ machines: { id: string; name: string }[] }>("machines")
+      .then(({ machines }) => {
+        if (current) setNames(machines);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [unknown, watched]);
   return {
     said: ready ? said : null,
+    names,
     error,
     async copy(to: CopyComputer, paths: string[][]) {
       const current = client.current();

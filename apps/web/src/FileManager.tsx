@@ -730,7 +730,9 @@ export function FileManager({
                 <span title={copy.name}>
                   {copy.sends ? "↑" : "↓"} {copy.name || "A file"}
                 </span>
-                <small>{copyLine(copy, computers, halves)}</small>
+                <small>
+                  {copyLine(copy, [...computers, ...copies.names], halves)}
+                </small>
                 <button
                   type="button"
                   className="secondary"
