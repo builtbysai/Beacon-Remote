@@ -2083,6 +2083,9 @@ async fn media_cycle(
                 worker_fps.store(fps, Ordering::Release);
                 nv12 = vec![128; (tier.width * tier.height * 3 / 2) as usize];
                 index = 0;
+                // What the other quality cost says nothing about this one.
+                busy = 0.0;
+                worker_cost.store(0, Ordering::Release);
             }
             let interval = Duration::from_micros(1_000_000 / u64::from(fps));
             // A line that is full must not hold the others up, nor fall behind them: that viewer goes alone for a while.
@@ -2135,7 +2138,11 @@ async fn media_cycle(
                 std::thread::sleep(Duration::from_millis(8));
                 continue;
             }
-            worker_taking.store(matches!(shared, Joined::Taken(_)), Ordering::Release);
+            let takes = matches!(shared, Joined::Taken(_));
+            if worker_taking.swap(takes, Ordering::AcqRel) && !takes {
+                busy = 0.0;
+                worker_cost.store(0, Ordering::Release);
+            }
             if let Joined::Taken(taken) = &shared {
                 if worker_keyframe.load(Ordering::Acquire)
                     && keyframe_sent.is_none_or(|at| at.elapsed() >= KEYFRAME_GAP)
