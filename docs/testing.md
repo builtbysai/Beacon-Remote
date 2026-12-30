@@ -90,6 +90,18 @@ release.
 
 Different setups: do not compare the numbers with each other.
 
+- **December 30, lab laptop (Windows 11 Home, Intel graphics, 2736 by 1824 at 200 %) with the released `5df3c71f`:** a folder of 400 files and 319 MB to the virtual PC
+  through the relay, every checksum equal, about 6.5 MB/s. 1 GB back with the network cut for 45 s in the middle: it waited, went on by itself about 25 s after the
+  network was back, equal checksum. Clipboard text both ways exact, with ü, ß, ✓ and Japanese. Sound arrives, also with the laptop muted. Check named two things, both true in Windows. The
+  terminal runs as the signed-in person. Ctrl+Alt+Delete, lock, password to desktop in 3.1 s; an administrator prompt was visible and refused with No. Update
+  without questions: 22 s.
+- **December 30, the same laptop, failures found:** 3 of 5 connections failed while the viewer's PC was busy, because the server closed a connection with more than 16
+  addresses waiting. A browser that names all its addresses went through a private network 10 of 10 times beside a cable
+  ([0123](decisions/0123-cable-before-wifi-before-a-vpn.md)). Characters that come without a key (€, é, emoji from the Windows touch keyboard) were dropped by the page. All
+  three are repaired after `5df3c71f`.
+- **December 30, the same laptop, one window alone (`4754446c`):** sharp and in the right place at 200 %. 420 keys with alternating capitals, 5 and 35 ms apart, arrived complete and in
+  order in a plain text window. Windows' new Notepad lost letters and capitals from it. It does so without Beacon too, with the same keys
+  from a script on the laptop, though less often.
 - **December 30, copies arriving on Android, virtual phone (Android 16) and virtual PC, only a relay between them, development build:** 42 MB and a folder of 402 files from Windows
   with equal SHA-256 and names. The page was closed as soon as they ran. Went on by itself where it was after cuts of 5, 12, 15 and 35 s (20 to 46 s until it moved again), after the app was
   killed and after it was updated. Too large: refused at once. Room that ran out halfway: ended, nothing left over. The same name got a number. Stop in the notification ended both sides

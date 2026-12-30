@@ -16,7 +16,7 @@ pub const MAX_WAITING: usize = 64;
 /// All addresses of a viewer arrive within this time.
 const TOGETHER: Duration = Duration::from_millis(150);
 /// How long a VPN's address waits when the viewer is also on a network of this computer.
-const NEAR: Duration = Duration::from_millis(1000);
+const NEAR: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Road {
