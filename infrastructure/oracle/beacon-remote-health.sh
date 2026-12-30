@@ -1,7 +1,7 @@
 #!/bin/bash
 # Beacon Remote health check: run every five minutes by beacon-remote-health.timer.
 #
-# Checks the site, the four containers, disk space, the TLS certificate, the last database backup and relay quota
+# Checks the site, the four containers, stuck database questions, disk space, the TLS certificate, the last database backup and relay quota
 # pressure. Everything that fails together is one incident with one email: sent once a check has failed twice in a row (so
 # a deploy restart is not an alert), again as soon as another check joins, once a day while it lasts, and once when every
 # check passes again. An email that could not be sent is tried again on the next run. Mail goes through the same Resend key the backend uses
@@ -52,6 +52,9 @@ container_ok() {
   state=$(docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null) || return 1
   [ "$state" = "true healthy" ] || [ "$state" = "true " ]
 }
+queries_ok() {
+  [ "$(timeout 20 docker exec beacon-remote-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d beacon_remote -Atc "select count(*) from pg_stat_activity where datname=current_database() and backend_type=\$\$client backend\$\$ and state<>\$\$idle\$\$ and now()-xact_start>interval \$\$5 minutes\$\$"')" = 0 ]
+}
 disk_ok() { [ "$(df --output=pcent / | tail -1 | tr -dc '0-9')" -lt "$DISK_LIMIT" ]; }
 cert_ok() {
   echo | openssl s_client -connect 127.0.0.1:443 -servername "$SITE" 2>/dev/null | openssl x509 -noout -checkend $((CERT_DAYS * 86400))
@@ -69,6 +72,7 @@ check site "The site is not answering ready on https://$SITE/ready" curl -fsS -m
 check backend "The backend container is not running and healthy" container_ok beacon-remote-backend-1
 check web "The web container is not running" container_ok beacon-remote-web-1
 check database "The database container is not running and healthy" container_ok beacon-remote-postgres-1
+check database-stuck "A database question has run for over five minutes" queries_ok
 check relay-container "The relay (coturn) container is not running" container_ok beacon-remote-turn-coturn-1
 check relay-limit "The relay's bandwidth limit is not in place" relay_limit_ok
 check relay-quota "The relay is refusing connections because its quota is full" relay_ok

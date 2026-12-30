@@ -1,8 +1,8 @@
-import { Pool } from "pg";
 import { parseConfig } from "./config.js";
 import { createApp } from "./app.js";
 import { endInterruptedSessions } from "./sessions.js";
 import { acquireBackendOwnership } from "./backend-ownership.js";
+import { openDatabase } from "./database.js";
 import { recordError, serverFailure } from "./error-reports.js";
 
 const config = parseConfig(process.env);
@@ -12,7 +12,7 @@ const ownership = await acquireBackendOwnership(config.DATABASE_URL, () => {
   console.error("Backend database ownership lost; stopping");
   process.exit(1);
 });
-const pool = new Pool({ connectionString: config.DATABASE_URL, max: 8 });
+const pool = openDatabase(config.DATABASE_URL, "server");
 // A failure nothing caught: keep it, then stop as before (the container starts again).
 for (const event of ["uncaughtException", "unhandledRejection"] as const)
   process.once(event, (error: unknown) => {
