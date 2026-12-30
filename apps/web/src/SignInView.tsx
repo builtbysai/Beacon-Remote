@@ -82,7 +82,7 @@ import { DriveClient } from "./drive-client.js";
 import type { CheckClient } from "./check-client.js";
 import { CheckPanel } from "./CheckPanel.js";
 import type { TerminalClient } from "./terminal-client.js";
-import { PortTunnels, type Tunnel } from "./port-tunnels.js";
+import { canTunnel, PortTunnels, type Tunnel } from "./port-tunnels.js";
 import { TunnelPanel } from "./TunnelPanel.js";
 import { chooseLessData, usesLessData, watchLine } from "./less-data.js";
 import { OwnNetworkNote } from "./OwnNetworkNote.js";
@@ -97,8 +97,6 @@ const has = (what: string) =>
   typeof window.matchMedia === "function" && window.matchMedia(what).matches;
 const hasTouch = has("(any-pointer: coarse)");
 const hasMouse = has("(any-pointer: fine)");
-/** The program at this end of a tunnel is Beacon Remote for Windows. */
-const onWindows = /Windows/.test(navigator.userAgent);
 const TOUCH_HINT = "beacon-remote:touch-explained-2";
 const loadTerminal = () => import("./TerminalPanel.js");
 const TerminalPanel = lazy(() =>
@@ -646,7 +644,8 @@ export function SignInView({
     () => (host: string, port: number) => ports.page(host, port),
   );
   const tunnelsWanted =
-    vncOpen || tunnels.some(({ state }) => state !== "ended");
+    vncOpen ||
+    tunnels.some(({ state }) => state !== "ended" && state !== "closed");
   useEffect(() => {
     ports.changed = setTunnels;
     const element = video.current;
@@ -2167,7 +2166,7 @@ export function SignInView({
                 }}
               />
             )}
-            {portsOffered && showingDesktop && onWindows && (
+            {portsOffered && showingDesktop && canTunnel() && (
               <PanelTool
                 icon="tunnel"
                 label="Tunnels"

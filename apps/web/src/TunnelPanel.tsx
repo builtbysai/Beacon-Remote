@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ViewerPanel } from "./ViewerPanels.js";
-import { pageAt, validTarget, type Tunnel } from "./port-tunnels.js";
+import { canTunnel, pageAt, validTarget, type Tunnel } from "./port-tunnels.js";
 
 function status(tunnel: Tunnel, ready: boolean) {
   const target = `${tunnel.host}:${tunnel.port}`;
@@ -9,7 +9,8 @@ function status(tunnel: Tunnel, ready: boolean) {
   if (tunnel.state === "slow")
     return "No answer yet. Beacon Remote must be installed on this device too.";
   if (tunnel.state === "ended")
-    return "Closed. Beacon Remote on this device did not answer.";
+    return "Beacon Remote on this device did not answer.";
+  if (tunnel.state === "closed") return "Closed on this device.";
   if (!ready) return "Waiting for the computer.";
   if (tunnel.problem === "refused")
     return `The computer could not reach ${target}.`;
@@ -38,7 +39,7 @@ export function TunnelPanel({
   const [host, setHost] = useState("localhost");
   const [port, setPort] = useState("");
   const [copied, setCopied] = useState("");
-  const able = /Windows NT|Android/.test(navigator.userAgent);
+  const able = canTunnel();
   const valid = validTarget(host.trim(), Number(port));
   return (
     <ViewerPanel title="Tunnels" onClose={onHide}>

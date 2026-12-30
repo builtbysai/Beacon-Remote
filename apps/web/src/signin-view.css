@@ -233,13 +233,13 @@
   gap: 8px;
 }
 .tunnel-panel li > a {
-  padding: 8px 4px;
+  padding: 8px 8px 8px 0;
   color: var(--v-text);
   font-size: 14px;
   white-space: nowrap;
 }
 .tunnel-panel li > div {
-  flex: 1 1 160px;
+  flex: 1 1 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
