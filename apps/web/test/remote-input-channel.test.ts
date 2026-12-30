@@ -860,6 +860,73 @@ test("a terminal asked for before the first picture is asked for once the pictur
   assert.equal(failures(), 0);
 });
 
+test("the computer hears how large its picture is shown, once that has settled", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const scope = {
+    leaseId: "11111111-1111-4111-8111-111111111111",
+    instanceId: "22222222-2222-4222-8222-222222222222",
+    consoleSessionId: 1,
+    live: () => true,
+  };
+  const { video, sent, message, failures } = channelFixture(t, false, scope);
+  Object.assign(video, { videoWidth: 1920, videoHeight: 1080 });
+  let room = { width: 800, height: 450 };
+  Object.assign(video, {
+    getBoundingClientRect: () => ({ left: 0, top: 0, ...room }),
+  });
+  const display = (change: Record<string, unknown>) =>
+    message({
+      type: "display",
+      version: 1,
+      scope: "windows:sign-in",
+      leaseId: scope.leaseId,
+      instanceId: scope.instanceId,
+      consoleSessionId: 1,
+      id: "signin-primary",
+      width: 1920,
+      height: 1080,
+      encodedWidth: 1920,
+      encodedHeight: 1080,
+      cursorComposited: true,
+      monitors: 1,
+      ...change,
+    });
+  const told = () =>
+    sent
+      .map(({ input }) => input)
+      .filter(({ type }) => type === "picture_space");
+  display({});
+  t.mock.timers.tick(1200);
+  assert.deepEqual(told(), [], "a computer that does not offer it is not told");
+  display({ pictureSpace: true });
+  t.mock.timers.tick(1200);
+  const first = { type: "picture_space", width: 800, height: 450 };
+  assert.deepEqual(told(), [first]);
+  // Being dragged: every look finds another size. Then it stays.
+  for (const width of [900, 1000, 1100]) {
+    room = { width, height: 600 };
+    t.mock.timers.tick(400);
+  }
+  assert.deepEqual(told(), [first]);
+  t.mock.timers.tick(800);
+  // Behind the terminal it has no size, which is not a wish for a small picture.
+  room = { width: 0, height: 0 };
+  t.mock.timers.tick(1200);
+  assert.deepEqual(told(), [
+    first,
+    { type: "picture_space", width: 1100, height: 600 },
+  ]);
+  // The new size is announced and the picture is still on its way: a key goes on, a pointer waits.
+  const before = sent.length;
+  display({ pictureSpace: true, encodedWidth: 1066, encodedHeight: 600 });
+  t.mock.timers.tick(400);
+  video.dispatchEvent(new Event("beacon-still-here"));
+  const meanwhile = sent.slice(before).map(({ input }) => input.type);
+  assert.ok(meanwhile.includes("still_here"));
+  assert.ok(!meanwhile.includes("move_pointer"));
+  assert.equal(failures(), 0);
+});
+
 test("after a switch, input waits for the new picture and names it", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   let now = 1000;

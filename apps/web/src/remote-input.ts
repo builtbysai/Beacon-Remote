@@ -429,15 +429,17 @@ export function attachRemoteInput(
         element.videoHeight !== encoded.height
       ) {
         // Just after the computer announced a new picture size (its own resolution, another monitor), the picture
-        // takes a moment to follow: drop this input rather than aim it with the old size. A lasting mismatch ends it.
+        // takes a moment to follow, on a slow line some seconds: a pointer is dropped rather than aimed with the old
+        // size, and a key, which aims at nothing, goes on. A lasting mismatch ends it.
         // (The picture may also change size just before the announcement arrives.)
         if (
-          encoded &&
-          performance.now() - Math.max(encodedAt, resizedAt) < 3000
-        )
+          !encoded ||
+          performance.now() - Math.max(encodedAt, resizedAt) >= 8000
+        ) {
+          onFailure("picture-size");
           return;
-        onFailure("picture-size");
-        return;
+        }
+        if (pointerInput.has(String(input.type))) return;
       }
     }
     if (channel.bufferedAmount > 16384) {
