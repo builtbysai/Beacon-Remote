@@ -35,21 +35,26 @@ pub(crate) struct Converter {
     outputs: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
     next: std::cell::Cell<usize>,
     staging: ID3D11Texture2D,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+    /// The size of the pictures it takes, and of those it makes.
+    pub(crate) from: (u32, u32),
+    pub(crate) to: (u32, u32),
 }
 
 const OUTPUTS: usize = 3;
 
 impl Converter {
-    /// A converter for `width` x `height` frames on `device`, or an error when the graphics card cannot do it.
+    /// A converter on `device` that takes frames of the size `from` and makes them `to` large, or an error when the
+    /// graphics card cannot do it.
     pub(crate) fn new(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-        width: u32,
-        height: u32,
+        from: (u32, u32),
+        to: (u32, u32),
     ) -> Result<Self, HostError> {
-        if width < 2
+        let (width, height) = to;
+        if from.0 < 2
+            || from.1 < 2
+            || width < 2
             || height < 2
             || !width.is_multiple_of(2)
             || !height.is_multiple_of(2)
@@ -67,8 +72,8 @@ impl Converter {
         let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             InputFrameRate: rate,
-            InputWidth: width,
-            InputHeight: height,
+            InputWidth: from.0,
+            InputHeight: from.1,
             OutputFrameRate: rate,
             OutputWidth: width,
             OutputHeight: height,
@@ -84,7 +89,12 @@ impl Converter {
             return Err("The graphics card cannot convert to NV12".into());
         }
         let processor = unsafe { video_device.CreateVideoProcessor(&enumerator, 0)? };
-        let texture = |format, usage, bind: u32, cpu: u32| -> Result<ID3D11Texture2D, HostError> {
+        let texture = |(width, height): (u32, u32),
+                       format,
+                       usage,
+                       bind: u32,
+                       cpu: u32|
+         -> Result<ID3D11Texture2D, HostError> {
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: width,
                 Height: height,
@@ -105,12 +115,14 @@ impl Converter {
             Ok(made.ok_or("Missing graphics texture")?)
         };
         let input = texture(
+            from,
             DXGI_FORMAT_B8G8R8A8_UNORM,
             D3D11_USAGE_DEFAULT,
             (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
             0,
         )?;
         let staging = texture(
+            to,
             DXGI_FORMAT_NV12,
             D3D11_USAGE_STAGING,
             0,
@@ -137,6 +149,7 @@ impl Converter {
         let mut outputs = Vec::with_capacity(OUTPUTS);
         for _ in 0..OUTPUTS {
             let output = texture(
+                to,
                 DXGI_FORMAT_NV12,
                 D3D11_USAGE_DEFAULT,
                 D3D11_BIND_RENDER_TARGET.0 as u32,
@@ -189,8 +202,8 @@ impl Converter {
             outputs,
             next: Default::default(),
             staging,
-            width,
-            height,
+            from,
+            to,
         })
     }
 
@@ -234,8 +247,8 @@ impl Converter {
             texture: &self.staging,
         };
         let (width, height, pitch) = (
-            self.width as usize,
-            self.height as usize,
+            self.to.0 as usize,
+            self.to.1 as usize,
             mapped.RowPitch as usize,
         );
         if mapped.pData.is_null() || pitch < width {
@@ -308,7 +321,9 @@ mod tests {
             }
             bgra
         };
-        let converter = Converter::new(&device, &context, W, H).unwrap();
+        let converter = Converter::new(&device, &context, (W, H), (W, H)).unwrap();
+        const SMALL: (u32, u32) = (960, 540);
+        let shrinking = Converter::new(&device, &context, (W, H), SMALL).unwrap();
         let mut encoder = Encoder::on_device(&device, W, H, 60, 12_000_000).unwrap();
         let mut decoder = Decoder::new(W as u16, H as u16).unwrap();
         let worst = |picture: &[u8], wanted: &[u8]| {
@@ -350,7 +365,23 @@ mod tests {
                     .CreateTexture2D(&desc, Some(&data), Some(&mut screen))
                     .unwrap()
             };
-            let converted = converter.convert(&screen.unwrap()).unwrap();
+            let screen = screen.unwrap();
+            // Smaller: the same picture, for a viewer with less room (ADR 0125).
+            let small = shrinking
+                .read(&shrinking.convert(&screen).unwrap())
+                .unwrap();
+            let mut wanted = vec![0u8; (SMALL.0 * SMALL.1 * 3 / 2) as usize];
+            pixels::nv12(&bgra, W, H, &mut wanted, SMALL.0, SMALL.1).unwrap();
+            let differs = small
+                .iter()
+                .zip(&wanted)
+                .enumerate()
+                .filter(|(at, _)| (*at as u32 % SMALL.0).abs_diff(SMALL.0 / 2) > 16)
+                .map(|(_, (a, b))| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(differs <= 4, "made smaller, it differs by {differs}");
+            let converted = converter.convert(&screen).unwrap();
             let mut wanted = vec![0u8; (W * H * 3 / 2) as usize];
             pixels::nv12(&bgra, W, H, &mut wanted, W, H).unwrap();
             let read = worst(&converter.read(&converted).unwrap(), &wanted);

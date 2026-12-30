@@ -294,6 +294,7 @@ export function attachRemoteInput(
   let canPorts = false;
   let canCheck = false;
   let canLessData = false;
+  let canPictureSpace = false;
   // The computer shows a shared folder as a drive (roadmap M4).
   let canFolder = false;
   // The computer can show this device's camera as its own (roadmap M6).
@@ -1505,6 +1506,7 @@ export function attachRemoteInput(
           new CustomEvent("beacon-less-data-offered", { detail: canLessData }),
         );
       }
+      canPictureSpace = next.pictureSpace === true;
       if (canSound !== (next.sound === true)) {
         canSound = next.sound === true;
         element.dispatchEvent(
@@ -1956,6 +1958,25 @@ export function attachRemoteInput(
     tellAsked();
   };
   element.addEventListener("beacon-less-data", lessData);
+  // ADR 0125: the picture need not be larger than it is shown here. Looked at now and then, because zooming moves the
+  // picture without telling anybody, and said once it has stayed the same for a moment.
+  let seenSpace = "";
+  let toldSpace = "";
+  const pictureSpace = () => {
+    if (!signIn || !canPictureSpace || document.hidden) return;
+    const room = element.getBoundingClientRect();
+    const [width, height] = [room.width, room.height].map((side) =>
+      Math.min(16_384, Math.round(side * (window.devicePixelRatio || 1))),
+    ) as [number, number];
+    // Behind the terminal or minimized it has no size at all.
+    if (width < 1 || height < 1) return;
+    const space = `${width}x${height}`;
+    if (space === seenSpace && space !== toldSpace)
+      if (send({ type: "picture_space", width, height }) !== undefined)
+        toldSpace = space;
+    seenSpace = space;
+  };
+  const watchSpace = setInterval(pictureSpace, 400);
   // Roadmap M6: this device's camera on or off.
   const camera = (event: Event) => {
     if (signIn && canCamera)
@@ -2089,6 +2110,7 @@ export function attachRemoteInput(
     element.removeEventListener("beacon-check", check);
     element.removeEventListener("beacon-picture", picture);
     element.removeEventListener("beacon-less-data", lessData);
+    clearInterval(watchSpace);
     if (canLessData)
       element.dispatchEvent(
         new CustomEvent("beacon-less-data-offered", { detail: false }),
