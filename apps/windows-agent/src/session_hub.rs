@@ -109,6 +109,10 @@ pub fn attach_relay(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
                         hub.relay_prompt = None;
                     }
                 }
+                ToHost::Copies { id, ask } => {
+                    drop(hub);
+                    copies(&writer, id, ask);
+                }
                 // The relay reports no sharing state of its own.
                 ToHost::State(_) | ToHost::Known { .. } => {}
                 ToHost::Ended => hub.relay_prompt = None,
@@ -173,6 +177,10 @@ pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>, browser: Optio
                     crate::support_note::saw(&state);
                     helper.session = Some(state);
                 }
+                ToHost::Copies { id, ask } => {
+                    drop(hub);
+                    copies(&writer, id, ask);
+                }
                 ToHost::Known { control } => {
                     if let Some((key, own)) = &browser {
                         crate::known_browsers::remember(key, *own, control);
@@ -187,6 +195,14 @@ pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>, browser: Optio
         // The helper is gone: it asks nothing and shares nothing.
         hub().helpers.retain(|helper| helper.number != number);
     });
+}
+
+/// The owner's page asked about copies to other computers.
+fn copies(writer: &Weak<Mutex<ChildStdin>>, id: u32, ask: wire::CopyAsk) {
+    let answer = crate::copies::answer(ask);
+    if let Some(pipe) = writer.upgrade() {
+        write(&pipe, &ToHelper::Copies { id, answer });
+    }
 }
 
 fn write(pipe: &Mutex<ChildStdin>, message: &ToHelper) {

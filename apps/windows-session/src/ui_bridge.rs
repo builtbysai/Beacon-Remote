@@ -122,6 +122,8 @@ pub struct Link {
     out: Mutex<Option<Box<dyn Write + Send>>>,
     next_id: AtomicU32,
     pending: Mutex<Option<Pending>>,
+    /// Questions about copies the app has not answered yet.
+    copies: Mutex<Vec<(u32, tokio::sync::oneshot::Sender<serde_json::Value>)>>,
     changed: Condvar,
     last_alive: Mutex<Instant>,
     /// Stops the whole helper when cleared.
@@ -140,6 +142,20 @@ pub fn report_known(control: bool) {
     }
 }
 
+/// Asks the app about copies to other computers. It keeps the orders and holds the computer's key.
+pub async fn copies(ask: wire::CopyAsk) -> Option<serde_json::Value> {
+    let link = LINK.get()?;
+    let id = link.next_id.fetch_add(1, Ordering::AcqRel);
+    let (tell, told) = tokio::sync::oneshot::channel();
+    link.copies.lock().ok()?.push((id, tell));
+    link.send(&ToHost::Copies { id, ask });
+    let answer = tokio::time::timeout(Duration::from_secs(5), told).await;
+    if let Ok(mut waiting) = link.copies.lock() {
+        waiting.retain(|(asked, _)| *asked != id);
+    }
+    answer.ok()?.ok()
+}
+
 impl Link {
     fn new(
         out: Option<Box<dyn Write + Send>>,
@@ -150,6 +166,7 @@ impl Link {
             out: Mutex::new(out),
             next_id: AtomicU32::new(1),
             pending: Mutex::new(None),
+            copies: Mutex::new(Vec::new()),
             changed: Condvar::new(),
             last_alive: Mutex::new(Instant::now()),
             active,
@@ -210,6 +227,13 @@ impl Link {
                 }
             }
             ToHelper::Stop => self.stop(),
+            ToHelper::Copies { id, answer } => {
+                if let Ok(mut waiting) = self.copies.lock() {
+                    if let Some(at) = waiting.iter().position(|(asked, _)| *asked == id) {
+                        let _ = waiting.swap_remove(at).1.send(answer);
+                    }
+                }
+            }
             ToHelper::Pause { on } => crate::pause::set(on),
             ToHelper::Mute { on } => crate::audio::set_muted(on),
             ToHelper::RevokeExtras => {

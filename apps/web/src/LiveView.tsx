@@ -68,6 +68,7 @@ import { useCoversPage } from "./covers-page.js";
 import { api, ApiError } from "./api.js";
 import { FileManager, fileSize, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
+import { useDeviceCopies } from "./device-copies.js";
 import { DriveClient } from "./drive-client.js";
 import { driveCopy } from "./google-drive.js";
 import { DriveWaiting, useGoogleDrive } from "./GoogleDrive.js";
@@ -505,6 +506,12 @@ export function LiveView({
   // The shared-folder channel (P1-4): exists once the computer opened it; answers only when drive access is granted.
   const drive = useRef<DriveClient | null>(null);
   const [driveReady, setDriveReady] = useState(false);
+  const copies = useDeviceCopies(
+    () => drive.current,
+    driveReady,
+    name,
+    filesOpen,
+  );
   // Printing (P2-1): the computer opens a print channel with each session and answers only while printing is allowed.
   const printer = useRef<PrintClient | null>(null);
   const [printReady, setPrintReady] = useState(false);
@@ -2531,6 +2538,7 @@ export function LiveView({
             }
             queue={queue}
             jobs={jobs}
+            copies={copies}
             onClose={() => setFilesOpen(false)}
           />
         )}

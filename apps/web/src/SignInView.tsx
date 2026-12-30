@@ -73,6 +73,7 @@ import {
   type PermissionRequestView,
 } from "./permission-requests.js";
 import { PrintClient, PrintRefused } from "./print-client.js";
+import { useDeviceCopies } from "./device-copies.js";
 import { DriveClient } from "./drive-client.js";
 import type { CheckClient } from "./check-client.js";
 import { CheckPanel } from "./CheckPanel.js";
@@ -339,6 +340,12 @@ export function SignInView({
   // Everything copied, both ways, one file at a time. It waits while the connection is away and then carries on.
   const { queue, jobs } = useFileQueue();
   const [filesOpen, setFilesOpen] = useState(startWith === "files");
+  const copies = useDeviceCopies(
+    () => drive.current,
+    driveReady,
+    name,
+    filesOpen,
+  );
   // ADR 0104: only the files, and no picture until the person asks for the desktop.
   const [filesAlone, setFilesAlone] = useState(startWith === "files");
   const sendDropped = (data: DataTransfer) => {
@@ -2280,6 +2287,7 @@ export function SignInView({
             }
             queue={queue}
             jobs={jobs}
+            copies={copies}
             onClose={() => setFilesOpen(false)}
           />
         )}

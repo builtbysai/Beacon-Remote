@@ -1819,6 +1819,7 @@ async fn media_cycle(
             input_authority(false),
             extras.clone(),
             drive_slot.clone(),
+            authorization.tools,
         ))
     } else {
         None

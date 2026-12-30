@@ -19,6 +19,7 @@ pub mod broker_sandbox;
 pub mod broker_wire;
 #[cfg(windows)]
 mod camera_setup;
+pub mod copies;
 mod credentials;
 #[cfg(not(windows))]
 pub use credentials::private_files;
@@ -177,6 +178,9 @@ pub struct LocalAccess {
     /// Connections only from this computer's own network (ADR 0109). Purely local; see `home_only`.
     #[serde(default)]
     pub home_only: bool,
+    /// Copies straight between the owner's computers (ADR 0119). Purely local, like files.
+    #[serde(default)]
+    pub copies: bool,
 }
 
 fn access_path() -> io::Result<PathBuf> {
@@ -197,6 +201,7 @@ pub fn local_access() -> LocalAccess {
             files: access.trusted && access.files,
             lock_on_end: access.lock_on_end,
             home_only: access.home_only,
+            copies: access.copies,
         })
     };
     read().unwrap_or_default()
@@ -423,6 +428,14 @@ pub fn set_files(on: bool) -> Result<(), HostError> {
     Ok(())
 }
 
+/// Lets this computer copy files straight to and from the owner's other computers (ADR 0119), or stops all of it.
+pub fn set_copies(on: bool) -> Result<(), HostError> {
+    save_local_access(LocalAccess {
+        copies: on,
+        ..local_access()
+    })
+}
+
 /// Locks Windows whenever a remote session ends (or stops doing so). Local only, like file transfer.
 pub fn set_lock_on_end(on: bool) -> Result<(), HostError> {
     save_local_access(LocalAccess {
@@ -480,6 +493,7 @@ pub fn set_access(trusted: bool, allow_control: bool) -> Result<(), HostError> {
         files: tools_after(current, trusted, allow_control),
         lock_on_end: current.lock_on_end,
         home_only: current.home_only,
+        copies: current.copies,
     };
     let raising =
         (access.trusted && !current.trusted) || (access.allow_control && !current.allow_control);
@@ -499,6 +513,7 @@ pub fn set_access(trusted: bool, allow_control: bool) -> Result<(), HostError> {
         let forgotten = if access.trusted {
             Ok(())
         } else {
+            copies::stop_all();
             known_browsers::forget(true)
         };
         let _ = post_access(&client, &identity, access);
@@ -583,6 +598,7 @@ fn reconcile_access(
         files: local.files && server_trusted,
         lock_on_end: local.lock_on_end,
         home_only: local.home_only,
+        copies: local.copies,
     };
     if target != local {
         let _ = save_local_access(target);
@@ -887,6 +903,7 @@ fn store_identity(
     machine_id: String,
     key: &SigningKey,
 ) -> Result<(), HostError> {
+    copies::stop_all();
     known_browsers::forget_everyone()?;
     let path = state_path()?;
     let identity = Identity {
@@ -1031,6 +1048,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
         key.clone(),
         cancel.clone(),
     )?;
+    copies::watch(&server, &identity.machine_id, &key, cancel.clone())?;
     println!("Beacon Remote is reporting presence. No desktop capture or remote control is active. Ctrl+C stops this process.");
     while !cancel.load(Ordering::Acquire) {
         helpers.feature_relay();
@@ -1350,6 +1368,7 @@ pub fn forget_identity() -> Result<(), HostError> {
     for file in [
         "access.dpapi",
         "browsers.dpapi",
+        "copies.dpapi",
         removal::SERVER_KEY,
         "identity.key",
     ] {
@@ -1640,6 +1659,14 @@ pub fn cli() -> Result<(), HostError> {
                         } else {
                             "Sending files needs your approval each time."
                         }
+                    );
+                }
+                "copies" => {
+                    let on = std::env::args().nth(3).as_deref() != Some("off");
+                    set_copies(on)?;
+                    println!(
+                        "Copies between my devices: {}.",
+                        if on { "on" } else { "off" }
                     );
                 }
                 "lock-on-end" => {

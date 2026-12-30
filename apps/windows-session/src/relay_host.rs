@@ -186,6 +186,7 @@ where
             authority(),
             extras.clone(),
             drive_slot.clone(),
+            settings.local_files,
         ),
         crate::print_transport::start(
             lanes[LANE_PRINT].clone(),

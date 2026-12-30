@@ -10,12 +10,41 @@ export type DriveCommand =
   | { op: "write"; path: string[]; offset: number; data: string }
   | { op: "mkdir"; path: string[] }
   | { op: "rename"; from: string[]; to: string[] }
-  | { op: "delete"; path: string[] };
+  | { op: "delete"; path: string[] }
+  | { op: "copies" }
+  | {
+      op: "copy";
+      link: string;
+      sends: boolean;
+      other: string;
+      otherKey: string;
+      path?: string[];
+    }
+  | { op: "copy-stop"; link: string };
+
+/** A copy straight to or from another computer (ADR 0119), as this computer tells it. */
+export type DeviceCopy = {
+  link: string;
+  sends: boolean;
+  other: string;
+  /** "waiting", "copying", "done", or why it ended. */
+  state: string;
+  name: string;
+  sent: number;
+  size: number;
+};
 
 export type DriveReply =
   | { type: "entries"; entries: DriveEntry[]; write?: boolean; next?: number }
   | { type: "stat"; entry: DriveEntry }
   | { type: "data"; data: string }
+  | {
+      type: "copies";
+      on: boolean;
+      machine: string;
+      key: string;
+      copies: DeviceCopy[];
+    }
   | { type: "done" };
 
 const refusalText: Record<string, string> = {
@@ -24,6 +53,9 @@ const refusalText: Record<string, string> = {
   "read-only": "The shared folder is read-only for this connection.",
   expired: "Shared folder access has expired. Ask again.",
   "unsafe-path": "That name is not allowed in the shared folder.",
+  "copies-off": "Turn on “Copies between my devices” in that computer’s app.",
+  "copies-full": "That computer has 32 copies waiting already.",
+  source: "That file cannot be read.",
   "too-large": "That transfer is larger than one step allows.",
   "reparse-point":
     "The computer will not follow links out of the shared folder.",
@@ -78,6 +110,7 @@ export class DriveClient {
       reply.type === "entries" ||
       reply.type === "stat" ||
       reply.type === "data" ||
+      reply.type === "copies" ||
       reply.type === "done"
     ) {
       pending.resolve(parsed as DriveReply);

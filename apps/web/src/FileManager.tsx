@@ -22,6 +22,12 @@ import {
   tellCopyDone,
 } from "./copy-done.js";
 import { FileQueue, type Job, queueSummary } from "./file-queue.js";
+import {
+  copyComputers,
+  copyLine,
+  type DeviceCopies,
+  waitingHalves,
+} from "./device-copies.js";
 import type { FileSender } from "./file-transfer.js";
 import { googleDrive } from "./google-drive.js";
 import { type DriveLink, DriveWaiting } from "./GoogleDrive.js";
@@ -148,6 +154,7 @@ export function FileManager({
   google,
   queue,
   jobs,
+  copies,
   onClose,
   alone,
 }: {
@@ -162,6 +169,8 @@ export function FileManager({
   google: DriveLink;
   queue: { current: FileQueue | null };
   jobs: Job[];
+  /** Copies straight to another computer (ADR 0119). */
+  copies: DeviceCopies;
   onClose: () => void;
   /** Shown instead of the desktop (ADR 0104): the way to the desktop, and out. */
   alone?: { onShowDesktop: () => void; onEnd: () => void };
@@ -338,6 +347,13 @@ export function FileManager({
   const folderChosen = (rows ?? []).some(
     (row) => row.isDir && chosen.has(row.name),
   );
+  const computers = copyComputers();
+  const targets = copies.said?.on
+    ? computers.filter((one) => one.id !== copies.said!.machine)
+    : [];
+  const [target, setTarget] = useState("");
+  const to = targets.find((one) => one.id === target) ?? targets[0];
+  const halves = waitingHalves();
   const [canTell, setCanTell] = useState(canAskToTell);
   const again = jobs.some((job) => job.status === "failed");
   const running = jobs.some(
@@ -546,6 +562,46 @@ export function FileManager({
                     Refresh
                   </button>
                 </div>
+                {chosen.size > 0 &&
+                  copies.said &&
+                  (to ? (
+                    <div className="files-actions">
+                      {targets.length > 1 && (
+                        <select
+                          aria-label="Copy to which computer"
+                          value={to.id}
+                          onChange={(event) => setTarget(event.target.value)}
+                        >
+                          {targets.map((one) => (
+                            <option key={one.id} value={one.id}>
+                              {one.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy || folderChosen}
+                        onClick={() =>
+                          void attempt(async () => {
+                            await copies.copy(
+                              to,
+                              [...chosen].map((file) => [...path, file]),
+                            );
+                            setChosen(new Set());
+                          })
+                        }
+                      >
+                        Copy to {to.name}
+                      </button>
+                    </div>
+                  ) : (
+                    <p>
+                      To copy to another computer, turn on “Copies between my
+                      devices” in both apps and open the other computer once.
+                    </p>
+                  ))}
                 {folderChosen && !here && (
                   <p>
                     {picker
@@ -664,6 +720,37 @@ export function FileManager({
           </div>
         )}
       </div>
+      {copies.error && <p role="alert">{copies.error}</p>}
+      {copies.said && copies.said.copies.length > 0 && (
+        <div className="files-jobs">
+          <h3>Between computers</h3>
+          <ul aria-label="Copies between computers">
+            {copies.said.copies.map((copy) => (
+              <li key={copy.link}>
+                <span title={copy.name}>
+                  {copy.sends ? "↑" : "↓"} {copy.name || "A file"}
+                </span>
+                <small>{copyLine(copy, computers, halves)}</small>
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-label={
+                    copy.state === "waiting" || copy.state === "copying"
+                      ? `Stop copying ${copy.name || "the file"}`
+                      : `Remove ${copy.name || "the file"} from the list`
+                  }
+                  onClick={() => void attempt(() => copies.stop(copy.link))}
+                >
+                  ×
+                </button>
+                {copy.state === "copying" && (
+                  <progress max={copy.size || 1} value={copy.sent} />
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {jobs.length > 0 && (
         <div className="files-jobs">
           <h3 role="status">{queueSummary(jobs)}</h3>

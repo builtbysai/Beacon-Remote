@@ -64,6 +64,9 @@ pub struct Order {
     mark: Option<String>,
     /// The name it got, when it had arrived already and only the other side does not know.
     finished: Option<String>,
+    /// It was stopped while no attempt was going: only take away what arrived.
+    #[serde(default)]
+    discard: bool,
 }
 
 /// From the app, one a line.
@@ -74,6 +77,9 @@ pub struct Heard {
     messages: Vec<String>,
     #[serde(default)]
     ice_servers: Vec<IceServer>,
+    /// The person stopped it, here or on the page.
+    #[serde(default)]
+    stop: bool,
 }
 
 /// To the app, one a line.
@@ -240,6 +246,9 @@ async fn connect(
     mut heard: mpsc::Receiver<Heard>,
     events: &mpsc::Sender<Event>,
 ) -> Result<Event, Stop> {
+    if order.discard {
+        return Err(Stop::Ended("stopped"));
+    }
     let bad = Stop::Ended("order");
     let Ok(other_key) = identity::public_key(&order.other_key) else {
         return Err(bad);
@@ -283,6 +292,7 @@ async fn connect(
     let mut peer: Option<Arc<dyn PeerConnection>> = None;
     let mut channel: Option<Arc<dyn Channel>> = None;
     let mut copying: Option<tokio::task::JoinHandle<Result<Event, Stop>>> = None;
+    let mut line: Option<Arc<dyn Channel>> = None;
     let mut early = Vec::new();
     let mut agreed = false;
     let until = tokio::time::Instant::now() + MEETING;
@@ -338,6 +348,14 @@ async fn connect(
             }
             next = heard.recv() => {
                 let Some(next) = next else { break 'meeting Err(Stop::Again) };
+                if next.stop {
+                    // The other side learns it over the proven line, if there is one.
+                    if let Some(line) = &line {
+                        let _ = word(line, &Word::No { reason: "stopped".into() }).await;
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    }
+                    break 'meeting Err(Stop::Ended("stopped"));
+                }
                 if !next.ice_servers.is_empty() { servers = next.ice_servers; }
                 for text in next.messages {
                     match serde_json::from_str::<Greeting>(&text)? {
@@ -390,6 +408,7 @@ async fn connect(
         }
         if agreed && copying.is_none() {
             if let Some(channel) = channel.take() {
+                line = Some(channel.clone());
                 let events = events.clone();
                 copying = Some(match source.take() {
                     Some(source) => tokio::spawn(send(channel, source, events)),
@@ -460,7 +479,7 @@ impl Progress {
 /// Reasons the other side may give. Anything else it says is shown as no reason at all.
 fn known(reason: &str) -> &'static str {
     [
-        "size", "name", "disk", "full", "changed", "damaged", "source",
+        "size", "name", "disk", "full", "changed", "damaged", "source", "stopped",
     ]
     .into_iter()
     .find(|known| *known == reason)
@@ -659,6 +678,7 @@ mod tests {
             path: path.into(),
             mark: None,
             finished: None,
+            discard: false,
         }
     }
     fn folder() -> PathBuf {
@@ -683,6 +703,7 @@ mod tests {
         let pass = |text: String| Heard {
             messages: vec![text],
             ice_servers: vec![],
+            stop: false,
         };
         while one_open || two_open {
             tokio::select! {
