@@ -7,8 +7,8 @@ What is live, how a release is made, and the rules for the server. Older records
 
 | Part                                 | Version                                                                             | Since                        |
 | ------------------------------------ | ----------------------------------------------------------------------------------- | ---------------------------- |
-| Website and server                   | `1790976d700f5cbd1690f207076e1b13aacf9d59`                                          | December 30, 2026, 02:24 UTC |
-| Windows, Android and Linux downloads | `1790976d`                                                                          | December 30, 2026, 02:33 UTC |
+| Website and server                   | `ef08439d804e91132da4c069dd93670a1fca11ef`                                          | December 30, 2026, 15:08 UTC |
+| Windows, Android and Linux downloads | `ef08439d`                                                                          | December 30, 2026, 15:08 UTC |
 | Relay                                | `infrastructure/oracle/remote-turn` from `6bffee0dab33a30caca29f4d0ba668bf8195cb43` | December 2026                |
 
 ## Making a release
@@ -51,6 +51,12 @@ old image starts. The number at the end of a container's name changes with each 
 over SSH: `compose run` otherwise swallows the rest of the script.
 
 ## Latest releases
+
+**December 30, 15:08 UTC** (website, Windows, Android and Linux together, one commit): `ef08439d804e91132da4c069dd93670a1fca11ef`: devices that reach each other, the design ([400](https://github.com/builtbysai/Beacon-Remote/pull/400), 0119), releases
+without a stop and the support email ([401](https://github.com/builtbysai/Beacon-Remote/pull/401)), copies between computers ([402](https://github.com/builtbysai/Beacon-Remote/pull/402)), Check fixes and tunnel pages on Android ([403](https://github.com/builtbysai/Beacon-Remote/pull/403), 0121). On the owner's word.
+Five checks green. With the signed files on the virtual PC: desktop, Files, and a tunnel to `localhost` that no longer waits two seconds. The first release without a stop: 60
+migrations, the site asked 50 times meanwhile, all answered, the longest wait 2.05 s; no backend errors, eleven health checks passed. Eight files byte-identical as served.
+Not run: any physical device. Back: images `rollback-1790976d`, manifest `manifest.json.1790976d`.
 
 **December 30, 02:24 UTC** (website, Windows, Android and Linux together, one commit): `1790976d700f5cbd1690f207076e1b13aacf9d59`: why a computer is gone ([396](https://github.com/builtbysai/Beacon-Remote/pull/396), 0117), Check
 ([397](https://github.com/builtbysai/Beacon-Remote/pull/397), 0118), one encoded picture for several viewers ([398](https://github.com/builtbysai/Beacon-Remote/pull/398), 0116), and the repair of the outage below ([399](https://github.com/builtbysai/Beacon-Remote/pull/399)). On the owner's word. Five checks

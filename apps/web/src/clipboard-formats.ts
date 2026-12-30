@@ -1,5 +1,6 @@
 // This device's clipboard with formatting (M2): plain text always, and the same content as HTML when the browser
 // offers it and it fits. The computer's side keeps Windows' "HTML Format" beside the text the same way.
+import { focusedClipboard } from "./display-windows.js";
 
 /** Bytes of formatted text sent at most (the computer refuses more); larger formatting is left out. */
 export const MAX_HTML_BYTES = 24 * 1024;
@@ -33,7 +34,7 @@ export async function mayReadUnasked(
 
 /** Reads this device's clipboard: its text, and its HTML when the browser can read it. Throws if it may not read. */
 export async function readLocalClipboard(
-  clipboard: Clipboard = navigator.clipboard,
+  clipboard: Clipboard = focusedClipboard(),
 ): Promise<ClipboardContent> {
   if (typeof clipboard.read === "function") {
     try {
@@ -62,7 +63,7 @@ export async function readLocalClipboard(
 /** Writes text, with its HTML beside it when there is some and the browser can write both. */
 export async function writeLocalClipboard(
   content: ClipboardContent,
-  clipboard: Clipboard = navigator.clipboard,
+  clipboard: Clipboard = focusedClipboard(),
 ): Promise<void> {
   const html = fittingHtml(content.html);
   const Item = (globalThis as { ClipboardItem?: typeof ClipboardItem })

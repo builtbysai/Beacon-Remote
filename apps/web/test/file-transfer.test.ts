@@ -11,6 +11,14 @@ import {
   type Transfer,
 } from "../src/file-transfer.js";
 
+// A saved file's address is given back a minute later: the tests need not wait for that.
+const later = globalThis.setTimeout;
+globalThis.setTimeout = ((work: () => void, wait?: number, ...rest: []) => {
+  const timer = later(work, wait, ...rest);
+  if (wait === 60_000) timer.unref();
+  return timer;
+}) as typeof setTimeout;
+
 test("incremental SHA-256 matches the platform hash for every padding boundary and chunking", () => {
   for (const length of [
     0, 1, 3, 55, 56, 57, 63, 64, 65, 119, 120, 128, 1000, 100_003,

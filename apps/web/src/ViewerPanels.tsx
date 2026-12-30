@@ -114,6 +114,8 @@ export function DisplayPanel({
   windows,
   shownWindow,
   onMonitor,
+  apart,
+  onApart,
   onWindow,
   onClose,
 }: {
@@ -122,6 +124,10 @@ export function DisplayPanel({
   windows: { id: number; title: string }[] | null | undefined;
   shownWindow: number | null;
   onMonitor: (next: number | "all") => void;
+  /** Displays shown in a browser window of their own (ADR 0122). */
+  apart: readonly number[];
+  /** Left out where such windows make no sense, as on a phone. */
+  onApart?: (display: number) => void;
   onWindow: (next: number | "screen") => void;
   onClose: () => void;
 }) {
@@ -144,6 +150,22 @@ export function DisplayPanel({
             >
               All displays
             </button>
+          )}
+          {monitors.canShowAll && monitors.screens && onApart && (
+            <>
+              <h3>In its own window</h3>
+              {monitors.screens.map((_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  className="panel-row"
+                  aria-pressed={apart.includes(index)}
+                  onClick={() => onApart(index)}
+                >
+                  Display {index + 1}
+                </button>
+              ))}
+            </>
           )}
         </>
       )}

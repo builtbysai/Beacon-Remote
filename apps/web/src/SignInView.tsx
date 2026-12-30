@@ -7,7 +7,14 @@ import {
   readLocalClipboard,
   writeLocalClipboard,
 } from "./clipboard-formats.js";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   captureFrame,
   lastFrame,
@@ -89,6 +96,7 @@ import { OwnNetworkNote } from "./OwnNetworkNote.js";
 import { ViewerIcon } from "./viewer-icons.js";
 import { wakeSignIn } from "./signin-wake.js";
 import { monitorLabel, type MonitorState } from "./monitor-choice.js";
+import { useDisplayWindows } from "./display-windows.js";
 import { DisplayPanel, PanelTool, ViewerPanel } from "./ViewerPanels.js";
 import "./signin-view.css";
 
@@ -956,6 +964,28 @@ export function SignInView({
         new CustomEvent("beacon-monitor", { detail }),
       );
   }, [picture, monitors, attempt, machineId]);
+  // Displays in windows of their own (ADR 0122). What was shown before them comes back after the last one.
+  const beforeWindows = useRef<number | "all" | null>(null);
+  const showMonitor = useCallback(
+    (next: number | "all") => {
+      saveViewPreferences(machineId, {
+        displays: next === "all" ? "all" : "one",
+        ...(next === "all" ? {} : { display: next }),
+      });
+      video.current?.dispatchEvent(
+        new CustomEvent("beacon-monitor", { detail: next }),
+      );
+    },
+    [machineId],
+  );
+  const windows = useDisplayWindows(video, name, monitors, ended);
+  const apartNow = windows.apart.length;
+  useEffect(() => {
+    if (apartNow || beforeWindows.current === null) return;
+    const before = beforeWindows.current;
+    beforeWindows.current = null;
+    if (before !== "all") showMonitor(before);
+  }, [apartNow, showMonitor]);
   // The last picture of this computer, shown while a stream is being replaced instead of a black screen.
   // Whether the computer's screen is on this page now, with or without control yet.
   const [shown, setShown] = useState(false);
@@ -1967,17 +1997,33 @@ export function SignInView({
             windows={appWindows.offered ? windowList : undefined}
             shownWindow={appWindows.shown}
             onMonitor={(next) => {
-              saveViewPreferences(machineId, {
-                displays: next === "all" ? "all" : "one",
-                ...(next === "all" ? {} : { display: next }),
-              });
-              video.current?.dispatchEvent(
-                new CustomEvent("beacon-monitor", { detail: next }),
-              );
+              beforeWindows.current = null;
+              windows.close();
+              showMonitor(next);
               closePanel();
             }}
+            apart={windows.apart}
+            {...(hasMouse && !bars.phone
+              ? {
+                  onApart: (display: number) => {
+                    if (!windows.open(display)) {
+                      setClipStatus("Allow pop-up windows for this site.");
+                      return;
+                    }
+                    if (beforeWindows.current === null)
+                      beforeWindows.current = monitors.all
+                        ? "all"
+                        : monitors.index;
+                    if (!monitors.all || appWindows.shown !== null)
+                      showMonitor("all");
+                    closePanel();
+                  },
+                }
+              : {})}
             // The choice is made: what was chosen should not lie under the panel.
             onWindow={(next) => {
+              beforeWindows.current = null;
+              windows.close();
               chooseWindow(next);
               closePanel();
             }}

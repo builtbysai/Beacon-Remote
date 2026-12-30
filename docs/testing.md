@@ -38,6 +38,7 @@ measured, and pass or fail. Then change the feature's row in [features.md](featu
 | Phone as a host           | A real phone                 | Allow, Pause, Stop, rotation, lock, files both ways; nothing is shared after Stop or a removed permission                              |
 | Copy text from a picture  | A real phone                 | The text is right and lands on the clipboard                                                                                           |
 | Several monitors          | A real computer with two     | Each alone and all together, also with different scales; one unplugged                                                                 |
+| Monitors in windows       | A real computer with two     | Display › In its own window for each; click, type and copy in both; full screen; one unplugged; the connection cut for ten seconds     |
 | Camera, sound, printing   | Camera, headphones, printer  | The camera shows in a call, sound is in step, a page comes out                                                                         |
 | Change of network         | A phone on Wi-Fi and mobile  | The picture is back in seconds without a new Allow; the relay takes over when nothing direct exists                                    |
 | Files                     | Any two devices              | 1 GB arrives with an equal checksum; a drop in the middle resumes; Cancel leaves nothing behind                                        |
