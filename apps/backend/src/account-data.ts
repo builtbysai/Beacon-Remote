@@ -181,7 +181,8 @@ export function registerAccountData(
     const account = await reauthenticate(request, reply, body.data);
     if (!account) return reply;
     await pool.query(
-      `WITH changed AS (UPDATE accounts SET password_hash=$2 WHERE id=$1)
+      `WITH changed AS (UPDATE accounts SET password_hash=$2 WHERE id=$1),
+            recoveries AS (UPDATE account_recoveries SET claimed_at=now() WHERE account_id=$1 AND claimed_at IS NULL)
        DELETE FROM browser_sessions WHERE account_id=$1 AND token_hash<>$3`,
       [
         account,
