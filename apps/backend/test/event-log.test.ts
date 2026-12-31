@@ -54,6 +54,19 @@ test(
         "INSERT INTO browser_sessions(token_hash,account_id,expires_at) VALUES ($1,$2,now()+interval '1 hour')",
         [digest(token), account],
       );
+      // A full batch of the longest events fits.
+      assert.equal(
+        (
+          await send(
+            { origin, cookie },
+            Array.from({ length: 200 }, (_, at) =>
+              event("x".repeat(60), at, "é".repeat(160)),
+            ),
+          )
+        ).statusCode,
+        202,
+      );
+      await pool.query("DELETE FROM event_log WHERE account_id=$1", [account]);
       const events = [
         event("press", 900, "Add sam@example.com"),
         event("input out move", 100),

@@ -39,7 +39,11 @@ export function registerContact(
   let sent = 0;
   app.post(
     "/api/contact",
-    { config: { rateLimit: { max: 5, timeWindow: "1 hour" } } },
+    // Room for the longest message the form takes, in any script (up to four bytes a character).
+    {
+      config: { rateLimit: { max: 5, timeWindow: "1 hour" } },
+      bodyLimit: 24_576,
+    },
     async (request, reply) => {
       if (!sameOrigin(request))
         return reply.code(403).send({ error: "Origin rejected" });

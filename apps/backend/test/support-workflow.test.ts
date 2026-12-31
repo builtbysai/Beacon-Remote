@@ -158,6 +158,22 @@ test(
       );
       assert.equal(
         (
+          await post(first, `/api/support-links/${link.id}/notes`, {
+            notes: "é".repeat(4000),
+          })
+        ).statusCode,
+        200,
+      );
+      assert.equal(
+        (
+          await post(first, `/api/support-links/${link.id}/notes`, {
+            notes: "Reset router",
+          })
+        ).statusCode,
+        200,
+      );
+      assert.equal(
+        (
           await post(outsider, `/api/support-links/${link.id}/notes`, {
             notes: "x",
           })
