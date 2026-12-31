@@ -140,11 +140,14 @@ export function trustChangedKey(
 const PINS = "beacon-remote-computer-keys";
 const STRICT = "beacon-remote-strict-identity";
 
+// Pins that storage would not take, kept for the rest of the page's life and shared by every store it opens.
+const pageMemory = new Map<string, string>();
+
 /** Pins kept in this browser (only key codes, never a secret). Works without storage by remembering for the page. */
 export function browserPinStore(
   storage: Storage | undefined = safeStorage(),
+  memory: Map<string, string> = pageMemory,
 ): PinStore {
-  const memory = new Map<string, string>();
   const read = (): Record<string, string> => {
     try {
       const parsed = JSON.parse(storage?.getItem(PINS) ?? "{}");
@@ -156,7 +159,9 @@ export function browserPinStore(
     }
   };
   return {
-    get: (machineId) => (storage ? read()[machineId] : memory.get(machineId)),
+    // A pin that storage refused is still the pin: it is looked for in the page's memory too.
+    get: (machineId) =>
+      (storage ? read()[machineId] : undefined) ?? memory.get(machineId),
     set: (machineId, code) => {
       if (!storage) return void memory.set(machineId, code);
       try {
