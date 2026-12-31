@@ -58,6 +58,12 @@ pub enum Reply {
 /// Largest single read or write the host performs, matching the protocol's bound.
 pub const MAX_TRANSFER: usize = 1024 * 1024;
 
+/// The largest a file may become through the viewer's writes, as for a file sent to this computer.
+pub const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The most a mapping's writes may add to the folder in all, as for the files sent in one session.
+pub const MAX_ADDED: u64 = 4 * 1024 * 1024 * 1024;
+
 /// The most file bytes in one answer. As base64 it must fit one message of any connection (64 KiB on the smallest): a
 /// larger one cannot be sent and would end every tool on it. A viewer that asks for more gets this much and asks again.
 pub const MAX_ANSWER: usize = 45 * 1024;
@@ -139,22 +145,29 @@ pub fn execute(grant: &Grant, command: &Command, now: Instant) -> Result<Reply, 
             if data.len() > MAX_TRANSFER {
                 return Err(Refusal::TooLarge);
             }
+            let end = offset
+                .checked_add(data.len() as u64)
+                .filter(|end| *end <= MAX_FILE)
+                .ok_or(Refusal::TooLarge)?;
             let target = grant.resolve(path, true, now)?;
-            let new = !target.exists();
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
                 .truncate(false)
                 .open(&target)
                 .map_err(|_| Refusal::UnsafePath)?;
+            // Only what makes the file longer counts against the mapping; writing over its bytes adds nothing.
+            let length = file.metadata().map_err(|_| Refusal::UnsafePath)?.len();
+            if !grant.add_written(end.saturating_sub(length), MAX_ADDED) {
+                return Err(Refusal::TooLarge);
+            }
             file.seek(SeekFrom::Start(*offset))
                 .map_err(|_| Refusal::UnsafePath)?;
             file.write_all(data).map_err(|_| Refusal::UnsafePath)?;
-            if new {
-                // Windows treats it like a download, as it does files sent into Downloads.
-                drop(file);
-                mark_from_internet(&target);
-            }
+            // Windows treats it like a download, as it does files sent into Downloads, whether the viewer made the
+            // file or changed one that was there.
+            drop(file);
+            mark_from_internet(&target);
             Ok(Reply::Done)
         }
         Command::Mkdir { path } => {
@@ -276,6 +289,42 @@ mod tests {
             data: vec![0; MAX_TRANSFER + 1],
         };
         assert_eq!(execute(&grant, &huge, now), Err(Refusal::TooLarge));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_cannot_make_a_file_or_the_folder_grow_without_end() {
+        let root = setup("grow");
+        let now = Instant::now();
+        let grant = Grant::new(root.clone(), Rights::Write, Duration::from_secs(60), now).unwrap();
+        let write = |name: &str, offset: u64, data: &[u8]| {
+            execute(
+                &grant,
+                &Command::Write {
+                    path: segs(&[name]),
+                    offset,
+                    data: data.to_vec(),
+                },
+                now,
+            )
+        };
+        // Past the largest file, or so far that the end cannot be counted: refused, and nothing is made.
+        assert_eq!(write("far", MAX_FILE, b"x"), Err(Refusal::TooLarge));
+        assert_eq!(write("far", u64::MAX, b"x"), Err(Refusal::TooLarge));
+        assert!(!root.join("far").exists());
+        // Each grant has its own allowance for what writes add, shared by its copies; writing over bytes is free.
+        let copy = grant.clone();
+        assert!(copy.add_written(MAX_ADDED - 10, MAX_ADDED));
+        assert_eq!(write("hello.txt", 0, b"HELLO"), Ok(Reply::Done));
+        assert_eq!(write("new.txt", 0, b"0123456789"), Ok(Reply::Done));
+        assert_eq!(write("new.txt", 5, b"abcdef"), Err(Refusal::TooLarge));
+        assert_eq!(std::fs::read(root.join("new.txt")).unwrap(), b"0123456789");
+        assert_eq!(
+            std::fs::read(root.join("hello.txt")).unwrap(),
+            b"HELLO world"
+        );
+        let fresh = Grant::new(root.clone(), Rights::Write, Duration::from_secs(60), now).unwrap();
+        assert!(fresh.add_written(1, MAX_ADDED));
         let _ = std::fs::remove_dir_all(&root);
     }
 

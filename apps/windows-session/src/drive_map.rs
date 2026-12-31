@@ -4,6 +4,8 @@
 //! grant or after the grant has expired. It does no I/O beyond inspecting entries it is asked about.
 
 use std::path::{Component, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The rights the owner approved for a mapping. A write grant also allows reads.
@@ -19,6 +21,8 @@ pub struct Grant {
     root: PathBuf,
     rights: Rights,
     expires_at: Instant,
+    /// Bytes the viewer's writes have added to files under this mapping, shared by every copy of the grant.
+    added: Arc<AtomicU64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +57,17 @@ impl Grant {
             root,
             rights,
             expires_at: now + lifetime,
+            added: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    /// Counts `bytes` more written into the folder, unless that would take the mapping past `most`.
+    pub fn add_written(&self, bytes: u64, most: u64) -> bool {
+        self.added
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |added| {
+                added.checked_add(bytes).filter(|total| *total <= most)
+            })
+            .is_ok()
     }
 
     /// Whether the person at this computer allows changes in the folder.

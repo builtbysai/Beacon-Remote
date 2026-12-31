@@ -79,7 +79,8 @@ The viewer re-sends an interrupted file automatically when the files channel ret
 - **The list** copies one file at a time. A failed file does not stop the rest and can be tried again. A lost connection
   holds the list until it is back.
 - **Changes in the shared folder** (new folder, rename, delete) are offered only where the computer allows them; it now says
-  so with each listing. A new file written there gets the Mark of the Web, like files sent into Downloads.
+  so with each listing. A file written there, new or changed, gets the Mark of the Web, like files sent into Downloads.
+  A file grows to at most 2 GiB that way, and one mapping's writes add at most 4 GiB to the folder.
 
 - **Answers fit one message.** The shared folder gives at most 45 KiB of a file, or 56 KiB of names, per answer; a longer
   list goes on with `from`. Before, a read of more than about 190 KB could not be sent, and it ended every tool on the
