@@ -161,6 +161,13 @@ export function parseConfig(env: NodeJS.ProcessEnv): Config {
   if (config.ICE_TRANSPORT_POLICY === "relay" && !config.TURN_URLS) {
     throw new Error("Relay-only policy requires TURN configuration");
   }
+  // Without SESSION_SECRET, two-step sign-in secrets cannot be unsealed. Production must fail at
+  // startup rather than silently signing MFA-enabled accounts in with one factor.
+  if (config.NODE_ENV === "production" && !config.SESSION_SECRET) {
+    throw new Error(
+      "SESSION_SECRET is required in production: two-step sign-in fails closed without it",
+    );
+  }
   if (Boolean(config.RESEND_API_KEY) !== Boolean(config.MAIL_FROM)) {
     throw new Error("RESEND_API_KEY and MAIL_FROM must be configured together");
   }

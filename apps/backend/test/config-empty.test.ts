@@ -73,3 +73,18 @@ test("a production server does not start without the key removed computers obey"
   );
   assert.equal(parseConfig(base).REMOVAL_SIGNING_KEY, undefined);
 });
+
+test("a production server does not start without the secret two-step sign-in is sealed under", () => {
+  const base = {
+    DATABASE_URL: "postgresql://u:p@localhost/db_test",
+    WEB_ORIGIN: "https://remote.example.test",
+    NODE_ENV: "production" as const,
+    REMOVAL_SIGNING_KEY: randomBytes(32).toString("hex"),
+  };
+  assert.throws(() => parseConfig(base), /SESSION_SECRET/);
+  assert.equal(
+    parseConfig({ ...base, SESSION_SECRET: randomBytes(32).toString("hex") })
+      .NODE_ENV,
+    "production",
+  );
+});

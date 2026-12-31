@@ -134,8 +134,15 @@ export function registerSignInMethods(
     reply: FastifyReply,
     account: string,
   ) {
-    if (mfa.available && (await mfa.enabled(account)))
+    if (await mfa.enabled(account)) {
+      // Two-step sign-in is on but unavailable (no SESSION_SECRET): refuse rather than
+      // skipping the second factor. The Google caller maps this to its failure redirect.
+      if (!mfa.available) {
+        void reply.code(503);
+        return { error: "Two-step sign-in is unavailable" };
+      }
       return { mfaRequired: true, challenge: mfa.challengeFor(account) };
+    }
     setSessionCookie(reply, await startSession(account, request));
     return { ok: true };
   }
@@ -332,7 +339,9 @@ export function registerSignInMethods(
       return back(
         "challenge" in result
           ? `code&challenge=${encodeURIComponent(result.challenge!)}`
-          : "ok",
+          : "error" in result
+            ? "failed"
+            : "ok",
       );
     },
   );
