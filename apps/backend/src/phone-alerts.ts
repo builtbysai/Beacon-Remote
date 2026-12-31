@@ -32,7 +32,7 @@ const hour = "extract(hour FROM now() AT TIME ZONE p.time_zone)";
 const quiet = `(p.quiet_from IS NOT NULL AND CASE WHEN p.quiet_from<=p.quiet_to
   THEN ${hour}>=p.quiet_from AND ${hour}<p.quiet_to ELSE ${hour}>=p.quiet_from OR ${hour}<p.quiet_to END)`;
 /** What waits for phones; $1 to $3 are the kinds of each category. A phone is not told about itself. */
-const waiting = `phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL
+const waiting = `phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL AND m.support_link_id IS NULL
   JOIN account_notices n ON n.account_id=m.account_id AND n.created_at>p.since AND n.created_at>now()-interval '1 day' AND n.id<>ALL(p.shown)
     AND (p.security AND n.kind=ANY($1::text[])
       OR NOT ${quiet} AND (p.devices AND n.kind=ANY($2::text[]) AND n.detail[1] IS DISTINCT FROM m.name
@@ -50,7 +50,7 @@ const promptsFor = `ARRAY(SELECT q.id FROM ${openPrompts} WHERE c.account_id=m.a
 export async function alertsWait(pool: Pool, machineId: string) {
   const found = await pool.query(
     `SELECT 1 FROM ${waiting} WHERE p.machine_id=$4
-     UNION ALL SELECT 1 FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL
+     UNION ALL SELECT 1 FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL AND m.support_link_id IS NULL
        WHERE p.machine_id=$4 AND p.prompts_shown<>${promptsFor} LIMIT 1`,
     [...KINDS, machineId],
   );
@@ -65,7 +65,7 @@ export async function promptPhones(pool: Pool, push: Push, account?: string) {
   const phones = await pool.query<{ id: string; fresh: boolean }>(
     `UPDATE phone_alerts k SET prompts_knocked=due.now FROM (
        SELECT p.machine_id AS id,o.now,NOT o.now<@(p.prompts_knocked||p.prompts_shown) AS fresh
-       FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL
+       FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL AND m.support_link_id IS NULL
          CROSS JOIN LATERAL (SELECT ${promptsFor} AS now) o
        WHERE ($1::uuid IS NULL OR m.account_id=$1) AND o.now<>p.prompts_shown AND o.now<>p.prompts_knocked
          AND EXISTS (SELECT 1 FROM push_registrations r WHERE r.machine_id=m.id)) due
@@ -186,7 +186,7 @@ export function registerPhoneAlerts(
       const prompts = (
         await pool.query<{ shown: string[] }>(
           `UPDATE phone_alerts k SET prompts_shown=due.now,prompts_knocked=due.now FROM (
-             SELECT p.machine_id,${promptsFor} AS now FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL
+             SELECT p.machine_id,${promptsFor} AS now FROM phone_alerts p JOIN machines m ON m.id=p.machine_id AND m.revoked_at IS NULL AND m.support_link_id IS NULL
              WHERE p.machine_id=$1) due
            WHERE k.machine_id=due.machine_id RETURNING due.now AS shown`,
           [machineId],
@@ -224,7 +224,7 @@ export function registerPhoneAlerts(
            COALESCE(p.prompts,false) AS prompts,
            CASE WHEN p.quiet_from IS NULL THEN NULL ELSE json_build_object('from',p.quiet_from,'to',p.quiet_to) END AS quiet
          FROM machines m LEFT JOIN phone_alerts p ON p.machine_id=m.id
-         WHERE m.id=$1 AND m.account_id=$2 AND m.phone AND m.revoked_at IS NULL`,
+         WHERE m.id=$1 AND m.account_id=$2 AND m.phone AND m.revoked_at IS NULL AND m.support_link_id IS NULL`,
         [path.data.id, account],
       )
     ).rows[0];
@@ -245,7 +245,7 @@ export function registerPhoneAlerts(
     const saved = await pool.query(
       `INSERT INTO phone_alerts(machine_id,security,devices,people,quiet_from,quiet_to,time_zone,prompts)
        SELECT id,$3,$4,$5,$6::smallint,$7::smallint,COALESCE((SELECT name FROM pg_timezone_names WHERE name=$8 LIMIT 1),'UTC'),$9
-       FROM machines WHERE id=$1 AND account_id=$2 AND phone AND revoked_at IS NULL
+       FROM machines WHERE id=$1 AND account_id=$2 AND phone AND revoked_at IS NULL AND support_link_id IS NULL
        ON CONFLICT (machine_id) DO UPDATE SET security=EXCLUDED.security,devices=EXCLUDED.devices,people=EXCLUDED.people,
          quiet_from=EXCLUDED.quiet_from,quiet_to=EXCLUDED.quiet_to,time_zone=EXCLUDED.time_zone,prompts=EXCLUDED.prompts,since=now()`,
       [
