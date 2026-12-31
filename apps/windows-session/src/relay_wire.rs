@@ -102,9 +102,90 @@ pub async fn read_frame<R: AsyncRead + Unpin>(input: &mut R) -> io::Result<Optio
     }))
 }
 
+/// Whether a connecting process is the installed sign-in agent (under Program Files\Beacon Remote Sign-in).
+pub fn is_signin_agent(image: &std::path::Path, program_files: &std::path::Path) -> bool {
+    let root = program_files.join("Beacon Remote Sign-in");
+    image.starts_with(&root)
+        && image
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("beacon-remote-agent.exe"))
+        && !image.components().any(|part| part.as_os_str() == "..")
+}
+
+/// What the relay knows of a client that connected to its pipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    /// LocalSystem, and its program is the installed sign-in agent.
+    Agent,
+    /// LocalSystem, but its program could not be read, so it is not shown to be the sign-in agent.
+    Unverified,
+    /// Not LocalSystem, or another program.
+    Refused,
+}
+
+/// Decides about a client of the relay pipe: `local_system` from its token, `image` its program when that could be read.
+/// Only [`Admission::Agent`] is a client shown to be the sign-in agent.
+pub fn admission(
+    local_system: bool,
+    image: Option<&std::path::Path>,
+    program_files: &std::path::Path,
+) -> Admission {
+    match image {
+        _ if !local_system => Admission::Refused,
+        None => Admission::Unverified,
+        Some(image) if is_signin_agent(image, program_files) => Admission::Agent,
+        Some(_) => Admission::Refused,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// Program Files and the installed sign-in agent in it, spelt the way this platform spells paths.
+    fn installed() -> (PathBuf, PathBuf) {
+        let files = Path::new(if cfg!(windows) { r"C:\" } else { "/" }).join("Program Files");
+        let agent = files
+            .join("Beacon Remote Sign-in")
+            .join("76d6")
+            .join("abc")
+            .join("beacon-remote-agent.exe");
+        (files, agent)
+    }
+
+    #[test]
+    fn a_relay_client_counts_as_the_signin_agent_only_when_its_program_was_read() {
+        let (files, agent) = installed();
+        assert_eq!(admission(true, Some(&agent), &files), Admission::Agent);
+        assert_eq!(admission(true, None, &files), Admission::Unverified);
+        assert_eq!(admission(false, Some(&agent), &files), Admission::Refused);
+        assert_eq!(admission(false, None, &files), Admission::Refused);
+        let other = files.join("Other").join("cmd.exe");
+        assert_eq!(admission(true, Some(&other), &files), Admission::Refused);
+    }
+
+    #[test]
+    fn only_the_installed_signin_agent_may_connect() {
+        let (files, agent) = installed();
+        assert!(is_signin_agent(&agent, &files));
+        let signin = files.join("Beacon Remote Sign-in");
+        for refused in [
+            files
+                .join("Users")
+                .join("Ann")
+                .join("beacon-remote-agent.exe"),
+            signin.join("x").join("other.exe"),
+            signin
+                .join("..")
+                .join("Evil")
+                .join("beacon-remote-agent.exe"),
+            files.join("Beacon Remote").join("beacon-remote-agent.exe"),
+        ] {
+            assert!(!is_signin_agent(&refused, &files), "{}", refused.display());
+        }
+    }
 
     #[tokio::test]
     async fn frames_round_trip_and_end_cleanly() {
