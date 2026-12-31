@@ -116,11 +116,15 @@ export function registerSignup(
         await sendVerification(id, address, request);
       } else if (!found.email_verified) {
         // The earlier attempt was never confirmed: replace its password with this one and send a fresh link.
-        await pool.query("UPDATE accounts SET password_hash=$2 WHERE id=$1", [
-          found.id,
-          await hash(parsed.data.password),
-        ]);
-        await sendVerification(found.id, address, request);
+        // The replacement is conditional on the account still being unconfirmed, checked in the same
+        // statement: if the owner confirmed (or proved the address another way) after the lookup above,
+        // no row changes, this password is not installed, and no fresh link is sent.
+        const replaced = await pool.query(
+          "UPDATE accounts SET password_hash=$2 WHERE id=$1 AND NOT email_verified",
+          [found.id, await hash(parsed.data.password)],
+        );
+        if (replaced.rowCount)
+          await sendVerification(found.id, address, request);
       } else {
         await mailer!.send({
           to: address,
