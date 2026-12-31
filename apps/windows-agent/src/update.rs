@@ -161,7 +161,22 @@ pub fn check(
     let signature = get(client, server.join("downloads/manifest.sig")?, 1024)?;
     let feed = verify_feed(&manifest, std::str::from_utf8(&signature)?)?;
     let here = installed(&install_dir()?);
-    Ok(is_newer(&feed, here.commit.as_deref(), here.sequence.unwrap_or(0)).then_some(feed))
+    let floor = sequence_floor(here.sequence, built_sequence());
+    Ok(is_newer(&feed, here.commit.as_deref(), floor).then_some(feed))
+}
+
+/// When this build was made, in the same seconds the publish script uses for a feed's sequence
+/// (set by scripts/Build-DevelopmentHost.ps1). A build without it counts as 0.
+fn built_sequence() -> u64 {
+    option_env!("BEACON_BUILD_SEQUENCE")
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// The sequence a feed has to beat: the one recorded by the last update, but never less than this
+/// build's own, so a fresh install is not offered a feed that is older than itself.
+fn sequence_floor(recorded: Option<u64>, built: u64) -> u64 {
+    recorded.unwrap_or(0).max(built)
 }
 
 /// Downloads the package, checks its hash, extracts only the expected flat files and checks each
@@ -610,5 +625,30 @@ mod tests {
             "replayed older feed"
         );
         assert!(is_newer(&feed, None, 0));
+    }
+
+    #[test]
+    fn a_fresh_install_is_not_offered_a_feed_older_than_its_own_build() {
+        let mut feed = feed_for("cccccccc");
+        feed.sequence = 1_700_000_000;
+        // Nothing recorded yet (a fresh install), built after that feed was published.
+        assert!(!is_newer(
+            &feed,
+            Some("bbbbbbbb"),
+            sequence_floor(None, 1_800_000_000)
+        ));
+        // A feed published after this build is still offered.
+        assert!(is_newer(
+            &feed,
+            Some("bbbbbbbb"),
+            sequence_floor(None, 1_600_000_000)
+        ));
+        // A recorded sequence above the build's own still counts.
+        assert_eq!(
+            sequence_floor(Some(1_900_000_000), 1_800_000_000),
+            1_900_000_000
+        );
+        assert_eq!(sequence_floor(Some(5), 1_800_000_000), 1_800_000_000);
+        assert_eq!(sequence_floor(None, 0), 0);
     }
 }

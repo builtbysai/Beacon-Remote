@@ -15,7 +15,8 @@ channel, not the executables' publisher identity in Windows.
 1. **Check** (host window button, or `beacon-remote-agent update check`): fetch manifest and signature from the
    paired server only, verify the signature, validate the manifest's shape, and offer the update only if it is a
    different build and its `sequence` is newer than the last one installed (so an old signed manifest cannot be
-   replayed to roll a host back).
+   replayed to roll a host back). Each build also carries the time it was built (`BEACON_BUILD_SEQUENCE`), and
+   a feed must be newer than that too, so a fresh install with nothing recorded yet is not offered an older build.
 2. **Install** (only after a confirmation): download the package, check size and SHA-256 against the signed
    manifest, extract only the expected flat files, check each program against the package's own manifest.
 3. **Apply**: the staged copy of the new host waits for the running one to exit (and stops, changing nothing,
