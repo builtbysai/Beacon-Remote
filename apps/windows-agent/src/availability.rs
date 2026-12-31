@@ -1060,6 +1060,9 @@ fn run_service() -> Result<(), HostError> {
             let asleep = standby.asleep();
             let state = if asleep {
                 "asleep"
+            } else if crate::offline::chosen_by(&identity.owner_sid) {
+                // Windows is there and the app is not: the site then says to choose Go online, locked or not.
+                "starting"
             } else {
                 desktop_state(&identity.owner_sid)
             };

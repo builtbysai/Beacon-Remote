@@ -36,6 +36,8 @@ mod known_browsers;
 #[cfg(windows)]
 pub mod native_ui;
 pub mod network;
+#[cfg(windows)]
+pub mod offline;
 pub mod pair_link;
 mod power;
 #[cfg(windows)]

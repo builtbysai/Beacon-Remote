@@ -107,6 +107,9 @@ Different setups: do not compare the numbers with each other.
   laptop has drawn, 27 ms to convert and encode, the rest line and browser. A moving picture of noise: 18 to 20 a second with 56 % of one core; still screen 28 %.
 - **December 30, the same laptop, the picture no larger than it is shown ([0125](decisions/0125-no-larger-than-it-is-shown.md)), `a1b6c201`:** keystroke to picture 60 ms median, 71 and 73 ms p95
   (two runs of 60) where the build before gave 112 and 113, 132 and 136 ms minutes earlier. The picture came at 1176 by 784 instead of 2736 by 1824, and small text looks the same.
+- **December 30, the same laptop, "Go offline" for the whole computer ([0126](decisions/0126-go-offline-means-the-whole-computer.md)), `95e0737c` and `b3993e59`:** the released build said "Stopped" and
+  took a new connection 2.9 s later. Now the running session ended within half a second with "Stopped at the computer", and "Connect again" got nowhere in 22 s. It stayed offline after the app was
+  started again, after it crashed (the service brought it back in 14 s or less) and with the screen locked. Go online: connected again in 3.8 s. Signed out while offline: the sign-in screen connected in 2.8 s.
 - **December 30, the same laptop after a restart:** 40 s after Windows started both services ran. Connect at the sign-in screen, with nobody signed in, took 2.4 s, and the password led to the
   desktop on the same connection. **Found and repaired:** the app showed its window instead of staying in the tray, because the taskbar was not there yet; and when the app was closed and
   opened during a session, Files and the terminal did not come back. Now they do, 5 to 20 s after it is open (14 s in the one try).

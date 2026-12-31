@@ -1218,6 +1218,10 @@ impl State {
                 })
             }
         } else {
+            if let Err(error) = beacon_remote_agent::offline::set(false) {
+                text(self.status, &format!("Could not go online: {error}"));
+                return;
+            }
             text(self.status, "Connecting to your workspace…");
             let worker_cancel = cancel.clone();
             thread::spawn(move || beacon_remote_agent::run(worker_cancel, sender))
@@ -1229,6 +1233,32 @@ impl State {
             status,
         });
         self.controls();
+    }
+    /// "Go offline": the app and, where unattended access is set up, the services too (ADR 0126).
+    unsafe fn go_offline(&mut self) {
+        let Some(pairing) = self.worker.as_ref().map(|worker| worker.pairing) else {
+            return;
+        };
+        if !pairing {
+            // Chosen from far away, nobody could undo it from there.
+            if self.signin_installed
+                && !self.ask(&question::Question {
+                    title: "Go offline?",
+                    body: "Nobody can connect, not even you, until you go online here or sign out of Windows.",
+                    accept: Some("Go offline"),
+                    decline: Some("Cancel"),
+                    caution: true,
+                })
+            {
+                return;
+            }
+            if let Err(error) = beacon_remote_agent::offline::set(true) {
+                text(self.status, &format!("Could not go offline: {error}"));
+                return;
+            }
+            self.online_again = None;
+        }
+        self.stop();
     }
     unsafe fn stop(&mut self) {
         if let Some(worker) = &self.worker {
@@ -2180,7 +2210,7 @@ unsafe extern "system" fn procedure(
                 }
                 ACTION => {
                     if (*state).worker.is_some() {
-                        (*state).stop();
+                        (*state).go_offline();
                     } else {
                         (*state).start();
                     }
@@ -2323,7 +2353,13 @@ unsafe extern "system" fn procedure(
                         beacon_remote_agent::set_home_only(on)
                     }));
                 }
-                TRAY_STOP => (*state).stop(),
+                TRAY_STOP => {
+                    // The question is asked in the window, which may be in the tray.
+                    if (*state).signin_installed {
+                        restore(window);
+                    }
+                    (*state).go_offline();
+                }
                 TRAY_QUIT => {
                     SendMessageW(window, WM_CLOSE, 0, 0);
                 }
@@ -3371,7 +3407,12 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
         if background && state.paired {
             state.before_taskbar = (!state.tray).then(std::time::Instant::now);
             ShowWindow(window, SW_HIDE);
-            state.start();
+            // Offline stays offline through an update or a crash of the app.
+            if beacon_remote_agent::offline::chosen() {
+                text(state.status, "Stopped");
+            } else {
+                state.start();
+            }
         } else {
             ShowWindow(window, SW_SHOW);
             // The installer's question named this code, and the person agreed to it there (ADR 0107).
@@ -3383,7 +3424,9 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
                 state.manual = true;
                 state.controls();
             }
-            if state.paired || first_run {
+            if state.paired && beacon_remote_agent::offline::chosen() {
+                text(state.status, "Stopped");
+            } else if state.paired || first_run {
                 state.start();
             }
         }

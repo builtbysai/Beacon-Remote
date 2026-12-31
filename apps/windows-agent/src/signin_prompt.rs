@@ -239,6 +239,7 @@ pub(crate) fn watch(
             let mut told: Option<((String, Said), Instant)> = None;
             while !stop.load(Ordering::Acquire) {
                 let now = signin_worker::owner_console(&owner)
+                    .filter(|_| !crate::offline::chosen_by(&owner))
                     .and_then(|console| prompt_process(console).map(|process| (console, process)));
                 if up.map(|(process, _)| process) != now.map(|(_, process)| process) {
                     up = now.map(|(_, process)| (process, Instant::now()));
