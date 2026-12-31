@@ -279,6 +279,28 @@ test(
       assert.deepEqual(after, { approvals: [], removed: [text(second)] });
       assert.equal((await add(0, second)).statusCode, 410);
       assert.equal((await approve(0, approval(first, second))).statusCode, 400);
+      // A removed browser that kept its key is not named to the computer when it asks for a session.
+      await pool.query("UPDATE machines SET last_seen_at=now() WHERE id=$1", [
+        machine,
+      ]);
+      const asked = await call(
+        "POST",
+        `/api/machines/${machine}/sessions`,
+        as(0),
+        {
+          source: "synthetic",
+          viewerKey: text(second),
+        },
+      );
+      assert.equal(asked.statusCode, 200, asked.body);
+      assert.equal(
+        (
+          await pool.query("SELECT viewer_key FROM view_sessions WHERE id=$1", [
+            asked.json().id,
+          ])
+        ).rows[0].viewer_key,
+        null,
+      );
 
       // Another new browser: the owner is told once that it waits. The first ones had nobody to be approved by.
       const third = pair();

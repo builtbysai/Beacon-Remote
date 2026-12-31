@@ -148,6 +148,21 @@ test(
           .statusCode,
         404,
       );
+      // An address that was never confirmed cannot be granted access, even though the account exists.
+      const unconfirmed = randomUUID();
+      await pool.query(
+        "INSERT INTO accounts(id,email,password_hash,email_verified) VALUES ($1,$2,'x',false)",
+        [unconfirmed, `${unconfirmed}@example.test`],
+      );
+      assert.equal(
+        (
+          await grant("owner", {
+            ...share,
+            email: `${unconfirmed}@example.test`,
+          })
+        ).statusCode,
+        404,
+      );
       assert.equal(
         (await grant("owner", { ...share, days: 400 })).statusCode,
         400,
