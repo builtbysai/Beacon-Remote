@@ -116,11 +116,72 @@ fn line(program: &str, kind: &str, message: &str, place: &str) -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
     let mut line = format!("{seconds}\t{program}\t{kind}\t{}", build());
-    for (text, most) in [(message, 280), (place, 600)] {
+    // The place is where in Beacon's own source it happened; the message can name any file.
+    let message = without_paths(message);
+    for (text, most) in [(message.as_str(), 280), (place, 600)] {
         let _ = write!(line, "\t{}", tidy(text, most));
     }
     line.push('\n');
     line
+}
+
+/// `text` with every Windows path that starts at a drive (`C:\...`) or a network share (`\\host\...`)
+/// put as `<path>`. A quoted path ends at its closing quote; an unquoted one at a quote, a character no
+/// path can hold, `": "` or the end, since a path can hold spaces.
+fn without_paths(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let before = at.checked_sub(1).map(|i| chars[i]);
+        let starts = path_start(&chars, at, before);
+        if !starts {
+            out.push(chars[at]);
+            at += 1;
+            continue;
+        }
+        let quote = before.filter(|c| matches!(c, '"' | '\'' | '`'));
+        let mut end = at;
+        while end < chars.len() {
+            let c = chars[end];
+            let stop = match quote {
+                Some(q) => c == q,
+                None => {
+                    // `\\?\` opens a long path; anywhere else a `?` cannot be part of one.
+                    let forbidden = matches!(c, '"' | '\'' | '`' | '<' | '>' | '|' | '*')
+                        || (c == '?' && end > at + 3);
+                    let separator = c == ':' && end > at + 1 && chars.get(end + 1) == Some(&' ');
+                    forbidden || separator
+                }
+            };
+            if stop {
+                break;
+            }
+            end += 1;
+        }
+        out.push_str("<path>");
+        at = end;
+    }
+    out
+}
+
+fn path_start(chars: &[char], at: usize, before: Option<char>) -> bool {
+    let free = before.is_none_or(|c| !c.is_alphanumeric() && c != '\\' && c != '/' && c != ':');
+    if !free {
+        return false;
+    }
+    let get = |i: usize| chars.get(at + i).copied();
+    let drive = get(0).is_some_and(|c| c.is_ascii_alphabetic())
+        && get(1) == Some(':')
+        && matches!(get(2), Some('\\' | '/'));
+    let share = matches!(
+        (get(0), get(1)),
+        (Some('\\'), Some('\\')) | (Some('/'), Some('/'))
+    ) && chars[at + 2..]
+        .iter()
+        .find(|c| **c != '\\' && **c != '/')
+        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '?' | '.'));
+    drive || share
 }
 
 /// One line, without the name of the person whose folder a path goes through.
@@ -132,7 +193,7 @@ fn tidy(text: &str, most: usize) -> String {
     let lower = one.to_ascii_lowercase();
     let mut out = String::new();
     let mut from = 0;
-    while let Some(at) = [r"\users\", "/users/"]
+    while let Some(at) = [r"\users\", "/users/", "/home/"]
         .iter()
         .filter_map(|mark| lower[from..].find(mark).map(|at| from + at + mark.len()))
         .min()
@@ -268,5 +329,41 @@ mod tests {
         assert!(size(&folder.join(NEW)) < NEW_MAX + 1024);
         assert!(size(&folder.join(LOG)) < LOG_MAX + 1024);
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_message_names_no_file_or_share_but_keeps_the_rest() {
+        let message = |text: &str| {
+            let line = line("app", "crash", text, "a.rs:1");
+            line.split('\t').nth(4).unwrap().to_owned()
+        };
+        assert_eq!(
+            message(r#"cannot open "D:\Clients\Acme Ltd\plan.docx": Access is denied"#),
+            r#"cannot open "<path>": Access is denied"#
+        );
+        assert_eq!(
+            message(r"copy failed for \\fileserver\finance\2026 budget.xlsx: in use"),
+            "copy failed for <path>: in use"
+        );
+        assert_eq!(
+            message(r#"Os { path: "C:\\Users\\sam\\x.txt" }"#),
+            r#"Os { path: "<path>" }"#
+        );
+        assert_eq!(message(r"\\?\E:\Private\notes.txt was locked"), "<path>");
+        assert_eq!(message("D:/Photos/2026/beach.jpg"), "<path>");
+        // Ordinary text, times, addresses and source places stay.
+        for kept in [
+            "index out of bounds: the len is 3 but the index is 7",
+            "Windows 0xc0000005",
+            "took 12:30 to start",
+            "https://example.test/a/b failed",
+            "called `Option::unwrap()` on a `None` value",
+        ] {
+            assert_eq!(message(kept), kept);
+        }
+        let place = line("app", "crash", "x", r"C:\Users\Sam\src\a.rs:4");
+        assert!(place.ends_with("\tC:\\Users\\<user>\\src\\a.rs:4\n"));
+        let home = line("app", "crash", "x", "/home/sam/src/a.rs:4");
+        assert!(home.ends_with("\t/home/<user>/src/a.rs:4\n"));
     }
 }
