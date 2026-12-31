@@ -5,7 +5,7 @@
 //! verifies (ADR 0061, later steps).
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -140,7 +140,7 @@ pub fn verify(
         .map_err(|_| Problem::Malformed)?;
     let raw: [u8; 64] = raw.try_into().map_err(|_| Problem::Malformed)?;
     let key = VerifyingKey::from_bytes(public_key).map_err(|_| Problem::WrongKey)?;
-    key.verify(&bytes, &Signature::from_bytes(&raw))
+    key.verify_strict(&bytes, &Signature::from_bytes(&raw))
         .map_err(|_| Problem::WrongSignature)
 }
 
@@ -247,7 +247,7 @@ pub fn verify_delegation(
     let raw: [u8; 64] = raw.try_into().map_err(|_| Problem::Malformed)?;
     VerifyingKey::from_bytes(machine_public)
         .map_err(|_| Problem::WrongKey)?
-        .verify(&bytes, &Signature::from_bytes(&raw))
+        .verify_strict(&bytes, &Signature::from_bytes(&raw))
         .map_err(|_| Problem::WrongKey)
 }
 
@@ -501,6 +501,23 @@ mod tests {
         let now = v.statement.expires_at_ms - 30_000;
         assert_eq!(verify(&v.public, &v.statement, &v.signature, now), Ok(()));
         assert_eq!(key_fingerprint(&v.public), v.key_fingerprint);
+    }
+
+    #[test]
+    fn a_weak_key_cannot_carry_a_forged_signature() {
+        // The identity point as a public key with R = identity and s = 0 satisfies the plain equation for any
+        // message; only the strict check refuses it.
+        let v = vector();
+        let now = v.statement.expires_at_ms - 30_000;
+        let mut weak = [0u8; 32];
+        weak[0] = 1;
+        let mut forged = [0u8; 64];
+        forged[0] = 1;
+        let forged = URL_SAFE_NO_PAD.encode(forged);
+        assert_eq!(
+            verify(&weak, &v.statement, &forged, now),
+            Err(Problem::WrongSignature)
+        );
     }
 
     #[test]

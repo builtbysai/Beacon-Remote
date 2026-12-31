@@ -47,8 +47,18 @@ fn save(list: &[Known]) -> io::Result<()> {
     fs::rename(temporary, path)
 }
 /// A browser's public key as the website writes it, and nothing else.
+/// A browser key in its one spelling, and a point that can carry a signature: a weak key would let anybody sign as it.
 pub(crate) fn valid(key: &str) -> bool {
-    key.len() == 43 && URL_SAFE_NO_PAD.decode(key).is_ok_and(|raw| raw.len() == 32)
+    key.len() == 43
+        && URL_SAFE_NO_PAD
+            .decode(key)
+            .ok()
+            .and_then(|raw| <[u8; 32]>::try_from(raw).ok())
+            .is_some_and(|raw| {
+                URL_SAFE_NO_PAD.encode(raw) == key
+                    && ed25519_dalek::VerifyingKey::from_bytes(&raw)
+                        .is_ok_and(|point| !point.is_weak())
+            })
 }
 fn covers(list: &[Known], key: &str, own: bool, control: bool) -> bool {
     list.iter()
@@ -146,9 +156,28 @@ mod tests {
     }
     #[test]
     fn only_a_real_key_is_a_key() {
-        assert!(valid(&key(3)));
-        for wrong in ["", "abc", &"A".repeat(44), &"=".repeat(43), &"/".repeat(43)] {
+        let real = ed25519_dalek::SigningKey::from_bytes(&[3; 32]).verifying_key();
+        let text = URL_SAFE_NO_PAD.encode(real.to_bytes());
+        assert!(valid(&text));
+        // The identity point is weak, and the same key spelt with different unused bits is not this key.
+        let mut weak = [0u8; 32];
+        weak[0] = 1;
+        let mut other_spelling = text.clone();
+        let last = other_spelling.pop().unwrap();
+        let index = URL_SAFE_NO_PAD_ALPHABET.find(last).unwrap();
+        other_spelling.push(URL_SAFE_NO_PAD_ALPHABET.as_bytes()[index ^ 1] as char);
+        for wrong in [
+            "",
+            "abc",
+            &"A".repeat(44),
+            &"=".repeat(43),
+            &"/".repeat(43),
+            &URL_SAFE_NO_PAD.encode(weak),
+            &other_spelling,
+        ] {
             assert!(!valid(wrong), "{wrong}");
         }
     }
+    const URL_SAFE_NO_PAD_ALPHABET: &str =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 }

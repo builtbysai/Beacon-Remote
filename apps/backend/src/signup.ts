@@ -13,6 +13,7 @@ import type { Config } from "./config.js";
 import type { Mailer } from "./mail.js";
 import { newPassword, type LeakCheck } from "./passwords.js";
 import { requestedMail } from "./account-mail.js";
+import { withAddressLock } from "./address-lock.js";
 import { askedFrom } from "./asked-from.js";
 
 const digest = (value: string) =>
@@ -48,12 +49,13 @@ export function registerSignup(
     accountId: string,
     to: string,
     request: FastifyRequest,
+    db: Pick<Pool, "query"> = pool,
   ) {
     const raw = randomBytes(32).toString("base64url");
-    await pool.query("DELETE FROM email_verifications WHERE account_id=$1", [
+    await db.query("DELETE FROM email_verifications WHERE account_id=$1", [
       accountId,
     ]);
-    await pool.query(
+    await db.query(
       "INSERT INTO email_verifications(token_hash,account_id,expires_at) VALUES ($1,$2,now()+make_interval(hours=>$3))",
       [digest(raw), accountId, VERIFY_HOURS],
     );
@@ -116,11 +118,15 @@ export function registerSignup(
         await sendVerification(id, address, request);
       } else if (!found.email_verified) {
         // The earlier attempt was never confirmed: replace its password with this one and send a fresh link.
-        await pool.query("UPDATE accounts SET password_hash=$2 WHERE id=$1", [
-          found.id,
-          await hash(parsed.data.password),
-        ]);
-        await sendVerification(found.id, address, request);
+        // The replacement is conditional on the account still being unconfirmed, checked in the same
+        // statement: if the owner confirmed (or proved the address another way) after the lookup above,
+        // no row changes, this password is not installed, and no fresh link is sent.
+        const replaced = await pool.query(
+          "UPDATE accounts SET password_hash=$2 WHERE id=$1 AND NOT email_verified",
+          [found.id, await hash(parsed.data.password)],
+        );
+        if (replaced.rowCount)
+          await sendVerification(found.id, address, request);
       } else {
         await mailer!.send({
           to: address,
@@ -147,14 +153,26 @@ export function registerSignup(
     if (!parsed.success)
       return reply.code(400).send({ error: "Invalid request" });
     try {
-      const found = await pool.query<{ id: string }>(
-        `SELECT a.id FROM accounts a WHERE a.email=$1 AND NOT a.email_verified AND a.guest_expires_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM email_verifications v WHERE v.account_id=a.id
-                           AND v.created_at>now()-make_interval(secs=>$2))`,
-        [parsed.data.email, RESEND_GAP_SECONDS],
+      await withAddressLock(
+        pool,
+        "verify",
+        parsed.data.email,
+        async (client) => {
+          const found = await client.query<{ id: string }>(
+            `SELECT a.id FROM accounts a WHERE a.email=$1 AND NOT a.email_verified AND a.guest_expires_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM email_verifications v WHERE v.account_id=a.id
+                             AND v.created_at>now()-make_interval(secs=>$2))`,
+            [parsed.data.email, RESEND_GAP_SECONDS],
+          );
+          if (found.rows[0])
+            await sendVerification(
+              found.rows[0].id,
+              parsed.data.email,
+              request,
+              client,
+            );
+        },
       );
-      if (found.rows[0])
-        await sendVerification(found.rows[0].id, parsed.data.email, request);
     } catch {
       return reply.code(503).send({ error: "We could not send the email." });
     }
@@ -206,28 +224,35 @@ export function registerSignup(
     if (!parsed.success)
       return reply.code(400).send({ error: "Invalid request" });
     try {
-      const found = await pool.query<{ id: string }>(
-        `SELECT a.id FROM accounts a WHERE a.email=$1 AND a.email_verified AND a.guest_expires_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM account_recoveries r WHERE r.account_id=a.id
-                           AND r.claimed_at IS NULL AND r.created_at>now()-make_interval(secs=>$2))`,
-        [parsed.data.email, RESEND_GAP_SECONDS * 2],
+      await withAddressLock(
+        pool,
+        "recover",
+        parsed.data.email,
+        async (client) => {
+          const found = await client.query<{ id: string }>(
+            `SELECT a.id FROM accounts a WHERE a.email=$1 AND a.email_verified AND a.guest_expires_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM account_recoveries r WHERE r.account_id=a.id
+                             AND r.claimed_at IS NULL AND r.created_at>now()-make_interval(secs=>$2))`,
+            [parsed.data.email, RESEND_GAP_SECONDS * 2],
+          );
+          if (found.rows[0]) {
+            const raw = randomBytes(32).toString("base64url");
+            await client.query(
+              "INSERT INTO account_recoveries(token_hash,account_id,expires_at) VALUES ($1,$2,now()+make_interval(mins=>$3))",
+              [digest(raw), found.rows[0].id, RECOVERY_MINUTES],
+            );
+            await mailer.send({
+              to: parsed.data.email,
+              ...requestedMail("recover", {
+                to: parsed.data.email,
+                url: link(`recover=${raw}`),
+                minutes: RECOVERY_MINUTES,
+                from: askedFrom(request),
+              }),
+            });
+          }
+        },
       );
-      if (found.rows[0]) {
-        const raw = randomBytes(32).toString("base64url");
-        await pool.query(
-          "INSERT INTO account_recoveries(token_hash,account_id,expires_at) VALUES ($1,$2,now()+make_interval(mins=>$3))",
-          [digest(raw), found.rows[0].id, RECOVERY_MINUTES],
-        );
-        await mailer.send({
-          to: parsed.data.email,
-          ...requestedMail("recover", {
-            to: parsed.data.email,
-            url: link(`recover=${raw}`),
-            minutes: RECOVERY_MINUTES,
-            from: askedFrom(request),
-          }),
-        });
-      }
     } catch {
       return reply.code(503).send({ error: "We could not send the email." });
     }

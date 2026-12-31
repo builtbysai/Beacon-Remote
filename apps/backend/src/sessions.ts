@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import type { WebSocket } from "ws";
 import { z } from "zod";
+import type { Fresh } from "./fresh.js";
 import type { Tell } from "./account-notices.js";
 import type { Config } from "./config.js";
 import { viewerPolling } from "./machine-polling.js";
@@ -252,6 +253,8 @@ export async function registerSessions(
   tell: Tell = async () => undefined,
   /** Reaches a phone whose app may be asleep. */
   push: (machineId: string) => void = () => undefined,
+  /** Whether this browser signed in recently: remembered support is lasting access and needs it. */
+  fresh: Fresh = async () => false,
 ) {
   await app.register(websocket, {
     options: { maxPayload: 65536, perMessageDeflate: false },
@@ -1016,6 +1019,8 @@ export async function registerSessions(
       return reply.code(400).send({ error: "Invalid support access" });
     if (body.data.capability === "desktop:control" && !controlEnabled)
       return reply.code(403).send({ error: "Control unavailable" });
+    if (!(await fresh(request)))
+      return reply.code(403).send({ error: "Sign in again first" });
     const client = await pool.connect();
     try {
       await client.query("BEGIN");

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "./api.js";
+import { api, ApiError } from "./api.js";
 import { PairingQr } from "./PairComputer.js";
 import { useProof } from "./Proof.js";
 
@@ -38,8 +38,12 @@ export function MfaPanel() {
         {},
       );
       setSecret({ key: result.secret, url: result.otpauthUrl });
-    } catch {
-      setError("Could not start setup.");
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError && caught.status === 403
+          ? "Sign out and in again first, then try again."
+          : "Could not start setup.",
+      );
     } finally {
       setBusy(false);
     }
@@ -56,8 +60,12 @@ export function MfaPanel() {
       setCodes(result.recoveryCodes);
       setSecret(null);
       await load();
-    } catch {
-      setError("That code did not work. Try again.");
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError && caught.status === 403
+          ? "Sign out and in again first, then try again."
+          : "That code did not work. Try again.",
+      );
     } finally {
       setBusy(false);
     }
