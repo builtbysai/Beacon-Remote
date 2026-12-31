@@ -67,11 +67,14 @@ class CaptureService : Service() {
         val unattended = intent?.getBooleanExtra("unattended", false) == true
         val rawGrant = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
         val identity = Identity(this)
-        if (rawGrant == null || !identity.paired || intent?.accessBinding() != identity.accessBinding()) {
+        // A request with a malformed id or token is dropped here, never answered.
+        val grant = rawGrant?.let { parsed ->
+            runCatching { Grant.from(parsed) }.getOrNull()?.takeIf { ServerReply.usableGrant(it.id, it.token) }
+        }
+        if (rawGrant == null || grant == null || !identity.paired || intent?.accessBinding() != identity.accessBinding()) {
             stopSelf()
             return START_NOT_STICKY
         }
-        val grant = Grant.from(rawGrant)
         if (!identity.wantsAvailable || !SharingNotifications.ready(this) || (!unattended && data == null) ||
             (unattended && !UnattendedAccess.accepts(identity.unattended,
                 rawGrant.optString("approval") == "policy", rawGrant.optBoolean("viaRelationship"), UnattendedAccess.ready(this),

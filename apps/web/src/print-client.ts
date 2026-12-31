@@ -19,6 +19,7 @@ const printReasonText: Record<string, string> = {
     "That printer is not allowed for remote printing on this computer.",
   "too-large": "That file is larger than the computer allows for printing.",
   "over-declared": "The file changed while it was sent. Try again.",
+  busy: "Another print job is still going. Try again when it is done.",
   spooler: "The printer could not take the job.",
   "spooler-failed": "The printer could not take the job.",
 };

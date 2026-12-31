@@ -216,14 +216,17 @@ export function VerifyEmail({
   token: string;
   onDone: () => void;
 }) {
-  const [state, setState] = useState<"ready" | "working" | "ok" | "failed">(
-    "ready",
-  );
+  const [state, setState] = useState<
+    "ready" | "working" | "ok" | "confirmed" | "failed"
+  >("ready");
   async function confirm() {
     setState("working");
     try {
-      await api("signup/verify", { token });
-      setState("ok");
+      // Opened in another browser than the one that signed up, the link confirms the address and asks for a sign-in.
+      const result = await api<{ signIn?: boolean }>("signup/verify", {
+        token,
+      });
+      setState(result.signIn ? "confirmed" : "ok");
     } catch {
       setState("failed");
     }
@@ -231,7 +234,7 @@ export function VerifyEmail({
   return (
     <>
       <h1>
-        {state === "ok"
+        {state === "ok" || state === "confirmed"
           ? "Email confirmed"
           : state === "failed"
             ? "That link did not work"
@@ -246,6 +249,12 @@ export function VerifyEmail({
         <>
           <p role="status">Your account is ready and you are signed in.</p>
           <button onClick={onDone}>Continue</button>
+        </>
+      )}
+      {state === "confirmed" && (
+        <>
+          <p role="status">Your account is ready. Sign in to continue.</p>
+          <button onClick={onDone}>Sign in</button>
         </>
       )}
       {state === "failed" && (

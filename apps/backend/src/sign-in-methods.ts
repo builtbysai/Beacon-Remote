@@ -56,7 +56,7 @@ export function registerSignInMethods(
   mfa: {
     available: boolean;
     enabled: (account: string) => Promise<boolean>;
-    challengeFor: (account: string) => string;
+    challengeFor: (account: string) => Promise<string>;
   },
   startSession: (accountId: string, request: FastifyRequest) => Promise<string>,
   setSessionCookie: (reply: FastifyReply, token: string) => void,
@@ -128,7 +128,7 @@ export function registerSignInMethods(
     account: string,
   ) {
     if (mfa.available && (await mfa.enabled(account)))
-      return { mfaRequired: true, challenge: mfa.challengeFor(account) };
+      return { mfaRequired: true, challenge: await mfa.challengeFor(account) };
     setSessionCookie(reply, await startSession(account, request));
     return { ok: true };
   }

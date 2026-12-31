@@ -14,6 +14,7 @@ use crate::{
     channel::{relayed, Channel},
     media::{apply_approved, LiveScope},
 };
+use beacon_remote_session::relay_wire::{admission, Admission};
 use serde_json::{json, Value};
 use std::{
     sync::{
@@ -367,17 +368,6 @@ pub fn pipe_name(session: u32) -> String {
     format!(r"\\.\pipe\beacon-remote-relay-{session}")
 }
 
-/// Whether a connecting process is the installed sign-in agent (under Program Files\Beacon Remote Sign-in).
-pub fn is_signin_agent(image: &std::path::Path, program_files: &std::path::Path) -> bool {
-    let root = program_files.join("Beacon Remote Sign-in");
-    image.starts_with(&root)
-        && image
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("beacon-remote-agent.exe"))
-        && !image.components().any(|part| part.as_os_str() == "..")
-}
-
 /// Whether the client connected to `pipe` runs as LocalSystem. Impersonates it on this thread only long enough to read
 /// its token's user, and always reverts.
 #[cfg(windows)]
@@ -530,11 +520,13 @@ pub fn run() -> Result<(), Error> {
             // The client must be LocalSystem (checked on its own token at identification level, which needs no
             // privilege). The sign-in worker's process is hardened against this user, so its image path can only be
             // checked when it is readable; when it is, it must be the installed sign-in agent.
-            if !client_is_local_system(handle) {
-                note("refused a client that is not LocalSystem");
-                return Err("Relay client is not the sign-in agent".into());
-            }
-            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) };
+            let local_system = client_is_local_system(handle);
+            let mut image = None;
+            let process = if local_system {
+                unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) }
+            } else {
+                std::ptr::null_mut()
+            };
             if !process.is_null() {
                 let mut path = vec![0u16; 1024];
                 let mut length = path.len() as u32;
@@ -542,14 +534,28 @@ pub fn run() -> Result<(), Error> {
                     QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length)
                 };
                 unsafe { CloseHandle(process) };
-                let image =
-                    std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
-                if read != 0 && !is_signin_agent(&image, &program_files) {
+                if read != 0 {
+                    image = Some(std::path::PathBuf::from(String::from_utf16_lossy(
+                        &path[..length as usize],
+                    )));
+                }
+            }
+            match admission(local_system, image.as_deref(), &program_files) {
+                Admission::Agent => note("serving the sign-in agent"),
+                // The sign-in worker's process is normally not readable by this user, so a LocalSystem client whose
+                // program cannot be read is still served until the worker can show who it is another way.
+                Admission::Unverified => {
+                    note("serving a LocalSystem client whose program could not be read")
+                }
+                Admission::Refused if !local_system => {
+                    note("refused a client that is not LocalSystem");
+                    return Err("Relay client is not the sign-in agent".into());
+                }
+                Admission::Refused => {
                     note("refused a LocalSystem client that is not the sign-in agent");
                     return Err("Relay client is not the sign-in agent".into());
                 }
             }
-            note("serving the sign-in agent");
             serve(pipe, settings()).await
         });
         if let Err(error) = result {
@@ -561,23 +567,9 @@ pub fn run() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
-    fn only_the_installed_signin_agent_may_connect() {
-        let files = Path::new(r"C:\Program Files");
-        assert!(is_signin_agent(
-            Path::new(r"C:\Program Files\Beacon Remote Sign-in\76d6\abc\beacon-remote-agent.exe"),
-            files
-        ));
-        for refused in [
-            r"C:\Users\Ann\beacon-remote-agent.exe",
-            r"C:\Program Files\Beacon Remote Sign-in\x\other.exe",
-            r"C:\Program Files\Beacon Remote Sign-in\..\Evil\beacon-remote-agent.exe",
-            r"C:\Program Files\Beacon Remote\beacon-remote-agent.exe",
-        ] {
-            assert!(!is_signin_agent(Path::new(refused), files), "{refused}");
-        }
+    fn the_relay_pipe_is_named_for_its_session() {
         assert_eq!(pipe_name(2), r"\\.\pipe\beacon-remote-relay-2");
     }
 

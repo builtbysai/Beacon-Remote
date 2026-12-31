@@ -2,7 +2,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Fresh } from "./fresh.js";
 import type { Tell } from "./account-notices.js";
-import type { Pool, PoolClient } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import {
   personTool,
@@ -32,9 +32,26 @@ const memberParams = z.object({ id: z.uuid() });
  * Returns the shares revoked, so sessions that relied on them can be ended.
  */
 export async function syncTeam(
-  client: Pool | PoolClient,
+  db: Pool | PoolClient,
   owner: string,
 ): Promise<string[]> {
+  // One reconcile per owner at a time, so one that read the team before a removal cannot put a share back after it.
+  if (db instanceof Pool) {
+    const own = await db.connect();
+    try {
+      await own.query("BEGIN");
+      const revoked = await syncTeam(own, owner);
+      await own.query("COMMIT");
+      return revoked;
+    } catch (error) {
+      await own.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      own.release();
+    }
+  }
+  const client = db;
+  await client.query("SELECT id FROM accounts WHERE id=$1 FOR UPDATE", [owner]);
   const revoked = await client.query<{ id: string }>(
     `UPDATE support_relationships r SET revoked_at=now()
      WHERE r.team_member_id IS NOT NULL AND r.revoked_at IS NULL

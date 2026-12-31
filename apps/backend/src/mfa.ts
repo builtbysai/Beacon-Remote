@@ -85,16 +85,34 @@ export function registerMfa(
   const key = master ? keyFor(master, "beacon-remote-mfa") : null;
   const sign = (text: string) =>
     createHmac("sha256", key!).update(`challenge:${text}`).digest("base64url");
-  const challengeFor = (account: string) => {
+  // A challenge stands for the account's two-step state when it was made: the password, when two-step sign-in was
+  // turned on, the last code step used and the recovery codes left. Any sign-in with it, a password change or turning
+  // two-step sign-in off and on moves that state, so a challenge works for one sign-in at most.
+  const stateOf = async (account: string) => {
+    const row = (
+      await pool.query<{ state: string }>(
+        `SELECT concat_ws('|',a.password_hash,m.enabled_at::text,m.last_step::text,array_to_string(m.recovery,',')) AS state
+         FROM accounts a JOIN account_mfa m ON m.account_id=a.id WHERE a.id=$1 AND m.enabled_at IS NOT NULL`,
+        [account],
+      )
+    ).rows[0];
+    return row ? digest(row.state) : null;
+  };
+  const challengeFor = async (account: string) => {
     const expires = Math.floor(Date.now() / 1000) + CHALLENGE_SECONDS;
     const text = `${account}.${expires}`;
-    return `${text}.${sign(text)}`;
+    return `${text}.${sign(`${text}.${await stateOf(account)}`)}`;
   };
-  const accountOf = (challenge: string) => {
+  const accountOf = async (challenge: string) => {
     const [account, expires, signature] = challenge.split(".");
     if (!account || !expires || !signature) return null;
-    if (!sameText(signature, sign(`${account}.${expires}`))) return null;
-    return Number(expires) > Date.now() / 1000 ? account : null;
+    if (!/^[0-9a-f-]{36}$/.test(account)) return null;
+    if (!(Number(expires) > Date.now() / 1000)) return null;
+    const state = await stateOf(account);
+    if (!state) return null;
+    return sameText(signature, sign(`${account}.${expires}.${state}`))
+      ? account
+      : null;
   };
   const enabled = async (account: string) =>
     Boolean(
@@ -321,7 +339,7 @@ export function registerMfa(
       })
       .strict()
       .safeParse(request.body);
-    const account = body.success ? accountOf(body.data.challenge) : null;
+    const account = body.success ? await accountOf(body.data.challenge) : null;
     if (
       !body.success ||
       !account ||

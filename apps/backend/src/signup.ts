@@ -68,7 +68,20 @@ export function registerSignup(
         from: askedFrom(request),
       }),
     });
+    return raw;
   }
+
+  // The browser that chose the password is the one a confirmation signs in. Opened anywhere else, the link only
+  // confirms the address: whoever clicks must then sign in, so a password somebody else set never becomes theirs.
+  const SIGNUP_COOKIE = "remote_signup";
+  const rememberSignup = (reply: FastifyReply, raw: string) =>
+    reply.setCookie(SIGNUP_COOKIE, digest(raw), {
+      httpOnly: true,
+      secure: config.NODE_ENV === "production",
+      sameSite: "strict",
+      path: "/api/signup",
+      maxAge: VERIFY_HOURS * 3600,
+    });
 
   const room = async () =>
     Number(
@@ -115,7 +128,7 @@ export function registerSignup(
           "INSERT INTO accounts(id,email,password_hash,email_verified) VALUES ($1,$2,$3,false)",
           [id, address, await hash(parsed.data.password)],
         );
-        await sendVerification(id, address, request);
+        rememberSignup(reply, await sendVerification(id, address, request));
       } else if (!found.email_verified) {
         // The earlier attempt was never confirmed: replace its password with this one and send a fresh link.
         // The replacement is conditional on the account still being unconfirmed, checked in the same
@@ -126,7 +139,10 @@ export function registerSignup(
           [found.id, await hash(parsed.data.password)],
         );
         if (replaced.rowCount)
-          await sendVerification(found.id, address, request);
+          rememberSignup(
+            reply,
+            await sendVerification(found.id, address, request),
+          );
       } else {
         await mailer!.send({
           to: address,
@@ -165,11 +181,14 @@ export function registerSignup(
             [parsed.data.email, RESEND_GAP_SECONDS],
           );
           if (found.rows[0])
-            await sendVerification(
-              found.rows[0].id,
-              parsed.data.email,
-              request,
-              client,
+            rememberSignup(
+              reply,
+              await sendVerification(
+                found.rows[0].id,
+                parsed.data.email,
+                request,
+                client,
+              ),
             );
         },
       );
@@ -200,6 +219,9 @@ export function registerSignup(
         [used.rows[0]!.account_id],
       );
       await client.query("COMMIT");
+      if (request.cookies[SIGNUP_COOKIE] !== digest(parsed.data.token))
+        return { ok: true, signIn: true };
+      reply.clearCookie(SIGNUP_COOKIE, { path: "/api/signup" });
       setSessionCookie(
         reply,
         await startSession(used.rows[0]!.account_id, request),

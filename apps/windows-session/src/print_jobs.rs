@@ -3,7 +3,12 @@
 //! installs a printer, and never accepts a job for a printer the owner did not select. The spooler step comes
 //! later, behind this state machine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+
+/// Jobs that may be receiving, queued or printing at once.
+pub const MAX_ACTIVE: usize = 2;
+/// Finished jobs remembered, so a late message about one gets a clear answer; older ones are forgotten.
+pub const MAX_FINISHED: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -28,6 +33,8 @@ pub enum Refusal {
     UnknownJob,
     /// The job is not in a state that allows this step.
     WrongState,
+    /// Too many jobs are going already.
+    Busy,
     /// More bytes arrived than were declared.
     OverDeclared,
 }
@@ -45,6 +52,8 @@ pub struct Jobs {
     selected: Vec<String>,
     max_bytes: u64,
     jobs: HashMap<u32, Job>,
+    /// Finished jobs, oldest first.
+    finished: VecDeque<u32>,
 }
 
 impl Jobs {
@@ -53,6 +62,32 @@ impl Jobs {
             selected,
             max_bytes,
             jobs: HashMap::new(),
+            finished: VecDeque::new(),
+        }
+    }
+
+    fn active(&self) -> usize {
+        self.jobs
+            .values()
+            .filter(|job| {
+                matches!(
+                    job.state,
+                    State::Receiving | State::Queued | State::Printing
+                )
+            })
+            .count()
+    }
+
+    /// Puts the job in its last state and forgets the oldest finished ones beyond what is kept.
+    fn end(&mut self, id: u32, state: State) {
+        if let Some(job) = self.jobs.get_mut(&id) {
+            job.state = state;
+            self.finished.push_back(id);
+        }
+        while self.finished.len() > MAX_FINISHED {
+            if let Some(old) = self.finished.pop_front() {
+                self.jobs.remove(&old);
+            }
         }
     }
 
@@ -74,6 +109,9 @@ impl Jobs {
         }
         if self.jobs.contains_key(&id) {
             return Err(Refusal::WrongState);
+        }
+        if self.active() >= MAX_ACTIVE {
+            return Err(Refusal::Busy);
         }
         self.jobs.insert(
             id,
@@ -114,23 +152,23 @@ impl Jobs {
 
     /// Cancelling is allowed at any point before the job is finished, and a later completion cannot revive it.
     pub fn cancel(&mut self, id: u32) -> Result<(), Refusal> {
-        let job = self.jobs.get_mut(&id).ok_or(Refusal::UnknownJob)?;
+        let job = self.jobs.get(&id).ok_or(Refusal::UnknownJob)?;
         match job.state {
             State::Done | State::Cancelled | State::Failed => Err(Refusal::WrongState),
             _ => {
-                job.state = State::Cancelled;
+                self.end(id, State::Cancelled);
                 Ok(())
             }
         }
     }
 
     pub fn finish(&mut self, id: u32, ok: bool) -> Result<(), Refusal> {
-        let job = self.jobs.get_mut(&id).ok_or(Refusal::UnknownJob)?;
+        let job = self.jobs.get(&id).ok_or(Refusal::UnknownJob)?;
         if job.state != State::Printing {
             // A job cancelled while the spooler was working stays cancelled.
             return Err(Refusal::WrongState);
         }
-        job.state = if ok { State::Done } else { State::Failed };
+        self.end(id, if ok { State::Done } else { State::Failed });
         Ok(())
     }
 
@@ -185,6 +223,30 @@ mod tests {
         queue.begin(1, "Office Laser", 10).unwrap();
         assert_eq!(queue.receive(1, 11), Err(Refusal::OverDeclared));
         assert_eq!(queue.state(1), Some(State::Receiving));
+    }
+
+    #[test]
+    fn only_a_few_jobs_go_at_once_and_finished_ones_are_forgotten_in_time() {
+        let mut queue = jobs();
+        for id in 0..MAX_ACTIVE as u32 {
+            queue.begin(id, "Office Laser", 10).unwrap();
+        }
+        assert_eq!(queue.begin(99, "Office Laser", 10), Err(Refusal::Busy));
+        // A finished or cancelled job makes room for the next one.
+        queue.cancel(0).unwrap();
+        queue.begin(99, "Office Laser", 10).unwrap();
+        assert_eq!(queue.state(0), Some(State::Cancelled));
+        // Many jobs one after another: only the last few finished ones are remembered.
+        let mut queue = jobs();
+        for id in 0..100 {
+            queue.begin(id, "Office Laser", 1).unwrap();
+            queue.receive(id, 1).unwrap();
+            queue.start_printing(id).unwrap();
+            queue.finish(id, true).unwrap();
+        }
+        assert!(queue.jobs.len() <= MAX_FINISHED);
+        assert_eq!(queue.state(99), Some(State::Done));
+        assert_eq!(queue.state(0), None);
     }
 
     #[test]

@@ -53,11 +53,12 @@ class Identity(private val context: Context) {
 
     /**
      * Whether an unattended viewer may keep working while the phone is locked, so its person can type the passcode in
-     * the viewer. Off by default. The passcode is typed by the person each time and is never stored or logged.
+     * the viewer. The passcode is typed by the person each time and is never stored or logged.
      */
-    // Unlocking from a viewer is part of connecting without asking: always allowed, no setting to choose.
+    // Unlocking from a viewer is part of connecting without asking (no separate switch): on exactly while that is on.
+    // Each session also has to be one that connected without asking (ViewerUnlock.allowed).
     var unlockFromViewer: Boolean
-        get() = true
+        get() = unattended
         set(@Suppress("UNUSED_PARAMETER") value) {}
 
     /** Whether a trusted viewer may hear this phone's microphone (ADR 0057). Off in a fresh install. */

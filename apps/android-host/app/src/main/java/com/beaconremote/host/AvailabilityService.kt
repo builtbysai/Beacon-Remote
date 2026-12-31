@@ -196,13 +196,21 @@ class AvailabilityService : Service() {
                 // The server keeps offering it until this phone takes it.
                 val early = offered?.optString("approval") == "policy" && before && UnattendedAccess.starting(this)
                 val grant = if (early) null else offered
+                val grantId = grant?.optString("id")
+                // A request with a malformed id or token is dropped; the phone stays available.
+                val usable = grant != null && ServerReply.usableGrant(grantId, grant.optString("token"))
                 apply {
                     val trusted = access?.optString("mode") == "trusted" && access.optBoolean("allowControl")
                     if (before && AccessIntents.fence.revision() == accessRevision && identity.unattended && access != null && !trusted) {
                         identity.unattended = false
                         startService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
                     }
-                    if (grant != null && delivery.claim(grant.getString("id"), HostState.sharing)) {
+                    if (grant != null && !usable) {
+                        android.util.Log.w("BeaconHost", "A malformed request from the server was dropped")
+                        // Acknowledged where the id allows it, so it is not offered again, but never answered.
+                        if (ServerReply.usableId(grantId)) delivery.claim(grantId, HostState.sharing)
+                    }
+                    if (grant != null && usable && delivery.claim(grantId, HostState.sharing)) {
                         val policy = grant.optString("approval") == "policy"
                         val helper = grant.optBoolean("viaRelationship")
                         val known = identity.knowsBrowser(grant.optString("viewerKey"))
@@ -229,7 +237,7 @@ class AvailabilityService : Service() {
                 if (reply.optBoolean("alerts")) {
                     thread(name = "alerts") { runCatching { if (active()) Alerts.show(applicationContext, identity, binding) } }
                 }
-                val pause = if (early) 500 else reply.optLong("pollAfterMillis", 0)
+                val pause = ServerReply.pollPause(reply.optLong("pollAfterMillis", 0), early, dropped = grant != null && !usable)
                 if (pause > 0) Thread.sleep(pause)
             } catch (rejected: Api.Rejected) {
                 apply {

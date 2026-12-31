@@ -96,6 +96,12 @@ if (keyPath) {
     throw new Error(
       "a release needs the Windows installer, the Android app and the Linux package",
     );
+  // A signed release carries Beacon Remote's signing certificate: the Windows programs check their own publisher
+  // against the one built in, and a build made without it has nothing to check against.
+  if (!trustDir)
+    throw new Error(
+      "a release needs the signing certificate folder (build with -RequireSigning)",
+    );
 }
 if (androidApk) {
   const name = basename(androidApk);

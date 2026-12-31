@@ -12,7 +12,7 @@ use crate::{
 use serde::Deserialize;
 use std::{
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU64, AtomicU8, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -74,8 +74,10 @@ struct Resume {
     sha256: String,
 }
 
+/// What outlasts one connection of a session: the download kept for a reconnecting viewer, and how many bytes the
+/// session has received in all, so reconnecting does not start the session's limit again.
 #[derive(Default)]
-pub struct DownloadCache(std::sync::Mutex<Option<Outbound>>);
+pub struct DownloadCache(std::sync::Mutex<Option<Outbound>>, Arc<AtomicU64>);
 
 fn retain(authority: &Authority) -> bool {
     authority.session_active.load(Ordering::Acquire)
@@ -96,7 +98,8 @@ fn parse(message: &[u8]) -> Result<Control, ()> {
 pub(crate) struct Receiver {
     folder: std::path::PathBuf,
     current: Option<(u32, Incoming)>,
-    total: u64,
+    /// Bytes received in the whole session, shared with the receivers of its other connections.
+    total: Arc<AtomicU64>,
     // The last subfolder checked for old leftovers, so a folder of many files is not searched for each one.
     swept: std::path::PathBuf,
 }
@@ -113,11 +116,16 @@ pub(crate) enum Reply {
 }
 
 impl Receiver {
+    #[cfg(test)]
     pub(crate) fn new(folder: std::path::PathBuf) -> Self {
+        Self::counting(folder, Arc::default())
+    }
+    /// A receiver whose files count towards `total`, the session's bytes so far.
+    pub(crate) fn counting(folder: std::path::PathBuf, total: Arc<AtomicU64>) -> Self {
         Self {
             folder,
             current: None,
-            total: 0,
+            total,
             swept: std::path::PathBuf::new(),
         }
     }
@@ -160,7 +168,7 @@ impl Receiver {
                 if size > MAX_FILE {
                     return Ok(Reply::Reject(id, Refusal::TooLarge.code()));
                 }
-                if self.total + size > MAX_SESSION {
+                if self.total.load(Ordering::Acquire).saturating_add(size) > MAX_SESSION {
                     return Ok(Reply::Reject(id, Refusal::SessionFull.code()));
                 }
                 let Some(destination) = files::subfolder(&self.folder, &folder) else {
@@ -203,7 +211,7 @@ impl Receiver {
                 let size = incoming.written();
                 match incoming.finish(&sha256) {
                     Ok(name) => {
-                        self.total += size;
+                        self.total.fetch_add(size, Ordering::AcqRel);
                         files::set_status(&format!("Received {name}"));
                         Ok(Reply::Done(id, name))
                     }
@@ -615,7 +623,7 @@ async fn run(
             initialized_files = true;
             if let Some(folder) = files::received_folder() {
                 files::sweep_stale(&folder);
-                receiver = Some(Receiver::new(folder));
+                receiver = Some(Receiver::counting(folder, downloads.1.clone()));
                 if retain_file_parts {
                     if let Some(saved) = downloads.0.lock().map_err(|_| ())?.take() {
                         outbound = saved;
@@ -1036,11 +1044,46 @@ mod tests {
     fn a_session_cannot_receive_more_than_its_total() {
         let dir = folder();
         let mut receiver = Receiver::new(dir.clone());
-        receiver.total = MAX_SESSION - 3;
+        receiver.total.store(MAX_SESSION - 3, Ordering::Release);
         let offer = br#"{"t":"offer","id":1,"name":"a.bin","size":10}"#;
         assert!(matches!(
             receiver.control(offer, false),
             Ok(Reply::Reject(1, "session-full"))
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reconnecting_does_not_start_the_session_total_again() {
+        let dir = folder();
+        let kept = DownloadCache::default();
+        kept.1.store(MAX_SESSION - 15, Ordering::Release);
+        let hash = Sha256::digest(b"0123456789")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let offer = |id: u32, name: &str| {
+            serde_json::json!({"t":"offer","id":id,"name":name,"size":10}).to_string()
+        };
+        // The first connection receives a whole file.
+        let mut first = Receiver::counting(dir.clone(), kept.1.clone());
+        assert!(matches!(
+            first.control(offer(1, "a.bin").as_bytes(), false),
+            Ok(Reply::Accept(1))
+        ));
+        let mut chunk = 1u32.to_be_bytes().to_vec();
+        chunk.extend_from_slice(b"0123456789");
+        first.chunk(&chunk).unwrap();
+        let end = serde_json::json!({"t":"end","id":1,"sha256":hash}).to_string();
+        assert!(matches!(
+            first.control(end.as_bytes(), false),
+            Ok(Reply::Done(1, _))
+        ));
+        // The viewer comes back on a new connection of the same session: what arrived before still counts.
+        let mut second = Receiver::counting(dir.clone(), kept.1.clone());
+        assert!(matches!(
+            second.control(offer(3, "b.bin").as_bytes(), false),
+            Ok(Reply::Reject(3, "session-full"))
         ));
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -13,7 +13,7 @@ no Windows program wrote down a crash, and the server answered 500 without keepi
 - **One table, one row per kind of failure** (`error_reports`): which part, which build, what failed, where in the
   program, how often, first and last time. Kept 30 days after it last happened, at most 2000 kinds.
 - **No account, computer or address in it.** A report names a place in our own code. Senders take out email addresses,
-  the names in folder paths and the secret part of page addresses; the server does it again, with ids, addresses and long
+  the names in folder paths, whole drive and network-share paths in a message, and the secret part of page addresses; the server does it again, with ids, addresses and long
   values. The server's own failures leave out the message, which can quote what somebody typed.
 - **Website:** errors nothing caught, and a failure while drawing the page, which now shows a page with Reload instead of
   nothing. At most five per page load. A lost network or a refusal the person was told about is not an error.
