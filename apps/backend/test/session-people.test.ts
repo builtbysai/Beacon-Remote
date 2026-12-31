@@ -243,10 +243,12 @@ test(
       );
     } finally {
       for (const socket of sockets) socket.terminate();
+      // The server's own handlers for those sockets write to the same rows: close it before deleting them,
+      // or the cleanup and a handler can deadlock.
+      await app.close();
       await pool.query("DELETE FROM accounts WHERE id=ANY($1::uuid[])", [
         names.map((name) => people[name].id),
       ]);
-      await app.close();
       await pool.end();
     }
   },
