@@ -1014,8 +1014,10 @@ export async function registerSessions(
         "SELECT name FROM machines WHERE id=$1 AND account_id=$2 AND revoked_at IS NULL FOR UPDATE",
         [path.data.id, account],
       );
+      // Only a confirmed, non-guest account can be granted access: an unconfirmed address may have
+      // been pre-registered by someone else, and the grant would survive the real owner confirming it.
       const helper = await client.query<{ id: string }>(
-        "SELECT id FROM accounts WHERE lower(email)=lower($1) AND id<>$2",
+        "SELECT id FROM accounts WHERE lower(email)=lower($1) AND id<>$2 AND email_verified AND guest_expires_at IS NULL",
         [body.data.email, account],
       );
       if (!machine.rowCount || !helper.rowCount) {
