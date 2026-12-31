@@ -17,6 +17,7 @@ import { askedFrom } from "./asked-from.js";
 import type { Config } from "./config.js";
 import type { Google, GoogleIdentity } from "./google.js";
 import type { Mailer } from "./mail.js";
+import { withAddressLock } from "./address-lock.js";
 import { NO_PASSWORD } from "./passwords.js";
 
 const LINK_MINUTES = 15;
@@ -189,30 +190,32 @@ export function registerSignInMethods(
       return reply.code(400).send({ error: "Invalid request" });
     const email = parsed.data.email.toLowerCase();
     try {
-      const wanted = await pool.query<{ known: boolean; recent: boolean }>(
-        `SELECT EXISTS (SELECT 1 FROM accounts WHERE email=$1 AND guest_expires_at IS NULL) AS known,
-                EXISTS (SELECT 1 FROM signin_links WHERE email=$1 AND created_at>now()-make_interval(secs=>$2)) AS recent`,
-        [email, LINK_GAP_SECONDS],
-      );
-      const { known, recent } = wanted.rows[0]!;
-      // The answer is the same whether or not the address has an account.
-      if (!recent && (known || (signup.open && (await signup.room())))) {
-        const raw = secret();
-        await pool.query("DELETE FROM signin_links WHERE expires_at<now()");
-        await pool.query(
-          "INSERT INTO signin_links(token_hash,email,expires_at) VALUES ($1,$2,now()+make_interval(mins=>$3))",
-          [digest(raw), email, LINK_MINUTES],
+      await withAddressLock(pool, "signin-link", email, async (client) => {
+        const wanted = await client.query<{ known: boolean; recent: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM accounts WHERE email=$1 AND guest_expires_at IS NULL) AS known,
+                  EXISTS (SELECT 1 FROM signin_links WHERE email=$1 AND created_at>now()-make_interval(secs=>$2)) AS recent`,
+          [email, LINK_GAP_SECONDS],
         );
-        await mailer.send({
-          to: email,
-          ...requestedMail("signin", {
+        const { known, recent } = wanted.rows[0]!;
+        // The answer is the same whether or not the address has an account.
+        if (!recent && (known || (signup.open && (await signup.room())))) {
+          const raw = secret();
+          await client.query("DELETE FROM signin_links WHERE expires_at<now()");
+          await client.query(
+            "INSERT INTO signin_links(token_hash,email,expires_at) VALUES ($1,$2,now()+make_interval(mins=>$3))",
+            [digest(raw), email, LINK_MINUTES],
+          );
+          await mailer.send({
             to: email,
-            url: `${config.WEB_ORIGIN}/#login=${raw}`,
-            minutes: LINK_MINUTES,
-            from: askedFrom(request),
-          }),
-        });
-      }
+            ...requestedMail("signin", {
+              to: email,
+              url: `${config.WEB_ORIGIN}/#login=${raw}`,
+              minutes: LINK_MINUTES,
+              from: askedFrom(request),
+            }),
+          });
+        }
+      });
     } catch {
       return reply.code(503).send({ error: "We could not send the email." });
     }
