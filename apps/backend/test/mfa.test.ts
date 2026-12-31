@@ -171,23 +171,59 @@ test(
         401,
       );
 
-      // A recovery code works once.
-      assert.equal(
-        (await post("/api/login/mfa", { challenge: token, code: recovery[0]! }))
-          .statusCode,
-        200,
-      );
+      // A challenge carries one sign-in: after it, not even a recovery code opens another session with it.
       assert.equal(
         (await post("/api/login/mfa", { challenge: token, code: recovery[0]! }))
           .statusCode,
         401,
       );
+      const challengeAgain = async () =>
+        (await post("/api/login", { email, password })).json()
+          .challenge as string;
+
+      // A recovery code works once.
+      const second = await challengeAgain();
+      assert.equal(
+        (
+          await post("/api/login/mfa", {
+            challenge: second,
+            code: recovery[0]!,
+          })
+        ).statusCode,
+        200,
+      );
+      assert.equal(
+        (
+          await post("/api/login/mfa", {
+            challenge: await challengeAgain(),
+            code: recovery[0]!,
+          })
+        ).statusCode,
+        401,
+      );
+      // A challenge made before another sign-in no longer works after it.
+      const stale = await challengeAgain();
+      assert.equal(
+        (
+          await post("/api/login/mfa", {
+            challenge: await challengeAgain(),
+            code: recovery[1]!,
+          })
+        ).statusCode,
+        200,
+      );
+      assert.equal(
+        (await post("/api/login/mfa", { challenge: stale, code: recovery[2]! }))
+          .statusCode,
+        401,
+      );
+      const third = await challengeAgain();
 
       // Repeated wrong codes lock the account's second step, even for a correct code.
       for (let attempt = 0; attempt < 5; attempt++)
-        await post("/api/login/mfa", { challenge: token, code: "654321" });
+        await post("/api/login/mfa", { challenge: third, code: "654321" });
       assert.equal(
-        (await post("/api/login/mfa", { challenge: token, code: recovery[1]! }))
+        (await post("/api/login/mfa", { challenge: third, code: recovery[2]! }))
           .statusCode,
         401,
       );
@@ -210,7 +246,7 @@ test(
         "UPDATE account_mfa SET failures=4 WHERE account_id=$1",
         [id],
       );
-      await post("/api/login/mfa", { challenge: token, code: "654321" });
+      await post("/api/login/mfa", { challenge: third, code: "654321" });
       assert.equal(await warnings("account.signin.code-failed"), 1);
       await unlock();
 
@@ -243,13 +279,13 @@ test(
       // Turning it off needs the password and a code.
       const wrongPassword = await post(
         "/api/mfa/disable",
-        { password: "not-the-password", code: recovery[1]! },
+        { password: "not-the-password", code: recovery[3]! },
         session,
       );
       assert.equal(wrongPassword.statusCode, 401);
       const off = await post(
         "/api/mfa/disable",
-        { password, code: recovery[1]! },
+        { password, code: recovery[3]! },
         session,
       );
       assert.equal(off.statusCode, 200);

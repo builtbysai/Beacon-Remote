@@ -635,7 +635,10 @@ export async function createApp(
       // With two-step sign-in on, the password alone starts nothing: the browser gets a short-lived
       // challenge and must present a code before any session exists.
       if (mfa.available && (await mfa.enabled(account.id)))
-        return { mfaRequired: true, challenge: mfa.challengeFor(account.id) };
+        return {
+          mfaRequired: true,
+          challenge: await mfa.challengeFor(account.id),
+        };
       setSessionCookie(reply, await startSession(account.id, request));
       return { ok: true };
     },
