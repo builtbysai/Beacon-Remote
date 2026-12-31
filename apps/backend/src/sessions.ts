@@ -557,6 +557,15 @@ export async function registerSessions(
       viewerKey?: string;
     },
   ): Promise<{ session: Session; replaced: string[] } | "busy"> {
+    // A browser removed on the web is never named to the computer again, even if it kept its key:
+    // the computer then treats it as a browser it does not know and asks.
+    if (input.viewerKey) {
+      const removed = await client.query(
+        "SELECT 1 FROM viewer_browsers WHERE account_id=$1 AND viewer_key=$2 AND removed_at IS NOT NULL",
+        [input.account, input.viewerKey],
+      );
+      if (removed.rowCount) input = { ...input, viewerKey: undefined };
+    }
     await client.query(
       `UPDATE view_sessions s SET status='ended' WHERE machine_id=$1 AND NOT ${liveDuration("s")} AND status IN ('requested','connecting','active')`,
       [input.machineId],

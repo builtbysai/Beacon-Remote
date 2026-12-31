@@ -575,6 +575,11 @@ export async function createApp(
         await client.query("DELETE FROM browser_sessions WHERE account_id=$1", [
           accountId,
         ]);
+        // Any other recovery link for this account stops working: an older or leaked one must not undo this reset.
+        await client.query(
+          "UPDATE account_recoveries SET claimed_at=now() WHERE account_id=$1 AND claimed_at IS NULL",
+          [accountId],
+        );
         await client.query("COMMIT");
         void tell(accountId, "password-changed", [], request);
         return { ok: true };
