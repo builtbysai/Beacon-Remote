@@ -174,7 +174,10 @@ class ShareSession(
     fun setPaused(value: Boolean) {
         post {
             paused = value
-            if (value) control?.release()
+            if (value) {
+                control?.release()
+                control?.dropQueued()
+            }
             refreshVideo()
             refreshPermissionOptions()
             socket?.send(JSONObject().put("type", "paused").put("paused", value).toString())
@@ -195,7 +198,7 @@ class ShareSession(
 
     private fun availablePermissions(generation: Long): Set<LivePermission> {
         if (permissionsVersion != 1 || onPermissionPrompt == null || !canShare(generation) || !localActionsAllowed()) return emptySet()
-        if (!deviceUnlocked()) return emptySet()
+        if (!holderPastLock()) return emptySet()
         return buildSet {
             if (!filesAllowed && files?.isOpen() == true && !permissions.allowed(generation, LivePermission.FILES)) add(LivePermission.FILES)
             if (files?.isOpen() == true && !permissions.allowed(generation, LivePermission.RECORDING)) add(LivePermission.RECORDING)
@@ -207,9 +210,18 @@ class ShareSession(
         }
     }
 
+    /** Whether a viewer in this session may see and use the lock screen. */
+    private fun viewerMayUnlock(): Boolean = ViewerUnlock.allowed(unattended, Identity(context).unlockFromViewer)
+
+    /** What a viewer was already allowed carries on while the phone is unlocked, or locked when it may unlock it. */
     private fun deviceUnlocked(): Boolean =
-        Identity(context).unlockFromViewer ||
-            context.getSystemService(KeyguardManager::class.java).let { !it.isDeviceLocked && !it.isKeyguardLocked }
+        context.getSystemService(KeyguardManager::class.java).let {
+            ViewerUnlock.reachable(viewerMayUnlock(), it.isKeyguardLocked, it.isDeviceLocked)
+        }
+
+    /** The person holding the phone is asked a question only past its lock. */
+    private fun holderPastLock(): Boolean =
+        context.getSystemService(KeyguardManager::class.java).let { ViewerUnlock.mayAskHolder(it.isKeyguardLocked, it.isDeviceLocked) }
 
     private fun refreshPermissionOptions() {
         val available = availablePermissions(viewer.generation)
@@ -309,8 +321,9 @@ class ShareSession(
             lastReconnectAttempt = SystemClock.elapsedRealtime()
             // Stop sending and release input now; the capture keeps its place but the lease is not fresh.
             viewer.detach()
-            closePeer()
             control?.release()
+            control?.dropQueued()
+            closePeer()
             Log.i(TAG, "Connection lost; waiting up to ${RECONNECT_WINDOW / 1000} s for the network")
             return
         }
@@ -801,7 +814,7 @@ class ShareSession(
         }, mayTouch = {
             // Let in by hand, they stay out of this app's screens; the owner's own trusted access already has them.
             !permissions.asking && (unattended || !BeaconApp.ownScreenInFront)
-        }, offerFile = { uri -> files?.sendFile(uri) { reason -> if (reason.isNotEmpty()) Log.i("BeaconHost", "Copied file not offered: $reason") } }, onTalk = ::setTalk) { active -> post { if (viewer.owns(generation)) onControl(active) } }.also { it.start() }
+        }, offerFile = { uri -> files?.sendFile(uri) { reason -> if (reason.isNotEmpty()) Log.i("BeaconHost", "Copied file not offered: $reason") } }, onTalk = ::setTalk, mayUnlock = { viewerMayUnlock() }) { active -> post { if (viewer.owns(generation)) onControl(active) } }.also { it.start() }
     }
 
     private fun localActionsAllowed(): Boolean = Identity(context).let { identity ->
