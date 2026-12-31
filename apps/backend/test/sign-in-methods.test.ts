@@ -172,9 +172,13 @@ test(
       });
     const link = (mail: Mail | undefined) =>
       /#login=([A-Za-z0-9_-]{43})/.exec(mail!.text)![1]!;
+    // The newest link sent to that address: an account notice sent in the background may land after it.
     const byLink = async (email: string) => {
       assert.equal((await post("auth/link", { email })).statusCode, 202);
-      return post("auth/link/use", { token: link(sent.at(-1)) });
+      const mail = [...sent]
+        .reverse()
+        .find((one) => one.to === email && /#login=/.test(one.text));
+      return post("auth/link/use", { token: link(mail) });
     };
     const viaGoogle = async (who: object, session = "", connect = false) => {
       const start = await post(
