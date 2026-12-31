@@ -398,6 +398,16 @@ enum Visit {
     Failed,
 }
 
+/// The relay servers the server offered for a copy, kept only when this computer takes connections from beyond its own
+/// network. The session program keeps the same rule from the order's `homeOnly`.
+fn relay_servers(offered: Vec<Value>, home_only: bool) -> Vec<Value> {
+    if home_only {
+        Vec::new()
+    } else {
+        offered
+    }
+}
+
 /// Where this side is in its conversation with the other.
 struct Talk {
     visit: String,
@@ -725,6 +735,7 @@ impl Here {
             "link": saved.order.link, "sends": saved.order.sends, "otherKey": saved.order.other_key,
             "sessionKey": identity::secret_text(&session_key), "delegationEnd": end, "delegation": delegation,
             "path": saved.order.path, "mark": saved.mark, "finished": saved.finished, "discard": discard,
+            "homeOnly": crate::home_only(),
         }))
     }
 
@@ -775,7 +786,8 @@ impl Here {
             }
         });
         talk.of = met.visit;
-        let mut hear = Some(json!({"messages": met.messages, "iceServers": met.ice_servers}));
+        let servers = relay_servers(met.ice_servers, crate::home_only());
+        let mut hear = Some(json!({"messages": met.messages, "iceServers": servers}));
         talk.heard = met.messages.len();
         let mut next_visit = Instant::now();
         let mut stopping = false;
@@ -896,6 +908,17 @@ impl Here {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_on_a_computer_kept_to_its_own_network_gets_no_relay() {
+        let offered = || {
+            vec![
+                json!({"urls": ["turn:relay.example.test:3478"], "username": "u", "credential": "c"}),
+            ]
+        };
+        assert!(relay_servers(offered(), true).is_empty());
+        assert_eq!(relay_servers(offered(), false), offered());
+    }
 
     #[test]
     fn two_that_were_cut_off_find_each_other_again() {

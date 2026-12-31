@@ -26,7 +26,8 @@ page closes, and without the server nobody can reach anything.
 3. Each computer checks that this browser may do so right now, that the file or folder lies inside what it shares, and that **"Copies between my
    devices" is on**. That is a setting at the computer, off by default. Then it writes the order down for itself, protected like its other secrets.
 4. Both report the number to the server, which only introduces them: same account, both there, neither removed. It passes offer and answer, and lends
-   the relay within today's limits. The page says when a copy goes over the relay.
+   the relay within today's limits. The page says when a copy goes over the relay. A computer that takes connections from its own network only
+   ([0109](0109-own-network-only.md)) uses no relay and only private addresses for a copy too.
 5. The bytes go with the present file messages: parts, carrying on after a cut, SHA-256 at the end, no overwriting, no rubbish. The phone may close.
 6. The receiving computer says how it ended. The bell and the phone get "Copy finished" or "Copy stopped", without the file's name.
 

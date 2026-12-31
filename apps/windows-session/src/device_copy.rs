@@ -73,6 +73,32 @@ pub struct Order {
     /// It was stopped while no attempt was going: only take away what arrived.
     #[serde(default)]
     discard: bool,
+    /// This computer takes connections from its own network only (ADR 0109): no relay, private addresses only.
+    #[serde(default)]
+    home_only: bool,
+}
+
+/// The relay servers an attempt may use: none at all on a computer that keeps to its own network.
+fn usable_servers(servers: Vec<IceServer>, home_only: bool) -> Vec<IceServer> {
+    if home_only {
+        Vec::new()
+    } else {
+        servers
+    }
+}
+
+/// The other computer's offer or answer, without the addresses this computer's rule refuses.
+fn usable_sdp(sdp: String, home_only: bool) -> String {
+    if home_only {
+        beacon_remote_session::home::answer(&sdp)
+    } else {
+        sdp
+    }
+}
+
+/// Whether this computer's rule lets the attempt try the other computer's `candidate`.
+fn usable_candidate(candidate: &str, home_only: bool) -> bool {
+    !home_only || beacon_remote_session::home::allows(candidate)
 }
 
 /// From the app, one a line.
@@ -340,6 +366,7 @@ async fn connect(
     let mut early = Vec::new();
     let mut agreed = false;
     let until = tokio::time::Instant::now() + MEETING;
+    let home_only = order.home_only;
     let make = |servers: Vec<IceServer>| {
         let handler = Handler {
             roads: roads.clone(),
@@ -349,9 +376,15 @@ async fn connect(
         };
         async move {
             validate_ice_servers(&order.link, "all", &servers)?;
+            let sockets = if home_only {
+                beacon_remote_session::home::sockets()
+                    .ok_or("This computer is on no network of its own")?
+            } else {
+                vec!["0.0.0.0:0".to_owned()]
+            };
             let config = RTCConfigurationBuilder::new()
                 .with_ice_servers(
-                    servers
+                    usable_servers(servers, home_only)
                         .into_iter()
                         .map(|server| RTCIceServer {
                             urls: server.urls,
@@ -370,7 +403,7 @@ async fn connect(
                         .with_multicast_dns_mode(MulticastDnsMode::Disabled)
                         .build(),
                 )
-                .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
+                .with_udp_addrs(sockets)
                 .build()
                 .await?;
             Ok::<Arc<dyn PeerConnection>, Error>(Arc::new(peer))
@@ -417,7 +450,7 @@ async fn connect(
                     }
                     break 'meeting Err(Stop::Ended("stopped"));
                 }
-                if !next.ice_servers.is_empty() { servers = next.ice_servers; }
+                if !next.ice_servers.is_empty() { servers = usable_servers(next.ice_servers, home_only); }
                 for text in next.messages {
                     match serde_json::from_str::<Greeting>(&text)? {
                         Greeting::Hello { nonce: theirs } if order.sends && peer.is_none() => {
@@ -442,6 +475,7 @@ async fn connect(
                                 break 'meeting Err(refused(&link, &proof, now));
                             }
                             let made = make(std::mem::take(&mut servers)).await?;
+                            let sdp = usable_sdp(sdp, home_only);
                             made.set_remote_description(RTCSessionDescription::offer(sdp)?).await?;
                             made.set_local_description(made.create_answer(None).await?).await?;
                             let sdp = made.local_description().await.ok_or("No answer")?.sdp;
@@ -457,12 +491,14 @@ async fn connect(
                             if link.check(&proof, &sdp, &nonce, now).is_err() {
                                 break 'meeting Err(refused(&link, &proof, now));
                             }
+                            let sdp = usable_sdp(sdp, home_only);
                             peer.as_ref().ok_or("Too early")?
                                 .set_remote_description(RTCSessionDescription::answer(sdp)?).await?;
                             agreed = true;
                         }
                         Greeting::Ice { mut candidate } if agreed => {
                             let Some(peer) = peer.clone() else { continue };
+                            if !usable_candidate(&candidate.candidate, home_only) { continue; }
                             if roads.waits(&candidate.candidate) {
                                 candidate.candidate = roads.theirs(&candidate.candidate).0;
                                 let roads = roads.clone();
@@ -1067,8 +1103,44 @@ mod tests {
             mark: None,
             finished: None,
             discard: false,
+            home_only: false,
         }
     }
+    #[test]
+    fn a_computer_on_its_own_network_only_uses_no_relay_and_no_public_address() {
+        let mut json = serde_json::json!({
+            "link": LINK, "sends": false, "otherKey": "k", "sessionKey": "s", "delegationEnd": 1,
+            "delegation": "d", "path": "x", "mark": null, "finished": null,
+        });
+        let plain: Order = serde_json::from_value(json.clone()).unwrap();
+        assert!(!plain.home_only);
+        json["homeOnly"] = true.into();
+        let order: Order = serde_json::from_value(json).unwrap();
+        assert!(order.home_only);
+        let relay = || {
+            vec![IceServer {
+                urls: vec!["turn:relay.example.test:3478".into()],
+                username: Some("1:beacon-remote:x".into()),
+                credential: Some("c".into()),
+            }]
+        };
+        assert!(usable_servers(relay(), order.home_only).is_empty());
+        assert_eq!(usable_servers(relay(), plain.home_only).len(), 1);
+        let public = "candidate:1 1 udp 2130706431 203.0.113.9 50000 typ host";
+        let relayed =
+            "candidate:2 1 udp 16777215 198.51.100.4 3478 typ relay raddr 0.0.0.0 rport 0";
+        let private = "candidate:3 1 udp 2130706431 192.168.1.20 50000 typ host";
+        assert!(!usable_candidate(public, true));
+        assert!(!usable_candidate(relayed, true));
+        assert!(usable_candidate(private, true));
+        assert!(usable_candidate(relayed, false));
+        let sdp = format!("v=0\r\na={public}\r\na={relayed}\r\na={private}\r\n");
+        let kept = usable_sdp(sdp.clone(), true);
+        assert!(kept.contains("192.168.1.20") && !kept.contains("203.0.113.9"));
+        assert!(!kept.contains("198.51.100.4"));
+        assert_eq!(usable_sdp(sdp.clone(), false), sdp);
+    }
+
     fn folder() -> PathBuf {
         let path = std::env::temp_dir().join(format!("beacon-copy-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap();
