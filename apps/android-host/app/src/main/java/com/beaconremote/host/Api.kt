@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -53,6 +54,9 @@ object Api {
             .build()
     private val json = "application/json".toMediaType()
 
+    /** A reply's text, at most [ServerReply.MAX_BYTES]: a longer one fails like a lost network. */
+    private fun replyText(response: Response): String = response.body?.let { ServerReply.text(it.byteStream()) } ?: "{}"
+
     /** This run of the app. The server learns from a new one that the app was started again (ADR 0086). */
     private val run: String = UUID.randomUUID().toString()
 
@@ -84,7 +88,7 @@ object Api {
         val request = Request.Builder().url("$server/api/agent/enroll").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw PairingFailed("Code not accepted. Get a new one.")
-            return JSONObject(response.body?.string() ?: "{}").getString("machineId")
+            return JSONObject(replyText(response)).getString("machineId")
         }
     }
 
@@ -96,7 +100,7 @@ object Api {
         val request = Request.Builder().url("$server/api/device-pairing/start").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw PairingFailed("No code right now. Try again in a minute.")
-            val answer = JSONObject(response.body?.string() ?: "{}")
+            val answer = JSONObject(replyText(response))
             return DevicePairing(answer.getString("userCode"), answer.getString("pollToken"), answer.optInt("expiresInSeconds", 600))
         }
     }
@@ -107,7 +111,7 @@ object Api {
         val request = Request.Builder().url("$server/api/device-pairing/poll").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
-            val answer = JSONObject(response.body?.string() ?: "{}")
+            val answer = JSONObject(replyText(response))
             return when (answer.optString("status")) {
                 "approved" -> answer.getString("machineId")
                 "expired" -> throw PairingFailed("That code expired. Ask for a new one.")
@@ -155,7 +159,7 @@ object Api {
             call.execute().use { response ->
                 if (response.code == 401 || response.code == 409) throw Rejected()
                 if (!response.isSuccessful) throw java.io.IOException("Presence failed (${response.code})")
-                return JSONObject(response.body?.string() ?: "{}")
+                return JSONObject(replyText(response))
             }
         } finally {
             if (presence === call) presence = null
@@ -225,7 +229,7 @@ object Api {
         val request = Request.Builder().url("${expected.server}/api/agent/alerts").post(body.toString().toRequestBody(json)).build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("Alerts failed (${response.code})")
-            val answer = JSONObject(response.body?.string() ?: "{}")
+            val answer = JSONObject(replyText(response))
             val open = answer.optJSONArray("prompts") ?: JSONArray()
             val prompts = (0 until minOf(open.length(), 10)).map { index ->
                 val one = open.getJSONObject(index)

@@ -10,8 +10,9 @@ object UnattendedAccess {
     fun ready(context: Context): Boolean = Build.VERSION.SDK_INT >= 30 &&
         ControlService.enabled(context) && ControlService.instance != null &&
         SharingNotifications.ready(context) &&
-        (Identity(context).unlockFromViewer ||
-            context.getSystemService(KeyguardManager::class.java).let { !it.isDeviceLocked && !it.isKeyguardLocked })
+        context.getSystemService(KeyguardManager::class.java).let {
+            ViewerUnlock.reachable(Identity(context).unlockFromViewer, it.isKeyguardLocked, it.isDeviceLocked)
+        }
 
     /**
      * Just after this app started (an update, a crash), Android has not yet connected the control service it lists as

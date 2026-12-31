@@ -39,12 +39,13 @@ class FileReceiver(
     private val begun: () -> Boolean = { true },
     /** Outlives this connection, not the session. */
     private val kept: KeptPart<Incoming> = KeptPart { it.delete(context) },
+    /** What may wait for the file thread, and what this session has received; also outlives this connection. */
+    private val budget: FileBudget = FileBudget(),
 ) : DataChannel.Observer {
     @Volatile var lastActivity: Long = 0L
         private set
     private val io = Executors.newSingleThreadExecutor()
     private var current: Incoming? = null
-    private var total = 0L
     private var received = 0
     // The phone's own offers use even ids. `abortRequested` is set from the channel thread so a viewer cancel reaches a stream in progress.
     @Volatile private var outgoing: Outgoing? = null
@@ -131,12 +132,31 @@ class FileReceiver(
     }
 
     override fun onMessage(buffer: DataChannel.Buffer) {
-        // The buffer is only valid during this call, so copy before the work moves to the file thread.
-        val bytes = ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }
         val binary = buffer.binary
+        val size = buffer.data.remaining()
+        // Checked here, before anything is copied: file pieces only with file permission, nothing oversized, and no more
+        // waiting for the file thread than the budget allows.
+        if (!FileBudget.admits(binary, size, permitted())) return
+        if (!budget.queue(size)) {
+            Log.w(TAG, "A files channel message was dropped: too much is waiting to be written")
+            return
+        }
+        // The buffer is only valid during this call, so copy before the work moves to the file thread.
+        val bytes = ByteArray(size).also { buffer.data.get(it) }
         // A viewer cancel must reach a stream already running on the file thread, so it is noted here, not queued.
         if (!binary) noteOutgoingReply(bytes)
-        post { if (binary) chunk(bytes) else control(bytes) }
+        try {
+            io.execute {
+                try {
+                    runCatching { if (binary) chunk(bytes) else control(bytes) }
+                        .onFailure { Log.w(TAG, "File transfer step failed", it); CrashReports.note(context, it) }
+                } finally {
+                    budget.dequeued(size)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            budget.dequeued(size)
+        }
     }
 
     private fun noteOutgoingReply(bytes: ByteArray) {
@@ -295,7 +315,7 @@ class FileReceiver(
         if (!allowed()) return refuse(id, "paused")
         if (current != null) return refuse(id, "busy")
         if (size < 0 || size > MAX_FILE) return refuse(id, "too-large")
-        if (total + size > MAX_SESSION) return refuse(id, "session-full")
+        if (!budget.fits(size)) return refuse(id, "session-full")
         val name = safeName(proposed) ?: return refuse(id, "name")
         kept.take(name, size, fresh)?.let { part ->
             part.id = id
@@ -307,7 +327,7 @@ class FileReceiver(
         }
         // Said before anything is sent, not after most of it has arrived.
         val free = runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull()
-        if (free != null && free < size) return refuse(id, "full")
+        if (!FileBudget.roomFor(free, size)) return refuse(id, "full")
         val values =
             ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -355,7 +375,7 @@ class FileReceiver(
             context.contentResolver.update(incoming.uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         }.onFailure { return fail(incoming, "write") }
         current = null
-        total += incoming.size
+        budget.saved(incoming.size)
         HostState.status = "Received ${incoming.name}"
         received++
         runCatching { Alerts.received(context, incoming.name, received) }

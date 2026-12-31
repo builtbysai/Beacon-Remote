@@ -23,6 +23,8 @@ class RemoteControl(
     private val offerFile: (android.net.Uri) -> Unit = {},
     /** Opens or closes the viewer's voice on the phone's speaker; returns what happened: on, off, locked or disabled. */
     private val onTalk: (Boolean) -> String = { "disabled" },
+    /** Yes only while this session may see and use the lock screen (ADR 0055): connected without asking, owner's setting on. */
+    private val mayUnlock: () -> Boolean = { false },
     private val onState: (Boolean) -> Unit,
 ) : DataChannel.Observer {
     private var talking = false
@@ -51,6 +53,8 @@ class RemoteControl(
     @Volatile private var open = false
     // Passcode keys are pressed one at a time on their own thread, because finding the PIN screen can take a moment.
     private val lockKeys = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // What waits there runs only if it is still allowed when its turn comes (a Pause in between drops it).
+    private val lockWork = GatedWork(lockKeys, { open && allowed() }, MAX_QUEUED_WORK)
     // While the viewer shows its stand-in for the PIN screen, the screen's layout is sent about once a second.
     private var lockView: java.util.concurrent.ScheduledExecutorService? = null
     private var lastSwipe = 0L
@@ -62,6 +66,8 @@ class RemoteControl(
         lockView = java.util.concurrent.Executors.newSingleThreadScheduledExecutor().also { scheduler ->
             scheduler.scheduleWithFixedDelay({
                 runCatching {
+                    // Nothing is read or swiped while sharing is paused, unlocking is not allowed, or the person is asked something.
+                    if (!open || !allowed() || !mayUnlock() || !mayTouch()) return@runCatching
                     val service = ControlService.instance ?: return@runCatching
                     val snapshot = service.lockScreenSnapshot()
                     if (open) sendJson(snapshot)
@@ -94,9 +100,12 @@ class RemoteControl(
         stopClipboardListener = ControlService.instance?.listenForClipboard { onClipboardChanged() }
     }
 
-    /** If the phone's clipboard holds an image, sends it in paced pieces after the text reply. Runs off the input thread. */
-    /** Answers a viewer's copy request. Runs off the input thread, because reading may need a moment on screen. */
-    private fun answerClipboardRead(service: ControlService, mode: String) {
+    /**
+     * Answers a viewer's copy request. Runs off the input thread, because reading may need a moment on screen. Nothing
+     * goes back once [stillAllowed] says no (paused, ended) after the read.
+     */
+    private fun answerClipboardRead(service: ControlService, stillAllowed: () -> Boolean) {
+        val mode = clipboardMode()
         var text: String? = null
         var html: String? = null
         var image: Pair<String, ByteArray>? = null
@@ -128,17 +137,18 @@ class RemoteControl(
                     .put("truncated", readText.length > MAX_CLIPBOARD_CHARS).put("unavailable", false)
                     .also { out -> html?.takeIf { it.length <= MAX_CLIPBOARD_HTML }?.let { out.put("html", it) } }
             }
+        if (!stillAllowed()) return
         sendJson(reply)
-        image?.let { (mime, bytes) -> streamClipboardImage(mime, bytes) }
-        file?.let { offerFile(it) }
+        image?.let { (mime, bytes) -> streamClipboardImage(mime, bytes, stillAllowed) }
+        file?.let { if (stillAllowed()) offerFile(it) }
     }
 
     /** Sends an image in paced pieces after the text reply. */
-    private fun streamClipboardImage(mime: String, bytes: ByteArray) {
+    private fun streamClipboardImage(mime: String, bytes: ByteArray, stillAllowed: () -> Boolean) {
         val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
         sendJson(JSONObject().put("type", "clipboard_image_start").put("mime", mime).put("size", bytes.size))
         var at = 0
-        while (at < encoded.length && open) {
+        while (at < encoded.length && open && stillAllowed()) {
             val end = minOf(encoded.length, at + 1000)
             sendJson(JSONObject().put("type", "clipboard_image").put("text", encoded.substring(at, end)).put("more", end < encoded.length))
             at = end
@@ -282,6 +292,7 @@ class RemoteControl(
         talking = false
         Chat.send = null
         runCatching { ControlService.instance?.clearClipboardImages() }
+        lockWork.invalidate()
         runCatching { lockKeys.shutdownNow() }
         lockScreenView(false)
         runCatching { stopClipboardListener?.invoke() }
@@ -289,6 +300,24 @@ class RemoteControl(
         runCatching { channel.unregisterObserver() }
         runCatching { channel.close() }
         onState(false)
+    }
+
+    /** Sharing was paused or the viewer was lost: work the viewer queued earlier is dropped, not run later. */
+    fun dropQueued() {
+        lockWork.invalidate()
+    }
+
+    /** A step on the lock screen, run in turn on its own thread only while it is still allowed. Only the outcome goes back. */
+    private fun unlockStep(step: () -> String) {
+        if (!mayUnlock()) {
+            runCatching { sendJson(JSONObject().put("type", "unlock").put("state", "off")) }
+            return
+        }
+        lockWork.submit { stillAllowed ->
+            if (!mayUnlock() || !mayTouch()) return@submit
+            val state = runCatching { step() }.getOrDefault("error")
+            if (stillAllowed()) sendJson(JSONObject().put("type", "unlock").put("state", state))
+        }
     }
 
     private fun fail(reason: String) {
@@ -301,6 +330,7 @@ class RemoteControl(
         val touches = touches(
             input.optString("type"), input.optBoolean("down"), input.optString("button"),
             input.optInt("scanCode").takeIf { input.optBoolean("extended") }, input.optBoolean("paste"),
+            input.optBoolean("on"),
         )
         if (touches && !mayTouch()) {
             // Said, now and then, so that a press that does nothing is not taken for a broken one.
@@ -347,10 +377,7 @@ class RemoteControl(
             "key" -> key(service, input.getInt("scanCode"), input.getBoolean("extended"), input.getBoolean("down"))
             "type_text" -> service.type(input.getString("text"))
             "nav" -> service.system(input.getString("action"))
-            "clipboard_read" -> {
-                val mode = clipboardMode()
-                runCatching { lockKeys.execute { runCatching { answerClipboardRead(service, mode) } } }
-            }
+            "clipboard_read" -> lockWork.submit { stillAllowed -> answerClipboardRead(service, stillAllowed) }
             "clipboard_write" -> {
                 // The viewer sends its clipboard in small pieces (the channel carries 2 KB at most). Off ignores it.
                 if (clipboardMode() == "off") {
@@ -400,22 +427,27 @@ class RemoteControl(
             }
             // A viewer that knows about the clipboard says so; older viewers never hear about it.
             "clipboard_hello" -> announceClipboard()
-            "unlock_view" -> lockScreenView(input.optBoolean("on"))
+            "unlock_view" -> {
+                val on = input.optBoolean("on")
+                // This session may not use the lock screen: the viewer hears "off", as the phone's own check would say.
+                if (on && !mayUnlock()) runCatching { sendJson(JSONObject().put("type", "lockscreen").put("state", "off")) }
+                lockScreenView(on && mayUnlock())
+            }
             "talk" -> setTalk(input.optBoolean("on"))
             "unlock_pattern" -> {
                 val list = input.optJSONArray("cells")
                 val cells = if (list == null || list.length() > 9) null else (0 until list.length()).map { list.optInt(it, -1) }
-                if (cells != null) runCatching { lockKeys.execute { sendJson(JSONObject().put("type", "unlock").put("state", runCatching { service.drawLockPattern(cells) }.getOrDefault("error"))) } }
+                if (cells != null) unlockStep { service.drawLockPattern(cells) }
             }
             "unlock_password" -> {
                 val text = input.optString("text")
-                if (text.isNotEmpty() && text.length <= 64) runCatching { lockKeys.execute { sendJson(JSONObject().put("type", "unlock").put("state", runCatching { service.enterLockPassword(text) }.getOrDefault("error"))) } }
+                if (text.isNotEmpty() && text.length <= 64) unlockStep { service.enterLockPassword(text) }
             }
             "unlock_key" -> {
                 val key = input.getString("key")
                 if (key.length == 1 && key[0] in '0'..'9' || key == "delete" || key == "enter") {
                     // Nothing here logs or keeps the key. Only the outcome goes back, so the viewer can say what happened.
-                    runCatching { lockKeys.execute { sendJson(JSONObject().put("type", "unlock").put("state", runCatching { service.pressLockKey(key) }.getOrDefault("error"))) } }
+                    unlockStep { service.pressLockKey(key) }
                 }
             }
             "chat" -> {
@@ -485,16 +517,25 @@ class RemoteControl(
     companion object {
         const val TAG = "BeaconHost"
 
-        /** Presses, scrolls and types on the screen. Home, Back and letting go do not: they lead away from a question. */
-        fun touches(type: String, down: Boolean = false, button: String = "", extendedKey: Int? = null, paste: Boolean = false): Boolean =
+        /**
+         * Presses, scrolls and types on the screen, the lock screen's included ([on]: the lock screen view being turned
+         * on, which can swipe). Home, Back and letting go do not: they lead away from a question.
+         */
+        fun touches(
+            type: String, down: Boolean = false, button: String = "", extendedKey: Int? = null, paste: Boolean = false, on: Boolean = false,
+        ): Boolean =
             when (type) {
                 "button" -> down && button == "left"
                 "scroll", "type_text" -> true
                 "key" -> down && extendedKey != 0x47
                 "clipboard_write" -> paste
+                "unlock_key", "unlock_pattern", "unlock_password" -> true
+                "unlock_view" -> on
                 else -> false
             }
         const val MAX_MESSAGE = 2048
+        /** Clipboard reads and lock screen steps waiting their turn at once; more are refused. */
+        const val MAX_QUEUED_WORK = 16
         const val MAX_PER_SECOND = 500
 
         /**

@@ -47,3 +47,11 @@ untouched.
 
 Seen on the emulator (Android's own lock screen): a wrong and a right PIN, a pattern, a wrong and a right password.
 Not tried: a maker's own lock screen, such as Samsung's.
+
+## November 21 and December 31: one setting, unattended sessions only
+
+Since 21 November there is no separate switch: unlocking from the viewer is part of "Connect without asking" and is on
+exactly while that is on. It applies only to a session that connected without asking. A session somebody approved on
+the phone never sees or uses the lock screen, and its pad gets "off". While the phone is locked, no live permission is
+offered in any session, because the person holding a locked phone has not shown they are its owner. Lock screen steps
+and the lock screen view stop while sharing is paused, and steps queued before a Pause are dropped.
