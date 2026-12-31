@@ -18,7 +18,8 @@ channel, not the executables' publisher identity in Windows.
    replayed to roll a host back).
 2. **Install** (only after a confirmation): download the package, check size and SHA-256 against the signed
    manifest, extract only the expected flat files, check each program against the package's own manifest.
-3. **Apply**: the staged copy of the new host waits for the running one to exit, keeps the current files in
+3. **Apply**: the staged copy of the new host waits for the running one to exit (and stops, changing nothing,
+   if it has not exited after 30 seconds), keeps the current files in
    `previous\`, copies the new ones, records the feed sequence in `installed.json`, and starts the updated host. A
    failure puts the old files back. `beacon-remote-host.exe --rollback <install dir>` restores `previous\`.
 

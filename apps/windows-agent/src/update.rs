@@ -263,22 +263,29 @@ fn payload(dir: &Path) -> Vec<String> {
     names
 }
 
+/// Waits up to 30 seconds for the old host to exit. False means it is still running (or could not
+/// be checked), and the install must not be touched.
 #[cfg(windows)]
-fn wait_for_exit(pid: u32) {
+fn wait_for_exit(pid: u32) -> bool {
     use windows_sys::Win32::{
-        Foundation::CloseHandle,
+        Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0},
         System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
     };
     unsafe {
         let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if !handle.is_null() {
-            WaitForSingleObject(handle, 30_000);
-            CloseHandle(handle);
+        if handle.is_null() {
+            // No such process: it has already exited.
+            return GetLastError() == ERROR_INVALID_PARAMETER;
         }
+        let result = WaitForSingleObject(handle, 30_000);
+        CloseHandle(handle);
+        result == WAIT_OBJECT_0
     }
 }
 #[cfg(not(windows))]
-fn wait_for_exit(_pid: u32) {}
+fn wait_for_exit(_pid: u32) -> bool {
+    true
+}
 
 fn copy_retrying(from: &Path, to: &Path) -> io::Result<()> {
     let mut last = None;
@@ -330,7 +337,7 @@ pub fn apply(install: &Path, old_pid: u32, sequence: u64) -> Result<(), Error> {
         .parent()
         .ok_or("Staging directory missing")?
         .to_path_buf();
-    apply_with(&staged, install, old_pid, sequence, true)
+    apply_with(&staged, install, old_pid, sequence, true, wait_for_exit)
 }
 
 fn apply_with(
@@ -339,8 +346,11 @@ fn apply_with(
     old_pid: u32,
     sequence: u64,
     restart: bool,
+    exited: impl FnOnce(u32) -> bool,
 ) -> Result<(), Error> {
-    wait_for_exit(old_pid);
+    if !exited(old_pid) {
+        return Err("The running host did not close, so the update was not applied".into());
+    }
     let previous = install.join("previous");
     let _ = fs::remove_dir_all(&previous);
     fs::create_dir_all(&previous)?;
@@ -540,7 +550,7 @@ mod tests {
         let (install, staged) = (root.join("install"), root.join("staged"));
         package(&install, "aaaaaaaa", "old");
         package(&staged, "bbbbbbbb", "new");
-        apply_with(&staged, &install, 0, 42, false).unwrap();
+        apply_with(&staged, &install, 0, 42, false, |_| true).unwrap();
         assert_eq!(
             fs::read_to_string(install.join("beacon-remote-host.exe")).unwrap(),
             "beacon-remote-host.exe:new"
@@ -560,6 +570,26 @@ mod tests {
         assert_eq!(installed(&install).commit.as_deref(), Some("aaaaaaaa"));
         // With nothing kept there is nothing to roll back to.
         assert!(rollback_files(&root.join("staged")).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_update_leaves_the_install_alone_while_the_old_host_is_still_running() {
+        let root = scratch("still-running");
+        let (install, staged) = (root.join("install"), root.join("staged"));
+        package(&install, "aaaaaaaa", "old");
+        package(&staged, "bbbbbbbb", "new");
+        assert!(apply_with(&staged, &install, 1234, 42, false, |pid| {
+            assert_eq!(pid, 1234);
+            false
+        })
+        .is_err());
+        assert_eq!(
+            fs::read_to_string(install.join("beacon-remote-host.exe")).unwrap(),
+            "beacon-remote-host.exe:old"
+        );
+        assert!(!install.join("previous").exists());
+        assert!(!install.join("installed.json").exists());
         let _ = fs::remove_dir_all(root);
     }
 
