@@ -79,9 +79,11 @@ export function TeamPanel() {
       setNotice("Team access saved.");
     } catch (caught) {
       setError(
-        caught instanceof ApiError && caught.status === 409
-          ? "The team is full. Remove someone first."
-          : "They need a Beacon Remote account first.",
+        caught instanceof ApiError && caught.status === 403
+          ? "Sign out and in again first, then try again."
+          : caught instanceof ApiError && caught.status === 409
+            ? "The team is full. Remove someone first."
+            : "They need a Beacon Remote account first.",
       );
     } finally {
       setBusy(false);
