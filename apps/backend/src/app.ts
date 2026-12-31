@@ -49,6 +49,7 @@ import { registerDeviceRemoval } from "./device-removal.js";
 import { createRemovalSigner, registerRemovalKey } from "./removal-order.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
 import { registerMfa } from "./mfa.js";
+import { createFresh } from "./fresh.js";
 import { countWrongPassword } from "./sign-in-warnings.js";
 import { createMailer, type Mailer } from "./mail.js";
 import { createTell, registerAccountNotices } from "./account-notices.js";
@@ -325,6 +326,7 @@ export async function createApp(
     leaked,
     Boolean(google),
   );
+  const fresh = createFresh(pool);
   const mfa = registerMfa(
     app,
     pool,
@@ -334,8 +336,9 @@ export async function createApp(
     startSession,
     setSessionCookie,
     tell,
+    fresh,
   );
-  const { fresh } = registerSignInMethods(
+  registerSignInMethods(
     app,
     pool,
     config,
@@ -377,6 +380,7 @@ export async function createApp(
     guests,
     tell,
     (machineId) => void push?.wake(machineId),
+    fresh,
   );
   registerPersonAdministrator(
     app,
@@ -437,6 +441,7 @@ export async function createApp(
     sameOrigin,
     sessionRequests.endRelationshipSessions,
     tell,
+    fresh,
   );
 
   registerSupportLinks(

@@ -83,9 +83,11 @@ export function SupportAccess({
       await load();
     } catch (caught) {
       setError(
-        caught instanceof ApiError && caught.status === 409
-          ? "Too many helpers. Remove one first."
-          : "Could not share with that account. Check the email address.",
+        caught instanceof ApiError && caught.status === 403
+          ? "Sign out and in again first, then try again."
+          : caught instanceof ApiError && caught.status === 409
+            ? "Too many helpers. Remove one first."
+            : "Could not share with that account. Check the email address.",
       );
     } finally {
       setBusy(false);

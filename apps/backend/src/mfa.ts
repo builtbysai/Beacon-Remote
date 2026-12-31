@@ -8,6 +8,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
+import type { Fresh } from "./fresh.js";
 import type { Tell } from "./account-notices.js";
 import type { Config } from "./config.js";
 import { NO_PASSWORD, passwordMatches } from "./passwords.js";
@@ -77,6 +78,8 @@ export function registerMfa(
   startSession: (accountId: string, request: FastifyRequest) => Promise<string>,
   setSessionCookie: (reply: FastifyReply, token: string) => void,
   tell: Tell,
+  // Turning two-step sign-in on locks out every other way in, so a session that was merely left open must not do it.
+  fresh: Fresh,
 ) {
   const master = config.SESSION_SECRET;
   const key = master ? keyFor(master, "beacon-remote-mfa") : null;
@@ -208,14 +211,18 @@ export function registerMfa(
     const account = await owner(request);
     if (!account) return reply.code(401).send({ error: "Sign in required" });
     if (!key) return unavailable(reply);
-    if (await enabled(account))
-      return reply.code(409).send({ error: "Two-step sign-in is already on" });
+    if (!(await fresh(request)))
+      return reply.code(403).send({ error: "Sign in again first" });
     const secret = randomBytes(20);
-    await pool.query(
+    // Never replaces a secret that is already on, also when enabling races this request.
+    const started = await pool.query(
       `INSERT INTO account_mfa(account_id,secret) VALUES ($1,$2)
-       ON CONFLICT (account_id) DO UPDATE SET secret=$2,enabled_at=NULL,last_step=NULL,failures=0,locked_until=NULL,recovery='{}'`,
+       ON CONFLICT (account_id) DO UPDATE SET secret=$2,enabled_at=NULL,last_step=NULL,failures=0,locked_until=NULL,recovery='{}'
+       WHERE account_mfa.enabled_at IS NULL`,
       [account, seal(key!, secret)],
     );
+    if (!started.rowCount)
+      return reply.code(409).send({ error: "Two-step sign-in is already on" });
     const email = (
       await pool.query<{ email: string }>(
         "SELECT email FROM accounts WHERE id=$1",
@@ -240,6 +247,8 @@ export function registerMfa(
       .strict()
       .safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "Invalid code" });
+    if (!(await fresh(request)))
+      return reply.code(403).send({ error: "Sign in again first" });
     const pending = await pool.query(
       "SELECT 1 FROM account_mfa WHERE account_id=$1 AND enabled_at IS NULL",
       [account],
@@ -249,10 +258,12 @@ export function registerMfa(
     if (!(await check(account, body.data.code, request)))
       return reply.code(401).send({ error: "That code did not work" });
     const codes = recoveryCodes();
-    await pool.query(
-      "UPDATE account_mfa SET enabled_at=now(),recovery=$2 WHERE account_id=$1",
+    const turnedOn = await pool.query(
+      "UPDATE account_mfa SET enabled_at=now(),recovery=$2 WHERE account_id=$1 AND enabled_at IS NULL",
       [account, codes.map(digest)],
     );
+    if (!turnedOn.rowCount)
+      return reply.code(409).send({ error: "Two-step sign-in is already on" });
     // Other browsers signed in before this must sign in again with the second step.
     await pool.query(
       "DELETE FROM browser_sessions WHERE account_id=$1 AND token_hash<>$2",

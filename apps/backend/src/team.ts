@@ -1,5 +1,6 @@
 // Teams (ADR 0037): the owner names accounts that may help with all of their computers, or one group of them.
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Fresh } from "./fresh.js";
 import type { Tell } from "./account-notices.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -70,6 +71,8 @@ export function registerTeam(
   // Ends sessions that relied on revoked shares now, not at their next renewal.
   endRelationshipSessions: (relationships: string[]) => Promise<void>,
   tell: Tell,
+  // Adding or changing a member is lasting access to every computer, so it needs a recent sign-in; removing does not.
+  fresh: Fresh,
 ) {
   const limit = { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } };
 
@@ -102,6 +105,8 @@ export function registerTeam(
     const body = memberBody.safeParse(request.body);
     if (!body.success)
       return reply.code(400).send({ error: "Invalid team member" });
+    if (!(await fresh(request)))
+      return reply.code(403).send({ error: "Sign in again first" });
     const client = await pool.connect();
     try {
       await client.query("BEGIN");

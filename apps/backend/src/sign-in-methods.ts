@@ -17,11 +17,11 @@ import { askedFrom } from "./asked-from.js";
 import type { Config } from "./config.js";
 import type { Google, GoogleIdentity } from "./google.js";
 import type { Mailer } from "./mail.js";
+import { createFresh } from "./fresh.js";
 import { NO_PASSWORD } from "./passwords.js";
 
 const LINK_MINUTES = 15;
 const LINK_GAP_SECONDS = 60;
-const FRESH_MINUTES = 10;
 const CEREMONY_MS = 10 * 60_000;
 const MAX_CEREMONIES = 5000;
 const MAX_PASSKEYS = 20;
@@ -101,15 +101,7 @@ export function registerSignInMethods(
       : null;
   }
 
-  const fresh = async (request: FastifyRequest) =>
-    Boolean(
-      (
-        await pool.query(
-          "SELECT 1 FROM browser_sessions WHERE token_hash=$1 AND expires_at>now() AND authenticated_at>now()-make_interval(mins=>$2)",
-          [digest(request.cookies.remote_session ?? ""), FRESH_MINUTES],
-        )
-      ).rowCount,
-    );
+  const fresh = createFresh(pool);
   /** The signed-in account, only if this browser signed in within the last minutes; otherwise the error is sent. */
   async function recentOwner(request: FastifyRequest, reply: FastifyReply) {
     if (!sameOrigin(request)) {
