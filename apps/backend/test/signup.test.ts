@@ -84,11 +84,13 @@ test(
 
       // Signing up again replaces the link (the first one stops working) and the password.
       const again = randomBytes(24).toString("base64url");
-      assert.equal(
-        (await post("/api/signup", { email: address, password: again }))
-          .statusCode,
-        202,
-      );
+      const signedUp = await post("/api/signup", {
+        email: address,
+        password: again,
+      });
+      assert.equal(signedUp.statusCode, 202);
+      const thisBrowser = String(signedUp.headers["set-cookie"]).split(";")[0]!;
+      assert.match(thisBrowser, /^remote_signup=/);
       assert.equal(sent.length, 2);
       const second = tokenIn(sent[1]!, "verify");
       assert.notEqual(first, second);
@@ -104,7 +106,11 @@ test(
       );
       assert.equal(sent.length, 2, "no second email inside the gap");
 
-      const verified = await post("/api/signup/verify", { token: second });
+      const verified = await post(
+        "/api/signup/verify",
+        { token: second },
+        thisBrowser,
+      );
       assert.equal(verified.statusCode, 200);
       assert.match(String(verified.headers["set-cookie"]), /remote_session=/);
       assert.equal(
@@ -234,6 +240,32 @@ test(
         404,
       );
       await closed.close();
+
+      // Opened in a browser that did not sign up, the link confirms the address but signs nobody in.
+      const elsewhere = `${randomUUID()}@example.test`;
+      assert.equal(
+        (await post("/api/signup", { email: elsewhere, password })).statusCode,
+        202,
+      );
+      const confirmed = await post("/api/signup/verify", {
+        token: tokenIn(sent.at(-1)!, "verify"),
+      });
+      assert.equal(confirmed.statusCode, 200);
+      assert.equal(confirmed.json().signIn, true);
+      assert.doesNotMatch(
+        String(confirmed.headers["set-cookie"]),
+        /remote_session=/,
+      );
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT email_verified FROM accounts WHERE email=$1",
+            [elsewhere],
+          )
+        ).rows[0].email_verified,
+        true,
+      );
+      await pool.query("DELETE FROM accounts WHERE email=$1", [elsewhere]);
     } finally {
       await app.close();
       await pool.query("DELETE FROM accounts WHERE email IN ($1,$2)", [
