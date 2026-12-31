@@ -87,4 +87,4 @@ The viewer re-sends an interrupted file automatically when the files channel ret
   owner's connection (found on the VM on December 26).
 
 Empty files are sent like any other (December 28), and a computer or phone without enough free space refuses the offer
-before anything is sent. A session still takes at most 4 GiB.
+before anything is sent. A session still takes at most 4 GiB, counted across the viewer's reconnects.
