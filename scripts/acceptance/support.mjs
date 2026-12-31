@@ -38,7 +38,9 @@ const deviceKind = args.device ?? "local";
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // --- technician side -------------------------------------------------------------------------------------------
-let cookie = login.cookie ? `remote_session=${login.cookie}` : "";
+let cookie = login.cookie
+  ? `remote_session=${login.cookie}; __Host-remote_session=${login.cookie}`
+  : "";
 async function signIn() {
   if (cookie) return;
   const response = await fetch(`${origin}/api/login`, {
@@ -48,12 +50,13 @@ async function signIn() {
   });
   const set = response.headers
     .getSetCookie()
-    .find((c) => c.startsWith("remote_session="));
+    .find((c) => /^(__Host-)?remote_session=/.test(c));
   if (!response.ok || !set)
     throw new Error(
       `sign-in failed (${response.status}); two-step accounts are not supported here`,
     );
-  cookie = set.split(";")[0];
+  const value = set.split(";")[0].replace(/^(__Host-)?remote_session=/, "");
+  cookie = `remote_session=${value}; __Host-remote_session=${value}`;
 }
 async function api(method, path, body) {
   const response = await fetch(`${origin}/api/${path}`, {
@@ -177,7 +180,7 @@ async function watch(sound) {
   const { link } = await start("desktop:view");
   const viewer = await openViewer({
     origin,
-    cookie: cookie.replace(/^remote_session=/, ""),
+    cookie: cookie.replace(/^remote_session=([^;]*).*$/, "$1"),
   });
   try {
     await viewer.goto(`${origin}/#assist`);

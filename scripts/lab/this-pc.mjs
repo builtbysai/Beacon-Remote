@@ -86,7 +86,7 @@ try {
     method: "POST",
     headers: {
       origin: session.origin,
-      cookie: `remote_session=${session.cookie}`,
+      cookie: `remote_session=${session.cookie}; __Host-remote_session=${session.cookie}`,
       "content-type": "application/json",
     },
     body: "{}",

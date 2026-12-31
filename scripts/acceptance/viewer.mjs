@@ -201,6 +201,7 @@ export async function openViewer({
     const send = cdpConnection(socket);
     await send("Network.enable");
     const host = new URL(origin);
+    // A production server reads only the __Host- name (HTTPS, no domain), a development one only the plain name.
     await send("Network.setCookie", {
       name: "remote_session",
       value: cookie,
@@ -208,6 +209,15 @@ export async function openViewer({
       path: "/",
       httpOnly: true,
     });
+    if (host.protocol === "https:")
+      await send("Network.setCookie", {
+        name: "__Host-remote_session",
+        value: cookie,
+        url: host.origin,
+        path: "/",
+        secure: true,
+        httpOnly: true,
+      });
     const evaluate = async (expression) => {
       const result = await send("Runtime.evaluate", {
         expression,

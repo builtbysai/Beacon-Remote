@@ -17,6 +17,7 @@ import { askedFrom } from "./asked-from.js";
 import type { Config } from "./config.js";
 import type { Google, GoogleIdentity } from "./google.js";
 import type { Mailer } from "./mail.js";
+import { cookieNaming } from "./cookie-names.js";
 import { createFresh } from "./fresh.js";
 import { withAddressLock } from "./address-lock.js";
 import { NO_PASSWORD } from "./passwords.js";
@@ -26,7 +27,7 @@ const LINK_GAP_SECONDS = 60;
 const CEREMONY_MS = 10 * 60_000;
 const MAX_CEREMONIES = 5000;
 const MAX_PASSKEYS = 20;
-const COOKIE = "remote_ceremony";
+const COOKIE = "remote_ceremony" as const;
 
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -62,6 +63,7 @@ export function registerSignInMethods(
   setSessionCookie: (reply: FastifyReply, token: string) => void,
   tell: Tell,
 ) {
+  const cookies = cookieNaming(config.NODE_ENV === "production");
   const rpID = new URL(config.WEB_ORIGIN).hostname;
   const limit = (max: number, timeWindow = "1 minute") => ({
     config: { rateLimit: { max, timeWindow } },
@@ -78,12 +80,12 @@ export function registerSignInMethods(
       ceremonies.delete(ceremonies.keys().next().value!);
     const id = secret();
     ceremonies.set(digest(id), { ...ceremony, expires: now + CEREMONY_MS });
-    reply.setCookie(COOKIE, id, {
+    reply.setCookie(cookies.name(COOKIE), id, {
       httpOnly: true,
       secure: config.NODE_ENV === "production",
       // Google sends the browser back from its own site, which a strict cookie would not survive.
       sameSite: "lax",
-      path: "/api/auth",
+      path: cookies.path("/api/auth"),
       maxAge: CEREMONY_MS / 1000,
     });
   }
@@ -94,7 +96,9 @@ export function registerSignInMethods(
   ) {
     const id = request.cookies[COOKIE];
     if (!id) return null;
-    reply.clearCookie(COOKIE, { path: "/api/auth" });
+    reply.clearCookie(cookies.name(COOKIE), {
+      path: cookies.path("/api/auth"),
+    });
     const entry = ceremonies.get(digest(id));
     ceremonies.delete(digest(id));
     return entry && entry.kind === kind && entry.expires > Date.now()

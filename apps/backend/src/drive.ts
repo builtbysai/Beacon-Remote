@@ -1,5 +1,6 @@
 // Saving to the person's own Google Drive (ADR 0099). The browser uploads straight to Google; this side only holds
 // Google's permission and trades it for tokens that last an hour. No file and no file name passes through here.
+import { cookieNaming } from "./cookie-names.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
@@ -9,7 +10,7 @@ import { keyFor, seal, unseal } from "./sealed.js";
 
 /** Only files this app makes: it cannot see, list or change anything else in the person's Drive. */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-const COOKIE = "remote_drive";
+const COOKIE = "remote_drive" as const;
 const CONSENT_MS = 10 * 60_000;
 const MAX_CONSENTS = 1000;
 
@@ -38,6 +39,7 @@ export function registerDrive(
   sameOrigin: (request: FastifyRequest) => boolean,
   send: typeof fetch = fetch,
 ) {
+  const cookies = cookieNaming(config.NODE_ENV === "production");
   const id = config.GOOGLE_CLIENT_ID;
   const password = config.GOOGLE_CLIENT_SECRET;
   const available = Boolean(
@@ -141,12 +143,12 @@ export function registerDrive(
       verifier,
       expires: Date.now() + CONSENT_MS,
     });
-    reply.setCookie(COOKIE, cookie, {
+    reply.setCookie(cookies.name(COOKIE), cookie, {
       httpOnly: true,
       secure: config.NODE_ENV === "production",
       // Google sends the browser back from its own site, which a strict cookie would not survive.
       sameSite: "lax",
-      path: "/api/drive",
+      path: cookies.path("/api/drive"),
       maxAge: CONSENT_MS / 1000,
     });
     const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -177,7 +179,9 @@ export function registerDrive(
             `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Beacon Remote</title><p>${text} You can close this window.</p></html>`,
           );
       const cookie = request.cookies[COOKIE];
-      reply.clearCookie(COOKIE, { path: "/api/drive" });
+      reply.clearCookie(cookies.name(COOKIE), {
+        path: cookies.path("/api/drive"),
+      });
       const consent = cookie ? consents.get(digest(cookie)) : undefined;
       const asked = z
         .object({

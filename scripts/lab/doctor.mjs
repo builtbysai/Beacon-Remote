@@ -132,7 +132,7 @@ const session = backend ? await labSession() : null;
 if (session) {
   const headers = {
     origin: session.origin,
-    cookie: `remote_session=${session.cookie}`,
+    cookie: `remote_session=${session.cookie}; __Host-remote_session=${session.cookie}`,
   };
   const machines = await fetch(`${session.origin}/api/machines`, {
     headers,
