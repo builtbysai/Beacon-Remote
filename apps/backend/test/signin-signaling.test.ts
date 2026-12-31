@@ -77,6 +77,7 @@ test(
       SIGNIN_AUTHORITY_ENABLED: "true" as const,
       SIGNIN_MEDIA_ENABLED: "true" as const,
       TURN_URLS: ["turn:relay.example.test:3478?transport=udp"],
+      TURN_BROWSER_URLS: ["turns:relay.example.test:443?transport=tcp"],
       TURN_SECRET: randomBytes(32).toString("hex"),
       ICE_TRANSPORT_POLICY: "relay" as const,
       RELAY_PICTURE_BPS: 8_000_000,
@@ -377,13 +378,28 @@ test(
           .digest("base64"),
       );
       assert.equal(hostReady.iceTransportPolicy, "relay");
+      // The computer keeps the UDP relay only.
+      assert.equal(
+        JSON.stringify(hostReady.iceServers).includes("turns:"),
+        false,
+      );
       assert.equal(await refused(id, "worker", upgrade), 409);
       assert.equal(await refused(id, "worker", proof(id)), 409);
       const viewer = await connect(id, "viewer", headers);
       // The viewer gets the computer's own word for its sign-in service's key, exactly as the computer signed it.
-      const { binding: vouched } = (await next(viewer, "ready")) as {
+      const { binding: vouched, iceServers: viewerIce } = (await next(
+        viewer,
+        "ready",
+      )) as {
         binding?: Record<string, unknown>;
+        iceServers: { urls: string[] }[];
       };
+      // The browser also gets the TCP/TLS relay, so a network that blocks UDP still works.
+      assert.ok(
+        viewerIce.some((server) =>
+          server.urls.includes("turns:relay.example.test:443?transport=tcp"),
+        ),
+      );
       assert.deepEqual(vouched, {
         publicKey: raw(endpoint),
         timestamp: binding.timestamp,

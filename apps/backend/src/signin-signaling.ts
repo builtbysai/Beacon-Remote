@@ -273,6 +273,13 @@ export function registerSigninSignaling(
         username: credentials.username,
         credential: credentials.credential,
       });
+      // The browser also gets the TCP/TLS relay, as for any other session, so a network that blocks UDP still works.
+      if (socket === entry.viewer && config.TURN_BROWSER_URLS)
+        iceServers.push({
+          urls: config.TURN_BROWSER_URLS,
+          username: credentials.username,
+          credential: credentials.credential,
+        });
     }
     send(context.id, socket, {
       type: "ready",
