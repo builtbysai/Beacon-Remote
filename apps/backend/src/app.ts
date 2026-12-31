@@ -623,9 +623,15 @@ export async function createApp(
           .code(403)
           .send({ error: "Confirm your email first", unverified: true });
       // With two-step sign-in on, the password alone starts nothing: the browser gets a short-lived
-      // challenge and must present a code before any session exists.
-      if (mfa.available && (await mfa.enabled(account.id)))
+      // challenge and must present a code before any session exists. If two-step sign-in is on but
+      // unavailable (no SESSION_SECRET), refuse rather than skipping the second factor.
+      if (await mfa.enabled(account.id)) {
+        if (!mfa.available)
+          return reply
+            .code(503)
+            .send({ error: "Two-step sign-in is unavailable" });
         return { mfaRequired: true, challenge: mfa.challengeFor(account.id) };
+      }
       setSessionCookie(reply, await startSession(account.id, request));
       return { ok: true };
     },
