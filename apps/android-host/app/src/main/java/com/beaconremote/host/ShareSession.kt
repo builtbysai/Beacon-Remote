@@ -73,6 +73,8 @@ class ShareSession(
 
     // A started file outlives a lost connection, not the session.
     private val keptFile = KeptPart<FileReceiver.Incoming> { it.delete(context) }
+    // Files received and waiting to be written, counted for the whole session rather than one connection.
+    private val fileBudget = FileBudget()
 
     // Lease bookkeeping, in SystemClock.elapsedRealtime milliseconds.
     private val started = SystemClock.elapsedRealtime()
@@ -663,7 +665,7 @@ class ShareSession(
                         permitted() && canShare(thisGeneration) && localActionsAllowed()
                     }, { permissions.allowed(thisGeneration, LivePermission.RECORDING) && canShare(thisGeneration) }, {
                         viewer.connected(thisGeneration) && leased()
-                    }, keptFile).also { it.start() }
+                    }, keptFile, fileBudget).also { it.start() }
                 }
             }
         }
