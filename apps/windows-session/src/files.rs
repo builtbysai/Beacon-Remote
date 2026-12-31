@@ -445,9 +445,9 @@ impl Incoming {
         Ok(incoming)
     }
 
-    /// The file keeps the date it had at the sender.
+    /// The file keeps the date it had at the sender, if that date is one a file can have here.
     pub fn dated(&mut self, modified: Option<u64>) {
-        self.modified = modified;
+        self.modified = modified.filter(|millis| *millis <= LATEST_FILE_DATE_MS);
     }
 
     /// Forgets what is here and begins again, in the same part.
@@ -561,13 +561,18 @@ impl Incoming {
                 .write(true)
                 .open(&self.target)
                 .and_then(|file| {
-                    file.set_modified(std::time::UNIX_EPOCH + Duration::from_millis(modified))
+                    std::time::UNIX_EPOCH
+                        .checked_add(Duration::from_millis(modified))
+                        .map_or(Ok(()), |at| file.set_modified(at))
                 });
         }
         note_received(&self.target);
         Ok(self.final_name())
     }
 }
+
+/// The year 3000. A sender's date past it is not kept: Windows cannot hold much later file times, and adding one panics.
+const LATEST_FILE_DATE_MS: u64 = 32_503_680_000_000;
 
 impl Drop for Incoming {
     fn drop(&mut self) {
@@ -907,6 +912,28 @@ mod tests {
             .file_name()
             .to_string_lossy()
             .ends_with(".beaconpart")));
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_date_no_file_can_have_is_dropped_and_a_real_one_is_kept() {
+        let folder = temp();
+        let nothing = hex(&Sha256::digest([]));
+        let mut wild = Incoming::begin(&folder, "wild.txt", 0).unwrap();
+        wild.dated(Some(u64::MAX));
+        assert_eq!(wild.modified, None);
+        assert_eq!(wild.finish(&nothing).unwrap(), "wild.txt");
+        let mut dated = Incoming::begin(&folder, "dated.txt", 0).unwrap();
+        dated.dated(Some(1_500_000_000_000));
+        assert_eq!(dated.finish(&nothing).unwrap(), "dated.txt");
+        let modified = fs::metadata(folder.join("dated.txt"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(
+            modified,
+            std::time::UNIX_EPOCH + Duration::from_millis(1_500_000_000_000)
+        );
         let _ = fs::remove_dir_all(folder);
     }
 
