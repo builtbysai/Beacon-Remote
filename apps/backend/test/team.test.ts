@@ -95,6 +95,21 @@ test(
         ).statusCode,
         404,
       );
+      // An address that was never confirmed cannot be added, even though the account exists.
+      const unconfirmed = randomUUID();
+      await pool.query(
+        "INSERT INTO accounts(id,email,password_hash,email_verified) VALUES ($1,$2,'fixture',false)",
+        [unconfirmed, `${unconfirmed}@example.test`],
+      );
+      assert.equal(
+        (
+          await post(owner, "/api/team", {
+            email: `${unconfirmed}@example.test`,
+            role: "viewer",
+          })
+        ).statusCode,
+        404,
+      );
 
       // A viewer on everything: both computers, view only, no expiry, and the owner named.
       assert.equal(

@@ -80,11 +80,22 @@ test(
         200,
       );
 
+      const older = await issue();
       const done = await post("/api/account/recover", {
         token,
         password: newPassword,
       });
       assert.equal(done.statusCode, 200);
+      // Another link issued before this reset no longer works either.
+      assert.equal(
+        (
+          await post("/api/account/recover", {
+            token: older,
+            password: "another-password-not-used",
+          })
+        ).statusCode,
+        403,
+      );
       // The link works once.
       assert.equal(
         (await post("/api/account/recover", { token, password: newPassword }))

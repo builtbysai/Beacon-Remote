@@ -109,8 +109,10 @@ export function registerTeam(
       await client.query("SELECT id FROM accounts WHERE id=$1 FOR UPDATE", [
         account,
       ]);
+      // Only a confirmed, non-guest account can join a team: an unconfirmed address may have been
+      // pre-registered by someone else, and membership would survive the real owner confirming it.
       const person = await client.query<{ id: string }>(
-        "SELECT id FROM accounts WHERE lower(email)=lower($1) AND id<>$2 AND guest_expires_at IS NULL",
+        "SELECT id FROM accounts WHERE lower(email)=lower($1) AND id<>$2 AND email_verified AND guest_expires_at IS NULL",
         [body.data.email, account],
       );
       if (!person.rowCount) {
