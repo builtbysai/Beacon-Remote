@@ -85,9 +85,12 @@ export function registerAccountData(
       stored === NO_PASSWORD ||
       (await passwordMatches(stored, body.password ?? ""));
     const needsCode = await mfa.enabled(account);
+    // The code is looked at only after the password held, so a wrong password neither uses up a code nor counts
+    // towards locking two-step sign-in.
     const codeOk =
-      !needsCode ||
-      (!!body.code && (await mfa.check(account, body.code, request)));
+      passwordOk &&
+      (!needsCode ||
+        (!!body.code && (await mfa.check(account, body.code, request))));
     if (!passwordOk || !codeOk) {
       void reply.code(401).send({ error: "Password or code did not work" });
       return null;
