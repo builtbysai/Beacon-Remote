@@ -33,6 +33,7 @@ fn refusal_name(refusal: &Refusal) -> &'static str {
         Refusal::TooLarge => "too-large",
         Refusal::UnknownJob => "unknown-job",
         Refusal::WrongState => "wrong-state",
+        Refusal::Busy => "busy",
         Refusal::OverDeclared => "over-declared",
     }
 }
@@ -61,7 +62,8 @@ impl PrintSession {
         match message {
             Message::Begin { id, printer, size } => match self.jobs.begin(id, &printer, size) {
                 Ok(()) => {
-                    self.buffers.insert(id, Vec::with_capacity(size as usize));
+                    // Grown as bytes arrive: a job that is announced but never sent holds nothing.
+                    self.buffers.insert(id, Vec::new());
                     Reply::Accepted
                 }
                 Err(refusal) => Reply::Refused(refusal_name(&refusal)),
@@ -70,7 +72,9 @@ impl PrintSession {
                 if let Err(refusal) = self.jobs.receive(id, bytes.len() as u64) {
                     return Reply::Refused(refusal_name(&refusal));
                 }
-                let buffer = self.buffers.entry(id).or_default();
+                let Some(buffer) = self.buffers.get_mut(&id) else {
+                    return Reply::Refused("unknown-job");
+                };
                 buffer.extend_from_slice(&bytes);
                 Reply::Received {
                     total: buffer.len() as u64,
@@ -105,6 +109,11 @@ impl PrintSession {
 
     pub fn state(&self, id: u32) -> Option<State> {
         self.jobs.state(id)
+    }
+
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.buffers.values().map(Vec::capacity).sum()
     }
 }
 
@@ -223,6 +232,30 @@ mod tests {
             s.handle(Message::Print { id: 1 }, accept),
             Reply::Refused("wrong-state")
         );
+    }
+
+    #[test]
+    fn announced_jobs_hold_no_memory_and_only_a_few_may_wait() {
+        let mut s = PrintSession::new(vec!["Office Laser".to_string()], 1 << 30);
+        let begin = |s: &mut PrintSession, id| {
+            s.handle(
+                Message::Begin {
+                    id,
+                    printer: "Office Laser".into(),
+                    size: 1 << 30,
+                },
+                accept,
+            )
+        };
+        assert_eq!(begin(&mut s, 1), Reply::Accepted);
+        assert_eq!(begin(&mut s, 2), Reply::Accepted);
+        assert_eq!(begin(&mut s, 3), Reply::Refused("busy"));
+        assert!(s.held() < 1024);
+        assert_eq!(
+            s.handle(Message::Cancel { id: 1 }, accept),
+            Reply::Cancelled
+        );
+        assert_eq!(begin(&mut s, 3), Reply::Accepted);
     }
 
     #[test]
