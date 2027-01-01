@@ -125,7 +125,8 @@ class AvailabilityService : Service() {
                 .setContentTitle("Beacon Remote is available")
                 .setContentText(if (identity.unattended) (if (StandingScreen.active) "Your account can connect without asking, even when locked." else "Tap for smooth video. Your account can connect without asking.") else "You approve each request.")
                 .setContentIntent(open)
-                .addAction(0, "Stop", stop)
+                // Not "Stop": nothing is being shared here. This takes the phone offline.
+                .addAction(0, "Go offline", stop)
                 .setOngoing(true)
                 .build()
         ServiceCompat.startForeground(this, 1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
