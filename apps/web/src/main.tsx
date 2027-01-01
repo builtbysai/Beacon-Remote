@@ -82,6 +82,13 @@ import {
   SignInMethods,
   type SignedIn,
 } from "./SignInMethods.js";
+import {
+  deviceFromHash,
+  deviceWaiting,
+  openingFor,
+  rememberDevice,
+  takeDevice,
+} from "./device-shortcut.js";
 
 // How long Connect waits for a computer that is still starting.
 const STARTING_MS = 45_000;
@@ -104,6 +111,16 @@ const googleBack = googleResult(window.location.hash);
 if (googleBack) window.history.replaceState(null, "", googleBack.page);
 if (invitation || recovery || verification || emailedLink)
   window.history.replaceState(null, "", window.location.pathname);
+
+// A desktop shortcut to one device (#device=…): kept for this tab, so it opens once signed in, even after Google.
+function takeDeviceLink() {
+  const id = deviceFromHash(window.location.hash);
+  if (!id) return false;
+  rememberDevice(id);
+  window.history.replaceState(null, "", "#computers");
+  return true;
+}
+takeDeviceLink();
 
 // A computer asking to be added (#pair=…): read first, so the address is already #computers below.
 const pairRequested = takePairRequest();
@@ -175,6 +192,8 @@ function App() {
   } | null>(null);
   const [page, setPage] = useState(pageFromHash);
   const [asked, setAsked] = useState(promptFromHash);
+  // Counts the shortcuts opened in this tab; the device itself waits in the tab's storage.
+  const [deviceAsked, setDeviceAsked] = useState(0);
   const [supportToken, setSupportToken] = useState(supportFromHash);
   const [theme, setTheme] = useState(readTheme);
   // The device list opens as it was left in this tab, after a reload or a new version of the site.
@@ -196,6 +215,7 @@ function App() {
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
   useEffect(() => {
     const change = () => {
+      if (takeDeviceLink()) setDeviceAsked((count) => count + 1);
       const pairing = takePairRequest();
       if (pairing) setPairRequest(pairing);
       assistEpoch.current++;
@@ -859,6 +879,47 @@ function App() {
       })
       .catch(() => setError("Could not open that prompt. Please try again."));
   }, [ready, asked]);
+
+  // A shortcut to one device: once signed in, it opens the way Connect does, or shows why it cannot.
+  useEffect(() => {
+    if (!ready || !deviceWaiting()) return;
+    const id = takeDevice();
+    if (!id) return;
+    const machine = machines.find((item) => item.id === id);
+    const opening = openingFor(machine, stale);
+    if (!machine || opening.kind === "gone") {
+      setError(
+        "That shortcut’s device isn’t in your account anymore, or you no longer have access to it.",
+      );
+      return;
+    }
+    // Beside the list the details stay in view; on a phone they would cover what opens.
+    if (
+      opening.kind === "show" ||
+      window.matchMedia("(min-width: 1101px)").matches
+    )
+      setSelected(id);
+    if (opening.kind === "connect") void connect(machine);
+  }, [ready, deviceAsked]);
+  // An installed app opened from a shortcut keeps its window and goes to the device (Chrome and Edge).
+  useEffect(() => {
+    const queue = (
+      window as {
+        launchQueue?: {
+          setConsumer: (take: (launch: { targetURL?: string }) => void) => void;
+        };
+      }
+    ).launchQueue;
+    queue?.setConsumer(({ targetURL }) => {
+      if (!targetURL) return;
+      const target = new URL(targetURL);
+      if (
+        target.origin === window.location.origin &&
+        deviceFromHash(target.hash)
+      )
+        window.location.hash = target.hash;
+    });
+  }, []);
 
   /**
    * The one Connect action (review R02): the person picks a computer, Beacon picks the way in. At the Windows lock or

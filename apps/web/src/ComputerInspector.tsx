@@ -23,6 +23,7 @@ import { WorkspaceIcon } from "./WorkspaceIcon.js";
 import { PhoneAlerts } from "./PhoneAlerts.js";
 import { SupportAccess } from "./SupportAccess.js";
 import { DeviceActions } from "./DeviceActions.js";
+import { DeviceShortcut, shortcutForDevice } from "./DeviceShortcut.js";
 import { Health } from "./Health.js";
 import { PowerActions } from "./PowerActions.js";
 import { SignInAccess } from "./SignInAccess.js";
@@ -178,6 +179,7 @@ export function ComputerInspector({
   useSmoothHeight(panels);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [shortcutOpen, setShortcutOpen] = useState(false);
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [history, setHistory] = useState<{
     events: Activity[];
@@ -393,6 +395,8 @@ export function ComputerInspector({
       aria-modal={sheet ? true : undefined}
       tabIndex={sheet ? -1 : undefined}
       onKeyDown={(event) => {
+        // The shortcut's window closes itself on Escape, and leaves these details open.
+        if ((event.target as Element).closest("dialog")) return;
         if (event.key === "Escape" && !busy) {
           event.stopPropagation();
           if (editing) setEditing(false);
@@ -1030,6 +1034,18 @@ export function ComputerInspector({
                     </span>
                   </button>
                 </div>
+                {shortcutForDevice(machine) && (
+                  <div className="inspector-id">
+                    <span>Desktop shortcut</span>
+                    <code>{machine.name}</code>
+                    <button
+                      className="secondary"
+                      onClick={() => setShortcutOpen(true)}
+                    >
+                      Create
+                    </button>
+                  </div>
+                )}
                 <IdentityKeyRow
                   identityKey={machine.identityKey}
                   removed={Boolean(machine.revokedAt)}
@@ -1048,6 +1064,12 @@ export function ComputerInspector({
           </div>
         </div>
       </div>
+      {shortcutOpen && (
+        <DeviceShortcut
+          machine={machine}
+          onClose={() => setShortcutOpen(false)}
+        />
+      )}
     </aside>
   );
 }
