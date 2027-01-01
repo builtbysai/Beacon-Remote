@@ -23,9 +23,24 @@ browser ([0078](0078-approve-each-browser.md)), as agreed.
 6. **Output waits for the reader.** The page confirms what it has shown, and at most 256 KB are under way. A program that
    prints without end cannot fill the connection, and Ctrl+C works at once.
 7. **It ends with the connection,** like closing a terminal window: the shell and its console programs stop. Programs with a
-   window of their own go on.
+   window of their own go on. This stays the default. The exception is item 9.
 8. **Nothing typed or shown is recorded** by the computer's logs, the server or the page. The log on the computer notes only
    that a terminal was opened and closed.
+9. **Let it finish** (January 1, 2027, owner's go-ahead on December 30, 2026). Only where the owner has allowed it for this computer
+   on its page, a terminal can be opened with **Let it finish**. If its connection ends, the shell takes no more input and runs
+   on only until its command ends or its time limit passes: 30 minutes unless chosen otherwise, 2 hours at most. Then the
+   shell and everything it started are ended together.
+   - While it runs alone, the computer says so: its app shows "A terminal is finishing" with the time left and a Stop
+     button, and the computer's page on the web says the same, with Stop.
+   - Its output stays on the computer, in memory, the last 256 KB of it. It never goes to the server. Opening the
+     terminal again on a new connection within the time reattaches it and shows what was kept; only the owner's own
+     connection has a terminal (item 1), so no one else can.
+   - The owner hears how it ended through the usual alerts: finished (with its exit code), time limit reached or stopped.
+     The alert says which computer and how, never what ran.
+   - It ends at once when the owner presses Stop (on the computer or the web), chooses Go offline, removes the browser
+     that opened it, signs that browser out, turns the permission off, or when the computer's access no longer allows the
+     owner's unattended connection. The computer asks the server every 15 seconds whether it may go on. When the server
+     cannot be reached it runs on to its limit, since nothing can be typed into it meanwhile.
 
 ## Why it adds no new power
 
@@ -34,7 +49,7 @@ same account with the same rights; it is only quicker, and works on a slow conne
 
 ## What it does not cover
 
-- **Work that must outlive the connection.** A dropped connection ends the terminal. Use a scheduled task or `Start-Process`.
+- **Work that must outlive the connection by more than 2 hours.** Use a scheduled task or `Start-Process`.
 - **Administrator work.** Windows' own prompt appears on the desktop, where the owner can answer it.
 - **A computer where nobody is signed in.** There is no terminal at the sign-in screen.
 

@@ -254,6 +254,22 @@ export function ComputerInspector({
       setBusy(false);
     }
   }
+  async function setting(
+    path: "terminal-finish" | "stay-reachable" | "terminal/stop",
+    body: object,
+    failed: string,
+  ) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`machines/${machine.id}/${path}`, body);
+      await onUpdated();
+    } catch {
+      setError(failed);
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     if (!historyOpen) return;
     let disposed = false;
@@ -803,6 +819,81 @@ export function ComputerInspector({
                       </select>
                     </label>
                   )}
+                {!machine.revokedAt &&
+                  (machine.canStayReachable || machine.stayReachable) && (
+                    <label className="check-line computer-setting">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(machine.stayReachable)}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void setting(
+                            "stay-reachable",
+                            { on: event.target.checked },
+                            "Could not change whether it stays reachable.",
+                          )
+                        }
+                      />
+                      <span>
+                        Stay reachable while plugged in
+                        <small>
+                          The screen can go off, but the computer does not sleep
+                          by itself while plugged in, so it uses more power and
+                          may stay warm. On battery it sleeps as usual.
+                        </small>
+                      </span>
+                    </label>
+                  )}
+                {trusted &&
+                  machine.allowControl &&
+                  !machine.revokedAt &&
+                  (machine.canTerminalFinish || machine.terminalFinish) && (
+                    <label className="check-line computer-setting">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(machine.terminalFinish)}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void setting(
+                            "terminal-finish",
+                            { on: event.target.checked },
+                            "Could not change whether terminals may finish.",
+                          )
+                        }
+                      />
+                      <span>
+                        Terminals may finish their work
+                        <small>
+                          A terminal opened with Let it finish runs on for up to
+                          2 hours after the connection ends. Nothing can be
+                          typed into it meanwhile.
+                        </small>
+                      </span>
+                    </label>
+                  )}
+                {machine.terminalFinishingUntil && !machine.revokedAt && (
+                  <p className="note terminal-finishing" role="status">
+                    A terminal is finishing its work, until{" "}
+                    {new Date(
+                      machine.terminalFinishingUntil,
+                    ).toLocaleTimeString([], { timeStyle: "short" })}
+                    .{" "}
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() =>
+                        void setting(
+                          "terminal/stop",
+                          {},
+                          "Could not stop the terminal.",
+                        )
+                      }
+                    >
+                      Stop it
+                    </button>
+                  </p>
+                )}
                 {!trusted && !machine.revokedAt && (
                   <p className="note">
                     {machine.linux

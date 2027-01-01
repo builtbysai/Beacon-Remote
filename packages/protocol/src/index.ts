@@ -7,6 +7,7 @@ export * from "./peer-wire.js";
 export * from "./ui-tree.js";
 export * from "./removal.js";
 export * from "./device-link.js";
+export * from "./terminal-finish.js";
 
 export const PROTOCOL_VERSION = 1;
 // Separate signing domain and credential: a boot agent never receives a session grant.
@@ -174,6 +175,10 @@ export const heartbeat = z
     idleEnd: z.boolean().optional(),
     // It takes connections from its own network only (ADR 0109).
     homeOnly: z.boolean().optional(),
+    // It can let a terminal finish its work after a disconnect (ADR 0080, item 9).
+    terminalFinish: z.literal(true).optional(),
+    // It can stay reachable while plugged in with the screen off (ADR 0127).
+    stayReachable: z.literal(true).optional(),
     health: machineHealth.optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
     network: z
@@ -319,6 +324,14 @@ export interface Machine {
   canEndIdle?: boolean;
   /** It takes connections from its own network only; it can be changed only there (ADR 0109). */
   homeOnly?: boolean;
+  /** A terminal may finish its work after a disconnect (ADR 0080, item 9), and whether the computer can. */
+  terminalFinish?: boolean;
+  canTerminalFinish?: boolean;
+  /** Until when a terminal runs alone there now, in milliseconds since 1970; null when none does. */
+  terminalFinishingUntil?: number | null;
+  /** It stays awake while plugged in (ADR 0127), and whether the computer can. */
+  stayReachable?: boolean;
+  canStayReachable?: boolean;
   linux?: boolean;
   // A computer made by a one-use support link (ADR 0038); it lives in the support queue, not the everyday list.
   temporary?: boolean;

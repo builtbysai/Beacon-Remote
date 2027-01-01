@@ -3,7 +3,11 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { SshForm } from "./SshForm.js";
-import type { TerminalClient, TerminalState } from "./terminal-client.js";
+import type {
+  Finishing,
+  TerminalClient,
+  TerminalState,
+} from "./terminal-client.js";
 
 /**
  * xterm.js writes its colours and sizes into <style> elements, which the site's content policy rightly ignores. The same
@@ -56,14 +60,22 @@ const KEYS: [string, string, string][] = [
   ["→", "\x1b[C", "Right"],
 ];
 
+/** How long a terminal may run on alone (ADR 0080, item 9). */
+const FINISH_MINUTES = [30, 60, 120] as const;
+const minutesLabel = (minutes: number) =>
+  minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`;
+
 export function TerminalPanel({
   machineId,
   client,
   hidden,
+  finishAllowed = false,
   onShowDesktop,
   onClose,
 }: {
   machineId: string;
+  /** The owner allows this computer's terminals to finish their work after a disconnect. */
+  finishAllowed?: boolean;
   /** The open channel, or null while it is on its way (also after a reconnection). */
   client: TerminalClient | null;
   hidden: boolean;
@@ -76,6 +88,9 @@ export function TerminalPanel({
   current.current = client;
   const [state, setState] = useState<TerminalState | "opening">("opening");
   const [ssh, setSsh] = useState(false);
+  // The choice lasts across reconnections, so a new channel asks for it again with its start.
+  const wantFinish = useRef<number | null>(null);
+  const [finishing, setFinishing] = useState<Finishing | null>(null);
   const panel = useRef<HTMLElement>(null);
   // A phone's keyboard lies over the page: the terminal ends where it begins, so the last line and the keys stay in view.
   useEffect(() => {
@@ -154,6 +169,9 @@ export function TerminalPanel({
     }
     client.output = (bytes, shown) => term.write(bytes, shown);
     client.state = setState;
+    client.finishing = setFinishing;
+    if (wantFinish.current !== null && finishAllowed)
+      client.letFinish(true, wantFinish.current);
     // A new channel is a new shell: what the last one showed stays above it.
     if (term.buffer.active.length > 1 && term.buffer.active.cursorY > 0)
       term.write("\r\n");
@@ -161,7 +179,9 @@ export function TerminalPanel({
     return () => {
       client.output = (_, shown) => shown();
       client.state = () => {};
+      client.finishing = () => {};
     };
+    // The permission is read when a channel starts; a change reaches the next one.
   }, [client]);
   useEffect(() => {
     if (!hidden) terminal.current?.focus();
@@ -175,6 +195,11 @@ export function TerminalPanel({
   }, [done]);
   const ended =
     typeof state === "object" || state === "failed" || state === "closed";
+  const running = state === "started" || state === "resumed";
+  const chooseFinish = (minutes: number | null) => {
+    wantFinish.current = minutes;
+    client?.letFinish(minutes !== null, minutes ?? 30);
+  };
   return (
     <section
       ref={panel}
@@ -193,12 +218,38 @@ export function TerminalPanel({
               ? "Waiting until the computer is unlocked"
               : state === "started"
                 ? "PowerShell"
-                : state === "failed"
-                  ? "The terminal could not start."
-                  : state === "closed"
-                    ? "The terminal is closed."
-                    : `The shell ended (${state.exited}).`}
+                : state === "resumed"
+                  ? "PowerShell, taken up again. It ran on while you were away."
+                  : state === "failed"
+                    ? "The terminal could not start."
+                    : state === "closed"
+                      ? "The terminal is closed."
+                      : `The shell ended (${state.exited}).`}
         </span>
+        {finishAllowed && running && (
+          <label
+            className="terminal-finish"
+            title="If the connection ends, what runs now goes on until it ends or the time passes. Nothing can be typed meanwhile."
+          >
+            <span>Let it finish</span>
+            <select
+              aria-label="Let it finish if the connection ends"
+              value={finishing?.on ? String(finishing.minutes) : ""}
+              onChange={(event) =>
+                chooseFinish(
+                  event.target.value ? Number(event.target.value) : null,
+                )
+              }
+            >
+              <option value="">Off</option>
+              {FINISH_MINUTES.map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  Up to {minutesLabel(minutes)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           className="secondary"

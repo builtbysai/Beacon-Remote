@@ -19,6 +19,8 @@ const CATEGORIES: Partial<Record<NoticeKind, Category>> = {
   "drive-low": "devices",
   "copy-finished": "devices",
   "copy-stopped": "devices",
+  "terminal-finished": "devices",
+  "terminal-stopped": "devices",
   "helper-connected": "people",
   "helper-removed": "people",
 };

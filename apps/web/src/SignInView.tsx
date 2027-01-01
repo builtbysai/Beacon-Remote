@@ -2358,6 +2358,9 @@ export function SignInView({
                 machineId={machineId}
                 client={terminalClient}
                 hidden={!terminalInFront}
+                finishAllowed={Boolean(
+                  machine?.terminalFinish && machine.canTerminalFinish,
+                )}
                 onShowDesktop={() => {
                   setTerminalShown(false);
                   video.current?.focus({ preventScroll: true });
