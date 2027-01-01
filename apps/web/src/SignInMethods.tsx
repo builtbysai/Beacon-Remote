@@ -119,6 +119,8 @@ export function SignInMethods({
     if (!inField || sentTo) return;
     let live = true;
     let renew: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
     const listen = async (): Promise<void> => {
       let optionsJSON: PublicKeyCredentialRequestOptionsJSON;
       try {
@@ -146,7 +148,14 @@ export function SignInMethods({
         setError("");
         await onSignedIn(await api<SignedIn>("auth/passkey/login", response));
       } catch (failure) {
-        if (!live || dismissed(failure)) return;
+        if (!live) return;
+        // Replaced by a newer request, or this page is going: nothing to do.
+        if (failure instanceof Error && failure.name === "AbortError") return;
+        // The person closed the browser's prompt: offer the passkeys in the field again.
+        if (dismissed(failure)) {
+          if (++retries <= 20) retry = setTimeout(() => void listen(), 1000);
+          return;
+        }
         setError(
           failed(
             failure,
@@ -154,7 +163,7 @@ export function SignInMethods({
           ),
         );
         // Ready for another try, with a new challenge.
-        if (failure instanceof ApiError) void listen();
+        if (failure instanceof ApiError && ++retries <= 20) void listen();
         else setFieldFailed(true);
       } finally {
         if (live) setBusy(false);
@@ -164,6 +173,7 @@ export function SignInMethods({
     return () => {
       live = false;
       clearTimeout(renew);
+      clearTimeout(retry);
       WebAuthnAbortService.cancelCeremony();
     };
   }, [inField, sentTo, round]);
@@ -248,7 +258,7 @@ export function SignInMethods({
       )}
       {config.emailRecovery && (
         <form onSubmit={email}>
-          {(config.google || (passkeys() && !inField)) && (
+          {(config.google || (passkeys() && autofill !== null && !inField)) && (
             <p className="sign-in-or" aria-hidden="true">
               or
             </p>
@@ -606,7 +616,11 @@ export function SignInSettings() {
     }
   }
   const canConfirm = Boolean(methods?.passkeys.length) && passkeys();
-  async function change(work: Work, press = false): Promise<boolean> {
+  async function change(
+    work: Work,
+    press = false,
+    conflict = "That is the only way you can sign in. Add another one first.",
+  ): Promise<boolean> {
     setBusy(true);
     setError("");
     setNotice("");
@@ -621,7 +635,7 @@ export function SignInSettings() {
           failure instanceof ApiError && failure.status === 403
             ? "Sign out and in again first."
             : failure instanceof ApiError && failure.status === 409
-              ? "That is the only way you can sign in. Add another one first."
+              ? conflict
               : failure instanceof Error && failure.name === "InvalidStateError"
                 ? "This device already has a passkey for your account."
                 : failed(failure, "That did not work. Please try again."),
@@ -650,16 +664,20 @@ export function SignInSettings() {
     else if (waiting) await change(waiting.work);
   }
   const add = (name: string) =>
-    change(async () => {
-      const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>(
-        "auth/passkey/new",
-        {},
-      );
-      const response = await startRegistration({ optionsJSON });
-      await api("auth/passkey/add", { name, response });
-      setNaming(null);
-      return "Passkey added. You can sign in with it now.";
-    }, true);
+    change(
+      async () => {
+        const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>(
+          "auth/passkey/new",
+          {},
+        );
+        const response = await startRegistration({ optionsJSON });
+        await api("auth/passkey/add", { name, response });
+        setNaming(null);
+        return "Passkey added. You can sign in with it now.";
+      },
+      true,
+      "That is the most passkeys an account can have. Remove one first.",
+    );
   const remove = (what: { google: true } | { passkey: string }) =>
     change(async () => {
       await api("auth/methods/remove", what);
@@ -676,7 +694,10 @@ export function SignInSettings() {
       <h2>Ways to sign in</h2>
       {pending && (
         <div className="notice passkey-confirm" role="status">
-          <span>Confirm it’s you to go on.</span>
+          <span>
+            Confirm it’s you to go on. No passkey on this device? Sign out and
+            in again.
+          </span>
           <button disabled={busy} onClick={() => void confirm()}>
             Confirm with a passkey
           </button>

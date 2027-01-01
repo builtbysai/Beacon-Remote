@@ -22,18 +22,21 @@ Status: accepted by the owner on December 25, 2026. Built and tested; not deploy
 - Adding or removing a method needs a sign-in within the last ten minutes. So do export and deletion when the account has
   no password. A new method is announced by email.
 - The last way to sign in cannot be removed.
+- What a browser has started is held in memory for ten minutes, once, behind a cookie only it holds. A restart costs a
+  second try. The callback from Google is not logged, because its address carries a one-use code.
 - A passkey answer must carry its own account's handle, come from this page itself rather than another site's frame, and
   move its counter forward in one step, so two copies of one answer cannot both sign in (as in Beacon View).
-- Instead of signing out and in, a browser can prove itself again with a passkey the account already has. That marks only
-  its own session as just signed in, as a passkey sign-in would; the authenticator code is still asked wherever it was.
+- Instead of signing out and in, a browser can prove itself again with a passkey the account already has. It gets a new,
+  just-signed-in session token, as a passkey sign-in would give it, and keeps its computers' approval; the authenticator
+  code is still asked wherever it was.
 
 ## Since January 1, 2027
 
 - Browsers that can offer passkeys in the address field do so on the sign-in card, with no button of their own; "Use a
   passkey" opens the browser's window for a security key. Other browsers keep the button.
 - A passkey is named when it is made and can be renamed. Removing one asks once, in place.
-- What a browser has started is held in memory for ten minutes, once, behind a cookie only it holds. A restart costs a
-  second try. The callback from Google is not logged, because its address carries a one-use code.
+- A passkey sign-in challenge is kept by the challenge itself rather than behind that cookie, so two open sign-in pages,
+  or one page and a trip to Google, do not undo each other. Each still works once, for ten minutes.
 
 ## Settings
 

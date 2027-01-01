@@ -385,6 +385,25 @@ test(
         ).map((answer) => answer.statusCode);
         assert.deepEqual(codes.sort(), [200, 401]);
       }
+      // Two sign-in pages open at once: the first page's challenge still works after the second asked for its own.
+      {
+        const [older, newer] = [
+          await post("auth/passkey/options"),
+          await post("auth/passkey/options"),
+        ];
+        assert.equal(
+          (
+            await post(
+              "auth/passkey/login",
+              key.login(older.json().challenge, undefined, {
+                replayCounter: 600,
+              }),
+              cookiesOf(newer),
+            )
+          ).statusCode,
+          200,
+        );
+      }
       // A challenge is good for ten minutes and no longer.
       {
         const start = await post("auth/passkey/options");
@@ -496,7 +515,7 @@ test(
         403,
       );
 
-      // --- Confirming with a passkey makes this browser's session recent again, as signing in with it would.
+      // --- Confirming with a passkey gives this browser a new, recent session, as signing in with it would.
       const confirmWith = async (
         passkey: ReturnType<typeof softPasskey>,
         cookie: string,
@@ -537,10 +556,36 @@ test(
         (await post("auth/passkey/new", {}, session)).statusCode,
         403,
       );
-      assert.equal((await confirmWith(key, session)).statusCode, 200);
+      await pool.query(
+        "UPDATE browser_sessions SET viewer_key='kept-viewer-key' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
+        [first],
+      );
+      const confirmed = await confirmWith(key, session);
+      assert.equal(confirmed.statusCode, 200);
+      // It comes with a new session token: a copy of the old cookie stays as it was, and here it is gone.
+      const renewed = cookiesOf(confirmed);
+      assert.match(renewed, /remote_session=[A-Za-z0-9_-]{43}/);
       assert.equal(
         (await post("auth/passkey/new", {}, session)).statusCode,
+        401,
+      );
+      assert.equal(
+        (await post("auth/passkey/new", {}, renewed)).statusCode,
         200,
+      );
+      // The computers that approved this browser still know it.
+      assert.equal(
+        (
+          await pool.query<{ viewer_key: string }>(
+            "SELECT viewer_key FROM browser_sessions WHERE token_hash=$1",
+            [
+              createHash("sha256")
+                .update(/remote_session=([^;]+)/.exec(renewed)![1]!)
+                .digest("hex"),
+            ],
+          )
+        ).rows[0]?.viewer_key,
+        "kept-viewer-key",
       );
       await stale();
 

@@ -432,6 +432,32 @@ export function registerSignInMethods(
     }
   }
 
+  // Sign-in challenges, by the challenge itself, not by the browser's one ceremony cookie: every open sign-in page offers
+  // passkeys in its address field, and one tab must not undo another's challenge (or a trip to Google). Each works once,
+  // for ten minutes; the signed answer names it, and only this server made it.
+  const signins = new Map<string, number>();
+  function offer(challenge: string) {
+    const now = Date.now();
+    for (const [key, until] of signins) if (until <= now) signins.delete(key);
+    if (signins.size >= MAX_CEREMONIES)
+      signins.delete(signins.keys().next().value!);
+    signins.set(challenge, now + CEREMONY_MS);
+  }
+  function claim(clientDataJSON: unknown): string | null {
+    try {
+      const said: unknown = JSON.parse(
+        Buffer.from(String(clientDataJSON), "base64url").toString("utf8"),
+      );
+      const challenge = (said as { challenge?: unknown })?.challenge;
+      if (typeof challenge !== "string") return null;
+      const until = signins.get(challenge);
+      signins.delete(challenge);
+      return until && until > Date.now() ? challenge : null;
+    } catch {
+      return null;
+    }
+  }
+
   app.post("/api/auth/passkey/options", limit(20), async (request, reply) => {
     if (!sameOrigin(request))
       return reply.code(403).send({ error: "Origin rejected" });
@@ -441,11 +467,7 @@ export function registerSignInMethods(
       rpID,
       userVerification: "required",
     });
-    begin(reply, {
-      kind: "passkey",
-      challenge: options.challenge,
-      account: null,
-    });
+    offer(options.challenge);
     reply.header("cache-control", "no-store");
     return options;
   });
@@ -456,11 +478,13 @@ export function registerSignInMethods(
     async (request, reply) => {
       if (!sameOrigin(request))
         return reply.code(403).send({ error: "Origin rejected" });
-      const started = finish(request, reply, "passkey");
-      const account =
-        started && !started.account
-          ? await provenBy(request.body, started.challenge, null)
-          : null;
+      const challenge = claim(
+        (request.body as { response?: { clientDataJSON?: unknown } } | null)
+          ?.response?.clientDataJSON,
+      );
+      const account = challenge
+        ? await provenBy(request.body, challenge, null)
+        : null;
       if (!account)
         return reply.code(401).send({ error: "That passkey did not work" });
       // The device and its PIN, fingerprint or face are already two steps, so no authenticator code is asked.
@@ -470,7 +494,7 @@ export function registerSignInMethods(
   );
 
   // Proving again with a passkey, instead of signing out and in, before adding or removing a way to sign in (as in
-  // Beacon View). It only marks this browser's own session as just signed in, as a passkey sign-in would.
+  // Beacon View). This browser gets a new, just-signed-in session, as a passkey sign-in would give it.
   app.post(
     "/api/auth/passkey/confirm/options",
     limit(20),
@@ -513,12 +537,25 @@ export function registerSignInMethods(
           : null;
       if (proven !== account)
         return reply.code(401).send({ error: "That passkey did not work" });
-      const marked = await pool.query(
-        "UPDATE browser_sessions SET authenticated_at=now() WHERE token_hash=$1 AND account_id=$2 AND expires_at>now()",
-        [digest(request.cookies.remote_session ?? ""), account],
+      // A new token for the session, as after any sign-in: a copy of the old cookie elsewhere gains nothing from this.
+      // The browser keeps its approval by its computers (viewer key) and the session's end; the old token goes unless a
+      // connection at a computer's sign-in screen still stands on it.
+      const renewedToken = secret();
+      const from = digest(request.cookies.remote_session ?? "");
+      const renewed = await pool.query(
+        `INSERT INTO browser_sessions(token_hash,account_id,expires_at,browser,time_zone,viewer_key)
+         SELECT $3,account_id,expires_at,browser,time_zone,viewer_key FROM browser_sessions
+         WHERE token_hash=$1 AND account_id=$2 AND expires_at>now()`,
+        [from, account, digest(renewedToken)],
       );
-      if (!marked.rowCount)
+      if (!renewed.rowCount)
         return reply.code(401).send({ error: "Sign in required" });
+      await pool.query(
+        `DELETE FROM browser_sessions b WHERE b.token_hash=$1
+         AND NOT EXISTS (SELECT 1 FROM signin_leases s WHERE s.browser_token_hash=b.token_hash AND s.ended_at IS NULL)`,
+        [from],
+      );
+      setSessionCookie(reply, renewedToken);
       return { ok: true };
     },
   );
@@ -594,22 +631,39 @@ export function registerSignInMethods(
         if (!result.verified || !result.registrationInfo.userVerified)
           throw new Error("Not verified");
         const made = result.registrationInfo.credential;
-        // Not above the limit even when two browsers add one at once.
-        const added = await pool.query(
-          `INSERT INTO passkeys(id,account_id,public_key,counter,transports,name)
-           SELECT $1,$2,$3,$4,$5,$6 WHERE (SELECT count(*) FROM passkeys WHERE account_id=$2) < $7`,
-          [
-            made.id,
+        // Not above the limit even when two browsers add one at once: the account's row is held while counting.
+        const client = await pool.connect();
+        let added = false;
+        try {
+          await client.query("BEGIN");
+          await client.query("SELECT 1 FROM accounts WHERE id=$1 FOR UPDATE", [
             account,
-            Buffer.from(made.publicKey),
-            made.counter,
-            made.transports ?? [],
-            parsed.data.name,
-            MAX_PASSKEYS,
-          ],
-        );
-        if (!added.rowCount)
-          return reply.code(409).send({ error: "Too many passkeys" });
+          ]);
+          added = Boolean(
+            (
+              await client.query(
+                `INSERT INTO passkeys(id,account_id,public_key,counter,transports,name)
+                 SELECT $1,$2,$3,$4,$5,$6 WHERE (SELECT count(*) FROM passkeys WHERE account_id=$2) < $7`,
+                [
+                  made.id,
+                  account,
+                  Buffer.from(made.publicKey),
+                  made.counter,
+                  made.transports ?? [],
+                  parsed.data.name,
+                  MAX_PASSKEYS,
+                ],
+              )
+            ).rowCount,
+          );
+          await client.query("COMMIT");
+        } catch (failure) {
+          await client.query("ROLLBACK").catch(() => undefined);
+          throw failure;
+        } finally {
+          client.release();
+        }
+        if (!added) return reply.code(409).send({ error: "Too many passkeys" });
       } catch {
         return reply.code(400).send({ error: "That passkey did not work" });
       }
