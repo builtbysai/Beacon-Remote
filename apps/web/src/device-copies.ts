@@ -146,12 +146,15 @@ export async function place(
   return last;
 }
 
-/** Orders one copy: this computer gets its half now, the other one's waits in this browser. */
+/**
+ * Orders one copy: this computer gets its half now, the other one's waits in this browser. With no path, the device is a
+ * phone and the person there picks the file.
+ */
 export async function order(
   client: DriveClient,
   here: Copies,
   to: CopyComputer,
-  path: string[],
+  path: string[] | null,
   choose = false,
 ): Promise<Copies> {
   const link = crypto.randomUUID();
@@ -162,7 +165,7 @@ export async function order(
     from: here.machine,
     fromKey: here.key,
     until: Date.now() + LASTS_MS,
-    ...(choose ? { choose: path[path.length - 1] ?? "" } : {}),
+    ...(choose && path ? { choose: path[path.length - 1] ?? "" } : {}),
   };
   if (!write(HALVES, [...waitingHalves(), half]))
     throw new Error("This browser cannot keep the order.");
@@ -173,7 +176,7 @@ export async function order(
       sends: true,
       other: to.id,
       otherKey: to.key,
-      path,
+      ...(path ? { path } : { pick: true as const }),
     });
   } catch (failure) {
     dropHalf(link);
@@ -210,6 +213,8 @@ export function copyLine(
     return copy.sends ? `Copied to ${other}` : `Copied from ${other}`;
   if (copy.state === "copying")
     return `${copy.size ? Math.floor((copy.sent / copy.size) * 100) : 0}% ${copy.sends ? "to" : "from"} ${other}${copy.relayed ? " over the relay" : ""}`;
+  if (copy.state === "choose")
+    return `Choose the file on the phone for ${other}`;
   if (copy.state === "waiting") {
     const half = halves.find((one) => one.link === copy.link);
     if (!half) return `Waiting for ${other}`;
@@ -297,6 +302,11 @@ export function useDeviceCopies(
       if (!current || !said) return;
       for (const path of paths)
         setSaid(await order(current, said, to, path, choose));
+    },
+    /** A phone: the person there picks one file, which goes straight to that device. */
+    async pick(to: CopyComputer) {
+      const current = client.current();
+      if (current && said) setSaid(await order(current, said, to, null));
     },
     async place(path?: string[]) {
       const current = client.current();

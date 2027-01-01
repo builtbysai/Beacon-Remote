@@ -23,7 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One copy to this phone, as it is remembered. */
+/** One copy to or from this phone, as it is remembered. */
 data class CopyOrder(
     val link: String,
     val other: String,
@@ -34,11 +34,19 @@ data class CopyOrder(
     val named: String? = null,
     val finished: String? = null,
     val ended: String? = null,
+    /** This phone sends: the file the person picked here, once they have, and its size. */
+    val sends: Boolean = false,
+    val uri: String? = null,
+    val size: Long? = null,
 ) {
     val over get() = finished != null || ended != null
 
+    /** It waits for the person here to pick the file. */
+    val choosing get() = sends && uri == null && !over
+
     fun json(): JSONObject = JSONObject().put("link", link).put("other", other).put("otherKey", otherKey).put("until", until)
         .put("mark", mark).put("named", named).put("finished", finished).put("ended", ended)
+        .put("sends", sends).put("uri", uri).put("size", size)
 
     companion object {
         fun from(json: JSONObject): CopyOrder {
@@ -46,6 +54,7 @@ data class CopyOrder(
             return CopyOrder(
                 json.getString("link"), json.getString("other"), json.getString("otherKey"), json.getLong("until"),
                 text("mark"), text("named"), text("finished"), text("ended"),
+                json.optBoolean("sends", false), text("uri"), if (json.has("size") && !json.isNull("size")) json.getLong("size") else null,
             )
         }
 
@@ -119,8 +128,8 @@ class Copies private constructor(private val context: Context, private val ident
         keep()
     }
 
-    /** Null when taken, or why not. */
-    private fun take(link: String, other: String, otherKey: String): String? {
+    /** Null when taken, or why not. [sends]: the person here picks the file to send. */
+    private fun take(link: String, other: String, otherKey: String, sends: Boolean): String? {
         if (!identity.copies) return "copies-off"
         if (!CopyOrder.valid(link, other, otherKey, binding.machineId)) return "order"
         if (!ready.await(5, TimeUnit.SECONDS)) return "no-answer"
@@ -133,11 +142,50 @@ class Copies private constructor(private val context: Context, private val ident
                 return if (it.order.other == other && it.order.otherKey == otherKey) null else "order"
             }
             if (entries.count { !it.order.over } >= WAITING) return "copies-full"
-            Entry(CopyOrder(link, other, otherKey, now + LASTS_MS)).also { entries += it }
+            Entry(CopyOrder(link, other, otherKey, now + LASTS_MS, sends = sends)).also { entries += it }
         }
         keep()
+        if (sends) askToPick(link)
         start(entry)
         return null
+    }
+
+    /** The person here picked the file, or did not. */
+    private fun pick(link: String, uri: String?, name: String?, size: Long?) {
+        val entry = synchronized(entries) { entries.firstOrNull { it.order.link == link && it.order.choosing } } ?: return
+        context.getSystemService(NotificationManager::class.java).cancel(PICK)
+        if (uri == null || name == null || size == null) return stop(link)
+        entry.size = size
+        change(entry) { it.copy(uri = uri, named = name.take(120), size = size) }
+    }
+
+    /** Asks the person here to pick the file: an app in the background may not open a picker by itself. */
+    private fun askToPick(link: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Copies between your devices", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(
+            context, link.hashCode(), Intent(context, PickToSendActivity::class.java).putExtra(PickToSendActivity.EXTRA_LINK, link),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        manager.notify(
+            PICK,
+            NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_beacon)
+                .setContentTitle("Choose a file to send")
+                .setContentText("It goes straight to your other device.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .build(),
+        )
+    }
+
+    /** What the picker allowed this app to read, given back once the copy is over. */
+    private fun letGo(order: CopyOrder) {
+        val uri = order.uri ?: return
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     }
 
     private fun stop(link: String) {
@@ -176,16 +224,22 @@ class Copies private constructor(private val context: Context, private val ident
             }
             if (reason != null) {
                 if (order.finished == null) {
-                    over(entry, reason, MediaShelf(context, order.link))
+                    over(entry, reason, if (order.sends) null else MediaShelf(context, order.link))
                 }
                 return
             }
+            // Nothing to send until the person here has picked it.
+            if (order.choosing) {
+                Thread.sleep(500)
+                continue
+            }
             val began = SystemClock.elapsedRealtime()
             val went = attempt(entry, talk)
+            if (went == Went.DONE && entry.order.sends) return
             if (went != Went.ALONE) talk = DeviceTalk(talk)
             when (went) {
                 Went.ENDED -> return
-                // It stays a while for a sender that did not hear so.
+                // It stays a while for a sender that did not hear so; this phone, when it sent it, heard so.
                 Went.DONE, Went.ALONE, Went.ANEW -> rest = 2_000
                 Went.AGAIN -> {
                     if (SystemClock.elapsedRealtime() - began > 60_000) rest = 2_000
@@ -204,12 +258,22 @@ class Copies private constructor(private val context: Context, private val ident
         thread(name = "copy-end") { tellEnd(entry.order, true) }
     }
 
-    private fun over(entry: Entry, reason: String, shelf: MediaShelf) {
+    private fun over(entry: Entry, reason: String, shelf: MediaShelf?) {
         // First, or a full phone could not even remember that it is over.
-        shelf.discard()
+        shelf?.discard()
         change(entry) { it.copy(ended = reason) }
-        // The other device tells why it ended when only that one knows, and somebody who stopped it knows.
-        if (reason !in setOf("stopped", "off", "changed", "source")) tellEnd(entry.order, false)
+        letGo(entry.order)
+        if (entry.order.choosing || entry.order.sends) context.getSystemService(NotificationManager::class.java).cancel(PICK)
+        // The side that knows why tells: the sender when the file changed or could not be read, the receiver otherwise.
+        // Nobody tells what somebody stopped.
+        val senderKnows = reason in setOf("changed", "source")
+        if (reason !in setOf("stopped", "off") && entry.order.sends == senderKnows) tellEnd(entry.order, false)
+    }
+
+    private fun sent(entry: Entry, name: String) {
+        if (entry.order.finished != null) return
+        change(entry) { it.copy(finished = name, until = System.currentTimeMillis() + ANSWERS_MS) }
+        letGo(entry.order)
     }
 
     private fun tellEnd(order: CopyOrder, done: Boolean) {
@@ -283,17 +347,32 @@ class Copies private constructor(private val context: Context, private val ident
                 notice()
             }
         } catch (_: Gone) {
-            over(entry, "removed", MediaShelf(context, entry.order.link))
+            over(entry, "removed", if (entry.order.sends) null else MediaShelf(context, entry.order.link))
             return Went.ENDED
         }
     }
 
     private fun run(entry: Entry, talk: DeviceTalk, met: DeviceMet): Went {
         val order = entry.order
-        val shelf = MediaShelf(context, order.link)
-        val attempt = CopyAttempt(context, order.link, order.otherKey, identity::signBytes, met.iceServers) { say ->
+        val shelf = if (order.sends) null else MediaShelf(context, order.link)
+        val source = if (order.sends) {
+            PickedSource(context, android.net.Uri.parse(checkNotNull(order.uri)), order.named ?: "File", checkNotNull(order.size))
+        } else null
+        if (source != null) entry.size = source.size
+        val sending = source?.let {
+            CopyAttempt.Sending(
+                it,
+                stopped = { entry.stop || !identity.copies || cancelled },
+                progress = { at ->
+                    entry.sent = at
+                    entry.copying = true
+                    notice()
+                },
+            )
+        }
+        val attempt = CopyAttempt(context, order.link, order.otherKey, identity::signBytes, met.iceServers, sending) { say ->
             CopyReceiver(
-                shelf, order.mark, order.finished, say,
+                checkNotNull(shelf), order.mark, order.finished, say,
                 marked = { mark -> change(entry) { it.copy(mark = mark) } },
                 named = { name, size ->
                     entry.size = size
@@ -353,7 +432,10 @@ class Copies private constructor(private val context: Context, private val ident
             attempt.close(end, stopped)
         }
         return when (val last = end) {
-            is CopyEnd.Done -> Went.DONE
+            is CopyEnd.Done -> {
+                if (order.sends) sent(entry, last.name)
+                Went.DONE
+            }
             is CopyEnd.Ended -> {
                 if (entry.order.finished != null) return Went.AGAIN
                 over(entry, last.reason, shelf)
@@ -392,8 +474,20 @@ class Copies private constructor(private val context: Context, private val ident
             NOTICE,
             NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_beacon)
-                .setContentTitle(if (going.size == 1) "Receiving $name" else "Receiving ${going.size} copies")
-                .setContentText(if (going.any { it.relayed }) "Over the relay" else "From your other device")
+                .setContentTitle(
+                    when {
+                        going.size > 1 -> "Copying ${going.size} files"
+                        one.order.sends -> "Sending $name"
+                        else -> "Receiving $name"
+                    },
+                )
+                .setContentText(
+                    when {
+                        going.any { it.relayed } -> "Over the relay"
+                        one.order.sends -> "To your other device"
+                        else -> "From your other device"
+                    },
+                )
                 .setProgress(1000, if (size > 0) (sent * 1000 / size).toInt() else 0, false)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setContentIntent(open)
@@ -406,8 +500,17 @@ class Copies private constructor(private val context: Context, private val ident
 
     private fun list(): JSONArray = JSONArray(synchronized(entries) { entries.toList() }.map { entry ->
         val order = entry.order
-        JSONObject().put("link", order.link).put("sends", false).put("other", order.other)
-            .put("state", if (order.finished != null) "done" else order.ended ?: if (entry.copying) "copying" else "waiting")
+        JSONObject().put("link", order.link).put("sends", order.sends).put("other", order.other)
+            .put(
+                "state",
+                when {
+                    order.finished != null -> "done"
+                    order.ended != null -> order.ended
+                    order.choosing -> "choose"
+                    entry.copying -> "copying"
+                    else -> "waiting"
+                },
+            )
             .put("name", order.finished ?: order.named ?: "").put("sent", entry.sent).put("size", entry.size)
             .put("relayed", entry.copying && entry.relayed)
     })
@@ -416,6 +519,7 @@ class Copies private constructor(private val context: Context, private val ident
         private const val TAG = "BeaconHost"
         private const val CHANNEL = "copies"
         private const val NOTICE = 8
+        private const val PICK = 9
         private const val RUNNING = 4
         private const val WAITING = 32
         private const val SHOWN = 64
@@ -443,6 +547,10 @@ class Copies private constructor(private val context: Context, private val ident
 
         fun going(): Int = active?.let { here -> synchronized(here.entries) { here.entries.count { !it.order.over } } } ?: 0
 
+        fun picked(link: String, uri: String, name: String, size: Long) = active?.pick(link, uri, name, size)
+
+        fun notPicked(link: String) = active?.pick(link, null, null, null)
+
         fun stopAll() {
             val here = active ?: return
             synchronized(here.entries) { here.entries.filter { !it.order.over }.map { it.order.link } }.forEach(here::stop)
@@ -457,16 +565,17 @@ class Copies private constructor(private val context: Context, private val ident
                 "copies" -> {}
                 "copy-stop" -> here?.stop(ask.optString("link"))
                 "copy" -> {
-                    // A phone takes copies. It has no folder to send from, or to choose in.
-                    if (ask.optBoolean("sends", true) || ask.has("path")) return refused("no-folder")
+                    // A phone has no folder to send from or to choose in: what it sends, the person here picks.
+                    val sends = ask.optBoolean("sends", true)
+                    if (ask.has("path") || (sends && !ask.optBoolean("pick", false))) return refused("no-folder")
                     if (!files) return refused("files-first")
                     if (here == null) return refused("copies-off")
-                    here.take(ask.optString("link"), ask.optString("other"), ask.optString("otherKey"))?.let { return refused(it) }
+                    here.take(ask.optString("link"), ask.optString("other"), ask.optString("otherKey"), sends)?.let { return refused(it) }
                 }
                 else -> return refused("no-folder")
             }
             return JSONObject().put("type", "copies").put("on", here != null && identity.copies).put("machine", identity.machineId)
-                .put("key", identity.publicKey()).put("copies", here?.list() ?: JSONArray())
+                .put("key", identity.publicKey()).put("copies", here?.list() ?: JSONArray()).put("picks", here != null)
         }
     }
 }

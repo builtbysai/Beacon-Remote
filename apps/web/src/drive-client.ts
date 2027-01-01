@@ -19,6 +19,8 @@ export type DriveCommand =
       other: string;
       otherKey: string;
       path?: string[];
+      /** A phone: the person there picks the file (ADR 0119). */
+      pick?: true;
     }
   | { op: "copy-stop"; link: string };
 
@@ -27,7 +29,7 @@ export type DeviceCopy = {
   link: string;
   sends: boolean;
   other: string;
-  /** "waiting", "copying", "done", or why it ended. */
+  /** "waiting", "choose" (a phone waits for the file to be picked there), "copying", "done", or why it ended. */
   state: string;
   name: string;
   sent: number;
@@ -46,6 +48,8 @@ export type DriveReply =
       machine: string;
       key: string;
       copies: DeviceCopy[];
+      /** A phone that sends a file picked on it. */
+      picks?: boolean;
     }
   | { type: "done" };
 

@@ -732,6 +732,48 @@ export function FileManager({
           </div>
         )}
       </div>
+      {copies.said?.picks && (
+        <div
+          className="files-jobs"
+          role="group"
+          aria-label="Send from this phone"
+        >
+          <h3>Send from this phone</h3>
+          {to ? (
+            <div className="files-actions">
+              {targets.length > 1 && (
+                <select
+                  aria-label="Send to which device"
+                  value={to.id}
+                  onChange={(event) => setTarget(event.target.value)}
+                >
+                  {targets.map((one) => (
+                    <option key={one.id} value={one.id}>
+                      {one.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void attempt(() => copies.pick(to))}
+              >
+                Choose a file for {to.name}
+              </button>
+              <p>
+                The phone asks for the file. It goes straight to {to.name}, not
+                through this page.
+              </p>
+            </div>
+          ) : (
+            <p>
+              To send to another device, turn on “Copies between my devices” in
+              both apps and open the other one once.
+            </p>
+          )}
+        </div>
+      )}
       {copies.error && <p role="alert">{copies.error}</p>}
       {arriving.length > 0 && (
         <div className="files-jobs" role="group" aria-label="Choose a folder">
@@ -786,7 +828,9 @@ export function FileManager({
                   type="button"
                   className="secondary"
                   aria-label={
-                    copy.state === "waiting" || copy.state === "copying"
+                    copy.state === "waiting" ||
+                    copy.state === "choose" ||
+                    copy.state === "copying"
                       ? `Stop copying ${copy.name || "the file"}`
                       : `Remove ${copy.name || "the file"} from the list`
                   }
