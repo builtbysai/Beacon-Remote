@@ -72,3 +72,35 @@ test("output is confirmed only once it is on screen, and states are told plainly
   channel.onclose?.();
   assert.deepEqual(states, ["started", { exited: 7 }, "closed"]);
 });
+
+test("Let it finish goes with every start, and the computer's answer and a taken-up terminal are told", () => {
+  const { channel, sent, client } = fake();
+  const states: TerminalState[] = [];
+  const finishing: { on: boolean; minutes: number }[] = [];
+  client.state = (state) => void states.push(state);
+  client.finishing = (said) => void finishing.push(said);
+  client.letFinish(true, 60);
+  client.start(80, 24);
+  client.letFinish(false);
+  client.start(80, 24);
+  assert.deepEqual(
+    sent.map((text) => JSON.parse(String(text)) as unknown),
+    [
+      { type: "finish", on: true, minutes: 60 },
+      { type: "start", cols: 80, rows: 24, finish: true, minutes: 60 },
+      { type: "finish", on: false, minutes: 30 },
+      { type: "start", cols: 80, rows: 24 },
+    ],
+  );
+  for (const data of [
+    '{"type":"resumed"}',
+    '{"type":"finishing","on":true,"minutes":30}',
+    '{"type":"finishing","on":false}',
+  ])
+    channel.onmessage?.({ data });
+  assert.deepEqual(states, ["resumed"]);
+  assert.deepEqual(finishing, [
+    { on: true, minutes: 30 },
+    { on: false, minutes: 0 },
+  ]);
+});

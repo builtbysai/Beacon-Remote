@@ -4234,6 +4234,28 @@ label {
 .idle-end {
   margin-block: 12px;
 }
+.computer-setting {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-block: 12px;
+  font-weight: 400;
+}
+.computer-setting input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+}
+.computer-setting small {
+  display: block;
+  color: var(--muted);
+}
+.terminal-finish {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .phone-alerts {
   display: grid;
   gap: 4px;

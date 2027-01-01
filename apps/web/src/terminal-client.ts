@@ -5,14 +5,25 @@ const CHUNK = 16 * 1024;
 const CONFIRM = 32 * 1024;
 
 export type TerminalState =
-  "started" | "waiting" | "failed" | "closed" | { exited: number };
+  | "started"
+  // A terminal that ran on alone after a lost connection, taken up again (ADR 0080, item 9).
+  | "resumed"
+  | "waiting"
+  | "failed"
+  | "closed"
+  | { exited: number };
+
+/** Whether this terminal finishes its work if the connection ends, and for how long at most, as the computer said. */
+export type Finishing = { on: boolean; minutes: number };
 
 export class TerminalClient {
   /** Shows output and calls back once it is on screen. */
   output: (bytes: Uint8Array, shown: () => void) => void = (_, shown) =>
     shown();
   state: (state: TerminalState) => void = () => {};
+  finishing: (finishing: Finishing) => void = () => {};
   private unconfirmed = 0;
+  private finish: Finishing | null = null;
   private closed = false;
   private size: { cols: number; rows: number } | null = null;
 
@@ -23,7 +34,12 @@ export class TerminalClient {
         this.output(new Uint8Array(data), () => this.shown(data.byteLength));
         return;
       }
-      let body: { type?: unknown; code?: unknown };
+      let body: {
+        type?: unknown;
+        code?: unknown;
+        on?: unknown;
+        minutes?: unknown;
+      };
       try {
         body = JSON.parse(String(data)) as typeof body;
       } catch {
@@ -31,8 +47,14 @@ export class TerminalClient {
       }
       if (body.type === "exited")
         this.state({ exited: Number.isInteger(body.code) ? +body.code! : 0 });
+      else if (body.type === "finishing")
+        this.finishing({
+          on: body.on === true,
+          minutes: Number.isInteger(body.minutes) ? +body.minutes! : 0,
+        });
       else if (
         body.type === "started" ||
+        body.type === "resumed" ||
         body.type === "waiting" ||
         body.type === "failed"
       )
@@ -50,6 +72,14 @@ export class TerminalClient {
     this.size = { cols, rows };
     this.unconfirmed = 0;
     this.askAgain();
+  }
+  /**
+   * Let it finish: if the connection ends, the shell takes no more input and runs until its command ends or the time
+   * passes. Asked for again with every start, so a new shell keeps the choice.
+   */
+  letFinish(on: boolean, minutes = 30) {
+    this.finish = on ? { on, minutes } : null;
+    this.tell({ type: "finish", on, minutes });
   }
   resize(cols: number, rows: number) {
     if (this.size?.cols === cols && this.size.rows === rows) return;
@@ -69,7 +99,12 @@ export class TerminalClient {
     this.channel.close();
   }
   private askAgain() {
-    if (this.size) this.tell({ type: "start", ...this.size });
+    if (this.size)
+      this.tell({
+        type: "start",
+        ...this.size,
+        ...(this.finish ? { finish: true, minutes: this.finish.minutes } : {}),
+      });
   }
   private shown(bytes: number) {
     this.unconfirmed += bytes;

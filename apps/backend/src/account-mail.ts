@@ -178,6 +178,18 @@ export const NOTICES = {
     note: "Files on either device says why.",
     silent: true,
   },
+  "terminal-finished": {
+    title: "A terminal finished its work.",
+    subject: "A terminal finished its work",
+    note: "It ran on after the connection ended, and ended by itself.",
+    silent: true,
+  },
+  "terminal-stopped": {
+    title: "A terminal was ended.",
+    subject: "A terminal that ran on was ended",
+    note: "It ran on after the connection ended.",
+    silent: true,
+  },
 } as const satisfies Record<
   string,
   {

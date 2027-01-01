@@ -46,6 +46,7 @@ import {
   serverFailure,
 } from "./error-reports.js";
 import { registerDeviceLinks } from "./device-links.js";
+import { registerTerminalFinish } from "./terminal-finish.js";
 import { registerDeviceRemoval } from "./device-removal.js";
 import { createRemovalSigner, registerRemovalKey } from "./removal-order.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
@@ -478,6 +479,7 @@ export async function createApp(
     sessionRequests.endMachineSessions,
   );
   registerDeviceLinks(app, pool, config, signedByMachine, tell);
+  registerTerminalFinish(app, pool, owner, sameOrigin, signedByMachine, tell);
   registerDeviceRemoval(
     app,
     pool,
@@ -697,6 +699,10 @@ export async function createApp(
        translate(encode(m.public_key,'base64'),'+/=','-_') AS "identityKey",
        ${interactiveReadySql} AS online,
        COALESCE(a.mode,'attended') AS "accessMode",COALESCE(a.allow_control,false) AS "allowControl",COALESCE(a.helpers_unattended,'off') AS "helpersUnattended",m.displays,m.idle_minutes AS "idleMinutes",m.idle_end AS "canEndIdle",m.home_only AS "homeOnly",(m.support_link_id IS NOT NULL) AS temporary,
+       m.terminal_finish AS "terminalFinish",m.terminal_finish_ready AS "canTerminalFinish",
+       m.stay_reachable AS "stayReachable",m.stay_reachable_ready AS "canStayReachable",
+       CASE WHEN m.revoked_at IS NULL AND m.terminal_linger_seen_at>now()-interval '45 seconds' AND m.terminal_linger_until>now()
+         THEN floor(extract(epoch FROM m.terminal_linger_until)*1000)::double precision END AS "terminalFinishingUntil",
        m.health,m.low_drives AS "lowDrives",(m.revoked_at IS NULL AND n.found) AS wakeable,
        (m.revoked_at IS NULL AND (${goneSql} OR NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)) AND n.found
          OR ($2 AND m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
@@ -1126,7 +1132,8 @@ export async function createApp(
       }
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
-           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11,home_only=$12,linux=$13
+           macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11,home_only=$12,linux=$13,
+           terminal_finish_ready=$14,stay_reachable_ready=$15
          WHERE id=$1`,
         [
           body.machineId,
@@ -1142,6 +1149,8 @@ export async function createApp(
           body.phone === true,
           body.homeOnly === true,
           body.linux === true,
+          body.terminalFinish === true,
+          body.stayReachable === true,
         ],
       );
       if (body.health)
@@ -1223,6 +1232,19 @@ export async function createApp(
         [body.machineId],
       );
       const { id, action, byHelper } = asked.rows[0] ?? {};
+      // Only for a computer that said it can (ADR 0127); it holds the computer awake while plugged in.
+      const reachable =
+        body.stayReachable === true
+          ? {
+              stayReachable:
+                (
+                  await pool.query<{ stay_reachable: boolean }>(
+                    "SELECT stay_reachable FROM machines WHERE id=$1",
+                    [body.machineId],
+                  )
+                ).rows[0]?.stay_reachable === true,
+            }
+          : {};
       return {
         ok: true,
         version: 1,
@@ -1237,6 +1259,7 @@ export async function createApp(
           version: policy.rows[0]?.version ?? 0,
         },
         alerts: body.phone === true && (await alertsWait(pool, body.machineId)),
+        ...reachable,
         pollAfterMillis: wait ? 0 : 15000,
         sessions,
       };

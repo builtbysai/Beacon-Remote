@@ -42,6 +42,7 @@ pub mod relay_wire;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod road;
 pub mod sessions;
+pub mod terminal_linger;
 pub mod text_keys;
 pub mod ui_protocol;
 
