@@ -14,6 +14,16 @@ try {
       "state_since",
     ],
     machine_timeline: ["id", "machine_id", "state", "at"],
+    team_invites: [
+      "id",
+      "owner_account_id",
+      "email",
+      "role",
+      "group_name",
+      "tools",
+      "may_restart",
+      "created_at",
+    ],
     signin_endpoints: [
       "approved_viewers",
       "person_viewers",

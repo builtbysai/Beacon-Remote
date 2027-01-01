@@ -35,7 +35,8 @@ import { machinePolling } from "./machine-polling.js";
 import { keepHealth } from "./health.js";
 import { registerSessions } from "./sessions.js";
 import { registerAccountData } from "./account-data.js";
-import { registerTeam, syncTeam } from "./team.js";
+import { claimTeamInvites, registerTeam, syncTeam } from "./team.js";
+import { createPasswordPace, type PasswordPace } from "./password-pace.js";
 import { registerSupportLinks } from "./support-links.js";
 import { purgeStale } from "./retention.js";
 import { noteChanges, registerTimeline } from "./timeline.js";
@@ -104,8 +105,11 @@ export async function createApp(
     drive?: typeof fetch;
     push?: Push;
     leaked?: LeakCheck;
+    /** How wrong passwords for one address are slowed down, for a test. */
+    passwordPace?: PasswordPace;
   } = {},
 ) {
+  const passwordPace = options.passwordPace ?? createPasswordPace();
   const app = Fastify({
     bodyLimit: 4096,
     logger:
@@ -260,6 +264,15 @@ export async function createApp(
       "INSERT INTO browser_sessions(token_hash,account_id,expires_at,browser,time_zone) VALUES ($1,$2,now()+interval '8 hours',$3,$4)",
       [digest(token), accountId, from.browser, from.timeZone],
     );
+    // Team places saved for this address become memberships now that it has signed in to a confirmed account.
+    // A failure here must not stop the sign-in; the next sign-in tries again.
+    try {
+      const revoked = await claimTeamInvites(pool, accountId);
+      if (revoked.length)
+        await sessionRequests.endRelationshipSessions(revoked);
+    } catch (error) {
+      app.log.error({ error }, "Team places could not be claimed");
+    }
     return token;
   }
   function setSessionCookie(reply: FastifyReply, token: string) {
@@ -606,19 +619,34 @@ export async function createApp(
       const parsed = login.safeParse(request.body);
       if (!parsed.success)
         return reply.code(400).send({ error: "Invalid login" });
-      const result = await pool.query<{
-        id: string;
-        password_hash: string;
-        email_verified: boolean;
-      }>(
-        "SELECT id,password_hash,email_verified FROM accounts WHERE email=$1 AND guest_expires_at IS NULL",
-        [parsed.data.email.toLowerCase()],
-      );
-      const account = result.rows[0];
-      const valid = await passwordMatches(
-        account?.password_hash,
-        parsed.data.password,
-      );
+      // Repeated wrong passwords for one address wait longer each time, one try at a time, but never lock it.
+      const done = await passwordPace.turn(parsed.data.email);
+      if (!done)
+        return reply.code(429).send({
+          error:
+            "Another sign-in for this address is still being checked. Wait a moment and try again.",
+        });
+      let valid = false;
+      let account:
+        | { id: string; password_hash: string; email_verified: boolean }
+        | undefined;
+      try {
+        const result = await pool.query<{
+          id: string;
+          password_hash: string;
+          email_verified: boolean;
+        }>(
+          "SELECT id,password_hash,email_verified FROM accounts WHERE email=$1 AND guest_expires_at IS NULL",
+          [parsed.data.email.toLowerCase()],
+        );
+        account = result.rows[0];
+        valid = await passwordMatches(
+          account?.password_hash,
+          parsed.data.password,
+        );
+      } finally {
+        done(valid && Boolean(account));
+      }
       if (!valid || !account) {
         // Not waited for: a slower answer would tell that the account exists.
         if (account)

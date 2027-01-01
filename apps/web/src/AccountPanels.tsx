@@ -199,6 +199,8 @@ export function activityLabel(action: string) {
       return "Team member added";
     case "team.member.changed":
       return "Team member changed";
+    case "team.member.joined":
+      return "Someone you added to your team signed in and joined";
     case "team.member.removed":
       return "Team member removed";
     case "account.exported":
