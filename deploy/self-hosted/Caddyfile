@@ -13,6 +13,16 @@
 	handle @api {
 		reverse_proxy backend:3010
 	}
+	# The public email/app logo can be reused for a day without revalidation.
+	handle /beacon-mark-192.png {
+		root * /srv
+		header {
+			Cache-Control "public, max-age=86400"
+			match status 200 304
+		}
+		file_server
+	}
+
 	handle {
 		root * /srv
 		header Cache-Control no-cache
