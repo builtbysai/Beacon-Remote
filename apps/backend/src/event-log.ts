@@ -35,7 +35,11 @@ export function registerEventLog(
 ) {
   app.post(
     "/api/events",
-    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+    // Room for a full batch of the longest events the page sends.
+    {
+      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+      bodyLimit: 262_144,
+    },
     async (request, reply) => {
       if (!sameOrigin(request))
         return reply.code(403).send({ error: "Origin rejected" });

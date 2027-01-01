@@ -33,6 +33,15 @@ if [ -f secrets/turnserver.conf ] && grep -q '^bps-capacity=16000000$' secrets/t
   compose restart turn >/dev/null 2>&1 || true
 fi
 
+# Relays set up before the full list of private and reserved ranges get the ranges they lack.
+if [ -f secrets/turnserver.conf ] && ! grep -q '^denied-peer-ip=fe80::' secrets/turnserver.conf; then
+  for range in 192.0.0.0-192.0.0.255 198.18.0.0-198.19.255.255 240.0.0.0-255.255.255.255 ::1 \
+    fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff; do
+    grep -qxF "denied-peer-ip=$range" secrets/turnserver.conf || echo "denied-peer-ip=$range" >> secrets/turnserver.conf
+  done
+  compose restart turn >/dev/null 2>&1 || true
+fi
+
 case "${1:-help}" in
   setup)
     domain="${2:-}"; ip="${3:-}"
@@ -81,7 +90,13 @@ denied-peer-ip=100.64.0.0-100.127.255.255
 denied-peer-ip=127.0.0.0-127.255.255.255
 denied-peer-ip=169.254.0.0-169.254.255.255
 denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
 denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=240.0.0.0-255.255.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 EOF
     chmod 700 secrets; chmod 644 secrets/turnserver.conf
     echo "Wrote .env and secrets/turnserver.conf (both private to this folder). Next:"

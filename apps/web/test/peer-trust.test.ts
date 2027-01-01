@@ -70,6 +70,25 @@ test("a first connection to a signed computer verifies and remembers its key", a
   assert.equal(identityNotice(verdict), null);
 });
 
+test("a pin storage refused is still kept for the page, across stores", async () => {
+  const full = {
+    ...memoryStorage(),
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+  } as unknown as Storage;
+  const memory = new Map<string, string>();
+  const first = browserPinStore(full, memory);
+  const verdict = await judgeOffer({ ...base, store: first });
+  assert.equal(verdict.state === "verified" && verdict.firstUse, true);
+  // A later connection opens its own store; it still knows the key, so it is not a first use again.
+  const again = await judgeOffer({
+    ...base,
+    store: browserPinStore(full, memory),
+  });
+  assert.equal(again.state === "verified" && again.firstUse, false);
+});
+
 test("a host that sends no proof is reported as unsigned, and nothing is pinned", async () => {
   const store = browserPinStore(memoryStorage());
   const verdict = await judgeOffer({ ...base, store, proof: undefined });

@@ -8,7 +8,7 @@ test("the contact form mails the operator, answers go to the sender, and failure
   const origin = "https://remote.example.test";
   const sent: Mail[] = [];
   let broken = false;
-  const app = Fastify();
+  const app = Fastify({ bodyLimit: 4096 });
   registerContact(
     app,
     {
@@ -54,6 +54,11 @@ test("the contact form mails the operator, answers go to the sender, and failure
   assert.ok(!sent[0]!.html!.includes("operator@example.test"));
   assert.ok(!sent[0]!.html!.includes(">Details<"));
   assert.match(sent[0]!.text, /No sound\r\nBcc: other@example.test/);
+  // The longest message the form takes fits, also in a script that needs two bytes a character.
+  assert.equal(
+    (await post({ ...good, message: "é".repeat(4000) })).statusCode,
+    202,
+  );
   broken = true;
   assert.equal((await post(good)).statusCode, 503);
   await app.close();

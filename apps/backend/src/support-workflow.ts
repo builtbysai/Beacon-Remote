@@ -140,25 +140,31 @@ export function registerSupportWorkflow(
   );
 
   // Private to the technician: what they did and what to remember.
-  app.post("/api/support-links/:id/notes", limit, async (request, reply) => {
-    if (!sameOrigin(request))
-      return reply.code(403).send({ error: "Origin rejected" });
-    const account = await owner(request);
-    if (!account) return reply.code(401).send({ error: "Sign in required" });
-    const path = idParams.safeParse(request.params);
-    const body = z
-      .object({ notes: z.string().max(4000) })
-      .strict()
-      .safeParse(request.body);
-    if (!path.success || !body.success)
-      return reply.code(400).send({ error: "Invalid notes" });
-    const result = await pool.query(
-      "UPDATE support_links SET notes=NULLIF($3,'') WHERE id=$1 AND account_id=$2",
-      [path.data.id, account, body.data.notes],
-    );
-    if (!result.rowCount) return reply.code(404).send({ error: "Unavailable" });
-    return { ok: true };
-  });
+  // Room for the longest notes the page takes, in any script.
+  app.post(
+    "/api/support-links/:id/notes",
+    { ...limit, bodyLimit: 24_576 },
+    async (request, reply) => {
+      if (!sameOrigin(request))
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const path = idParams.safeParse(request.params);
+      const body = z
+        .object({ notes: z.string().max(4000) })
+        .strict()
+        .safeParse(request.body);
+      if (!path.success || !body.success)
+        return reply.code(400).send({ error: "Invalid notes" });
+      const result = await pool.query(
+        "UPDATE support_links SET notes=NULLIF($3,'') WHERE id=$1 AND account_id=$2",
+        [path.data.id, account, body.data.notes],
+      );
+      if (!result.rowCount)
+        return reply.code(404).send({ error: "Unavailable" });
+      return { ok: true };
+    },
+  );
 
   // Hands a live support session to another of the owner's technicians. The session in progress ends so exactly one
   // technician holds the computer at a time; the person keeps their program, their chat and their approval.

@@ -136,6 +136,20 @@ test(
       // Only the account's owner chooses, and only for a phone.
       assert.equal((await choose(all, theirs)).statusCode, 404);
       assert.equal((await choose(all, mine, computer)).statusCode, 404);
+      // A phone that is here only for one support session is never sent the account's alerts.
+      const link = randomUUID();
+      const visiting = randomUUID();
+      await pool.query(
+        `INSERT INTO support_links(id,account_id,token_hash,capability,expires_at,claimed_at)
+         VALUES ($1,$2,$3,'desktop:view',now()+interval '1 hour',now())`,
+        [link, mine, randomBytes(16).toString("hex")],
+      );
+      await pool.query(
+        "INSERT INTO machines(id,account_id,name,public_key,phone,support_link_id) VALUES ($1,$2,'Visiting phone',$3,true,$4)",
+        [visiting, mine, randomBytes(32), link],
+      );
+      assert.equal((await choose(all, mine, visiting)).statusCode, 404);
+      await pool.query("DELETE FROM machines WHERE id=$1", [visiting]);
       assert.equal(
         (await choose({ ...all, quiet: { from: 7, to: 7 } })).statusCode,
         400,
