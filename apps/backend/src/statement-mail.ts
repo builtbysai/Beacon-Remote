@@ -34,6 +34,12 @@ function safe(url: string) {
   return parsed;
 }
 
+/**
+ * The logo every email shows: drawn at 52 px at most, so 104 px covers a sharp screen. Its own folder is cached for a
+ * year, so a mail that is opened again shows it at once; a changed logo gets a new name.
+ */
+export const MAIL_LOGO = "/mail/beacon-mark-104.png";
+
 const TONE = { alert: "#ffe0d8", go: "#dde8ff", warn: "#fff0c4" };
 const FONT = "'Atkinson Hyperlegible Next',Verdana,Arial,sans-serif";
 // Outlook on Windows ignores a link's padding; these stand in for it there and are nothing anywhere else.
@@ -65,7 +71,7 @@ export function statementMail(mail: Statement) {
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${e(mail.preview)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>
 <table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff">
 <tr><td class="${mail.tone}" align="center" bgcolor="${TONE[mail.tone]}" style="background:${TONE[mail.tone]}">${outlook('<table role="presentation" width="560"><tr><td>')}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td align="left" style="padding:28px 24px 32px">
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="${e(new URL("/beacon-mark-192.png", action).href)}" alt="" width="52" height="52" style="display:block;border:0;border-radius:14px"></td><td class="ink" style="padding-left:12px;font-size:15px;font-weight:bold;color:#17171a">Beacon Remote</td></tr></table>
+<table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="${e(new URL(MAIL_LOGO, action).href)}" alt="" width="52" height="52" style="display:block;border:0;border-radius:14px"></td><td class="ink" style="padding-left:12px;font-size:15px;font-weight:bold;color:#17171a">Beacon Remote</td></tr></table>
 <h1 class="ink" style="margin:28px 0 24px;font-size:36px;line-height:1.08;letter-spacing:-.02em;font-weight:800;color:#17171a;overflow-wrap:anywhere">${e(mail.title)}</h1>
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td class="button" bgcolor="#17171a" style="border-radius:26px;background:#17171a"><a class="on" href="${e(action.href)}" style="display:inline-block;padding:15px 26px;color:#ffffff;font-size:16px;line-height:1.3;font-weight:bold;text-decoration:none">${outlook('<i style="mso-font-width:200%;mso-text-raise:22pt">&nbsp;</i>')}<span style="mso-text-raise:11pt">${e(mail.action.label)}</span>${outlook('<i style="mso-font-width:200%">&nbsp;</i>')}</a></td></tr></table>
 </td></tr></table>${outlook("</td></tr></table>")}</td></tr>

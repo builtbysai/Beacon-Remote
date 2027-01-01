@@ -111,7 +111,7 @@ send() { # subject, tone, title, body
     to=$(head -1 "$TO_FILE" 2>/dev/null | tr -d '\r\n ')
     [ -n "$key" ] && [ -n "$from" ] && [ -n "$to" ] || { echo "mail not configured; would send: $1"; return 1; }
   fi
-  payload=$("$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/render-alert.py" "$from" "$to" "$1" "$2" "$3" "https://$SITE/beacon-mark-192.png" <<<"$4") || return 1
+  payload=$("$PYTHON" "$(dirname "${BASH_SOURCE[0]}")/render-alert.py" "$from" "$to" "$1" "$2" "$3" "https://$SITE/mail/beacon-mark-104.png" <<<"$4") || return 1
   if [ -n "$OUTBOX" ]; then
     printf '%s' "$payload" >"$OUTBOX/$(printf '%03d' "$(find "$OUTBOX" -type f | wc -l)").json"
     return

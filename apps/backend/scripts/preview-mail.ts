@@ -91,7 +91,7 @@ for (const [name, tone, title, body] of [
       `Beacon Remote server: ${title.replace(/\.$/, "").toLowerCase()}`,
       tone,
       title,
-      `${origin}/beacon-mark-192.png`,
+      `${origin}/mail/beacon-mark-104.png`,
     ],
     { input: body, encoding: "utf8" },
   );

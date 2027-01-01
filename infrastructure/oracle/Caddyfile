@@ -17,6 +17,13 @@
 			header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
 		}
 	}
+	# What emails show: named for their content, so a mail opened again, or in another mail, needs no trip here.
+	@mail path /mail/*
+	handle @mail {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
 	handle {
 		root * /srv
 		header Cache-Control no-cache

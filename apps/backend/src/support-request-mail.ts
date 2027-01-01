@@ -1,4 +1,4 @@
-import { escapeHtml } from "./statement-mail.js";
+import { escapeHtml, MAIL_LOGO } from "./statement-mail.js";
 
 type SupportRequest = {
   subject: string;
@@ -24,7 +24,7 @@ export function supportRequestHtml(request: SupportRequest): string {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="page" style="background:#fff"><tr><td align="center">
 <!--[if mso]><table role="presentation" width="520"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="page" style="max-width:520px;background:#fff;color:#19202a;font-family:Arial,sans-serif"><tr><td align="left" style="padding:25px 24px 20px">
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="https://remote.builtbysai.com/beacon-mark-192.png" alt="" width="32" height="32" style="display:block;border:0"></td><td class="ink" style="font-size:15px;font-weight:600;color:#19202a;padding-left:9px">Beacon Remote</td></tr></table>
+<table role="presentation" cellpadding="0" cellspacing="0"><tr><td><img src="https://remote.builtbysai.com${MAIL_LOGO}" alt="" width="32" height="32" style="display:block;border:0"></td><td class="ink" style="font-size:15px;font-weight:600;color:#19202a;padding-left:9px">Beacon Remote</td></tr></table>
 <h1 class="ink" style="margin:24px 0 10px;font-size:28px;line-height:1.14;letter-spacing:-.5px;font-weight:700;color:#19202a">New support request</h1>
 <p class="ink" style="margin:0;font-size:16px;line-height:1.5;font-weight:600;color:#19202a;overflow-wrap:anywhere;word-break:break-word">${body}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="rule" style="table-layout:fixed;margin:18px 0 20px;border-top:1px solid #e1e5ea;border-bottom:1px solid #e1e5ea;padding:7px 0">

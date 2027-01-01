@@ -58,7 +58,7 @@ test("an email about a change says what, when and where from, and its links carr
     assert.ok(!mail.html.includes("<b>Passkey"));
     // The one image is the same for everybody, and the id only says which change to show after signing in.
     assert.deepEqual(links(mail.html), [
-      "https://remote.example.test/beacon-mark-192.png",
+      "https://remote.example.test/mail/beacon-mark-104.png",
       "https://remote.example.test/#activity",
       `https://remote.example.test/#notice=${id}`,
     ]);

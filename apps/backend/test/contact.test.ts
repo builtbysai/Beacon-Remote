@@ -101,7 +101,7 @@ test("support request HTML escapes all submitted fields and preserves message li
   );
   assert.deepEqual(
     [...mail.html!.matchAll(/<img\b[^>]*src="([^"]+)"/g)].map((m) => m[1]),
-    ["https://remote.builtbysai.com/beacon-mark-192.png"],
+    ["https://remote.builtbysai.com/mail/beacon-mark-104.png"],
   );
   assert.ok(!/<a\s|<script|<button/i.test(mail.html!));
   assert.match(
