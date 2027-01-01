@@ -141,3 +141,10 @@ export function usePictureZoom(
   }, [stage, video, on]);
   return { zoomed: on, canZoom, toggle: () => setZoomed((now) => !now) };
 }
+
+/** What the bar of a minimized connection says. Before its first picture it is connecting, not reconnecting. */
+export function pillStatus(state: ViewerState, shownOnce: boolean): string {
+  if (state === "ended") return "Disconnected";
+  if (state === "viewing") return "Connected";
+  return shownOnce ? "Reconnecting…" : "Connecting…";
+}

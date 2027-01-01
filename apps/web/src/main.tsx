@@ -26,7 +26,8 @@ import "./style.css";
 import "./viewer.css";
 import { LiveView, displayChoiceName, type ViewGrant } from "./LiveView.js";
 import { keepPageFresh } from "./fresh-page.js";
-import type { ViewerState } from "./viewer-bars.js";
+import { pillStatus, type ViewerState } from "./viewer-bars.js";
+import { keep, readChoice, readText } from "./tab-memory.js";
 import { lastFrame } from "./last-frame.js";
 import { SignInView } from "./SignInView.js";
 import {
@@ -176,9 +177,17 @@ function App() {
   const [asked, setAsked] = useState(promptFromHash);
   const [supportToken, setSupportToken] = useState(supportFromHash);
   const [theme, setTheme] = useState(readTheme);
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [groupFilter, setGroupFilter] = useState("");
+  // The device list opens as it was left in this tab, after a reload or a new version of the site.
+  const [search, setSearch] = useState(() => readText("device-search", 100));
+  const [filter, setFilter] = useState<string>(() =>
+    readChoice("device-filter", ["all", "online", "offline", "revoked"], "all"),
+  );
+  const [groupFilter, setGroupFilter] = useState(() =>
+    readText("device-group", 120),
+  );
+  useEffect(() => keep("device-search", search), [search]);
+  useEffect(() => keep("device-filter", filter), [filter]);
+  useEffect(() => keep("device-group", groupFilter), [groupFilter]);
   const [selected, setSelected] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [usePassword, setUsePassword] = useState(false);
@@ -294,6 +303,17 @@ function App() {
   viewNow.current = view;
   // How the open connection is doing, for the bar that stands for it while it is minimized.
   const [viewerState, setViewerState] = useState<ViewerState>("connecting");
+  // Whether the open connection has shown its picture yet: until then the bar says connecting, not reconnecting.
+  const [shownOnce, setShownOnce] = useState(false);
+  useEffect(() => {
+    if (viewerState === "viewing") setShownOnce(true);
+  }, [viewerState]);
+  useEffect(() => setShownOnce(false), [view?.grant.id, signInView]);
+  // A minimized viewer is hidden; left in full screen it would leave the screen black.
+  useEffect(() => {
+    if (minimized && document.fullscreenElement)
+      void document.exitFullscreen().catch(() => {});
+  }, [minimized]);
   useEffect(() => {
     if (!view && !signInView) setMinimized(false);
   }, [view, signInView]);
@@ -1326,6 +1346,15 @@ function App() {
     }
   }
 
+  // A kept group or tag that no device has any more filters nothing: the list would look empty for no visible reason.
+  const choice = (machines ?? []).some(
+    (machine) =>
+      !machine.revokedAt &&
+      !machine.temporary &&
+      inChoice(machine, groupFilter),
+  )
+    ? groupFilter
+    : "";
   const visibleMachines = favouritesFirst(
     (machines ?? [])
       .filter(
@@ -1333,7 +1362,7 @@ function App() {
           // Temporary support computers live in Assist, not in the everyday list.
           !machine.temporary &&
           matchesSearch(machine, search.trim()) &&
-          inChoice(machine, groupFilter) &&
+          inChoice(machine, choice) &&
           // Revoked computers stay out of the everyday list; they have their own filter.
           (filter === "all"
             ? !machine.revokedAt
@@ -1597,9 +1626,17 @@ function App() {
               }}
             />
           ) : entry === "signup" ? (
-            <SignupForm onSignIn={() => setEntry(null)} />
+            <SignupForm
+              onSignIn={() => setEntry(null)}
+              closed={entryConfig.state === "ready" && !entryConfig.open}
+            />
           ) : entry === "forgot" ? (
-            <ForgotForm onSignIn={() => setEntry(null)} />
+            <ForgotForm
+              onSignIn={() => setEntry(null)}
+              closed={
+                entryConfig.state === "ready" && !entryConfig.emailRecovery
+              }
+            />
           ) : null}
           {!verifyToken && !loginToken && !entry && (
             <>
@@ -1915,7 +1952,7 @@ function App() {
                   {groups.length + tags.length > 0 && (
                     <select
                       aria-label="Group or tag"
-                      value={groupFilter}
+                      value={choice}
                       onChange={(event) => {
                         setGroupFilter(event.target.value);
                         setSelected(null);
@@ -2225,16 +2262,19 @@ function App() {
           <span className="live-pill-dot" aria-hidden="true" />
           <span className="live-pill-text">
             <strong>{open.name}</strong>
-            <small>
-              {viewerState === "ended"
-                ? "Disconnected"
-                : viewerState === "viewing"
-                  ? "Connected"
-                  : "Reconnecting…"}
-            </small>
+            <small>{pillStatus(viewerState, shownOnce)}</small>
           </span>
-          <button onClick={() => setMinimized(false)}>Return</button>
-          <button className="live-pill-end" onClick={endOpen}>
+          <button
+            aria-label={`Return to ${open.name}`}
+            onClick={() => setMinimized(false)}
+          >
+            Return
+          </button>
+          <button
+            className="live-pill-end"
+            aria-label={`${viewerState === "ended" ? "Close" : "End"} ${open.name}`}
+            onClick={endOpen}
+          >
             {viewerState === "ended" ? "Close" : "End"}
           </button>
         </div>

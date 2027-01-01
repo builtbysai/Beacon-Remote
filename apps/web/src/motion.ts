@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { addLayer, dropLayer, layerLeft } from "./back-layers.js";
 
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -157,13 +158,12 @@ export function useSheet(
     };
     document.addEventListener("click", outside, true);
 
-    let own = false;
-    if (isSheet()) {
-      window.history.pushState({ sheet: true }, "");
-      own = true;
-    }
+    // Its own step in the history, over whatever lay open before it.
+    let layer = isSheet() ? addLayer(window.history, "sheet") : 0;
     const back = () => {
-      own = false;
+      // A window over the sheet had the step that Back undid: the sheet stays.
+      if (!layer || !layerLeft(window.history, layer)) return;
+      layer = 0;
       close.current();
     };
     window.addEventListener("popstate", back);
@@ -176,8 +176,7 @@ export function useSheet(
       window.removeEventListener("popstate", back);
       // Closed in another way: the step that Back would have undone goes too. After a link to another page the current
       // step is that page's, and stays.
-      if (own && (window.history.state as { sheet?: boolean } | null)?.sheet)
-        window.history.back();
+      if (layer) dropLayer(window.history, layer);
     };
   }, [sheet]);
   return () => close.current();
@@ -192,25 +191,22 @@ export function useBackKey(covering: boolean, onBack: () => void) {
   act.current = onBack;
   useEffect(() => {
     if (!covering) return;
-    let own = false;
-    const onTop = () =>
-      Boolean((window.history.state as { cover?: boolean } | null)?.cover);
+    let layer = 0;
     // Not at once: a window that closed to open this one takes its own step back first.
     const timer = setTimeout(() => {
-      window.history.pushState({ cover: true }, "");
-      own = true;
+      layer = addLayer(window.history, "cover");
     }, 400);
     const back = () => {
-      // Back on our own step: only what lay over us was closed.
-      if (!own || onTop()) return;
-      own = false;
+      // Only our own step: a Back that closed something over us leaves us open.
+      if (!layer || !layerLeft(window.history, layer)) return;
+      layer = 0;
       act.current();
     };
     window.addEventListener("popstate", back);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("popstate", back);
-      if (own && onTop()) window.history.back();
+      if (layer) dropLayer(window.history, layer);
     };
   }, [covering]);
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { addLayer, dropLayer, layerLeft } from "./back-layers.js";
 
 /**
  * One short task over the page: a window in the middle, a sheet from the bottom on a phone. The browser's own dialog
@@ -43,18 +44,17 @@ export function Dialog({
     if (!element) return;
     element.showModal();
     heading.current?.focus();
-    window.history.pushState({ dialog: true }, "");
-    let own = true;
+    let layer = addLayer(window.history, "dialog");
     const back = () => {
-      own = false;
+      if (!layer || !layerLeft(window.history, layer)) return;
+      layer = 0;
       leave.current();
     };
     window.addEventListener("popstate", back);
     return () => {
       window.removeEventListener("popstate", back);
       element.close();
-      if (own && (window.history.state as { dialog?: boolean } | null)?.dialog)
-        window.history.back();
+      if (layer) dropLayer(window.history, layer);
     };
   }, []);
   return (

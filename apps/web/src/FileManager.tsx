@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { keep, keptFolder } from "./tab-memory.js";
 import {
   type DriveClient,
   type DriveEntry,
@@ -158,6 +159,7 @@ export function FileManager({
   copies,
   onClose,
   alone,
+  place,
 }: {
   sender: () => FileSender | null;
   canSend: boolean;
@@ -175,6 +177,8 @@ export function FileManager({
   onClose: () => void;
   /** Shown instead of the desktop (ADR 0104): the way to the desktop, and out. */
   alone?: { onShowDesktop: () => void; onEnd: () => void };
+  /** The computer, so its shared folder opens where it was left in this tab. */
+  place?: string;
 }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -265,6 +269,7 @@ export function FileManager({
     try {
       const list = await client().list(to);
       setPath(to);
+      if (place) keep(`files:${place}`, to.length ? JSON.stringify(to) : "");
       setRows(list.sort(byName));
       setMayChange(client().mayChange);
       setChosen(new Set());
@@ -310,8 +315,20 @@ export function FileManager({
       await open(path);
     });
 
+  // Opening the folder goes back to where it was left in this tab, or to its top if that is gone.
+  const openLast = async () => {
+    const last = keptFolder(place);
+    if (last.length)
+      try {
+        await open(last);
+        return;
+      } catch {
+        // Moved or deleted since: the top of the folder instead.
+      }
+    await open([]);
+  };
   const openTop = useRef(() => {});
-  openTop.current = () => void attempt(() => open([]));
+  openTop.current = () => void attempt(openLast);
   const mayAsk = Boolean(onAskForFolder);
   useEffect(() => {
     if (asked.current && !mayAsk) openTop.current();
@@ -520,7 +537,7 @@ export function FileManager({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void attempt(() => open([]))}
+                  onClick={() => void attempt(openLast)}
                 >
                   Open shared folder
                 </button>
