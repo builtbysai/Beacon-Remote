@@ -112,13 +112,13 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 ## Built, not live
 
-| Feature                                             | Where                                      | Before it goes live                        |
-| --------------------------------------------------- | ------------------------------------------ | ------------------------------------------ |
-| Save files to the person's own Google Drive         | Live, on since December 29                 | A large file and a folder                  |
-| Sandboxed network process (0069)                    | `agent/broker*.rs`, switched off           | A security review                          |
-| Administrator prompts for a person you allow (0097) | Built, `PERSON_ADMINISTRATOR_ENABLED` off  | An independent security review             |
-| Let a terminal finish its work (0080, item 9)       | Server and page; computer side in progress | The Windows side, proven on the lab laptop |
-| Stay reachable while plugged in (0127)              | Server and page; computer side in progress | The Windows side, proven on the lab laptop |
+| Feature                                             | Where                                     | Before it goes live            |
+| --------------------------------------------------- | ----------------------------------------- | ------------------------------ |
+| Save files to the person's own Google Drive         | Live, on since December 29                | A large file and a folder      |
+| Sandboxed network process (0069)                    | `agent/broker*.rs`, switched off          | A security review              |
+| Administrator prompts for a person you allow (0097) | Built, `PERSON_ADMINISTRATOR_ENABLED` off | An independent security review |
+| Let a terminal finish its work (0080, item 9)       | Server, page and Windows side built       | Proven on the lab laptop       |
+| Stay reachable while plugged in (0127)              | Server, page and Windows side built       | Proven on the lab laptop       |
 
 ## Missing
 

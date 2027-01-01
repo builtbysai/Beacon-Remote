@@ -113,6 +113,25 @@ pub fn attach_relay(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>) {
                     drop(hub);
                     copies(&writer, id, ask);
                 }
+                // A terminal running alone (ADR 0080, item 9): the server is asked on a thread of its own.
+                ToHost::TerminalAlone {
+                    id,
+                    lease,
+                    until_ms,
+                } => {
+                    drop(hub);
+                    let writer = writer.clone();
+                    thread::spawn(move || {
+                        let go_on = crate::terminal_alone::ask(&lease, until_ms);
+                        if let Some(pipe) = writer.upgrade() {
+                            write(&pipe, &ToHelper::TerminalAlone { id, go_on });
+                        }
+                    });
+                }
+                ToHost::TerminalEnded { lease, how, code } => {
+                    drop(hub);
+                    thread::spawn(move || crate::terminal_alone::ended(&lease, how, code));
+                }
                 // The relay reports no sharing state of its own.
                 ToHost::State(_) | ToHost::Known { .. } => {}
                 ToHost::Ended => hub.relay_prompt = None,
@@ -190,11 +209,21 @@ pub fn attach(stdout: ChildStdout, pipe: &Arc<Mutex<ChildStdin>>, browser: Optio
                     helper.prompt = None;
                     helper.session = None;
                 }
+                // Only the owner's feature relay has a terminal.
+                ToHost::TerminalAlone { .. } | ToHost::TerminalEnded { .. } => {}
             }
         }
         // The helper is gone: it asks nothing and shares nothing.
         hub().helpers.retain(|helper| helper.number != number);
     });
+}
+
+/// The owner pressed Stop in the tray for the terminal that runs alone.
+pub fn stop_terminal() {
+    let relay = hub().relay.as_ref().and_then(Weak::upgrade);
+    if let Some(pipe) = relay {
+        write(&pipe, &ToHelper::TerminalStop);
+    }
 }
 
 /// The owner's page asked about copies to other computers.
