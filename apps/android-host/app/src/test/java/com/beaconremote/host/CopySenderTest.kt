@@ -228,4 +228,18 @@ class CopySenderTest {
         assertEquals(CopyEnd.Ended("source"), received)
         assertFalse(Shelf().discarded)
     }
+
+    @Test
+    fun aLineThatBreaksAtTheLastWordIsTriedAgainNotBlamedOnTheFile() {
+        val source = Made(10_000)
+        val sender = CopySender(
+            source,
+            say = { if (it is CopyWord.End) throw CopyLineGone() },
+            send = {},
+            progress = {},
+            stopped = { false },
+        )
+        sender.start()
+        assertEquals(CopyEnd.Again, sender.heard(CopyReply.From(0, "")))
+    }
 }

@@ -99,6 +99,9 @@ class CopySender(
             if (at != size) return giveUp("changed")
             say(CopyWord.End(hex(hash.digest())))
             return null
+        } catch (_: CopyLineGone) {
+            // A word that could not go is the line's doing, not the file's.
+            return CopyEnd.Again
         } catch (_: IOException) {
             return giveUp("source")
         } finally {
