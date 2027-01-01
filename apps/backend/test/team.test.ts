@@ -81,36 +81,12 @@ test(
         payload: { email: member.email, role: "viewer" },
       });
       assert.equal(anonymous.statusCode, 401);
+      // The owner's own address is refused.
       assert.equal(
         (await post(owner, "/api/team", { email: owner.email, role: "viewer" }))
           .statusCode,
-        404,
+        400,
       );
-      assert.equal(
-        (
-          await post(owner, "/api/team", {
-            email: "nobody@example.test",
-            role: "viewer",
-          })
-        ).statusCode,
-        404,
-      );
-      // An address that was never confirmed cannot be added, even though the account exists.
-      const unconfirmed = randomUUID();
-      await pool.query(
-        "INSERT INTO accounts(id,email,password_hash,email_verified) VALUES ($1,$2,'fixture',false)",
-        [unconfirmed, `${unconfirmed}@example.test`],
-      );
-      assert.equal(
-        (
-          await post(owner, "/api/team", {
-            email: `${unconfirmed}@example.test`,
-            role: "viewer",
-          })
-        ).statusCode,
-        404,
-      );
-
       // A viewer on everything: both computers, view only, no expiry, and the owner named.
       assert.equal(
         (

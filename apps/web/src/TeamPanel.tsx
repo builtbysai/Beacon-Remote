@@ -76,14 +76,19 @@ export function TeamPanel() {
       setTools(allTools);
       setMayRestart(false);
       await load();
-      setNotice("Team access saved.");
+      // The same whether or not the address has an account, so the page never says which addresses do.
+      setNotice(
+        "Team access saved. If they don’t have a Beacon Remote account yet, it starts once they make one and sign in.",
+      );
     } catch (caught) {
       setError(
         caught instanceof ApiError && caught.status === 403
           ? "Sign out and in again first, then try again."
           : caught instanceof ApiError && caught.status === 409
             ? "The team is full. Remove someone first."
-            : "They need a Beacon Remote account first.",
+            : caught instanceof ApiError && caught.status === 400
+              ? "Check the address. You can’t add your own account."
+              : "Could not save team access. Try again.",
       );
     } finally {
       setBusy(false);
