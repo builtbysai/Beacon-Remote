@@ -1,3 +1,4 @@
+import { deviceFromHash } from "./device-shortcut.js";
 import { openContact } from "./Contact.js";
 import { GuestSupport } from "./GuestSupport.js";
 import { Badge, Character, Spark } from "./Characters.js";
@@ -27,7 +28,9 @@ export const promptFromHash = () =>
 
 export function pageFromHash(): Page {
   const raw = window.location.hash.slice(1);
-  if (promptFromHash()) return "computers";
+  // A desktop shortcut to one device opens on the device list.
+  if (promptFromHash() || deviceFromHash(window.location.hash))
+    return "computers";
   if (noticeFromHash()) return "notice";
   // Sign-up and password-reset are views of the sign-in card.
   const page = raw === "signup" || raw === "forgot" ? "signin" : raw;

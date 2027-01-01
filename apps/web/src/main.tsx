@@ -215,7 +215,6 @@ function App() {
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
   useEffect(() => {
     const change = () => {
-      if (takeDeviceLink()) setDeviceAsked((count) => count + 1);
       const pairing = takePairRequest();
       if (pairing) setPairRequest(pairing);
       assistEpoch.current++;
@@ -240,7 +239,11 @@ function App() {
       setUnconfirmed(false);
       setShowPassword(false);
     };
-    const turn = () => turnPage(change, viewNow.current !== null);
+    const turn = () => {
+      // A shortcut opened in this tab: the address becomes #computers first, so the page turns to it.
+      if (takeDeviceLink()) setDeviceAsked((count) => count + 1);
+      turnPage(change, viewNow.current !== null);
+    };
     window.addEventListener("hashchange", turn);
     return () => window.removeEventListener("hashchange", turn);
   }, []);
@@ -882,7 +885,8 @@ function App() {
 
   // A shortcut to one device: once signed in, it opens the way Connect does, or shows why it cannot.
   useEffect(() => {
-    if (!ready || !deviceWaiting()) return;
+    // Not from a list that may be out of date: the device would look offline when it is not.
+    if (!ready || stale || !deviceWaiting()) return;
     const id = takeDevice();
     if (!id) return;
     const machine = machines.find((item) => item.id === id);
@@ -900,26 +904,7 @@ function App() {
     )
       setSelected(id);
     if (opening.kind === "connect") void connect(machine);
-  }, [ready, deviceAsked]);
-  // An installed app opened from a shortcut keeps its window and goes to the device (Chrome and Edge).
-  useEffect(() => {
-    const queue = (
-      window as {
-        launchQueue?: {
-          setConsumer: (take: (launch: { targetURL?: string }) => void) => void;
-        };
-      }
-    ).launchQueue;
-    queue?.setConsumer(({ targetURL }) => {
-      if (!targetURL) return;
-      const target = new URL(targetURL);
-      if (
-        target.origin === window.location.origin &&
-        deviceFromHash(target.hash)
-      )
-        window.location.hash = target.hash;
-    });
-  }, []);
+  }, [ready, stale, deviceAsked]);
 
   /**
    * The one Connect action (review R02): the person picks a computer, Beacon picks the way in. At the Windows lock or

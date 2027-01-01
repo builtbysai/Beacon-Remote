@@ -6,7 +6,6 @@
   "start_url": "/#computers",
   "scope": "/",
   "display": "standalone",
-  "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
   "background_color": "#fbfaf7",
   "theme_color": "#fbfaf7",
   "categories": ["productivity", "utilities"],

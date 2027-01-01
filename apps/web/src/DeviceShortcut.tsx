@@ -7,9 +7,17 @@ export function shortcutForDevice(machine: {
   id: string;
   name: string;
   revokedAt?: string | null;
+  uninstalledAt?: string | null;
+  uninstallPending?: boolean;
   temporary?: boolean;
 }) {
-  if (machine.revokedAt || machine.temporary) return null;
+  if (
+    machine.revokedAt ||
+    machine.uninstalledAt ||
+    machine.uninstallPending ||
+    machine.temporary
+  )
+    return null;
   return deviceShortcut(window.location.origin, machine.id, machine.name);
 }
 
