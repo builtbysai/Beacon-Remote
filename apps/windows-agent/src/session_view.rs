@@ -24,7 +24,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
-        Input::KeyboardAndMouse::SetFocus,
+        Input::KeyboardAndMouse::{GetFocus, SetFocus},
         WindowsAndMessaging::*,
     },
 };
@@ -34,6 +34,8 @@ pub const BACK_HEIGHT_SHARING: i32 = 392;
 pub const BACK_HEIGHT_MORE: i32 = 524;
 const CLASS: &str = "BeaconRemoteSessionPage";
 
+/// The dialog keyboard's Escape.
+const IDCANCEL_ID: i32 = 2;
 const DECLINE: i32 = 401;
 const ALLOW: i32 = 402;
 const STOP: i32 = 403;
@@ -720,9 +722,32 @@ unsafe extern "system" fn procedure(
             }
             return 0;
         }
+        // Enter presses the button that has the focus; on a request with nothing of its own focused, Decline. It never
+        // falls through to the window under the page, whose hidden Go offline button would take the computer offline.
+        DM_GETDEFID => {
+            let focused = GetFocus();
+            let own = if !focused.is_null() && GetParent(focused) == window {
+                GetDlgCtrlID(focused)
+            } else {
+                0
+            };
+            let id = enter_presses(own, (*page).view.prompt.is_some());
+            return if id == 0 {
+                0
+            } else {
+                ((DC_HASDEFID << 16) | id as u32) as isize
+            };
+        }
         WM_COMMAND if (wparam >> 16) == BN_CLICKED as usize => {
             let page = &mut *page;
             match (wparam & 0xffff) as i32 {
+                // Escape (the dialog keyboard's cancel): the careful answer to a request. A running session ends only
+                // with Stop.
+                IDCANCEL_ID => {
+                    if let Some((prompt, _)) = &page.view.prompt {
+                        session_hub::answer(prompt.id, false, false, false, false, false);
+                    }
+                }
                 CARD_VIEW => page.control = false,
                 CARD_CONTROL => page.control = true,
                 CK_FILES => page.files = !page.files,
@@ -779,6 +804,17 @@ unsafe extern "system" fn procedure(
         _ => {}
     }
     DefWindowProcW(window, message, wparam, lparam)
+}
+
+/// What Enter presses: the page's own focused button, else Decline on a request, else nothing.
+fn enter_presses(focused: i32, request: bool) -> i32 {
+    if ALL.contains(&focused) {
+        focused
+    } else if request {
+        DECLINE
+    } else {
+        0
+    }
 }
 
 /// The file the person picks to send to the viewer. The helper checks again that sending is allowed.
@@ -1014,5 +1050,21 @@ mod preview {
                 },
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod keyboard {
+    use super::*;
+
+    #[test]
+    fn enter_presses_the_focused_button_and_never_the_window_behind() {
+        assert_eq!(enter_presses(ALLOW, true), ALLOW);
+        assert_eq!(enter_presses(DECLINE, true), DECLINE);
+        // Nothing of the page's own focused: a request declines; a running session does nothing.
+        assert_eq!(enter_presses(0, true), DECLINE);
+        assert_eq!(enter_presses(101, true), DECLINE);
+        assert_eq!(enter_presses(0, false), 0);
+        assert_eq!(enter_presses(STOP, false), STOP);
     }
 }
