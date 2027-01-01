@@ -104,3 +104,13 @@ test("Let it finish goes with every start, and the computer's answer and a taken
     { on: false, minutes: 0 },
   ]);
 });
+
+test("closing says so before the channel goes, so the shell is not left to finish", () => {
+  const { sent, client } = fake();
+  client.letFinish(true);
+  client.close();
+  assert.deepEqual(
+    sent.map((text) => JSON.parse(String(text)) as unknown),
+    [{ type: "finish", on: true, minutes: 30 }, { type: "close" }],
+  );
+});
