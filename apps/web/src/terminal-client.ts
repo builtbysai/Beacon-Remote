@@ -94,8 +94,10 @@ export class TerminalClient {
     for (let at = 0; at < bytes.length; at += CHUNK)
       this.channel.send(bytes.slice(at, at + CHUNK));
   }
+  /** Ends the shell now. Said first, so the computer never takes it for a lost connection and lets it run on. */
   close() {
     this.closed = true;
+    this.tell({ type: "close" });
     this.channel.close();
   }
   private askAgain() {
