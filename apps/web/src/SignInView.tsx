@@ -32,6 +32,7 @@ import {
   type IdentityVerdict,
 } from "./peer-trust.js";
 import { useCoversPage } from "./covers-page.js";
+import { useBackKey } from "./motion.js";
 import { api, ApiError } from "./api.js";
 import {
   type Machine,
@@ -540,6 +541,8 @@ export function SignInView({
     setPanel(null);
     video.current?.focus({ preventScroll: true });
   };
+  // The phone's Back closes an open panel first, then minimizes.
+  useBackKey(panel !== null && !minimized, closePanel);
   // Roadmap M5: the computer offers its sound, and whether it is on.
   const [soundOffered, setSoundOffered] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
@@ -1672,16 +1675,27 @@ export function SignInView({
       aria-modal="true"
       aria-label={`${name} ${showingDesktop ? "desktop" : "Windows sign-in"}`}
       onKeyDownCapture={(event) => {
-        if (event.key === "Escape" && event.shiftKey) {
+        // Shift+Escape gives the keyboard back to this computer, as everywhere else; it never ends the session. On the
+        // picture the input handler lets go of held keys itself. In the terminal or a panel, which keep Escape and Tab,
+        // the keyboard moves to the toolbar.
+        if (
+          event.key === "Escape" &&
+          event.shiftKey &&
+          event.target !== video.current
+        ) {
           event.preventDefault();
           event.stopPropagation();
-          close();
+          shell.current
+            ?.querySelector<HTMLElement>(".viewer-toolbar button")
+            ?.focus();
         }
       }}
       onKeyDown={(event) => {
+        // Escape closes what lies over the picture. Only an ended session closes with it: a live one ends with End.
         if (event.key === "Escape") {
           event.preventDefault();
-          close();
+          if (panel) closePanel();
+          else if (ended) close();
           return;
         }
         if (event.key !== "Tab") return;
@@ -2375,6 +2389,7 @@ export function SignInView({
         </div>
         {filesOpen && !ended && (!filesAlone || filesInFront) && (
           <FileManager
+            place={machineId}
             alone={
               filesAlone
                 ? {

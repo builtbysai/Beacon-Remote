@@ -1866,7 +1866,7 @@ code.hash {
   position: fixed;
   z-index: 15;
   left: 50%;
-  bottom: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2226,6 +2226,15 @@ code.hash {
   padding: 0 16px;
   background: var(--surface);
   font-size: 14px;
+}
+/* The question's own answer stays filled: white on the surface it would not show at all. */
+.inspector-revoke .actions button:not(.secondary) {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+.inspector-revoke .actions button.danger {
+  background: var(--red-fill);
+  color: #fff;
 }
 .inspector-revoke button.quiet-danger {
   background: var(--red-wash);
@@ -3045,8 +3054,9 @@ code.hash {
     background: var(--ink);
     color: var(--on-ink);
   }
+  /* Above the phone's bar, which grows by the safe area itself. */
   .live-pill {
-    bottom: 84px;
+    bottom: calc(84px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 800px) {
@@ -3671,6 +3681,14 @@ label {
   background: var(--green);
   box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 55%, transparent);
   animation: live 2s infinite;
+}
+/* Asked, not yet allowed: a steady ring, not the live pulse. */
+.sessions-page .workspace-panel .status-dot.waiting {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--faint);
+  border-radius: 50%;
 }
 @keyframes live {
   70% {

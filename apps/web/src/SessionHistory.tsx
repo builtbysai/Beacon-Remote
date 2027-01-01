@@ -193,7 +193,10 @@ export function SessionHistory() {
               <ul className="session-rows">
                 {active.map((session) => (
                   <li key={session.id}>
-                    <span className="status-dot online" aria-hidden="true" />
+                    <span
+                      className={`status-dot ${session.status === "active" ? "online" : "waiting"}`}
+                      aria-hidden="true"
+                    />
                     <div>
                       <strong>{session.machineName}</strong>
                       {session.controller && <span>{session.controller}</span>}

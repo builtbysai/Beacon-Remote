@@ -42,3 +42,20 @@ test("an event the page does not know yet still reads as words", () => {
   );
   assert.equal(readableAction(""), "Activity");
 });
+
+test("a row about this account's browsers or team is about the account, not a device", async () => {
+  const { subject } = await import("../src/AccountPanels.js");
+  const row = (action: string) => ({
+    id: "1",
+    action,
+    occurredAt: "2026-12-31T00:00:00Z",
+    machineName: null,
+  });
+  assert.equal(subject(row("browser.added")), "Your account");
+  assert.equal(subject(row("team.member.added")), "Your account");
+  assert.equal(subject(row("account.exported")), "Your account");
+  assert.equal(
+    subject({ ...row("desktop.view.accepted"), machineName: "Studio" }),
+    "Studio",
+  );
+});

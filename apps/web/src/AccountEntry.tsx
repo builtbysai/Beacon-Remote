@@ -37,11 +37,42 @@ export function useEntryConfig(): EntryConfig {
   return { ...config, state, retry: () => setAttempt((value) => value + 1) };
 }
 
-export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
+/** The sign-up or reset link of a server that does not offer it: say so, instead of a form that can only fail. */
+function NotOffered({
+  title,
+  text,
+  onSignIn,
+}: {
+  title: string;
+  text: string;
+  onSignIn: () => void;
+}) {
+  return (
+    <>
+      <h1>{title}</h1>
+      <p>{text}</p>
+      <p className="note">
+        <a href="#signin" onClick={onSignIn}>
+          Back to sign in
+        </a>
+      </p>
+    </>
+  );
+}
+
+export function SignupForm({
+  onSignIn,
+  closed = false,
+}: {
+  onSignIn: () => void;
+  /** This server takes no sign-ups: accounts come by invitation. */
+  closed?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [resent, setResent] = useState(false);
+  const [closedNow, setClosedNow] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,6 +84,11 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
       await api("signup", { email, password: form.get("password") });
       setSentTo(email);
     } catch (failure) {
+      // Sign-up closed since this page loaded.
+      if (failure instanceof ApiError && failure.status === 404) {
+        setClosedNow(true);
+        return;
+      }
       setError(
         failure instanceof ApiError && failure.status === 503
           ? "Email not sent. Try again in a few minutes."
@@ -78,6 +114,14 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
     }
   }
 
+  if (closed || closedNow)
+    return (
+      <NotOffered
+        title="Accounts are by invitation"
+        text="Ask whoever runs this Beacon Remote for an invitation. It comes by email with a link to set up your account."
+        onSignIn={onSignIn}
+      />
+    );
   if (sentTo)
     return (
       <>
@@ -149,10 +193,25 @@ export function SignupForm({ onSignIn }: { onSignIn: () => void }) {
   );
 }
 
-export function ForgotForm({ onSignIn }: { onSignIn: () => void }) {
+export function ForgotForm({
+  onSignIn,
+  closed = false,
+}: {
+  onSignIn: () => void;
+  /** This server sends no email, so it cannot send a reset link. */
+  closed?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
+  if (closed)
+    return (
+      <NotOffered
+        title="Reset your password"
+        text="This server can’t send email, so it can’t send a reset link. Sign in another way if you set one up, or ask whoever runs it for help."
+        onSignIn={onSignIn}
+      />
+    );
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const email = String(new FormData(event.currentTarget).get("email") ?? "");

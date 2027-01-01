@@ -1,6 +1,7 @@
 import { WARNING_ACTIONS } from "@beacon-remote/protocol";
 import { BrowserApprovals } from "./ApprovedBrowsers.js";
 import { Fragment, useEffect, useState } from "react";
+import { keep, readChoice } from "./tab-memory.js";
 import { Empty } from "./Characters.js";
 import { DataPanel } from "./DataPanel.js";
 import { MfaPanel } from "./MfaPanel.js";
@@ -104,9 +105,9 @@ export type Activity = {
 
 export const isWarning = (action: string) => WARNING_ACTIONS.includes(action);
 /** What a row is about when it is not a computer. */
-const subject = (event: Activity) =>
+export const subject = (event: Activity) =>
   event.machineName ??
-  (event.action.startsWith("account.") ? "Your account" : "Device");
+  (/^(account|browser|team)\./.test(event.action) ? "Your account" : "Device");
 /** Being connected, whichever way: with approval there, or straight to one's own computer. */
 export const isConnection = (action: string) =>
   /^(desktop|signin\.(lease|transport|wake|handoff))\./.test(action);
@@ -314,9 +315,24 @@ export function AccountPanels({
   const [notice, setNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [eventFilter, setEventFilter] = useState("all");
+  // Where the person left these pages, for this tab: a reload opens them as they were.
+  const [eventFilter, setEventFilter] = useState<string>(() =>
+    readChoice(
+      "activity-filter",
+      ["all", "sessions", "devices", "warnings"],
+      "all",
+    ),
+  );
+  useEffect(() => keep("activity-filter", eventFilter), [eventFilter]);
   const warningsOnly = eventFilter === "warnings";
-  const [section, setSection] = useState<string>("account");
+  const [section, setSection] = useState<string>(() =>
+    readChoice(
+      "settings-section",
+      settingsSections.map((item) => item.id),
+      "account",
+    ),
+  );
+  useEffect(() => keep("settings-section", section), [section]);
   useEffect(() => {
     let disposed = false;
     setError("");

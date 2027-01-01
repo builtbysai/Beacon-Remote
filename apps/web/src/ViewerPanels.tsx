@@ -87,7 +87,7 @@ function DisplayMap({
             type="button"
             role="radio"
             aria-checked={!oneWindow && !monitors.all && shown}
-            aria-label={`Display ${index + 1}${index === 0 ? ", main" : ""}${shown ? ", shown" : ""}`}
+            aria-label={`Display ${index + 1}${index === 0 ? ", primary" : ""}${shown ? ", shown" : ""}`}
             className={shown ? "shown" : undefined}
             style={{
               left: share(at.x - left, width),

@@ -65,6 +65,7 @@ import {
 } from "@beacon-remote/protocol";
 import { logPeer, logSocket } from "./event-log.js";
 import { useCoversPage } from "./covers-page.js";
+import { useBackKey } from "./motion.js";
 import { api, ApiError } from "./api.js";
 import { FileManager, fileSize, useFileQueue } from "./FileManager.js";
 import { droppedFiles, sendCopies } from "./file-copy.js";
@@ -147,7 +148,7 @@ export function displayChoiceName(
 }
 export function displayName(display: DisplayInfo): string {
   const number = display.id.replace(/^\\\\\.\\DISPLAY/, "");
-  return `Display ${number} · ${display.width}×${display.height}${display.primary ? " · main" : ""}`;
+  return `Display ${number} · ${display.width}×${display.height}${display.primary ? " · Primary" : ""}`;
 }
 
 const shortLabels: Record<string, string> = {
@@ -264,6 +265,8 @@ export function LiveView({
   onSwitchDisplay?: (id: string) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  // Whether this session has shown its picture: a reconnect after that is not a new request.
+  const shownOnce = useRef(false);
   const shell = useRef<HTMLElement>(null);
   const stop = useRef<() => void>(() => {});
   const play = useRef<() => Promise<void>>(async () => {});
@@ -900,7 +903,16 @@ export function LiveView({
   const [menuOpen, setMenuOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 1200,
   );
-  useCoversPage(shell, !minimized);
+  // Back from minimized, the keyboard goes to the picture again, not to the page behind it.
+  useCoversPage(shell, !minimized, video);
+  // Below 1200px the panel lies over the picture; wider, it sits beside it and stays.
+  const overlaidPanel = () =>
+    typeof window !== "undefined" && window.innerWidth < 1200;
+  // The phone's Back closes the files or the panel over the picture first, then minimizes.
+  useBackKey(filesOpen && !minimized, () => setFilesOpen(false));
+  useBackKey(menuOpen && !filesOpen && !minimized && overlaidPanel(), () =>
+    setMenuOpen(false),
+  );
   // Coming back from minimized starts at the picture, not at a sheet left open over it.
   useEffect(() => {
     if (minimized && window.innerWidth < 1200) setMenuOpen(false);
@@ -1896,6 +1908,7 @@ export function LiveView({
     }
   };
   const inUse = !ended && frames > 0;
+  if (frames > 0) shownOnce.current = true;
   const mayPrint =
     printReady && inUse && !permissionView.options.includes("print");
   const maySendClipboard =
@@ -1921,6 +1934,14 @@ export function LiveView({
               : "connecting"
       }
       aria-label={`${name} remote viewer`}
+      onKeyDown={(event) => {
+        // Escape closes the files or the panel that lies over the picture (the picture itself sends Escape on).
+        if (event.key !== "Escape" || event.shiftKey) return;
+        if (filesOpen) setFilesOpen(false);
+        else if (menuOpen && overlaidPanel()) setMenuOpen(false);
+        else return;
+        event.preventDefault();
+      }}
     >
       <header className={`viewer-toolbar${compact ? " compact" : ""}`}>
         {onMinimize && !ended && (
@@ -1998,10 +2019,16 @@ export function LiveView({
         >
           {ended ? (
             "Close"
-          ) : (
+          ) : shownOnce.current ? (
             <>
               <span className="stop-long">End session</span>
               <span className="stop-short">End</span>
+            </>
+          ) : (
+            // Nothing to end yet while it waits for the picture or for the person there to allow it.
+            <>
+              <span className="stop-long">Cancel request</span>
+              <span className="stop-short">Cancel</span>
             </>
           )}
         </button>
@@ -2525,6 +2552,7 @@ export function LiveView({
         </div>
         {filesOpen && !ended && (
           <FileManager
+            place={machineId}
             sender={() => sender.current}
             canSend={fileReady}
             onAskToSend={
