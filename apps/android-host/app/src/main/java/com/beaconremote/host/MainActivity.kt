@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private val navItems = LinkedHashMap<String, LinearLayout>()
     private val handler = Handler(Looper.getMainLooper())
     private var renderedPaired = false
+    private var renderedCode = false
     private var permissionStartsAvailability = false
     private var signature = ""
     // Guided setup: after a step the person is sent to Android for, the next one starts by itself on return.
@@ -54,7 +55,7 @@ class MainActivity : Activity() {
             if (renderedPaired != identity.paired) {
                 if (identity.paired && notificationsReady()) runCatching { AvailabilityService.start(this@MainActivity) }
                 render()
-            }
+            } else if (renderedCode != deviceCodeActive) render()
             refreshStatus()
             handler.postDelayed(this, 1000)
         }
@@ -144,10 +145,8 @@ class MainActivity : Activity() {
             .addOnFailureListener { Toast.makeText(this, "Could not scan. Use Paste code instead.", Toast.LENGTH_LONG).show() }
     }
 
-    // The phone's own code: shown here, typed into the signed-in workspace, approved there.
-    private var deviceCode: Api.DevicePairing? = null
-    private var deviceCodeSeed: ByteArray? = null
-    @Volatile private var deviceCodeActive = false
+    // The phone's own code: shown here, typed into the signed-in workspace, approved there. It lives in the companion,
+    // so turning the phone or switching to dark mode, which makes a new screen, keeps the code and its answer.
 
     private fun startDeviceCode(origin: String, deviceName: String) {
         if (!pairing.compareAndSet(false, true)) return
@@ -169,6 +168,7 @@ class MainActivity : Activity() {
                     return@post
                 }
                 deviceCode = code
+                deviceCodeFor = origin to deviceName
                 deviceCodeActive = true
                 renderDeviceCode(origin, deviceName, code)
                 pollDeviceCode(origin, deviceName, code)
@@ -177,6 +177,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderDeviceCode(origin: String, deviceName: String, code: Api.DevicePairing) {
+        renderedCode = true
         root.removeAllViews()
         root.addView(Character(this, Character.Tone.BLUE, Character.Mood.WAVE), LinearLayout.LayoutParams(dp(84), dp(88)).apply { topMargin = dp(12) })
         root.addView(HostUi.kicker(this, "Type this code on the website"))
@@ -191,6 +192,7 @@ class MainActivity : Activity() {
     private fun stopDeviceCode() {
         deviceCodeActive = false
         deviceCode = null
+        deviceCodeFor = null
         deviceCodeSeed?.fill(0); deviceCodeSeed = null
         pairing.set(false)
     }
@@ -209,11 +211,15 @@ class MainActivity : Activity() {
                 if (machineId == null) Thread.sleep(2000)
             }
             handler.post {
-                if (isDestroyed || isFinishing || !deviceCodeActive) return@post
+                if (!deviceCodeActive) return@post
+                // This screen may have been replaced (the phone turned, dark mode) while the code was showing. The
+                // pairing is still kept; the screen in front shows it within a second (refreshTask).
+                val gone = isDestroyed || isFinishing
                 val seed = deviceCodeSeed
                 if (machineId != null && seed != null) {
                     runCatching { identity.savePairing(origin, machineId, deviceName, seed) }
                     stopDeviceCode()
+                    if (gone) return@post
                     comeOnline()
                     guidedFrom = ""
                     render()
@@ -221,7 +227,7 @@ class MainActivity : Activity() {
                 } else {
                     stopDeviceCode()
                     pairingNotice = failure ?: "That code expired. Try again."
-                    render()
+                    if (!gone) render()
                 }
             }
         }
@@ -356,6 +362,17 @@ class MainActivity : Activity() {
         if (changed) toTop()
     }
 
+    // The phone's Back: from another tab to Device, and from a showing code back to the form; only then out of the app.
+    @Deprecated("Activity's own Back, the one this app's minimum Android has")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        when (HostNav.back(identity.paired, page, deviceCodeActive)) {
+            HostNav.Back.DEVICE_TAB -> selectPage("device")
+            HostNav.Back.CANCEL_CODE -> { stopDeviceCode(); render() }
+            HostNav.Back.LEAVE -> super.onBackPressed()
+        }
+    }
+
     private fun toTop() {
         (root.parent as? android.widget.ScrollView)?.let { scroll -> scroll.post { scroll.scrollTo(0, 0) } }
     }
@@ -380,8 +397,13 @@ class MainActivity : Activity() {
         root.removeAllViews()
         nav.visibility = if (renderedPaired) View.VISIBLE else View.GONE
         moreButton.visibility = if (renderedPaired) View.VISIBLE else View.GONE
+        val code = deviceCode
+        val codeFor = deviceCodeFor
+        renderedCode = deviceCodeActive
         if (!renderedPaired) {
-            renderPairing()
+            // A code that was showing before the screen was made again shows again.
+            if (deviceCodeActive && code != null && codeFor != null) renderDeviceCode(codeFor.first, codeFor.second, code)
+            else renderPairing()
         } else {
             when (page) {
                 "access" -> renderAccess()
@@ -704,7 +726,12 @@ class MainActivity : Activity() {
         setPadding(dp(14), dp(6), dp(14), dp(6))
         when {
             onBlue && prominent -> { background = HostUi.pill(this@MainActivity, Color.WHITE); setTextColor(0xFF17171A.toInt()) }
-            onBlue -> { background = HostUi.pill(this@MainActivity, Color.TRANSPARENT, 0xB3FFFFFF.toInt()); setTextColor(Color.WHITE) }
+            // The colour that reads on the blue: white on the light theme's blue, near-black on the dark theme's lighter one.
+            onBlue -> {
+                val onAccent = color(R.color.beacon_on_accent)
+                background = HostUi.pill(this@MainActivity, Color.TRANSPARENT, (onAccent and 0x00FFFFFF) or 0xB3000000.toInt())
+                setTextColor(onAccent)
+            }
             prominent -> { background = HostUi.pill(this@MainActivity, color(R.color.beacon_ink)); setTextColor(color(R.color.beacon_on_ink)) }
             else -> { background = HostUi.pill(this@MainActivity, color(R.color.beacon_surface)); setTextColor(color(R.color.beacon_text)) }
         }
@@ -846,7 +873,8 @@ class MainActivity : Activity() {
             includeFontPadding = false
             typeface = HostUi.bold(context)
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            // Dark on the dark theme's light green, white on the light theme's deep green.
+            setTextColor(color(R.color.beacon_on_ink))
             background = if (step.done) HostUi.pill(this@MainActivity, color(R.color.beacon_green))
             else HostUi.pill(this@MainActivity, Color.TRANSPARENT, color(R.color.beacon_line_strong))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -1047,8 +1075,11 @@ class MainActivity : Activity() {
 
     private fun notificationsReady() = NotificationManagerCompat.from(this).areNotificationsEnabled()
 
+    private var notificationRefusedOnce = false
+
     private fun notificationSettings() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationRefusedOnce = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         } else startActivity(SharingNotifications.settings(this))
     }
@@ -1084,6 +1115,15 @@ class MainActivity : Activity() {
             handler.post { if (!isDestroyed && !isFinishing) resumeFastVideo() }
             render()
             return
+        }
+        if (requestCode == 1) {
+            val allowed = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            // After a second "no" Android refuses without asking, and the button would do nothing: its settings page can
+            // still change it. A dismissed question (no answer at all) is not a refusal.
+            if (PermissionFallback.openSettings(allowed, results.isNotEmpty(), notificationRefusedOnce,
+                    Build.VERSION.SDK_INT >= 33 && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+                startActivity(SharingNotifications.settings(this))
+            }
         }
         if (requestCode == 1 && permissionStartsAvailability) {
             permissionStartsAvailability = false
@@ -1292,5 +1332,10 @@ class MainActivity : Activity() {
         /** The server this phone was removed from: pairing it again starts there. */
         @Volatile private var pairServer: String? = null
         @Volatile private var page = "device"
+        @Volatile private var deviceCode: Api.DevicePairing? = null
+        @Volatile private var deviceCodeSeed: ByteArray? = null
+        @Volatile private var deviceCodeActive = false
+        /** The server and the name the code was made for. */
+        @Volatile private var deviceCodeFor: Pair<String, String>? = null
     }
 }

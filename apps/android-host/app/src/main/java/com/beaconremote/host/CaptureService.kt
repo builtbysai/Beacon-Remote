@@ -226,6 +226,8 @@ class CaptureService : Service() {
                     .joinToString(" · "),
             )
             .setOngoing(true)
+            // A tap opens Beacon Remote, where Pause, Stop and who is connected are.
+            .setContentIntent(PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             // Stop must stay reachable, and visible, even on a locked screen.
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, if (paused) "Resume" else "Pause", action(ACTION_PAUSE))
