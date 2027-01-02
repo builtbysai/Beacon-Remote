@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Machine } from "@beacon-remote/protocol";
-import { changeLabel, whyGone, type Timeline } from "../src/timeline.js";
+import {
+  changeLabel,
+  lookLine,
+  whyGone,
+  type Timeline,
+} from "../src/timeline.js";
 
 const pc = (over: Partial<Machine> = {}) =>
   ({ online: false, bootState: null, revokedAt: null, ...over }) as Machine;
@@ -36,4 +41,22 @@ test("nothing is added where there is nothing to say", () => {
   assert.equal(whyGone(pc(), null), "");
   assert.equal(whyGone(pc(), known({ lastHeardAt: null })), "");
   assert.equal(changeLabel("something new"), "Unknown");
+});
+
+test("what a computer there saw is said as it was seen, and a question nobody took says so", () => {
+  const look = { via: "Laptop", at: "2027-01-01T09:00:00Z", late: false };
+  assert.match(
+    lookLine({ ...look, answer: "answers" }),
+    /^Laptop sees it .*may be asleep/,
+  );
+  assert.match(
+    lookLine({ ...look, answer: "silent" }),
+    /^Laptop got no answer/,
+  );
+  assert.match(lookLine({ ...look, answer: "unknown" }), /cannot tell/);
+  assert.equal(lookLine({ ...look, answer: null }), "Asking Laptop to look…");
+  assert.equal(
+    lookLine({ ...look, answer: null, late: true }),
+    "Laptop did not answer in time.",
+  );
 });
