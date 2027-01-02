@@ -8,6 +8,7 @@ export * from "./ui-tree.js";
 export * from "./removal.js";
 export * from "./device-link.js";
 export * from "./terminal-finish.js";
+export * from "./neighbour-look.js";
 
 export const PROTOCOL_VERSION = 1;
 // Separate signing domain and credential: a boot agent never receives a session grant.
@@ -179,6 +180,8 @@ export const heartbeat = z
     terminalFinish: z.literal(true).optional(),
     // It can stay reachable while plugged in with the screen off (ADR 0127).
     stayReachable: z.literal(true).optional(),
+    // Its user lets it look for the owner's other computers on its network when asked (ADR 0128).
+    looks: z.literal(true).optional(),
     health: machineHealth.optional(),
     // For Wake-on-LAN (ADR 0042): hardware addresses, and a name for the local network the computer is on.
     network: z
@@ -332,6 +335,8 @@ export interface Machine {
   /** It stays awake while plugged in (ADR 0127), and whether the computer can. */
   stayReachable?: boolean;
   canStayReachable?: boolean;
+  /** Gone, and another of the owner's computers on its network may be asked whether it still answers there (ADR 0128). */
+  canLook?: boolean;
   linux?: boolean;
   // A computer made by a one-use support link (ADR 0038); it lives in the support queue, not the everyday list.
   temporary?: boolean;

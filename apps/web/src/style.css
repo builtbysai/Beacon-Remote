@@ -2077,6 +2077,18 @@ code.hash {
   background: var(--surface);
   font-size: 14px;
 }
+.inspector-look {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.inspector-look p {
+  margin: 0;
+  flex: 1 1 16rem;
+}
 .signin-access {
   display: flex;
   align-items: center;
