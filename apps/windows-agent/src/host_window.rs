@@ -19,8 +19,9 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-        DeleteObject, EndPaint, ExcludeClipRect, FillRect, GetStockObject, InvalidateRect,
-        MapWindowPoints, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, HFONT,
+        DeleteObject, EndPaint, ExcludeClipRect, FillRect, GetMonitorInfoW, GetStockObject,
+        InvalidateRect, MapWindowPoints, MonitorFromWindow, ScreenToClient, SelectObject,
+        SetBkColor, SetBkMode, SetTextColor, HFONT, MONITORINFO, MONITOR_DEFAULTTONEAREST,
         NULL_BRUSH, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
     },
     System::{
@@ -396,6 +397,50 @@ unsafe fn place(window: HWND) {
         0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
     );
+}
+/// Centred the first time it shows; after that it stays where the person put it, on the monitor they put it on, and is
+/// only moved back inside that monitor's usable area when a taller page would push it past the edge. It used to centre
+/// on the main monitor at every change of tab or status.
+unsafe fn keep_in_view(window: HWND) {
+    if IsWindowVisible(window) == 0 {
+        place(window);
+        return;
+    }
+    let mut monitor = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(
+        MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+        &mut monitor,
+    ) == 0
+    {
+        return;
+    }
+    let mut at = RECT::default();
+    GetWindowRect(window, &mut at);
+    let (x, y) = inside(
+        (at.left, at.top, at.right - at.left, at.bottom - at.top),
+        monitor.rcWork,
+    );
+    if (x, y) != (at.left, at.top) {
+        SetWindowPos(
+            window,
+            null_mut(),
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+/// The closest place to `(left, top)` where a window of that size fits in `work`; the top-left wins when it is larger.
+fn inside((left, top, width, height): (i32, i32, i32, i32), work: RECT) -> (i32, i32) {
+    (
+        left.min(work.right - width).max(work.left),
+        top.min(work.bottom - height).max(work.top),
+    )
 }
 /// Puts the window in the top-right corner of the usable screen area: clear of the taskbar, and of Windows's own
 /// notifications (bottom right), which would otherwise cover Stop.
@@ -992,7 +1037,13 @@ impl State {
         }
         self.controls();
         self.check_signin();
-        SetFocus(self.action);
+        // Back on the tab the sign-in settings opened from. Its main button is hidden there, and Space on it would take
+        // the computer offline.
+        if IsWindowVisible(self.action) != 0 {
+            SetFocus(self.action);
+        } else {
+            SetFocus(GetDlgItem(self.window, SIGNIN_SETTINGS as i32));
+        }
     }
     unsafe fn controls(&self) {
         if !self.signin_page.is_null()
@@ -1080,7 +1131,7 @@ impl State {
             bounds.bottom - bounds.top,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
-        place(self.window);
+        keep_in_view(self.window);
         InvalidateRect(self.window, null(), 1);
         let busy = self.worker.is_some();
         for &window in &self.enrollment {
@@ -3440,9 +3491,12 @@ pub fn show(background: bool, first_run: bool, link: Option<String>) -> Result<(
             if result <= 0 {
                 break;
             }
-            // The sign-in page is a child; keyboard navigation then stays inside it.
+            // The sign-in page and the request or sharing page are children; keyboard navigation, Enter and Escape
+            // then stay inside them and never reach this window's own buttons under them.
             let target = if !state.signin_page.is_null() && IsWindow(state.signin_page) != 0 {
                 state.signin_page
+            } else if !state.session_page.is_null() && IsWindow(state.session_page) != 0 {
+                state.session_page
             } else {
                 window
             };
@@ -3553,5 +3607,35 @@ mod dpi_tests {
         assert_eq!(rescaled(696, 1.0 / 1.5), 464);
         // 150 % → 200 %.
         assert_eq!(rescaled(42, 200.0 / 150.0), 56);
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::inside;
+    use windows_sys::Win32::Foundation::RECT;
+
+    const WORK: RECT = RECT {
+        left: 1920,
+        top: 0,
+        right: 3840,
+        bottom: 1040,
+    };
+
+    #[test]
+    fn a_moved_window_stays_where_it_was_put() {
+        // On the second monitor, well inside: not moved, and not sent back to the first monitor.
+        assert_eq!(inside((2500, 200, 560, 640), WORK), (2500, 200));
+    }
+
+    #[test]
+    fn a_taller_page_is_moved_up_only_as_far_as_it_must() {
+        assert_eq!(inside((2500, 700, 560, 640), WORK), (2500, 400));
+        assert_eq!(inside((3600, 100, 560, 640), WORK), (3280, 100));
+    }
+
+    #[test]
+    fn a_window_larger_than_the_screen_keeps_its_title_bar_in_reach() {
+        assert_eq!(inside((2000, 100, 560, 1400), WORK), (2000, 0));
     }
 }
