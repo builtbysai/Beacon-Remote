@@ -5013,3 +5013,60 @@ html:has(.live-view:not(.minimized)) {
 .access-rows:empty {
   display: none;
 }
+/* Passkeys offered in the address field: the browser's own window stays one quiet link away, beside the password. */
+.sign-in-other {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 20px;
+}
+/* A passkey's row: its name and date, then Rename and Remove; removing asks once, in place. */
+.passkey-row > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.passkey-ask {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.passkey-ask button {
+  min-height: 40px;
+  padding: 0 16px;
+}
+.passkey-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.passkey-name input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.passkey-name label {
+  flex-basis: 100%;
+}
+.passkey-new {
+  margin: 0 0 16px;
+  max-width: 520px;
+}
+.passkey-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.passkey-confirm span {
+  flex: 1 1 12rem;
+}
+@media (max-width: 600px) {
+  .passkey-row > span:not(.passkey-ask) {
+    flex-basis: 100%;
+  }
+  .passkey-name button,
+  .passkey-ask button {
+    flex: 1;
+  }
+}

@@ -138,7 +138,17 @@ try {
 
   await browser.evaluate("location.hash='settings'");
   await click("Add a passkey");
+  // It is named before it is made; the suggestion is this device and browser.
+  await wait("document.querySelector('#passkey-new-name')?.value");
+  await click("Create passkey");
   await wait("document.body.innerText.includes('Passkey added')");
+  await click("Rename");
+  await browser.evaluate(
+    "(()=>{const field=document.querySelector('.passkey-name input');field.focus();field.select();return true})()",
+  );
+  await browser.command("Input.insertText", { text: "Test laptop" });
+  await click("Save");
+  await wait("document.body.innerText.includes('Test laptop')");
   await shot("3-settings");
 
   // Another day: signed out, then in again with only the passkey.
@@ -147,7 +157,15 @@ try {
   );
   await browser.goto("about:blank");
   await browser.goto(`${origin}/#signin`);
-  await click("Sign in with a passkey");
+  // Chrome offers passkeys in the address field, so the browser's own window is only a quiet link.
+  await wait(
+    "document.querySelector('.sign-in-methods input[name=email]')?.autocomplete === 'username webauthn'",
+  );
+  assert.equal(
+    await browser.evaluate(`Boolean(${button("Sign in with a passkey")})`),
+    false,
+  );
+  await click("Use a passkey");
   await wait("document.querySelector('.workspace-summary')");
 
   await browser.evaluate(

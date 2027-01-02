@@ -2,8 +2,10 @@ import { fullDate } from "./day-groups.js";
 import { ProofFields, proofFailure, proofOf, useProof } from "./Proof.js";
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  browserSupportsWebAuthnAutofill,
   startAuthentication,
   startRegistration,
+  WebAuthnAbortService,
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
@@ -19,6 +21,30 @@ export type SignedIn = {
 };
 
 const passkeys = () => typeof window.PublicKeyCredential === "function";
+/** A sign-in challenge lasts ten minutes on the server; the passkeys offered in the field are asked for again before. */
+const AUTOFILL_RENEW_MS = 9 * 60_000;
+
+/**
+ * Whether this browser offers passkeys in the address field itself (conditional mediation), so no separate button is
+ * needed. Null until known.
+ */
+function useAutofill(): boolean | null {
+  const [able, setAble] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void (
+      passkeys() ? browserSupportsWebAuthnAutofill() : Promise.resolve(false)
+    )
+      .catch(() => false)
+      .then((yes) => {
+        if (live) setAble(yes);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return able;
+}
 const failed = (failure: unknown, otherwise: string) =>
   failure instanceof ApiError && failure.status === 429
     ? failure.message
@@ -83,6 +109,74 @@ export function SignInMethods({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sentTo, setSentTo] = useState("");
+  const autofill = useAutofill();
+  const [fieldFailed, setFieldFailed] = useState(false);
+  // Counts the browser's own passkey windows: one ends the field's request, which starts again after it.
+  const [round, setRound] = useState(0);
+  // The passkeys this browser holds are offered in the address field, as the browser suggests saved addresses.
+  const inField = autofill === true && config.emailRecovery && !fieldFailed;
+  useEffect(() => {
+    if (!inField || sentTo) return;
+    let live = true;
+    let renew: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+    const listen = async (): Promise<void> => {
+      let optionsJSON: PublicKeyCredentialRequestOptionsJSON;
+      try {
+        optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>(
+          "auth/passkey/options",
+          {},
+        );
+      } catch {
+        // Then the button below takes its place.
+        if (live) setFieldFailed(true);
+        return;
+      }
+      if (!live) return;
+      clearTimeout(renew);
+      // A new request ends the one before it.
+      renew = setTimeout(() => void listen(), AUTOFILL_RENEW_MS);
+      try {
+        const response = await startAuthentication({
+          optionsJSON,
+          useBrowserAutofill: true,
+        });
+        clearTimeout(renew);
+        if (!live) return;
+        setBusy(true);
+        setError("");
+        await onSignedIn(await api<SignedIn>("auth/passkey/login", response));
+      } catch (failure) {
+        if (!live) return;
+        // Replaced by a newer request, or this page is going: nothing to do.
+        if (failure instanceof Error && failure.name === "AbortError") return;
+        // The person closed the browser's prompt: offer the passkeys in the field again.
+        if (dismissed(failure)) {
+          if (++retries <= 20) retry = setTimeout(() => void listen(), 1000);
+          return;
+        }
+        setError(
+          failed(
+            failure,
+            "That passkey did not work. Try another way to sign in.",
+          ),
+        );
+        // Ready for another try, with a new challenge.
+        if (failure instanceof ApiError && ++retries <= 20) void listen();
+        else setFieldFailed(true);
+      } finally {
+        if (live) setBusy(false);
+      }
+    };
+    void listen();
+    return () => {
+      live = false;
+      clearTimeout(renew);
+      clearTimeout(retry);
+      WebAuthnAbortService.cancelCeremony();
+    };
+  }, [inField, sentTo, round]);
 
   async function attempt(work: () => Promise<void>, otherwise: string) {
     setBusy(true);
@@ -103,7 +197,9 @@ export function SignInMethods({
       );
       const response = await startAuthentication({ optionsJSON });
       await onSignedIn(await api<SignedIn>("auth/passkey/login", response));
-    }, "That passkey did not work. Try another way to sign in.");
+    }, "That passkey did not work. Try another way to sign in.").finally(() =>
+      setRound((count) => count + 1),
+    );
   function email(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const address = String(
@@ -146,7 +242,7 @@ export function SignInMethods({
           Continue with Google
         </button>
       )}
-      {passkeys() && (
+      {passkeys() && autofill !== null && !inField && (
         <button
           type="button"
           className="secondary with-mark"
@@ -162,7 +258,7 @@ export function SignInMethods({
       )}
       {config.emailRecovery && (
         <form onSubmit={email}>
-          {(config.google || passkeys()) && (
+          {(config.google || (passkeys() && autofill !== null && !inField)) && (
             <p className="sign-in-or" aria-hidden="true">
               or
             </p>
@@ -172,7 +268,8 @@ export function SignInMethods({
             type="email"
             aria-label="Email address"
             placeholder="Email address"
-            autoComplete="email"
+            // "webauthn" lets the browser offer this site's passkeys here; "username" keeps saved addresses offered.
+            autoComplete={inField ? "username webauthn" : "email"}
             maxLength={254}
             required
           />
@@ -191,13 +288,26 @@ export function SignInMethods({
             your account.
           </span>
         )}
-        <button
-          type="button"
-          className="link-button use-password"
-          onClick={onPassword}
-        >
-          Use a password
-        </button>
+        <span className="sign-in-other">
+          {inField && (
+            // For a security key, or a passkey the field did not offer.
+            <button
+              type="button"
+              className="link-button"
+              disabled={busy}
+              onClick={() => void passkey()}
+            >
+              Use a passkey
+            </button>
+          )}
+          <button
+            type="button"
+            className="link-button use-password"
+            onClick={onPassword}
+          >
+            Use a password
+          </button>
+        </span>
       </p>
     </div>
   );
@@ -261,18 +371,36 @@ export function EmailedLink({
   );
 }
 
+type Passkey = {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
 type Methods = {
   password: boolean;
   google: boolean;
   googleAvailable: boolean;
+  email: boolean;
   recent: boolean;
-  passkeys: {
-    id: string;
-    name: string;
-    createdAt: string;
-    lastUsedAt: string | null;
-  }[];
+  passkeys: Passkey[];
 };
+type Work = () => Promise<string>;
+/**
+ * What waits for this browser to prove itself again. It goes ahead once it has, except a new passkey: Safari lets a
+ * page ask for one only straight after a press, so that press is asked for again.
+ */
+type Pending = { work: Work; press: boolean };
+
+/** Proving again with a passkey this account already has, instead of signing out and in (as in Beacon View). */
+async function confirmWithPasskey() {
+  const optionsJSON = await api<PublicKeyCredentialRequestOptionsJSON>(
+    "auth/passkey/confirm/options",
+    {},
+  );
+  const response = await startAuthentication({ optionsJSON });
+  await api("auth/passkey/confirm", response);
+}
 
 /** A name to tell passkeys apart by; the person sees it in the list. */
 export function deviceName(agent: string): string {
@@ -363,12 +491,119 @@ function PasswordChange({
   );
 }
 
+function PasskeyRow({
+  passkey,
+  busy,
+  onRename,
+  onRemove,
+}: {
+  passkey: Passkey;
+  busy: boolean;
+  onRename: (name: string) => Promise<boolean>;
+  onRemove: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(passkey.name);
+  const [asking, setAsking] = useState(false);
+  if (editing)
+    return (
+      <li className="passkey-row">
+        <form
+          className="passkey-name"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void onRename(name).then((done) => done && setEditing(false));
+          }}
+        >
+          <input
+            aria-label="Passkey name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={60}
+            required
+            autoFocus
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              setEditing(false);
+            }}
+          />
+          <button disabled={busy || !name.trim()}>Save</button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => setEditing(false)}
+          >
+            Cancel
+          </button>
+        </form>
+      </li>
+    );
+  return (
+    <li className="passkey-row">
+      <strong>{passkey.name}</strong>
+      <span>
+        {passkey.lastUsedAt
+          ? `Last used ${fullDate(passkey.lastUsedAt)}`
+          : `Added ${fullDate(passkey.createdAt)}`}
+      </span>
+      {asking ? (
+        <span className="passkey-ask" role="group" aria-label="Remove passkey">
+          <button
+            className="danger"
+            disabled={busy}
+            onClick={() => {
+              setAsking(false);
+              onRemove();
+            }}
+          >
+            Remove
+          </button>
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => setAsking(false)}
+          >
+            Keep
+          </button>
+        </span>
+      ) : (
+        <>
+          <button
+            className="secondary"
+            disabled={busy}
+            aria-label={`Rename passkey ${passkey.name}`}
+            onClick={() => {
+              setName(passkey.name);
+              setEditing(true);
+            }}
+          >
+            Rename
+          </button>
+          <button
+            className="secondary"
+            disabled={busy}
+            aria-label={`Remove passkey ${passkey.name}`}
+            onClick={() => setAsking(true)}
+          >
+            Remove
+          </button>
+        </>
+      )}
+    </li>
+  );
+}
+
 export function SignInSettings() {
   const [methods, setMethods] = useState<Methods | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(settingsNote);
   const [newPassword, setNewPassword] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null);
+  // An action the server refused until this browser proves itself again.
+  const [pending, setPending] = useState<Pending | null>(null);
   useEffect(() => {
     settingsNote = "";
     void load();
@@ -380,50 +615,101 @@ export function SignInSettings() {
       setError("Could not load your sign-in methods.");
     }
   }
-  async function change(work: () => Promise<string>) {
+  const canConfirm = Boolean(methods?.passkeys.length) && passkeys();
+  async function change(
+    work: Work,
+    press = false,
+    conflict = "That is the only way you can sign in. Add another one first.",
+  ): Promise<boolean> {
     setBusy(true);
     setError("");
     setNotice("");
     try {
       setNotice(await work());
+      return true;
     } catch (failure) {
-      if (!dismissed(failure))
+      if (failure instanceof ApiError && failure.status === 403 && canConfirm)
+        setPending({ work, press });
+      else if (!dismissed(failure))
         setError(
           failure instanceof ApiError && failure.status === 403
             ? "Sign out and in again first."
             : failure instanceof ApiError && failure.status === 409
-              ? "That is the only way you can sign in. Add another one first."
+              ? conflict
               : failure instanceof Error && failure.name === "InvalidStateError"
                 ? "This device already has a passkey for your account."
                 : failed(failure, "That did not work. Please try again."),
         );
+      return false;
     } finally {
       await load();
       setBusy(false);
     }
   }
-  const add = () =>
-    change(async () => {
-      const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>(
-        "auth/passkey/new",
-        {},
-      );
-      const response = await startRegistration({ optionsJSON });
-      await api("auth/passkey/add", {
-        name: deviceName(navigator.userAgent),
-        response,
-      });
-      return "Passkey added. You can sign in with it now.";
-    });
+  async function confirm() {
+    const waiting = pending;
+    setBusy(true);
+    setError("");
+    try {
+      await confirmWithPasskey();
+      setPending(null);
+    } catch (failure) {
+      if (!dismissed(failure))
+        setError(failed(failure, "That passkey did not work. Try again."));
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    if (waiting?.press) setNotice("Confirmed. Press Create passkey to finish.");
+    else if (waiting) await change(waiting.work);
+  }
+  const add = (name: string) =>
+    change(
+      async () => {
+        const optionsJSON = await api<PublicKeyCredentialCreationOptionsJSON>(
+          "auth/passkey/new",
+          {},
+        );
+        const response = await startRegistration({ optionsJSON });
+        await api("auth/passkey/add", { name, response });
+        setNaming(null);
+        return "Passkey added. You can sign in with it now.";
+      },
+      true,
+      "That is the most passkeys an account can have. Remove one first.",
+    );
   const remove = (what: { google: true } | { passkey: string }) =>
     change(async () => {
       await api("auth/methods/remove", what);
       return "Removed.";
     });
+  const rename = (passkey: string, name: string) =>
+    change(async () => {
+      await api("auth/passkey/rename", { passkey, name: name.trim() });
+      return "";
+    });
 
   return (
     <div className="quiet-panel">
       <h2>Ways to sign in</h2>
+      {pending && (
+        <div className="notice passkey-confirm" role="status">
+          <span>
+            Confirm it’s you to go on. No passkey on this device? Sign out and
+            in again.
+          </span>
+          <button disabled={busy} onClick={() => void confirm()}>
+            Confirm with a passkey
+          </button>
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => setPending(null)}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -440,21 +726,13 @@ export function SignInSettings() {
         <>
           <ul className="history-list">
             {methods.passkeys.map((passkey) => (
-              <li key={passkey.id}>
-                <strong>Passkey: {passkey.name}</strong>
-                <span>
-                  {passkey.lastUsedAt
-                    ? `Last used ${fullDate(passkey.lastUsedAt)}`
-                    : `Added ${fullDate(passkey.createdAt)}`}
-                </span>
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void remove({ passkey: passkey.id })}
-                >
-                  Remove
-                </button>
-              </li>
+              <PasskeyRow
+                key={passkey.id}
+                passkey={passkey}
+                busy={busy}
+                onRename={(name) => rename(passkey.id, name)}
+                onRemove={() => void remove({ passkey: passkey.id })}
+              />
             ))}
             {methods.google && (
               <li>
@@ -492,8 +770,41 @@ export function SignInSettings() {
               }}
             />
           )}
-          {passkeys() && (
-            <button disabled={busy} onClick={() => void add()}>
+          {naming !== null && (
+            <form
+              className="passkey-name passkey-new"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (naming.trim()) void add(naming.trim());
+              }}
+            >
+              <label htmlFor="passkey-new-name">Passkey name</label>
+              <input
+                id="passkey-new-name"
+                value={naming}
+                onChange={(event) => setNaming(event.target.value)}
+                maxLength={60}
+                required
+                autoFocus
+              />
+              <button disabled={busy || !naming.trim()}>
+                {busy ? "Waiting for your device…" : "Create passkey"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => setNaming(null)}
+              >
+                Cancel
+              </button>
+            </form>
+          )}
+          {passkeys() && naming === null && (
+            <button
+              disabled={busy}
+              onClick={() => setNaming(deviceName(navigator.userAgent))}
+            >
               Add a passkey
             </button>
           )}{" "}
@@ -510,6 +821,12 @@ export function SignInSettings() {
             >
               Connect Google
             </button>
+          )}
+          {methods.email && methods.passkeys.length > 0 && (
+            <p className="note">
+              Lost a device? Remove its passkey here. An emailed link still
+              signs you in.
+            </p>
           )}
         </>
       )}
