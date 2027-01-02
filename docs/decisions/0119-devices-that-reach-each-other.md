@@ -115,7 +115,10 @@ activity: time and device, nothing else.
   page has shown the owner's browser key and files are allowed. It works while the phone is available; a notification shows how far it is, with Stop.
   Until a copy is whole, Android shows its files to no other app. Android's own rules differ in three things: dates are those of the arrival, empty folders are left out, and a name's
   leading dots go.
-- Not yet: sending from a phone. A phone shares no folder to choose from; files leave it through the page or the share menu, as before.
+- **Android sends**, built January 1, not yet proven on a tablet. A phone shares no folder, so the page does not name a file: it asks the phone, and the phone
+  shows "Choose a file to send". The person there picks one file in the system picker; cancelling it ends that copy. The phone then makes the offer as `device_copy.rs`
+  does, with the same proof, and sends the file's bytes from where the other device is, carrying on after a cut and checked with SHA-256 at the end (`CopySender.kt`).
+  It reads the file only over a proven connection and lets go of the picker's grant once the copy is over. It sends one file, never a folder.
 
 ## Questions for the review
 

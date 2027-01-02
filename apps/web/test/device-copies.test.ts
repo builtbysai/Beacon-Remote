@@ -144,3 +144,30 @@ test("a copy whose folder is chosen there waits for the choice, also after a ref
   assert.deepEqual(b.got[0]!.path, ["trip"]);
   assert.deepEqual(waitingHalves(), []);
 });
+
+test("a phone is asked to let the person pick the file, and the other device gets its half as usual", async () => {
+  const [phone, desk] = [computer("phone"), computer("desk")];
+  learn(desk.state(), "Desk");
+  const to = copyComputers().find((one) => one.id === "desk")!;
+  await order(phone.client, phone.state(), to, null);
+  const { link, ...asked } = phone.got[0]!;
+  assert.deepEqual(asked, {
+    op: "copy",
+    sends: true,
+    other: "desk",
+    otherKey: "key-desk",
+    pick: true,
+  });
+  assert.equal(
+    copyLine(
+      { ...phone.state().copies[0]!, state: "choose" },
+      copyComputers(),
+      waitingHalves(),
+    ),
+    "Choose the file on the phone for Desk",
+  );
+  await deliver(desk.client, desk.state());
+  assert.deepEqual(desk.got, [
+    { op: "copy", link, sends: false, other: "phone", otherKey: "key-phone" },
+  ]);
+});
