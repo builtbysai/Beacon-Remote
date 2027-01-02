@@ -5082,3 +5082,50 @@ html:has(.live-view:not(.minimized)) {
     flex: 1;
   }
 }
+/* A device's desktop shortcut: the tile is what gets dragged out, with Beacon's mark and the device's name. */
+.device-shortcut .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.device-shortcut .actions button {
+  flex: 1 1 10rem;
+  min-height: 48px;
+}
+.device-shortcut .note {
+  margin: 0;
+}
+.device-shortcut-tile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  cursor: grab;
+  overflow-wrap: anywhere;
+}
+.device-shortcut-tile:active {
+  cursor: grabbing;
+}
+.device-shortcut-tile img {
+  flex: none;
+  border-radius: 10px;
+}
+.device-shortcut-tile span {
+  min-width: 0;
+  font-weight: 700;
+}
+.device-shortcut-address {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .device-shortcut-tile {
+    cursor: default;
+  }
+}
