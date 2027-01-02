@@ -21,5 +21,4 @@ Status: accepted. The owner ordered it on December 29, 2026 (free items only).
 
 ## RDP
 
-Not built. A page cannot do the encryption that Windows' Remote Desktop starts with, so it would have to end on the computer, with
-a part of its own there. Remote Desktop to another computer already works: on the connected computer's desktop, or through a tunnel.
+In the page since January 1, 2027, with its encryption ending on the computer: [0129](0129-remote-desktop-in-the-page.md).

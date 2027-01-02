@@ -81,7 +81,8 @@ async fn serve(
                 }
                 Some(DataChannelEvent::OnMessage(message)) if open && !message.is_string => {
                     let Some((id, kind, payload)) = parse(&message.data) else { continue };
-                    let answer = if kind != OPEN {
+                    let rdp = kind == OPEN_RDP;
+                    let answer = if kind != OPEN && !rdp {
                         connections.take(id, kind, payload)
                     } else if connections.has(id) {
                         None
@@ -91,14 +92,20 @@ async fn serve(
                         Some(frame(id, CLOSE, &[TOO_MANY]))
                     } else if let Some(to) = target(payload) {
                         let (out, going) = (out.clone(), going.clone());
+                        let to_name = to.clone();
                         connections.start(id, |carried| async move {
                             let connected = tokio::time::timeout(CONNECT_WAIT, connect(to)).await;
                             let Ok(Some(stream)) = connected else {
                                 let _ = out.send(frame(id, CLOSE, &[REFUSED])).await;
                                 return;
                             };
+                            let _ = stream.set_nodelay(true);
                             if out.send(frame(id, OPENED, &[])).await.is_ok() {
-                                carried.carry(stream, out, going).await;
+                                if rdp {
+                                    beacon_remote_session::rdp_path::clean_path(carried, stream, to_name, out, going).await;
+                                } else {
+                                    carried.carry(stream, out, going).await;
+                                }
                             }
                         });
                         None
