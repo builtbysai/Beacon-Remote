@@ -1,6 +1,8 @@
 // One connection through the tunnel lane (ADR 0082) that ends in this page, not in the installed app. It looks like a
 // WebSocket to a library that wants one. The messages are described in port_wire.rs.
 const OPEN = 1;
+/** Like OPEN, for Remote Desktop: the computer does the encryption to the device (ADR 0129). */
+export const OPEN_RDP = 7;
 const DATA = 2;
 const CREDIT = 3;
 const END = 4;
@@ -29,13 +31,14 @@ export class PagePort {
     port: number,
     private readonly tell: (kind: number, payload: Uint8Array) => boolean,
     private readonly gone: () => void,
+    opening = OPEN,
   ) {
     const name = new TextEncoder().encode(host);
     const target = new Uint8Array(2 + name.length);
     new DataView(target.buffer).setUint16(0, port);
     target.set(name, 2);
     // Said later, so that whoever asked can listen first.
-    if (!tell(OPEN, target)) queueMicrotask(() => this.end("lost"));
+    if (!tell(opening, target)) queueMicrotask(() => this.end("lost"));
   }
 
   /** What has not left yet, as a WebSocket says it. */

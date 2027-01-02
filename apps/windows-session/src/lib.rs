@@ -29,7 +29,7 @@ pub mod own_windows;
 pub mod peripheral_forward;
 pub mod peripheral_policy;
 pub mod pixels;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod port_wire;
 pub mod print_jobs;
 pub mod print_session;
@@ -37,6 +37,8 @@ pub mod print_session;
 pub mod print_submit;
 #[cfg(windows)]
 pub mod printers;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod rdp_path;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod relay_wire;
 #[cfg(any(windows, target_os = "linux"))]

@@ -112,6 +112,7 @@ const TerminalPanel = lazy(() =>
   loadTerminal().then((module) => ({ default: module.TerminalPanel })),
 );
 const VncPanel = lazy(() => import("./VncPanel.js"));
+const RdpPanel = lazy(() => import("./RdpPanel.js"));
 
 export function SignInView({
   machineId,
@@ -651,11 +652,15 @@ export function SignInView({
   const [ports] = useState(() => new PortTunnels());
   // ADR 0114: the screen of another device there, in this page.
   const [vncOpen, setVncOpen] = useState(false);
+  // ADR 0129: another computer's desktop there, by Remote Desktop.
+  const [rdpOpen, setRdpOpen] = useState(false);
   const [connectPort] = useState(
-    () => (host: string, port: number) => ports.page(host, port),
+    () => (host: string, port: number, rdp?: boolean) =>
+      ports.page(host, port, rdp),
   );
   const tunnelsWanted =
     vncOpen ||
+    rdpOpen ||
     tunnels.some(({ state }) => state !== "ended" && state !== "closed");
   useEffect(() => {
     ports.changed = setTunnels;
@@ -699,8 +704,14 @@ export function SignInView({
     terminalOpen && terminalShown && showingDesktop && !checkInFront;
   const filesInFront = filesAlone && showingDesktop;
   const vncInFront = vncOpen && showingDesktop;
+  const rdpInFront = rdpOpen && showingDesktop && !vncInFront;
   const pictureBehind =
-    checkInFront || terminalInFront || filesInFront || vncInFront || minimized;
+    checkInFront ||
+    terminalInFront ||
+    filesInFront ||
+    vncInFront ||
+    rdpInFront ||
+    minimized;
   useEffect(() => {
     // Said either way: the connection may have begun without the picture.
     if (terminalOffered)
@@ -2252,6 +2263,19 @@ export function SignInView({
                 }}
               />
             )}
+            {portsOffered && showingDesktop && (
+              <PanelTool
+                icon="display"
+                label="Remote Desktop"
+                note="Another Windows computer in its network"
+                onClick={() => {
+                  closePanel();
+                  setTerminalShown(false);
+                  setVncOpen(false);
+                  setRdpOpen(true);
+                }}
+              />
+            )}
             <h3>This connection</h3>
             {lessDataOffered && (
               <PanelTool
@@ -2352,6 +2376,19 @@ export function SignInView({
                 connect={connectPort}
                 onClose={() => {
                   setVncOpen(false);
+                  video.current?.focus({ preventScroll: true });
+                }}
+              />
+            </Suspense>
+          )}
+          {rdpInFront && !ended && (
+            <Suspense fallback={null}>
+              <RdpPanel
+                machineId={machineId}
+                ready={portsReady}
+                connect={connectPort}
+                onClose={() => {
+                  setRdpOpen(false);
                   video.current?.focus({ preventScroll: true });
                 }}
               />

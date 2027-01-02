@@ -179,6 +179,7 @@ async fn serve(link: Link, sites: Vec<String>) {
                     return;
                 }
                 let (out, going) = (out.clone(), going.clone());
+                let _ = stream.set_nodelay(true);
                 connections.start(next, |carried| carried.carry(stream, out, going));
             }
             message = from_page.next() => match message {

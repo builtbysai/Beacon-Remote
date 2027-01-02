@@ -86,6 +86,9 @@ importers:
       '@beacon-remote/protocol':
         specifier: workspace:*
         version: file:packages/protocol
+      '@devolutions/iron-remote-desktop-rdp':
+        specifier: 0.9.0
+        version: 0.9.0
       '@novnc/novnc':
         specifier: 1.7.0
         version: 1.7.0
@@ -146,6 +149,9 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
+
+  '@devolutions/iron-remote-desktop-rdp@0.9.0':
+    resolution: {integrity: sha512-m2yf+acRpUgat8JIkHpH9BRfKhdoxJPhti4JsT1S87JOUJBl0dLTbPpOgDgCy5zY5eBDLE+gZwAUAOvfbZwLbQ==}
 
   '@emnapi/core@2.0.0-beta.2':
     resolution: {integrity: sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==}
@@ -1821,6 +1827,8 @@ snapshots:
     dependencies:
       hashery: 1.5.1
       keyv: 5.6.0
+
+  '@devolutions/iron-remote-desktop-rdp@0.9.0': {}
 
   '@emnapi/core@2.0.0-beta.2':
     dependencies:

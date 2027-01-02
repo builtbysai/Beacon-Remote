@@ -3,7 +3,8 @@
 //!
 //! Every message is binary: a connection number (u32, big endian), a kind and what belongs to it. Both ways: `DATA`,
 //! `CREDIT` (u32: bytes passed on, so as many more may come), `END` (no more data this way) and `CLOSE` (a reason). Viewer
-//! to computer also `OPEN` (u16 port, then the host's name). Computer to viewer also `OPENED`.
+//! to computer also `OPEN` (u16 port, then the host's name), or `OPEN_RDP` for Remote Desktop in the page (ADR 0129). Computer
+//! to viewer also `OPENED`.
 use std::{
     collections::HashMap,
     sync::{
@@ -13,8 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{mpsc, oneshot, watch, Semaphore},
 };
 
@@ -24,6 +24,8 @@ pub const CREDIT: u8 = 3;
 pub const END: u8 = 4;
 pub const CLOSE: u8 = 5;
 pub const OPENED: u8 = 6;
+/// Like `OPEN`, for Remote Desktop: the computer does its encryption (ADR 0129).
+pub const OPEN_RDP: u8 = 7;
 
 /// Why a connection closed; the page says it in words.
 pub const DONE: u8 = 0;
@@ -166,14 +168,55 @@ impl Carried {
     pub fn id(&self) -> u32 {
         self.id
     }
+    /// The first message of the other end, before anything is carried: it waits until `whole` says how long it is
+    /// (`Some(Ok(length))`) or that it is not one (`Some(Err(()))`), and takes at most `most` bytes. Returns the message and
+    /// whatever came after it.
+    pub async fn first(
+        &mut self,
+        most: usize,
+        out: &mpsc::Sender<Vec<u8>>,
+        whole: impl Fn(&[u8]) -> Option<Result<usize, ()>>,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        let mut got = Vec::new();
+        loop {
+            if let Some(length) = whole(&got) {
+                let length = length.ok()?;
+                if length > got.len() || length > most {
+                    return None;
+                }
+                let rest = got.split_off(length);
+                return Some((got, rest));
+            }
+            if got.len() >= most {
+                return None;
+            }
+            let bytes = self.from_peer.recv().await?;
+            self.queued.fetch_sub(bytes.len(), Ordering::AcqRel);
+            let taken = (bytes.len() as u32).to_be_bytes();
+            out.send(frame(self.id, CREDIT, &taken)).await.ok()?;
+            got.extend_from_slice(&bytes);
+        }
+    }
+
+    /// Sends bytes to the other end as the window allows, before anything is carried.
+    pub async fn tell(&self, out: &mpsc::Sender<Vec<u8>>, bytes: &[u8]) -> Option<()> {
+        for part in bytes.chunks(CHUNK) {
+            self.credit
+                .acquire_many(part.len() as u32)
+                .await
+                .ok()?
+                .forget();
+            out.send(frame(self.id, DATA, part)).await.ok()?;
+        }
+        Some(())
+    }
+
     /// Carries both ways until both have ended or one fails, then says `CLOSE`. While `go` is false nothing passes, and
     /// nothing is lost.
-    pub async fn carry(
-        self,
-        stream: TcpStream,
-        out: mpsc::Sender<Vec<u8>>,
-        go: watch::Receiver<bool>,
-    ) {
+    pub async fn carry<S>(self, stream: S, out: mpsc::Sender<Vec<u8>>, go: watch::Receiver<bool>)
+    where
+        S: AsyncRead + AsyncWrite + Send + Unpin,
+    {
         let Carried {
             id,
             mut from_peer,
@@ -181,8 +224,7 @@ impl Carried {
             credit,
             mut gone,
         } = self;
-        let _ = stream.set_nodelay(true);
-        let (mut read, mut write) = stream.into_split();
+        let (mut read, mut write) = tokio::io::split(stream);
         let (mut may_read, mut may_write) = (go.clone(), go);
         let said = out.clone();
         let reading = async {

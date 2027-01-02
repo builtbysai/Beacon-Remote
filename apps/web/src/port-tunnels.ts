@@ -1,7 +1,7 @@
 // Tunnels to ports (ADR 0082). The installed app on this PC opens the port and talks to this page over a WebSocket on
 // 127.0.0.1; this page passes its messages to the computer's channel and back. A message is a connection's number (u32,
 // big endian), a kind and what belongs to it. The number's highest byte tells this page's tunnels apart.
-import { PagePort } from "./page-port.js";
+import { OPEN_RDP, PagePort } from "./page-port.js";
 
 const OPEN = 1;
 const CLOSE = 5;
@@ -106,7 +106,7 @@ export class PortTunnels {
   }
 
   /** A connection that ends in this page. It ends with the lane, too. */
-  page(host: string, port: number): PagePort {
+  page(host: string, port: number, rdp = false): PagePort {
     if (!validTarget(host, port)) throw new Error("Not a device and port");
     const id = (this.lastPage = (this.lastPage % 0xffffff) + 1);
     const outer = ((PAGE << 24) | id) >>> 0;
@@ -115,6 +115,7 @@ export class PortTunnels {
       port,
       (kind, payload) => this.toComputer(message(outer, kind, payload)),
       () => this.pages.delete(id),
+      rdp ? OPEN_RDP : undefined,
     );
     this.pages.set(id, page);
     return page;
