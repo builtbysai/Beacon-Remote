@@ -25,6 +25,5 @@ Sleep, a pulled plug and two computers in one network need real devices.
 
 - Windows does not say whether a shutdown is a restart, so the first three minutes mention both.
 
-- **Asking a neighbour to look.** An own computer in the same network could say whether that one device answers there. It needs a new permission at the
-  computer and comes as the second step.
+- **Asking a neighbour to look** is the second step: [0128](0128-a-neighbour-that-looks.md).
 - An app that ended is told from Windows still running, but not whether it crashed or was closed.

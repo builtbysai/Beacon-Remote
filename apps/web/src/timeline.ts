@@ -1,4 +1,4 @@
-import type { Machine } from "@beacon-remote/protocol";
+import type { Look, Machine } from "@beacon-remote/protocol";
 import { when } from "./when.js";
 
 /** What the server knows about when a computer was there (ADR 0117). */
@@ -48,4 +48,16 @@ export function whyGone(
   if (timeline.signsOff)
     return `Offline ${since}. It did not shut down normally: power, network or a crash.`;
   return `Offline ${since}. Why is not known.`;
+}
+
+/** What another computer on its network said when asked to look for it (ADR 0128): a finding, never a guess. */
+export function lookLine(look: Look): string {
+  if (look.answer === "answers")
+    return `${look.via} sees it on the network: it has power and is connected. It may be asleep, or its app has stopped.`;
+  if (look.answer === "silent")
+    return `${look.via} got no answer from it: it is off, unplugged, asleep without answering, or no longer on that network.`;
+  if (look.answer === "unknown")
+    return `${look.via} has not seen it on that network lately, so it cannot tell.`;
+  if (look.late) return `${look.via} did not answer in time.`;
+  return `Asking ${look.via} to look…`;
 }

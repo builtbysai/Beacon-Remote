@@ -47,6 +47,7 @@ import {
 } from "./error-reports.js";
 import { registerDeviceLinks } from "./device-links.js";
 import { registerTerminalFinish } from "./terminal-finish.js";
+import { looksFor, registerNeighbourLook } from "./neighbour-look.js";
 import { registerDeviceRemoval } from "./device-removal.js";
 import { createRemovalSigner, registerRemovalKey } from "./removal-order.js";
 import { registerSupportWorkflow } from "./support-workflow.js";
@@ -480,6 +481,14 @@ export async function createApp(
   );
   registerDeviceLinks(app, pool, config, signedByMachine, tell);
   registerTerminalFinish(app, pool, owner, sameOrigin, signedByMachine, tell);
+  registerNeighbourLook(
+    app,
+    pool,
+    owner,
+    sameOrigin,
+    signedByMachine,
+    sessionRequests.wake,
+  );
   registerDeviceRemoval(
     app,
     pool,
@@ -704,6 +713,11 @@ export async function createApp(
        CASE WHEN m.revoked_at IS NULL AND m.terminal_linger_seen_at>now()-interval '45 seconds' AND m.terminal_linger_until>now()
          THEN floor(extract(epoch FROM m.terminal_linger_until)*1000)::double precision END AS "terminalFinishingUntil",
        m.health,m.low_drives AS "lowDrives",(m.revoked_at IS NULL AND n.found) AS wakeable,
+       (m.revoked_at IS NULL AND NOT m.phone AND COALESCE(cardinality(m.macs),0)>0
+         AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
+         AND EXISTS (SELECT 1 FROM machines v WHERE v.account_id=m.account_id AND v.id<>m.id AND v.revoked_at IS NULL
+           AND v.support_link_id IS NULL AND v.looks_ready AND v.lan_key=m.lan_key AND v.public_ip_hash=m.public_ip_hash
+           AND v.last_seen_at>now()-interval '45 seconds')) AS "canLook",
        (m.revoked_at IS NULL AND (${goneSql} OR NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)) AND n.found
          OR ($2 AND m.revoked_at IS NULL AND NOT COALESCE(m.last_seen_at>now()-interval '45 seconds',false)
            AND EXISTS (SELECT 1 FROM push_registrations p WHERE p.machine_id=m.id))) AS "canWake",
@@ -1133,7 +1147,7 @@ export async function createApp(
       await client.query(
         `UPDATE machines SET last_seen_at=now(),displays=COALESCE($2::jsonb,displays),
            macs=COALESCE($3::text[],macs),lan_key=COALESCE($4,lan_key),public_ip_hash=COALESCE($5,public_ip_hash),host_instance_id=$6,host_console_session_id=$7,viewer_limit=$8,person_tools=$9,idle_end=$10,phone=$11,home_only=$12,linux=$13,
-           terminal_finish_ready=$14,stay_reachable_ready=$15
+           terminal_finish_ready=$14,stay_reachable_ready=$15,looks_ready=$16
          WHERE id=$1`,
         [
           body.machineId,
@@ -1151,6 +1165,7 @@ export async function createApp(
           body.linux === true,
           body.terminalFinish === true,
           body.stayReachable === true,
+          body.looks === true,
         ],
       );
       if (body.health)
@@ -1249,6 +1264,7 @@ export async function createApp(
         ok: true,
         version: 1,
         wake: wake.rows,
+        look: await looksFor(pool, body.machineId, body.looks === true),
         restart: action === "restart" ? { id, byHelper } : null,
         power: action && action !== "restart" ? { id, action } : null,
         // The computer follows a lowering done from the web; it never raises itself from this.

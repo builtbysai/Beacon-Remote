@@ -29,6 +29,9 @@ export async function purgeStale(pool: Pool): Promise<void> {
   await pool.query(
     "DELETE FROM heartbeat_nonces WHERE received_at<now()-interval '1 day'",
   );
+  await pool.query(
+    "DELETE FROM machine_looks WHERE created_at<now()-interval '1 day'",
+  );
   // Finished or never-used support links go after 30 days, with the temporary computer they made.
   await pool.query(
     `DELETE FROM support_links

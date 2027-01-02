@@ -27,6 +27,7 @@ import { DeviceShortcut, shortcutForDevice } from "./DeviceShortcut.js";
 import { Health } from "./Health.js";
 import { PowerActions } from "./PowerActions.js";
 import { SignInAccess } from "./SignInAccess.js";
+import { NeighbourLook } from "./NeighbourLook.js";
 import { Character, toneFor } from "./Characters.js";
 import { hostReturning } from "./computer-status.js";
 import { changeLabel, type Timeline, whyGone } from "./timeline.js";
@@ -644,6 +645,7 @@ export function ComputerInspector({
             {gone || unavailable}
           </p>
         )}
+        {!stale && <NeighbourLook machine={machine} />}
         {/* Asleep or off, its sign-in screen cannot be reached either. */}
         {onRequestSignIn &&
           !machine.revokedAt &&
