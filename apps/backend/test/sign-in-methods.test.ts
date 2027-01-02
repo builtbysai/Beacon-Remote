@@ -26,8 +26,14 @@ function softPasskey(verified = true) {
   });
   const jwk = publicKey.export({ format: "jwk" });
   let counter = 0;
-  const client = (type: string, challenge: string, from: string) =>
-    Buffer.from(JSON.stringify({ type, challenge, origin: from }));
+  // The account's handle, as the browser keeps it from the registration options; sent back with each sign-in.
+  let handle: string | undefined;
+  const client = (
+    type: string,
+    challenge: string,
+    from: string,
+    more: object = {},
+  ) => Buffer.from(JSON.stringify({ type, challenge, origin: from, ...more }));
   const head = (flags: number, rp: string) => {
     const count = Buffer.alloc(4);
     count.writeUInt32BE(++counter);
@@ -45,7 +51,11 @@ function softPasskey(verified = true) {
   };
   return {
     id: common.id,
-    register(challenge: string) {
+    get handle() {
+      return handle;
+    },
+    register(challenge: string, userHandle?: string) {
+      handle = userHandle;
       const key = Buffer.concat([
         Buffer.from("a5010203262001215820", "hex"),
         Buffer.from(jwk.x!, "base64url"),
@@ -78,9 +88,22 @@ function softPasskey(verified = true) {
         },
       };
     },
-    login(challenge: string, from = origin) {
+    login(
+      challenge: string,
+      from = origin,
+      {
+        userHandle = handle,
+        clientData = {},
+        replayCounter,
+      }: {
+        userHandle?: string;
+        clientData?: object;
+        replayCounter?: number;
+      } = {},
+    ) {
+      if (replayCounter !== undefined) counter = replayCounter - 1;
       const data = head(0, "remote.example.test");
-      const said = client("webauthn.get", challenge, from);
+      const said = client("webauthn.get", challenge, from, clientData);
       return {
         ...common,
         response: {
@@ -91,6 +114,7 @@ function softPasskey(verified = true) {
             Buffer.concat([data, sha(said)]),
             privateKey,
           ).toString("base64url"),
+          ...(userHandle ? { userHandle } : {}),
         },
       };
     },
@@ -266,7 +290,13 @@ test(
         (
           await post(
             "auth/passkey/add",
-            { name: "Test", response: key.register(options.json().challenge) },
+            {
+              name: "Test",
+              response: key.register(
+                options.json().challenge,
+                options.json().user.id,
+              ),
+            },
             both,
           )
         ).statusCode,
@@ -277,9 +307,10 @@ test(
       const login = async (
         passkey: ReturnType<typeof softPasskey>,
         from?: string,
+        more?: Parameters<ReturnType<typeof softPasskey>["login"]>[2],
       ) => {
         const start = await post("auth/passkey/options");
-        const answer = passkey.login(start.json().challenge, from);
+        const answer = passkey.login(start.json().challenge, from, more);
         const cookie = cookiesOf(start);
         return {
           answer,
@@ -300,6 +331,151 @@ test(
         401,
       );
       assert.equal((await login(softPasskey())).reply.statusCode, 401);
+      // Without the account's handle, with another account's handle, inside another site's frame, and with a counter
+      // that went back: each is refused, and none of them spends the passkey.
+      assert.equal(
+        (await login(key, undefined, { userHandle: "" })).reply.statusCode,
+        401,
+      );
+      assert.equal(
+        (
+          await login(key, undefined, {
+            userHandle: Buffer.from(
+              randomUUID().replaceAll("-", ""),
+              "hex",
+            ).toString("base64url"),
+          })
+        ).reply.statusCode,
+        401,
+      );
+      assert.equal(
+        (await login(key, undefined, { clientData: { crossOrigin: true } }))
+          .reply.statusCode,
+        401,
+      );
+      assert.equal(
+        (
+          await login(key, undefined, {
+            clientData: { topOrigin: "https://evil.example.test" },
+          })
+        ).reply.statusCode,
+        401,
+      );
+      assert.equal(
+        (await login(key, undefined, { replayCounter: 1 })).reply.statusCode,
+        401,
+      );
+      // Two answers made with the same counter, sent at once on two challenges: only one signs in.
+      {
+        const [one, two] = [
+          await post("auth/passkey/options"),
+          await post("auth/passkey/options"),
+        ];
+        const first = key.login(one.json().challenge, undefined, {
+          replayCounter: 500,
+        });
+        const second = key.login(two.json().challenge, undefined, {
+          replayCounter: 500,
+        });
+        const codes = (
+          await Promise.all([
+            post("auth/passkey/login", first, cookiesOf(one)),
+            post("auth/passkey/login", second, cookiesOf(two)),
+          ])
+        ).map((answer) => answer.statusCode);
+        assert.deepEqual(codes.sort(), [200, 401]);
+      }
+      // Two sign-in pages open at once: the first page's challenge still works after the second asked for its own.
+      {
+        const [older, newer] = [
+          await post("auth/passkey/options"),
+          await post("auth/passkey/options"),
+        ];
+        assert.equal(
+          (
+            await post(
+              "auth/passkey/login",
+              key.login(older.json().challenge, undefined, {
+                replayCounter: 600,
+              }),
+              cookiesOf(newer),
+            )
+          ).statusCode,
+          200,
+        );
+      }
+      // A challenge is good for ten minutes and no longer.
+      {
+        const start = await post("auth/passkey/options");
+        const answer = key.login(start.json().challenge, undefined, {
+          replayCounter: 1000,
+        });
+        const realNow = Date.now;
+        Date.now = () => realNow() + 10 * 60_000 + 1000;
+        try {
+          assert.equal(
+            (await post("auth/passkey/login", answer, cookiesOf(start)))
+              .statusCode,
+            401,
+          );
+        } finally {
+          Date.now = realNow;
+        }
+      }
+      assert.equal((await login(key)).reply.statusCode, 200);
+
+      // --- Names: given when added, changed later, and only by the passkey's own account.
+      assert.equal(
+        (
+          await post(
+            "auth/passkey/rename",
+            { passkey: key.id, name: "  Work laptop  " },
+            session,
+          )
+        ).statusCode,
+        200,
+      );
+      const listed = await app.inject({
+        method: "GET",
+        url: "/api/auth/methods",
+        headers: { cookie: session },
+      });
+      assert.deepEqual(
+        listed.json().passkeys.map((one: { name: string }) => one.name),
+        ["Work laptop"],
+      );
+      assert.equal(
+        (
+          await post(
+            "auth/passkey/rename",
+            { passkey: key.id, name: " " },
+            session,
+          )
+        ).statusCode,
+        400,
+      );
+      const stranger = cookiesOf(await byLink(address()));
+      assert.equal(
+        (
+          await post(
+            "auth/passkey/rename",
+            { passkey: key.id, name: "Mine now" },
+            stranger,
+          )
+        ).statusCode,
+        404,
+      );
+      assert.equal(
+        (await post("auth/methods/remove", { passkey: key.id }, stranger))
+          .statusCode,
+        404,
+      );
+      // Another account cannot confirm itself with this passkey either.
+      assert.equal(
+        (await post("auth/passkey/confirm/options", {}, stranger)).statusCode,
+        404,
+      );
+
       const careless = softPasskey(false);
       const again = await post("auth/passkey/new", {}, session);
       assert.equal(
@@ -317,10 +493,12 @@ test(
       );
 
       // --- An old browser session cannot add a way in, or delete an account that has no password.
-      await pool.query(
-        "UPDATE browser_sessions SET authenticated_at=now()-interval '11 minutes' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
-        [first],
-      );
+      const stale = async () =>
+        pool.query(
+          "UPDATE browser_sessions SET authenticated_at=now()-interval '11 minutes' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
+          [first],
+        );
+      await stale();
       assert.equal(
         (await post("auth/passkey/new", {}, session)).statusCode,
         403,
@@ -336,6 +514,80 @@ test(
           .statusCode,
         403,
       );
+
+      // --- Confirming with a passkey gives this browser a new, recent session, as signing in with it would.
+      const confirmWith = async (
+        passkey: ReturnType<typeof softPasskey>,
+        cookie: string,
+        more?: Parameters<ReturnType<typeof softPasskey>["login"]>[2],
+      ) => {
+        const start = await post("auth/passkey/confirm/options", {}, cookie);
+        assert.equal(start.statusCode, 200);
+        assert.deepEqual(
+          start.json().allowCredentials.map((one: { id: string }) => one.id),
+          [key.id],
+        );
+        return post(
+          "auth/passkey/confirm",
+          passkey.login(start.json().challenge, undefined, more),
+          `${cookie}; ${cookiesOf(start)}`,
+        );
+      };
+      // Someone else's passkey, a sign-in challenge used to confirm, and no session at all do nothing.
+      assert.equal((await confirmWith(softPasskey(), session)).statusCode, 401);
+      {
+        const start = await post("auth/passkey/options");
+        assert.equal(
+          (
+            await post(
+              "auth/passkey/confirm",
+              key.login(start.json().challenge),
+              `${session}; ${cookiesOf(start)}`,
+            )
+          ).statusCode,
+          401,
+        );
+      }
+      assert.equal(
+        (await post("auth/passkey/confirm/options", {})).statusCode,
+        401,
+      );
+      assert.equal(
+        (await post("auth/passkey/new", {}, session)).statusCode,
+        403,
+      );
+      await pool.query(
+        "UPDATE browser_sessions SET viewer_key='kept-viewer-key' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
+        [first],
+      );
+      const confirmed = await confirmWith(key, session);
+      assert.equal(confirmed.statusCode, 200);
+      // It comes with a new session token: a copy of the old cookie stays as it was, and here it is gone.
+      const renewed = cookiesOf(confirmed);
+      assert.match(renewed, /remote_session=[A-Za-z0-9_-]{43}/);
+      assert.equal(
+        (await post("auth/passkey/new", {}, session)).statusCode,
+        401,
+      );
+      assert.equal(
+        (await post("auth/passkey/new", {}, renewed)).statusCode,
+        200,
+      );
+      // The computers that approved this browser still know it.
+      assert.equal(
+        (
+          await pool.query<{ viewer_key: string }>(
+            "SELECT viewer_key FROM browser_sessions WHERE token_hash=$1",
+            [
+              createHash("sha256")
+                .update(/remote_session=([^;]+)/.exec(renewed)![1]!)
+                .digest("hex"),
+            ],
+          )
+        ).rows[0]?.viewer_key,
+        "kept-viewer-key",
+      );
+      await stale();
 
       // --- Google: a new address makes an account; the subject, not the address, is the identity.
       const googler = address();

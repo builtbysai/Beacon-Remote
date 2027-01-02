@@ -8,6 +8,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
   type AuthenticationResponseJSON,
+  type AuthenticatorTransport,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { z } from "zod";
@@ -35,6 +36,7 @@ const secret = () => randomBytes(32).toString("base64url");
 
 type Ceremony =
   | { kind: "passkey"; challenge: string; account: string | null }
+  | { kind: "confirm"; challenge: string; account: string }
   | {
       kind: "google";
       state: string;
@@ -333,70 +335,227 @@ export function registerSignInMethods(
   );
 
   // --- Passkeys -----------------------------------------------------------------------------------------------------
+  /** The WebAuthn user handle given to this account's passkeys: its id without dashes, as bytes. */
+  const handleOf = (account: string) =>
+    Buffer.from(account.replaceAll("-", ""), "hex");
+  /**
+   * The browser said it made this answer for this page itself, not inside another site's frame (as Beacon View checks).
+   * The library checks the signed origin and type.
+   */
+  function topLevel(clientDataJSON: string): boolean {
+    try {
+      const data: unknown = JSON.parse(
+        Buffer.from(clientDataJSON, "base64url").toString("utf8"),
+      );
+      if (!data || typeof data !== "object" || Array.isArray(data))
+        return false;
+      const said = data as { crossOrigin?: unknown; topOrigin?: unknown };
+      return (
+        (said.crossOrigin === undefined || said.crossOrigin === false) &&
+        (said.topOrigin === undefined || said.topOrigin === config.WEB_ORIGIN)
+      );
+    } catch {
+      return false;
+    }
+  }
+  const credential = z.looseObject({ id: z.string().min(1).max(1400) });
+  const assertion = z.looseObject({
+    id: z.string().min(1).max(1400),
+    rawId: z.string().min(1).max(1400),
+    type: z.literal("public-key"),
+    response: z.looseObject({
+      clientDataJSON: z.string().min(1).max(8192),
+      authenticatorData: z.string().min(1).max(8192),
+      signature: z.string().min(1).max(8192),
+      userHandle: z.string().max(128).optional(),
+    }),
+  });
+  /**
+   * The account a passkey answer proves, or null. One use of the challenge (the ceremony is already spent), the page's
+   * own origin and host, the person verified, the handle of the passkey's own account, and a counter that only moves
+   * forward, taken in one step so two copies of one answer cannot both pass.
+   */
+  async function provenBy(
+    body: unknown,
+    challenge: string,
+    only: string | null,
+  ): Promise<string | null> {
+    const parsed = assertion.safeParse(body);
+    if (
+      !parsed.success ||
+      parsed.data.id !== parsed.data.rawId ||
+      !topLevel(parsed.data.response.clientDataJSON)
+    )
+      return null;
+    const row = (
+      await pool.query<{
+        account_id: string;
+        public_key: Buffer;
+        counter: string;
+        transports: string[];
+      }>(
+        "SELECT account_id,public_key,counter,transports FROM passkeys WHERE id=$1",
+        [parsed.data.id],
+      )
+    ).rows[0];
+    if (!row || (only !== null && row.account_id !== only)) return null;
+    // Signing in names nobody beforehand, so the passkey must say whose it is; confirming may leave that out.
+    const handle = parsed.data.response.userHandle;
+    if (
+      (only === null && !handle) ||
+      (handle && handle !== handleOf(row.account_id).toString("base64url"))
+    )
+      return null;
+    try {
+      const result = await verifyAuthenticationResponse({
+        response: parsed.data as unknown as AuthenticationResponseJSON,
+        expectedChallenge: challenge,
+        expectedOrigin: config.WEB_ORIGIN,
+        expectedRPID: rpID,
+        requireUserVerification: true,
+        credential: {
+          id: parsed.data.id,
+          publicKey: new Uint8Array(row.public_key),
+          counter: Number(row.counter),
+          transports: row.transports,
+        },
+      });
+      if (!result.verified || !result.authenticationInfo.userVerified)
+        return null;
+      const moved = await pool.query(
+        "UPDATE passkeys SET counter=$2,last_used_at=now() WHERE id=$1 AND counter=$3",
+        [parsed.data.id, result.authenticationInfo.newCounter, row.counter],
+      );
+      return moved.rowCount ? row.account_id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Sign-in challenges, by the challenge itself, not by the browser's one ceremony cookie: every open sign-in page offers
+  // passkeys in its address field, and one tab must not undo another's challenge (or a trip to Google). Each works once,
+  // for ten minutes; the signed answer names it, and only this server made it.
+  const signins = new Map<string, number>();
+  function offer(challenge: string) {
+    const now = Date.now();
+    for (const [key, until] of signins) if (until <= now) signins.delete(key);
+    if (signins.size >= MAX_CEREMONIES)
+      signins.delete(signins.keys().next().value!);
+    signins.set(challenge, now + CEREMONY_MS);
+  }
+  function claim(clientDataJSON: unknown): string | null {
+    try {
+      const said: unknown = JSON.parse(
+        Buffer.from(String(clientDataJSON), "base64url").toString("utf8"),
+      );
+      const challenge = (said as { challenge?: unknown })?.challenge;
+      if (typeof challenge !== "string") return null;
+      const until = signins.get(challenge);
+      signins.delete(challenge);
+      return until && until > Date.now() ? challenge : null;
+    } catch {
+      return null;
+    }
+  }
+
   app.post("/api/auth/passkey/options", limit(20), async (request, reply) => {
     if (!sameOrigin(request))
       return reply.code(403).send({ error: "Origin rejected" });
-    // No list of credentials: the browser offers the passkeys it has, and nothing is said about any account.
+    // No list of credentials: the browser offers the passkeys it has, and nothing is said about any account. The same
+    // options serve the passkeys offered in the address field (autofill) and the browser's own window.
     const options = await generateAuthenticationOptions({
       rpID,
       userVerification: "required",
     });
-    begin(reply, {
-      kind: "passkey",
-      challenge: options.challenge,
-      account: null,
-    });
+    offer(options.challenge);
+    reply.header("cache-control", "no-store");
     return options;
   });
 
-  const credential = z.looseObject({ id: z.string().min(1).max(1400) });
   app.post(
     "/api/auth/passkey/login",
     { ...limit(20), bodyLimit: 16_384 },
     async (request, reply) => {
       if (!sameOrigin(request))
         return reply.code(403).send({ error: "Origin rejected" });
-      const refuse = () =>
-        reply.code(401).send({ error: "That passkey did not work" });
-      const started = finish(request, reply, "passkey");
-      const parsed = credential.safeParse(request.body);
-      if (!started || started.account || !parsed.success) return refuse();
-      const row = (
-        await pool.query<{
-          account_id: string;
-          public_key: Buffer;
-          counter: string;
-          transports: string[];
-        }>(
-          "SELECT account_id,public_key,counter,transports FROM passkeys WHERE id=$1",
-          [parsed.data.id],
-        )
-      ).rows[0];
-      if (!row) return refuse();
-      try {
-        const result = await verifyAuthenticationResponse({
-          response: parsed.data as unknown as AuthenticationResponseJSON,
-          expectedChallenge: started.challenge,
-          expectedOrigin: config.WEB_ORIGIN,
-          expectedRPID: rpID,
-          requireUserVerification: true,
-          credential: {
-            id: parsed.data.id,
-            publicKey: new Uint8Array(row.public_key),
-            counter: Number(row.counter),
-            transports: row.transports,
-          },
-        });
-        if (!result.verified) return refuse();
-        await pool.query(
-          "UPDATE passkeys SET counter=$2,last_used_at=now() WHERE id=$1",
-          [parsed.data.id, result.authenticationInfo.newCounter],
-        );
-      } catch {
-        return refuse();
-      }
+      const challenge = claim(
+        (request.body as { response?: { clientDataJSON?: unknown } } | null)
+          ?.response?.clientDataJSON,
+      );
+      const account = challenge
+        ? await provenBy(request.body, challenge, null)
+        : null;
+      if (!account)
+        return reply.code(401).send({ error: "That passkey did not work" });
       // The device and its PIN, fingerprint or face are already two steps, so no authenticator code is asked.
-      setSessionCookie(reply, await startSession(row.account_id, request));
+      setSessionCookie(reply, await startSession(account, request));
+      return { ok: true };
+    },
+  );
+
+  // Proving again with a passkey, instead of signing out and in, before adding or removing a way to sign in (as in
+  // Beacon View). This browser gets a new, just-signed-in session, as a passkey sign-in would give it.
+  app.post(
+    "/api/auth/passkey/confirm/options",
+    limit(20),
+    async (request, reply) => {
+      if (!sameOrigin(request))
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const mine = await pool.query<{ id: string; transports: string[] }>(
+        "SELECT id,transports FROM passkeys WHERE account_id=$1",
+        [account],
+      );
+      if (!mine.rows.length)
+        return reply.code(404).send({ error: "No passkey to confirm with" });
+      const options = await generateAuthenticationOptions({
+        rpID,
+        userVerification: "required",
+        allowCredentials: mine.rows.map((row) => ({
+          id: row.id,
+          transports: row.transports as AuthenticatorTransport[],
+        })),
+      });
+      begin(reply, { kind: "confirm", challenge: options.challenge, account });
+      reply.header("cache-control", "no-store");
+      return options;
+    },
+  );
+  app.post(
+    "/api/auth/passkey/confirm",
+    { ...limit(20), bodyLimit: 16_384 },
+    async (request, reply) => {
+      if (!sameOrigin(request))
+        return reply.code(403).send({ error: "Origin rejected" });
+      const account = await owner(request);
+      if (!account) return reply.code(401).send({ error: "Sign in required" });
+      const started = finish(request, reply, "confirm");
+      const proven =
+        started && started.account === account
+          ? await provenBy(request.body, started.challenge, account)
+          : null;
+      if (proven !== account)
+        return reply.code(401).send({ error: "That passkey did not work" });
+      // A new token for the session, as after any sign-in: a copy of the old cookie elsewhere gains nothing from this.
+      // The browser keeps its approval by its computers (viewer key) and the session's end; the old token goes unless a
+      // connection at a computer's sign-in screen still stands on it.
+      const renewedToken = secret();
+      const from = digest(request.cookies.remote_session ?? "");
+      const renewed = await pool.query(
+        `INSERT INTO browser_sessions(token_hash,account_id,expires_at,browser,time_zone,viewer_key)
+         SELECT $3,account_id,expires_at,browser,time_zone,viewer_key FROM browser_sessions
+         WHERE token_hash=$1 AND account_id=$2 AND expires_at>now()`,
+        [from, account, digest(renewedToken)],
+      );
+      if (!renewed.rowCount)
+        return reply.code(401).send({ error: "Sign in required" });
+      await pool.query(
+        `DELETE FROM browser_sessions b WHERE b.token_hash=$1
+         AND NOT EXISTS (SELECT 1 FROM signin_leases s WHERE s.browser_token_hash=b.token_hash AND s.ended_at IS NULL)`,
+        [from],
+      );
+      setSessionCookie(reply, renewedToken);
       return { ok: true };
     },
   );
@@ -420,18 +579,23 @@ export function registerSignInMethods(
       rpName: "Beacon Remote",
       rpID,
       userName: email,
-      userID: new Uint8Array(Buffer.from(account.replaceAll("-", ""), "hex")),
+      userID: new Uint8Array(handleOf(account)),
       attestationType: "none",
-      excludeCredentials: existing.rows,
+      excludeCredentials: existing.rows.map((row) => ({
+        id: row.id,
+        transports: row.transports as AuthenticatorTransport[],
+      })),
       authenticatorSelection: {
         residentKey: "required",
         userVerification: "required",
       },
     });
     begin(reply, { kind: "passkey", challenge: options.challenge, account });
+    reply.header("cache-control", "no-store");
     return options;
   });
 
+  const passkeyName = z.string().trim().min(1).max(60);
   app.post(
     "/api/auth/passkey/add",
     { ...limit(20), bodyLimit: 16_384 },
@@ -440,14 +604,22 @@ export function registerSignInMethods(
       if (!account) return reply;
       const started = finish(request, reply, "passkey");
       const parsed = z
-        .object({
-          name: z.string().trim().min(1).max(60),
-          response: credential,
-        })
+        .object({ name: passkeyName, response: credential })
         .strict()
         .safeParse(request.body);
       if (!started || started.account !== account || !parsed.success)
         return reply.code(400).send({ error: "Start again" });
+      const response = parsed.data.response as { rawId?: unknown };
+      if (
+        response.rawId !== parsed.data.response.id ||
+        !topLevel(
+          String(
+            (parsed.data.response.response as { clientDataJSON?: unknown })
+              ?.clientDataJSON ?? "",
+          ),
+        )
+      )
+        return reply.code(400).send({ error: "That passkey did not work" });
       try {
         const result = await verifyRegistrationResponse({
           response: parsed.data.response as unknown as RegistrationResponseJSON,
@@ -456,19 +628,42 @@ export function registerSignInMethods(
           expectedRPID: rpID,
           requireUserVerification: true,
         });
-        if (!result.verified) throw new Error("Not verified");
+        if (!result.verified || !result.registrationInfo.userVerified)
+          throw new Error("Not verified");
         const made = result.registrationInfo.credential;
-        await pool.query(
-          "INSERT INTO passkeys(id,account_id,public_key,counter,transports,name) VALUES ($1,$2,$3,$4,$5,$6)",
-          [
-            made.id,
+        // Not above the limit even when two browsers add one at once: the account's row is held while counting.
+        const client = await pool.connect();
+        let added = false;
+        try {
+          await client.query("BEGIN");
+          await client.query("SELECT 1 FROM accounts WHERE id=$1 FOR UPDATE", [
             account,
-            Buffer.from(made.publicKey),
-            made.counter,
-            made.transports ?? [],
-            parsed.data.name,
-          ],
-        );
+          ]);
+          added = Boolean(
+            (
+              await client.query(
+                `INSERT INTO passkeys(id,account_id,public_key,counter,transports,name)
+                 SELECT $1,$2,$3,$4,$5,$6 WHERE (SELECT count(*) FROM passkeys WHERE account_id=$2) < $7`,
+                [
+                  made.id,
+                  account,
+                  Buffer.from(made.publicKey),
+                  made.counter,
+                  made.transports ?? [],
+                  parsed.data.name,
+                  MAX_PASSKEYS,
+                ],
+              )
+            ).rowCount,
+          );
+          await client.query("COMMIT");
+        } catch (failure) {
+          await client.query("ROLLBACK").catch(() => undefined);
+          throw failure;
+        } finally {
+          client.release();
+        }
+        if (!added) return reply.code(409).send({ error: "Too many passkeys" });
       } catch {
         return reply.code(400).send({ error: "That passkey did not work" });
       }
@@ -481,6 +676,27 @@ export function registerSignInMethods(
       return { ok: true };
     },
   );
+
+  // A new name changes no access, so a live session may give it.
+  app.post("/api/auth/passkey/rename", limit(30), async (request, reply) => {
+    if (!sameOrigin(request))
+      return reply.code(403).send({ error: "Origin rejected" });
+    const account = await owner(request);
+    if (!account) return reply.code(401).send({ error: "Sign in required" });
+    const parsed = z
+      .object({ passkey: z.string().min(1).max(1400), name: passkeyName })
+      .strict()
+      .safeParse(request.body);
+    if (!parsed.success)
+      return reply.code(400).send({ error: "Invalid request" });
+    const renamed = await pool.query(
+      "UPDATE passkeys SET name=$3 WHERE id=$1 AND account_id=$2",
+      [parsed.data.passkey, account, parsed.data.name],
+    );
+    if (!renamed.rowCount)
+      return reply.code(404).send({ error: "Passkey not found" });
+    return { ok: true };
+  });
 
   // --- What this account can sign in with ---------------------------------------------------------------------------
   async function methods(account: string) {
@@ -522,6 +738,17 @@ export function registerSignInMethods(
       .safeParse(request.body);
     if (!parsed.success)
       return reply.code(400).send({ error: "Invalid request" });
+    // Someone else's passkey is not found here, the same as one that never was.
+    if (
+      "passkey" in parsed.data &&
+      !(
+        await pool.query(
+          "SELECT 1 FROM passkeys WHERE id=$1 AND account_id=$2",
+          [parsed.data.passkey, account],
+        )
+      ).rowCount
+    )
+      return reply.code(404).send({ error: "Passkey not found" });
     const now = await methods(account);
     const ways =
       Number(now.password) +
@@ -541,13 +768,14 @@ export function registerSignInMethods(
         "DELETE FROM passkeys WHERE id=$1 AND account_id=$2 RETURNING name",
         [parsed.data.passkey, account],
       );
-      if (removed.rows[0])
-        void tell(
-          account,
-          "passkey-removed",
-          [`Passkey “${removed.rows[0].name}”`],
-          request,
-        );
+      if (!removed.rows[0])
+        return reply.code(404).send({ error: "Passkey not found" });
+      void tell(
+        account,
+        "passkey-removed",
+        [`Passkey “${removed.rows[0].name}”`],
+        request,
+      );
     }
     return { ok: true };
   });

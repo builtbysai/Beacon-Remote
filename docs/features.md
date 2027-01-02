@@ -91,7 +91,7 @@ the code in Rust, and in each app's `test` folder otherwise.
 
 | Feature                                                    | State     | Code                                                                 | Tests                              | Still open                                         |
 | ---------------------------------------------------------- | --------- | -------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------- |
-| Passkey, emailed link, password, two-step codes (0075)     | Virtual   | `backend/sign-in-methods.ts`, `mfa.ts`                               | `sign-in-methods`, `mfa`           |                                                    |
+| Passkey, emailed link, password, two-step codes (0075)     | Virtual   | `backend/sign-in-methods.ts`, `mfa.ts`                               | `sign-in-methods`, `mfa`           | Passkeys in the address field on real phones       |
 | Google sign-in                                             | Automated | `backend/google.ts`                                                  | `sign-in-methods`                  | One real sign-in                                   |
 | Add a device by one address or QR code (0088)              | Virtual   | `backend/device-pairing.ts`, `web/AddDevice.tsx`                     | `device-pairing`, `pairing-link`   | A real new device                                  |
 | The computer proves itself to the browser (0061)           | Virtual   | `web/peer-trust.ts`, `android/PeerProof.kt`                          | `peer-trust`, `PeerProofTest`      |                                                    |
