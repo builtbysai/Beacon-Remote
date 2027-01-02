@@ -8,6 +8,7 @@ import {
 } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
+import { cookieNaming, readHostOnlyCookies } from "./cookie-names.js";
 import rateLimit from "@fastify/rate-limit";
 import { hash } from "@node-rs/argon2";
 import { z } from "zod";
@@ -127,6 +128,9 @@ export async function createApp(
     trustProxy: config.TRUST_PROXY_CIDR ?? false,
   });
   await app.register(cookie);
+  const production = config.NODE_ENV === "production";
+  const cookies = cookieNaming(production);
+  readHostOnlyCookies(app, production);
   await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
   const mailer =
     options.mailer === undefined ? createMailer(config) : options.mailer;
@@ -201,7 +205,7 @@ export async function createApp(
       return { account: id, token };
     },
     setCookie(reply: FastifyReply, token: string) {
-      reply.setCookie("remote_session", token, {
+      reply.setCookie(cookies.name("remote_session"), token, {
         httpOnly: true,
         secure: config.NODE_ENV === "production",
         sameSite: "strict",
@@ -277,7 +281,7 @@ export async function createApp(
     return token;
   }
   function setSessionCookie(reply: FastifyReply, token: string) {
-    reply.setCookie("remote_session", token, {
+    reply.setCookie(cookies.name("remote_session"), token, {
       httpOnly: true,
       secure: config.NODE_ENV === "production",
       sameSite: "strict",
@@ -380,7 +384,7 @@ export async function createApp(
     owner,
     sameOrigin,
     mfa,
-    (reply) => reply.clearCookie("remote_session", { path: "/" }),
+    (reply) => reply.clearCookie(cookies.name("remote_session"), { path: "/" }),
     fresh,
     leaked,
     tell,
@@ -681,7 +685,7 @@ export async function createApp(
       await pool.query("DELETE FROM browser_sessions WHERE token_hash=$1", [
         digest(request.cookies.remote_session),
       ]);
-    reply.clearCookie("remote_session", { path: "/" });
+    reply.clearCookie(cookies.name("remote_session"), { path: "/" });
     return { ok: true };
   });
 

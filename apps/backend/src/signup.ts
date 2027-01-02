@@ -14,6 +14,7 @@ import type { Mailer } from "./mail.js";
 import { newPassword, type LeakCheck } from "./passwords.js";
 import { requestedMail } from "./account-mail.js";
 import { withAddressLock } from "./address-lock.js";
+import { cookieNaming } from "./cookie-names.js";
 import { askedFrom } from "./asked-from.js";
 
 const digest = (value: string) =>
@@ -73,13 +74,14 @@ export function registerSignup(
 
   // The browser that chose the password is the one a confirmation signs in. Opened anywhere else, the link only
   // confirms the address: whoever clicks must then sign in, so a password somebody else set never becomes theirs.
-  const SIGNUP_COOKIE = "remote_signup";
+  const SIGNUP_COOKIE = "remote_signup" as const;
+  const cookies = cookieNaming(config.NODE_ENV === "production");
   const rememberSignup = (reply: FastifyReply, raw: string) =>
-    reply.setCookie(SIGNUP_COOKIE, digest(raw), {
+    reply.setCookie(cookies.name(SIGNUP_COOKIE), digest(raw), {
       httpOnly: true,
       secure: config.NODE_ENV === "production",
       sameSite: "strict",
-      path: "/api/signup",
+      path: cookies.path("/api/signup"),
       maxAge: VERIFY_HOURS * 3600,
     });
 
@@ -221,7 +223,9 @@ export function registerSignup(
       await client.query("COMMIT");
       if (request.cookies[SIGNUP_COOKIE] !== digest(parsed.data.token))
         return { ok: true, signIn: true };
-      reply.clearCookie(SIGNUP_COOKIE, { path: "/api/signup" });
+      reply.clearCookie(cookies.name(SIGNUP_COOKIE), {
+        path: cookies.path("/api/signup"),
+      });
       setSessionCookie(
         reply,
         await startSession(used.rows[0]!.account_id, request),

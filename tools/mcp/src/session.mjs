@@ -369,7 +369,12 @@ export function accountApi({ origin, cookie = "", email, password }) {
       headers: {
         origin,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
-        ...(cookie ? { cookie: `remote_session=${cookie}` } : {}),
+        // A production server reads only the __Host- name, a development one only the plain name.
+        ...(cookie
+          ? {
+              cookie: `remote_session=${cookie}; __Host-remote_session=${cookie}`,
+            }
+          : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -386,12 +391,14 @@ export function accountApi({ origin, cookie = "", email, password }) {
         const response = await call("login", { email, password });
         const set = response.headers
           .getSetCookie()
-          .find((c) => c.startsWith("remote_session="));
+          .find((c) => /^(__Host-)?remote_session=/.test(c));
         if (!set)
           throw Error(
             "Complete two-step sign-in interactively and supply its session cookie. Keep two-step sign-in enabled.",
           );
-        const nextCookie = set.split(";")[0].slice("remote_session=".length);
+        const nextCookie = set
+          .split(";")[0]
+          .replace(/^(__Host-)?remote_session=/, "");
         if (!/^[A-Za-z0-9._~-]{16,512}$/.test(nextCookie))
           throw Error("Invalid session cookie format");
         cookie = nextCookie;
