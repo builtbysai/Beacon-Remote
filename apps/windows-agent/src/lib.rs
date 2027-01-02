@@ -35,6 +35,7 @@ pub mod incoming;
 mod known_browsers;
 #[cfg(windows)]
 pub mod native_ui;
+pub mod neighbour_look;
 pub mod network;
 #[cfg(windows)]
 pub mod offline;
@@ -183,6 +184,9 @@ pub struct LocalAccess {
     /// Copies straight between the owner's computers (ADR 0119). Purely local, like files.
     #[serde(default)]
     pub copies: bool,
+    /// Whether the owner may ask this computer to look for their other computers on its network (ADR 0128). Local.
+    #[serde(default)]
+    pub looks: bool,
 }
 
 fn access_path() -> io::Result<PathBuf> {
@@ -204,6 +208,7 @@ pub fn local_access() -> LocalAccess {
             lock_on_end: access.lock_on_end,
             home_only: access.home_only,
             copies: access.copies,
+            looks: access.looks,
         })
     };
     read().unwrap_or_default()
@@ -438,6 +443,14 @@ pub fn set_copies(on: bool) -> Result<(), HostError> {
     })
 }
 
+/// Lets the owner ask this computer whether another of theirs still answers on this network (ADR 0128), or stops it.
+pub fn set_looks(on: bool) -> Result<(), HostError> {
+    save_local_access(LocalAccess {
+        looks: on,
+        ..local_access()
+    })
+}
+
 /// Locks Windows whenever a remote session ends (or stops doing so). Local only, like file transfer.
 pub fn set_lock_on_end(on: bool) -> Result<(), HostError> {
     save_local_access(LocalAccess {
@@ -496,6 +509,7 @@ pub fn set_access(trusted: bool, allow_control: bool) -> Result<(), HostError> {
         lock_on_end: current.lock_on_end,
         home_only: current.home_only,
         copies: current.copies,
+        looks: current.looks,
     };
     let raising =
         (access.trusted && !current.trusted) || (access.allow_control && !current.allow_control);
@@ -601,6 +615,7 @@ fn reconcile_access(
         lock_on_end: local.lock_on_end,
         home_only: local.home_only,
         copies: local.copies,
+        looks: local.looks,
     };
     if target != local {
         let _ = save_local_access(target);
@@ -1077,6 +1092,10 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
         if let Some(health) = health.get() {
             report["health"] = serde_json::to_value(health)?;
         }
+        // Offered to the owner only while this computer's user allows it.
+        if cfg!(windows) && local_access().looks {
+            report["looks"] = true.into();
+        }
         let response = request.json(&report).send();
         match response {
             Ok(response) if response.status().is_success() => {
@@ -1132,6 +1151,29 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
                 for request in body["wake"].as_array().into_iter().flatten() {
                     if let Some(mac) = request["mac"].as_str() {
                         let _ = network::send_magic(mac);
+                    }
+                }
+                // Asked whether another of the owner's computers still answers on this network (ADR 0128), and
+                // checked here again: the user may have just taken it back.
+                if local_access().looks {
+                    for request in body["look"].as_array().into_iter().flatten() {
+                        let macs: Vec<String> = request["macs"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|mac| mac.as_str().map(str::to_owned))
+                            .take(4)
+                            .collect();
+                        if let Some(id) = request["id"].as_str() {
+                            neighbour_look::answer_in_background(
+                                client.clone(),
+                                &server,
+                                &identity.machine_id,
+                                &key,
+                                id,
+                                macs,
+                            );
+                        }
                     }
                 }
                 let mut poll_after = polling.acknowledge(waited, body["pollAfterMillis"].as_u64());

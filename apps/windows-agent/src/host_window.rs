@@ -94,6 +94,7 @@ const TRAY_LOCK_ON_END: usize = 204;
 const TRAY_HOME_ONLY: usize = 205;
 const TRAY_COPIES: usize = 206;
 const TRAY_STOP_COPIES: usize = 207;
+const TRAY_LOOKS: usize = 209;
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 // Static text controls, identified so each can take its colour from the design.
 const H_HEADING: i32 = 301;
@@ -697,6 +698,7 @@ impl State {
             lock_on_end: self.access.lock_on_end,
             home_only: self.access.home_only,
             copies: self.access.copies,
+            looks: self.access.looks,
         };
         text(self.status, "Updating trusted access…");
         let handle = thread::spawn(move || {
@@ -2333,6 +2335,12 @@ unsafe extern "system" fn procedure(
                     }
                 }
                 TRAY_STOP_COPIES => beacon_remote_agent::copies::stop_all(),
+                TRAY_LOOKS => {
+                    let on = !beacon_remote_agent::local_access().looks;
+                    if beacon_remote_agent::set_looks(on).is_ok() {
+                        (*state).access = beacon_remote_agent::local_access();
+                    }
+                }
                 TRAY_HOME_ONLY
                     if (*state).unattended_job.is_none()
                         && (*state).access_job.is_none()
@@ -2434,6 +2442,12 @@ unsafe extern "system" fn procedure(
                                 },
                             TRAY_COPIES,
                             wide("Copies between my devices").as_ptr(),
+                        );
+                        AppendMenuW(
+                            menu,
+                            MF_STRING | if (*state).access.looks { MF_CHECKED } else { 0 },
+                            TRAY_LOOKS,
+                            wide("Look for my other computers here when asked").as_ptr(),
                         );
                         let going = beacon_remote_agent::copies::going();
                         if going > 0 {
