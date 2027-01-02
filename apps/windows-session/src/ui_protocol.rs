@@ -95,6 +95,43 @@ pub enum CopyAsk {
     },
 }
 
+/// How a terminal that ran on alone ended (ADR 0080, item 9), as the server hears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalEnd {
+    Finished,
+    Limit,
+    Stopped,
+    Offline,
+    Refused,
+    Failed,
+}
+impl TerminalEnd {
+    pub fn wire(self) -> &'static str {
+        match self {
+            TerminalEnd::Finished => "finished",
+            TerminalEnd::Limit => "limit",
+            TerminalEnd::Stopped => "stopped",
+            TerminalEnd::Offline => "offline",
+            TerminalEnd::Refused => "refused",
+            TerminalEnd::Failed => "failed",
+        }
+    }
+}
+impl From<crate::terminal_linger::Ending> for TerminalEnd {
+    fn from(ending: crate::terminal_linger::Ending) -> Self {
+        use crate::terminal_linger::Ending;
+        match ending {
+            Ending::Finished(_) => TerminalEnd::Finished,
+            Ending::Limit => TerminalEnd::Limit,
+            Ending::Stopped => TerminalEnd::Stopped,
+            Ending::Offline => TerminalEnd::Offline,
+            Ending::Refused => TerminalEnd::Refused,
+            Ending::Failed => TerminalEnd::Failed,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
 pub enum ToHost {
@@ -112,6 +149,21 @@ pub enum ToHost {
     Copies {
         id: u32,
         ask: CopyAsk,
+    },
+    /// A terminal runs on alone after its connection ended (ADR 0080, item 9): may it go on? Answered with
+    /// `ToHelper::TerminalAlone` and the same number. Also what the app shows until `TerminalEnded`.
+    TerminalAlone {
+        id: u32,
+        /// The connection that opened it.
+        lease: String,
+        /// When it ends at the latest, in milliseconds since 1970.
+        until_ms: u64,
+    },
+    TerminalEnded {
+        lease: String,
+        how: TerminalEnd,
+        #[serde(default)]
+        code: Option<u32>,
     },
     Ended,
 }
@@ -152,6 +204,14 @@ pub enum ToHelper {
         id: u32,
         answer: serde_json::Value,
     },
+    /// The server's answer for a terminal running alone; none when it could not be asked.
+    TerminalAlone {
+        id: u32,
+        #[serde(default)]
+        go_on: Option<bool>,
+    },
+    /// The owner pressed Stop for the terminal running alone, on the computer.
+    TerminalStop,
     /// The host window is alive. Sent from its UI thread every second.
     Alive,
 }
@@ -186,6 +246,16 @@ pub fn parse_to_host(line: &str) -> Result<ToHost, Refused> {
             state.controller = clean(&state.controller, 254);
             state.session = clean(&state.session, 16);
             state.note = clean(&state.note, 160);
+        }
+        // The app signs and sends the connection's number, so it must be one.
+        ToHost::TerminalAlone { lease, .. } | ToHost::TerminalEnded { lease, .. } => {
+            if uuid::Uuid::parse_str(lease)
+                .map(|id| id.to_string())
+                .as_deref()
+                != Ok(lease.as_str())
+            {
+                return Err(Refused::Malformed);
+            }
         }
         ToHost::Withdraw { .. } | ToHost::Known { .. } | ToHost::Copies { .. } | ToHost::Ended => {}
     }
@@ -237,6 +307,44 @@ mod tests {
             detail: String::new(),
             deadline_ms: 120_000,
         }
+    }
+
+    #[test]
+    fn a_terminal_running_alone_names_its_connection_by_number_only() {
+        let lease = "5f0e3a52-6a11-4f8e-9d55-0c6a6c2b9a10".to_owned();
+        let alone = ToHost::TerminalAlone {
+            id: 3,
+            lease: lease.clone(),
+            until_ms: 1_800_000,
+        };
+        assert_eq!(parse_to_host(&encode(&alone)), Ok(alone));
+        let ended = ToHost::TerminalEnded {
+            lease: lease.clone(),
+            how: crate::terminal_linger::Ending::Finished(2).into(),
+            code: Some(2),
+        };
+        assert_eq!(parse_to_host(&encode(&ended)), Ok(ended));
+        for bad in [
+            "not-a-number",
+            "5F0E3A52-6A11-4F8E-9D55-0C6A6C2B9A10",
+            "../../x",
+        ] {
+            let line = encode(&ToHost::TerminalEnded {
+                lease: bad.into(),
+                how: TerminalEnd::Stopped,
+                code: None,
+            });
+            assert_eq!(parse_to_host(&line), Err(Refused::Malformed), "{bad}");
+        }
+        let answer = ToHelper::TerminalAlone {
+            id: 3,
+            go_on: Some(false),
+        };
+        assert_eq!(parse_to_helper(&encode(&answer)), Ok(answer));
+        assert_eq!(
+            parse_to_helper(&encode(&ToHelper::TerminalStop)),
+            Ok(ToHelper::TerminalStop)
+        );
     }
 
     #[test]

@@ -125,6 +125,8 @@ pub struct Link {
     pending: Mutex<Option<Pending>>,
     /// Questions about copies the app has not answered yet.
     copies: Mutex<Vec<(u32, tokio::sync::oneshot::Sender<serde_json::Value>)>>,
+    /// Questions about a terminal running alone the app has not answered yet.
+    terminals: Mutex<Vec<(u32, tokio::sync::oneshot::Sender<Option<bool>>)>>,
     changed: Condvar,
     last_alive: Mutex<Instant>,
     /// Stops the whole helper when cleared.
@@ -157,6 +159,46 @@ pub async fn copies(ask: wire::CopyAsk) -> Option<serde_json::Value> {
     answer.ok()?.ok()
 }
 
+/// The owner pressed Stop on the computer for the terminal that runs alone (ADR 0080, item 9).
+static TERMINAL_STOP: AtomicBool = AtomicBool::new(false);
+
+/// Whether Stop was pressed since the last look; looking clears it.
+#[cfg(windows)]
+pub fn take_terminal_stop() -> bool {
+    TERMINAL_STOP.swap(false, Ordering::AcqRel)
+}
+
+/// Asks the app, which asks the server, whether a terminal running alone may go on. None when nobody could say.
+#[cfg(windows)]
+pub async fn terminal_alone(lease: &str, until_ms: u64) -> Option<bool> {
+    let link = LINK.get()?;
+    let id = link.next_id.fetch_add(1, Ordering::AcqRel);
+    let (tell, told) = tokio::sync::oneshot::channel();
+    link.terminals.lock().ok()?.push((id, tell));
+    link.send(&ToHost::TerminalAlone {
+        id,
+        lease: lease.to_owned(),
+        until_ms,
+    });
+    let answer = tokio::time::timeout(Duration::from_secs(25), told).await;
+    if let Ok(mut waiting) = link.terminals.lock() {
+        waiting.retain(|(asked, _)| *asked != id);
+    }
+    answer.ok()?.ok()?
+}
+
+/// Tells the app how a terminal that ran alone ended, for the owner's alerts.
+#[cfg(windows)]
+pub fn terminal_ended(lease: &str, ending: beacon_remote_session::terminal_linger::Ending) {
+    if let Some(link) = LINK.get() {
+        link.send(&ToHost::TerminalEnded {
+            lease: lease.to_owned(),
+            how: ending.into(),
+            code: ending.code(),
+        });
+    }
+}
+
 impl Link {
     fn new(
         out: Option<Box<dyn Write + Send>>,
@@ -168,6 +210,7 @@ impl Link {
             next_id: AtomicU32::new(1),
             pending: Mutex::new(None),
             copies: Mutex::new(Vec::new()),
+            terminals: Mutex::new(Vec::new()),
             changed: Condvar::new(),
             last_alive: Mutex::new(Instant::now()),
             active,
@@ -235,6 +278,14 @@ impl Link {
                     }
                 }
             }
+            ToHelper::TerminalAlone { id, go_on } => {
+                if let Ok(mut waiting) = self.terminals.lock() {
+                    if let Some(at) = waiting.iter().position(|(asked, _)| *asked == id) {
+                        let _ = waiting.swap_remove(at).1.send(go_on);
+                    }
+                }
+            }
+            ToHelper::TerminalStop => TERMINAL_STOP.store(true, Ordering::Release),
             ToHelper::Pause { on } => crate::pause::set(on),
             ToHelper::Mute { on } => crate::audio::set_muted(on),
             ToHelper::RevokeExtras => {

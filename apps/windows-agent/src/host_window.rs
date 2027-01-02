@@ -94,6 +94,7 @@ const TRAY_LOCK_ON_END: usize = 204;
 const TRAY_HOME_ONLY: usize = 205;
 const TRAY_COPIES: usize = 206;
 const TRAY_STOP_COPIES: usize = 207;
+const TRAY_STOP_TERMINAL: usize = 208;
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 // Static text controls, identified so each can take its colour from the design.
 const H_HEADING: i32 = 301;
@@ -2333,6 +2334,7 @@ unsafe extern "system" fn procedure(
                     }
                 }
                 TRAY_STOP_COPIES => beacon_remote_agent::copies::stop_all(),
+                TRAY_STOP_TERMINAL => beacon_remote_agent::session_hub::stop_terminal(),
                 TRAY_HOME_ONLY
                     if (*state).unattended_job.is_none()
                         && (*state).access_job.is_none()
@@ -2448,6 +2450,18 @@ unsafe extern "system" fn procedure(
                                 .as_ptr(),
                             );
                         }
+                    }
+                    // A terminal that runs on alone (ADR 0080, item 9), and the way to end it now.
+                    if let Some(minutes) = beacon_remote_agent::terminal_alone::shown() {
+                        AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            TRAY_STOP_TERMINAL,
+                            wide(&format!(
+                                "Stop the terminal that is finishing ({minutes} min left)"
+                            ))
+                            .as_ptr(),
+                        );
                     }
                     if (*state).paired {
                         let available = (*state).unattended_job.is_none()

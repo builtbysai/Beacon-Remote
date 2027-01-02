@@ -103,10 +103,13 @@ mod signin_viewers;
 mod signin_window;
 #[cfg(windows)]
 mod signin_worker;
+#[cfg(windows)]
+pub mod stay_reachable;
 pub mod support;
 #[cfg(windows)]
 pub mod support_note;
 pub mod support_supervisor;
+pub mod terminal_alone;
 #[cfg(windows)]
 pub mod tunnel_client;
 mod update;
@@ -1051,6 +1054,7 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
         cancel.clone(),
     )?;
     copies::watch(&server, &identity.machine_id, &key, cancel.clone())?;
+    terminal_alone::watch(&server, &identity.machine_id, &key);
     println!("Beacon Remote is reporting presence. No desktop capture or remote control is active. Ctrl+C stops this process.");
     while !cancel.load(Ordering::Acquire) {
         helpers.feature_relay();
@@ -1074,6 +1078,11 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
         if cfg!(target_os = "linux") {
             report["linux"] = true.into();
         }
+        // A terminal can finish its work (ADR 0080, item 9) and the computer can stay reachable (ADR 0127) on Windows.
+        if cfg!(windows) {
+            report["terminalFinish"] = true.into();
+            report["stayReachable"] = true.into();
+        }
         if let Some(health) = health.get() {
             report["health"] = serde_json::to_value(health)?;
         }
@@ -1087,6 +1096,11 @@ pub fn run(cancel: Arc<AtomicBool>, status: SyncSender<HostStatus>) -> Result<()
                     pause(&cancel, retry_after(&mut failures));
                     continue;
                 };
+                // Only a server that knows the choice says it (ADR 0127).
+                #[cfg(windows)]
+                if let Some(on) = body["stayReachable"].as_bool() {
+                    stay_reachable::want(on);
+                }
                 let asked = removal::Asked {
                     server: &server,
                     component: removal::Component::Host,
